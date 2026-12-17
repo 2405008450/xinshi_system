@@ -120,6 +120,8 @@ def build(db,all_nodes,matched,*,months=None,project_period_months=False):
                   'client_id':str(uid),'client_short_name':names.get(str(uid),data['client_name']),
                   'totals_excl_tax':money_sum(node.get('totals_excl_tax') for node in members),
                   'totals_incl_tax':money_sum(node.get('totals_incl_tax') for node in members)}
+            if board.get('settlement_scope')=='special':
+                unit.update(mode='special',billing_totals=data['totals'])
             units.append(unit);represented.update(roots)
     groups=defaultdict(list)
     for node in all_nodes:
@@ -144,6 +146,8 @@ def build(db,all_nodes,matched,*,months=None,project_period_months=False):
     client_orders=defaultdict(list)
     for unit in units:
         members=[by_id[key] for key in unit['ledger_root_ids'] if key in by_id]
+        if unit.get('payment_method')=='special' and unit['ledger_kind']!='statement':
+            unit.update(ledger_amounts={},ledger_pending=True)
         if any(node.get('page_split') for node in members):
             unit['page_split'] = next(node['page_split'] for node in members if node.get('page_split'))
         # 说明读取财务主表当前值，不使用对账单备注快照，也不只取合并单第一条。

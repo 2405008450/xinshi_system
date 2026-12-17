@@ -214,7 +214,8 @@ def batch_projects(db, project_ids, *, special=False):
             node = special_order(node, settings.get(project.id, {}), project_id)
             if node.get('price_aggregate') and any(child['id'] in selected for child in special_settlement.order_nodes(node) if child is not node):
                 raise HTTPException(422, '已选择汇总订单，请取消勾选其下级订单，避免重复开票')
-            amounts = special_settlement.billing_totals(node, tax_mode='incl_tax')
+            from special_settlement_amounts import translation_invoice_amounts
+            amounts = translation_invoice_amounts(db, project.client_id or (project.sub_client.parent_client_id if project.sub_client else None), project.id, project_id) if special_settlement.billing_totals(node, tax_mode='incl_tax') else {}
         else:
             if node.get('payment_method') == 'special':
                 raise HTTPException(422, '请从特殊结算发票发起开票需求')

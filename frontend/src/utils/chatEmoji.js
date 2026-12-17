@@ -1,15 +1,46 @@
-export const commonEmoji = [
-  ['😀', '开心'], ['😄', '大笑'], ['😂', '笑哭'], ['🤣', '笑翻了'], ['😊', '微笑'], ['😅', '尴尬'],
-  ['🥰', '喜欢'], ['😍', '心动'], ['😉', '眨眼'], ['🤭', '偷笑'], ['🙃', '倒过来笑'], ['😎', '酷'],
-  ['🤔', '思考'], ['🤨', '疑惑'], ['😮', '惊讶'], ['😱', '震惊'], ['🤯', '脑袋炸了'], ['😴', '困了'],
-  ['🥺', '委屈'], ['😭', '大哭'], ['😤', '气鼓鼓'], ['😡', '生气'], ['😫', '抓狂'], ['😇', '无辜'],
-  ['👍', '赞'], ['👌', '没问题'], ['🙏', '感谢'], ['🤝', '握手'], ['❤️', '爱心'], ['🎉', '庆祝'],
-].map(([text, label]) => ({ text, label }))
-
-// 正文保留可读、可检索的表情和短句。只有整条消息匹配时才展示对应插画。
-function sticker(symbol, label, fur, face, prop) {
+// 正文保留可读、可检索的表情和短句，展示时才替换成插画。
+function sticker(symbol, label, fur, face, prop = face) {
   return { text: symbol + ' ' + label, label, fur, face, prop }
 }
+
+function reaction(symbol, name, label, fur, face) {
+  return { ...sticker(symbol, label, fur, face, 'reaction'), name }
+}
+
+export const commonEmoji = [
+  reaction('😀', '开心', '开心到起飞', 'orange', 'joy'),
+  reaction('😄', '大笑', '哈哈哈哈喵', 'cream', 'laugh'),
+  reaction('😂', '笑哭', '笑出两行泪', 'orange', 'tears'),
+  reaction('🤣', '笑翻了', '笑到打滚', 'lilac', 'roll'),
+  reaction('😊', '微笑', '保持微笑', 'mint', 'smile'),
+  reaction('😅', '尴尬', '脚趾抠地', 'slate', 'awkward'),
+  reaction('🥰', '喜欢', '好喜欢喵', 'cream', 'adore'),
+  reaction('😍', '心动', '心动暴击', 'rose', 'smitten'),
+  reaction('😉', '眨眼', '给你个眼神', 'orange', 'wink'),
+  reaction('🤭', '偷笑', '噗，没忍住', 'lilac', 'giggle'),
+  reaction('🙃', '倒过来笑', '换个角度笑', 'cream', 'flip'),
+  reaction('😎', '酷', '被自己帅到', 'slate', 'cool'),
+  reaction('🤔', '思考', '容喵想想', 'cream', 'think'),
+  reaction('🤨', '疑惑', '喵喵喵？', 'mint', 'confused'),
+  reaction('😮', '惊讶', '还有这事？', 'orange', 'surprise'),
+  reaction('😱', '震惊', '下巴掉了', 'slate', 'shock'),
+  reaction('🤯', '脑袋炸了', '脑瓜炸了', 'rose', 'boom'),
+  reaction('😴', '困了', '眼皮打架中', 'lilac', 'sleepy'),
+  reaction('🥺', '委屈', '委屈成团', 'cream', 'plead'),
+  reaction('😭', '大哭', '哭成喷泉', 'slate', 'sob'),
+  reaction('😤', '气鼓鼓', '气成河豚', 'orange', 'puff'),
+  reaction('😡', '生气', '气到炸毛', 'coral', 'angry'),
+  reaction('😫', '抓狂', '谁动了终稿', 'lilac', 'panic'),
+  reaction('😇', '无辜', '真不是我喵', 'cream', 'angel'),
+  reaction('👍', '赞', '给你点个爪', 'orange', 'thumb'),
+  reaction('👌', '没问题', '包在喵身上', 'mint', 'ok'),
+  reaction('🙏', '感谢', '谢过大佬', 'cream', 'thanks'),
+  reaction('🤝', '握手', '合作愉快喵', 'slate', 'shake'),
+  reaction('❤️', '爱心', '接住小心心', 'rose', 'heart'),
+  reaction('🎉', '庆祝', '开罐头庆祝', 'orange', 'party'),
+  sticker('🙇', '鞠躬闪了腰', 'orange', 'bow'),
+  sticker('🧎', '丝滑下跪', 'cream', 'kneel'),
+]
 
 export const chatEmojiGroups = [
   { label: '常用', items: commonEmoji },
@@ -40,8 +71,43 @@ export const chatEmojiGroups = [
   ] },
 ]
 
-const stickers = new Map(chatEmojiGroups.slice(1).flatMap(group => group.items.map(item => [item.text, item])))
+const stickers = new Map(chatEmojiGroups.flatMap(group => group.items.map(item => [item.text, item])))
 export const chatStickerFor = content => typeof content === 'string' ? stickers.get(content.trim()) : undefined
+const stickerPattern = new RegExp([...stickers.keys()].map(text => text.replace(/[.*+?^$()|[\]{}\\]/g, '\\$&')).join('|'), 'gu')
+
+// 使用原文的 UTF-16 偏移，与输入框、样式及提及的文字位置一致。
+export function chatStickerMatches(text) {
+  if (typeof text !== 'string' || !text) return []
+  return Array.from(text.matchAll(stickerPattern), match => ({
+    start: match.index,
+    end: match.index + match[0].length,
+    sticker: stickers.get(match[0]),
+  }))
+}
+
+// 在完整正文中定位，避免同一张贴图被加粗、变色等格式拆开。
+export function chatStickerRuns(runs) {
+  const text = runs.map(run => run.text).join('')
+  const matches = chatStickerMatches(text)
+  if (!matches.length) return runs
+
+  const result = []
+  let offset = 0, cursor = 0, index = 0
+  for (const run of runs) {
+    offset += run.text.length
+    while (index < matches.length && matches[index].start < offset) {
+      const { start, end, sticker } = matches[index++]
+      if (cursor < start) result.push({ ...run, text: text.slice(cursor, start) })
+      result.push({ sticker })
+      cursor = end
+    }
+    if (cursor < offset) {
+      result.push({ ...run, text: text.slice(cursor, offset) })
+      cursor = offset
+    }
+  }
+  return result
+}
 
 // 与正常键入走同一条 beforeinput/input 链路，截图输入框会据此把可见位置映射回附件引用。
 export function insertChatEmoji(field, text) {

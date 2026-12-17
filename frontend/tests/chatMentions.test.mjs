@@ -8,7 +8,7 @@ const source = readFileSync(new URL('../src/composables/useChatMentions.js', imp
 
 function harness() {
   const mounted = [], unmounted = [], watches = [], requests = [], events = new Map(), timers = new Map()
-  let serial = 0
+  let serial = 0, poll, pollDelay
   const context = {
     mentionHistoryRanges,
     chatLoadDeadline:task=>task(),
@@ -18,7 +18,9 @@ function harness() {
     subscribe: (name, callback) => { events.set(name, callback); return () => events.delete(name) },
     localStorage: { getItem: () => 'test-user' }, AbortController,
     setTimeout: callback => { const id = ++serial; timers.set(id, callback); return id },
-    clearTimeout: id => timers.delete(id), setInterval: () => ++serial, clearInterval: () => {},
+    clearTimeout: id => timers.delete(id),
+    setInterval: (fn, ms) => { poll = fn; pollDelay = ms; return ++serial },
+    clearInterval: () => { poll = null },
     chatRequest: (path, options) => new Promise((resolve, reject) => requests.push({ path, ...options, resolve, reject })),
   }
   runInNewContext(source.replace(/^import .+\r?\n/gm, '').replace('export function', 'function'), context)
@@ -30,11 +32,68 @@ function harness() {
     await settle()
   }
   return { state, requests, events, keyword, active, filters, change, mount: () => mounted.forEach(fn => fn()),
+    poll: () => poll?.(), get pollDelay() { return pollDelay },
     stop: () => unmounted.forEach(fn => fn()), fire: () => { const callbacks = [...timers.values()]; timers.clear(); callbacks.forEach(fn => fn()) } }
 }
 const settle = async () => { for (let i = 0; i < 5; i++) await Promise.resolve() }
 const data = (items, more = false, total = items.length) => ({ items, total, hasMore: more, nextBefore: more ? items.at(-1).sequenceNo : null })
 const message = seq => ({ messageId: `m${seq}`, sequenceNo: seq })
+
+test('按会话每 15 秒静默刷新，空列表和继续加载按钮不闪动，后台失败保留上次结果', async t => {
+  const h = harness()
+  t.after(h.stop)
+  h.filters.value = { sort: 'session_desc', mentionKind: 'personal' }
+  h.mount()
+  assert.equal(h.pollDelay, 15000)
+  assert.equal(h.state.loading.value, true)
+  h.requests[0].resolve(data([]))
+  await settle()
+  h.poll(); h.fire()
+  assert.equal(h.state.loading.value, false)
+  assert.equal(h.requests[1].params.history_range, 'today')
+  h.events.get('chat_mention_changed')(); h.fire()
+  assert.equal(h.requests.length, 2)
+  h.requests[1].resolve(data([message(5)]))
+  await settle()
+  h.fire()
+  assert.equal(h.state.loading.value, false)
+  h.requests[2].reject({ detail: '网络暂时断开' })
+  await settle()
+  assert.equal(h.state.error.value, '')
+  assert.equal(h.state.total.value, 1)
+  assert.equal(h.state.items.value[0].messageId, 'm5')
+  h.events.get('foreground')()
+  assert.equal(h.state.loading.value, false)
+  await h.change(h.filters, { ...h.filters.value, historyRange: 'yesterday' })
+  assert.equal(h.requests[3].signal.aborted, true)
+  assert.equal(h.state.loading.value, true)
+  h.requests[4].resolve(data([message(5), message(3)]))
+  await settle()
+  assert.equal(h.state.loading.value, false)
+  assert.equal(h.state.total.value, 2)
+})
+
+test('静默更新期间可手动加载更多，恢复事件不打断用户正在追加的页', async t => {
+  const h = harness()
+  t.after(h.stop)
+  h.mount()
+  h.requests[0].resolve(data([message(4)], true, 2))
+  await settle()
+  h.events.get('chat_mentions_refresh')()
+  assert.equal(h.state.loading.value, false)
+  const more = h.state.loadMore()
+  assert.equal(h.requests[1].signal.aborted, true)
+  assert.equal(h.requests[2].params.before, 4)
+  assert.equal(h.state.loading.value, true)
+  h.events.get('foreground')()
+  assert.equal(h.requests[2].signal.aborted, false)
+  h.requests[2].resolve(data([message(3)], false, 2))
+  await more
+  h.requests[1].resolve(data([]))
+  await settle()
+  assert.deepEqual(Array.from(h.state.items.value, row => row.messageId), ['m4', 'm3'])
+  assert.equal(h.state.loading.value, false)
+})
 
 test('按会话跨页追加时同一会话只出现一次，切回按时间清空游标且保留发送人', async t => {
   const h = harness()

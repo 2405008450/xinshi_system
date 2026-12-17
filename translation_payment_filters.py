@@ -55,6 +55,11 @@ def settlement_payment_states(db, projects):
     states = {}
     for offset in range(0,len(ids),1000):
         states.update(db.query(TranslationProject.id,state).filter(TranslationProject.id.in_(ids[offset:offset+1000])).all())
+    from incoming_payments import index, status
+    linked = index(db)
+    for uid in ids:
+        if str(uid) in linked:
+            states[uid]=status(linked[str(uid)])
     priority = {'unpaid':0,'deposit':1,'mid':2,'full':3}
     shared = {}
     result = {}
@@ -74,15 +79,24 @@ def attach_payment_status(db,result,*,settlement_states,check_amount=True):
     ids={settlement_states[item['id']][0] for item in items}
     amounts={str(uid):amount for uid,amount in db.query(FinanceRecord.project_id,func.sum(FinancePayment.actual_amount)).join(FinancePayment,FinancePayment.finance_id==FinanceRecord.id).filter(FinanceRecord.project_id.in_(ids)).group_by(FinanceRecord.project_id)}
     confirmations={str(row.project_id):record_value(row) for row in db.query(TranslationPaymentConfirmation).filter(TranslationPaymentConfirmation.project_id.in_(ids))} if ready(db) else {}
+    from incoming_payments import index, confirmation as auto_payment
+    linked=index(db)
     reference_totals={}
     for item in items:
         source_id,status,merged=settlement_states[item['id']]
         source_key=str(source_id)
         confirmation=confirmations.get(source_key,{})
+        incoming=linked.get(str(item['id'])) or linked.get(source_key)
+        if incoming:
+            confirmation=auto_payment(incoming)
+            item['incoming_note']=confirmation['receipt_proofs']
         amount=confirmation.get('full_payment_amount') if confirmation.get('is_paid') and confirmation.get('payment_option')=='full' else amounts.get(source_key,0)
+        if incoming and confirmation.get('payment_option')!='full':
+            from incoming_payments import parts
+            amount=Decimal(str(amount or 0))+sum(Decimal(r['amount']) for r in parts(incoming))
         item['payment_status']=status;item['payment_actual_total']=format(Decimal(str(amount)),'.2f') if amount is not None else None
         item['payment_currency']=confirmation.get('full_payment_currency','CNY')
-        if check_amount and status=='full':
+        if check_amount and status=='full' and not incoming:
             reference_key = confirmation.get('full_payment_total_key') or f"billing:{item['payment_currency']}"
             from translation_payment_confirmation import project_totals
             if merged or reference_key.startswith(('statement:', 'monthly:', 'orders:')):

@@ -17,7 +17,7 @@
         <el-form-item label="说明/报价条件"><el-input v-model="document.notes" type="textarea" :rows="3" maxlength="5000" show-word-limit /></el-form-item>
       </AppForm>
       <el-alert v-if="error" :title="error" type="error" :closable="false" />
-      <p v-if="isBusiness" class="quotation-help">报价明细默认参考当前项目收费设置；可按报价约定调整，保存后独立保留，不改动项目单价、计费总价和付款记录。</p>
+      <p v-if="isBusiness" class="quotation-help">报价明细默认参考当前项目收费设置；可按报价约定调整，保存后独立保留，不改动项目单价、项目计费金额和付款记录。</p>
       <p v-if="deferSave" class="quotation-help">报价内容随项目一起保存。</p>
     </div>
     <template #footer><el-button :disabled="saving" @click="close(false)">取消</el-button><el-button v-if="canWrite" type="primary" :loading="saving" :disabled="loading||(!deferSave&&!selectedId)" @click="save">{{deferSave?'应用到项目':'保存报价单'}}</el-button></template>

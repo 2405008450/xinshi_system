@@ -2046,7 +2046,7 @@ def apply_order_page(node,selection):
 @router.get('/page',dependencies=[Depends(require_module_access('projects:read','projects:write'))])
 def page(excluded_customers:str='',manager_basis:str=Query('customer',pattern='^(customer|project|either)$'),skip:int=Query(0,ge=0),limit:int=Query(10,ge=1,le=100),keyword:str|None=None,project_status:str|None=None,billing_month:str|None=Query(None,pattern=r'^\d{4}-(0[1-9]|1[0-2])$'),client:str|None=None,client_manager:str|None=None,client_id:UUID|None=None,db:Session=Depends(get_db),only_mine:bool=False,user=Depends(get_current_user),manager_ids:list[UUID]|None=Query(None,max_length=2000),statement_required:bool|None=None,sort:Literal['client_short_name_asc','client_short_name_desc','client_manager_asc','client_manager_desc']|None=None,missing_word_count:bool=False,missing_unit_price:bool=False,missing_total:Literal['excl','incl','both','either','fixed']|None=None,project_statuses:list[str]|None=Query(None,max_length=100),client_order_count:Literal['single','multiple']|None=None,group_clients:bool=True,selected_client_ids:list[UUID]|None=Query(None,alias='client_ids',max_length=100),payment_status:Literal['unpaid','deposit','mid','partial','full','paid','full_mismatch']|None=None,include_payment_status:bool=False,exclude_full:bool=False,payment_project_id:UUID|None=None,include_invoice_status:bool=False,invoice_status:InvoiceStatus|Literal['not_required']|None=None,invoice_required:Literal['yes','no','unknown']|None=None,statement_customers:Literal['include','exclude']|None=None,payment_amount_mismatch:bool=False,pricing_mode:Literal['metric','fixed','aggregate']|None=None,billing_months:list[Annotated[str,Field(pattern=r'^\d{4}-(0[1-9]|1[0-2])$')]]|None=Query(None,max_length=1200),paginate_children:bool=False,count_parent_orders:bool=False,expand_all_orders:bool=True,order_expansion_ids:list[UUID]|None=Query(None), settlement_project_id:UUID|None=None, settlement_scope:StatementScope|None=None,period_number:int|None=Query(None,ge=1),special_invoice_tracking:bool=False,special_invoice_project_id:UUID|None=None, unassigned_period:bool=False, quotation_required:bool|None=None, settlement_mode:SettlementMode|None=None, language_direction:str|None=Query(None,max_length=200), fixed_manager_name:str|None=Query(None,max_length=255),sub_client_id:UUID|None=None,sub_client:str|None=None,statement_presence:Literal['present','absent']|None=None,statement_period_state:Literal['assigned','unassigned']|None=None,statement_board_ids:list[UUID]|None=Query(None,max_length=100),first_billing_months:bool=False,ledger_view:bool=False,ledger_audit:bool=False,word_count_state:Literal['filled','missing']|None=None,unit_price_state:Literal['filled','missing']|None=None,document_type:Literal['quotation','statement','invoice']|None=None,document_requirement:Literal['yes','no','unknown']|None=None,document_presence:Literal['present','absent']|None=None,
          blank_fields:list[Literal['client_short_name','language_pair','payment_status','statement_required','payment_method','project_status','pricing_mode']]|None=Query(None,max_length=7),customer_options:bool=False,filter_client_ids:list[UUID]|None=Query(None,max_length=100),sub_client_ids:list[UUID]|None=Query(None,max_length=100),
-         payment_statuses:list[Literal['unpaid','deposit','mid','partial','full','paid','full_mismatch']]|None=Query(None,max_length=7),audit_customer_groups:bool=False,audit_filters:str=Query('{}',max_length=20000),audit_sort:str=Query('',max_length=100)):
+         payment_statuses:list[Literal['unpaid','deposit','mid','partial','full','paid','full_mismatch']]|None=Query(None,max_length=7),audit_customer_groups:bool=False,audit_filters:str=Query('{}',max_length=20000),audit_sort:str=Query('',max_length=100),combined_ledger:bool=False,statement_root_filter:list[UUID]|None=Query(None,max_length=2000)):
     special_invoice_tracking=special_invoice_tracking and settlement_scope=='special'
     blanks = set(blank_fields) if isinstance(blank_fields, list) else set()
     selected_payment_statuses = set(payment_statuses) if isinstance(payment_statuses, list) else set()
@@ -2098,6 +2098,8 @@ def page(excluded_customers:str='',manager_basis:str=Query('customer',pattern='^
         blanks -= {'payment_status', 'payment_method', 'pricing_mode'}
     if invoice_status and invoice_status != 'not_required' and settlement_scope!='special':
         fields['finance_invoice_status']={'value':invoice_status}
+    if isinstance(statement_root_filter,list) and statement_root_filter:
+        fields['finance_invoice_project_ids']={'value':statement_root_filter}
     if payment_project_id:fields['finance_payment_project_id']={'value':str(payment_project_id)}
     filter_payment=bool(payment_status or selected_payment_statuses or exclude_full)
     if client_id: fields['finance_client_id']={'value':str(client_id)}
@@ -2353,7 +2355,8 @@ def page(excluded_customers:str='',manager_basis:str=Query('customer',pattern='^
                 if ledger_audit:
                     ledger_summary=summary([node for node in matched if node['id'] in selected_roots])
                     ledger_summary['collection_counts']=payment_counts(units)
-                page_units,total_units=customer_page(units,skip,limit)
+                # 合并查账在前端按客户统一分页，避免每 100 个客户重复计算整份账本。
+                page_units,total_units=customer_page(units,skip,1000 if combined_ledger else limit)
                 # 查账按客户整组返回，明细已经在各单元的 ledger_orders 中。
                 # 避免同一客户的全部订单随每个结算单元重复序列化。
                 for unit in page_units:

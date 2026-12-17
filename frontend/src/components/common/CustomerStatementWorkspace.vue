@@ -112,6 +112,7 @@
             <div v-if="!deleteMode" class="statement-board-actions"><StatementFileDrag :client-id="state.client_id" :board-id="board.id" :revision="state.revision" :mode="mode" :settlement-scope="settlementScope" :name="`${board.statement.client_name}-${board.name}`" :stamp-present="Boolean(board.statement.stamp_image)" :display-options="displayOptions" :disabled="saving||!board.statement.rows.length" :print-html="()=>filePrintHtml(board.id)" /></div>
             <details data-statement-system-meta><summary>项目账单月份与账期</summary><div v-for="project in boardProjects(board)" :key="project.root_id"><strong>{{project.order_no}}</strong><ProjectBillingPeriods :value="project" :editable="canWrite&&!saving" @saved="load"/></div></details>
             <div class="statement-system-meta statement-system-meta-row"><span>客户编号：{{board.statement.client_code||'—'}}（仅系统可见）</span><StatementGenerationTime :value="board.generated_at" /></div>
+            <SpecialSettlementSummary v-if="settlementScope==='special'" :summary="board.fee_summary" :editable="canEditContent&&!saving&&board.status!=='void'" @reason="mutate('difference_reason',{board_id:board.id},'',()=>true)" />
             <StatementPendingNotice :statement="board.statement" />
             <div class="statement-board-content" @click="clickBoard($event,board)"><CustomerStatementPaper :can-open-order="settlementScope!=='special'" :statement="board.statement" :interactive="!deleteMode" :can-write="canWrite&&!saving&&!deleteMode" :can-edit="canEditContent" :can-edit-notes="canEditContent&&!saving&&!deleteMode" :selected="selected" :can-choose-payment-account="canEditContent&&!saving&&!deleteMode" @collection-account="choice=>selectCollectionAccount(board,choice)" @customer-note="(row,value)=>saveCustomerNote(board,row,value)" @task-pointer="startTaskPointer" @task-drag="startNativeTaskDrag" @dragend="stopTaskPointer" @select="selectTasks" @edit="openInline(board)" @open-order="openOrder" /></div>
           </section>
@@ -120,7 +121,7 @@
     </div>
     <HistoricalStatementDisplay :boards="historicalBoards" @remove="key=>historicalBoards=historicalBoards.filter(board=>board.displayKey!==key)" />
     </component>
-    <section v-if="$slots['payment-region']" class="statement-payment-region"><slot name="payment-region" :reload="load" /></section>
+    <section v-if="$slots['payment-region']" class="statement-payment-region"><slot name="payment-region" :reload="load" :boards="documents" /></section>
     <div ref="printSource" class="statement-print-source" aria-hidden="true"><div v-for="board in documents" :key="board.id" :data-statement-print="board.id"><CustomerStatementPaper :statement="board.statement" /></div></div>
 
     <DraggableFormDialog :model-value="!!maximizedBoard" default-maximized class="statement-maximized-view"
@@ -209,6 +210,7 @@
   </section>
 </template>
 <script setup>
+import SpecialSettlementSummary from './SpecialSettlementSummary.vue'
 import ClientSettlementSettings from './ClientSettlementSettings.vue'
 import {statementGenerationLabel} from '@/utils/statementGenerationLabel'
 import {resolveStatementReturn,generatedStatementIds,appendHistoricalStatements,refreshHistoricalStatementStatuses} from '@/utils/statementReturnSelection'

@@ -225,3 +225,33 @@ def test_translation_project_create_and_update_new_contact_without_autoflush(env
     assert saved['xuanen']['contact_method'] == '微信：xuanen'
     assert saved['孙小温']['contact_method'] == '电话：13800000000'
     assert saved['孙小温']['description'] == '编辑项目时直接录入'
+
+
+def test_translation_select_existing_contact_without_writing_profile(environment):
+    import crud
+    from models import TranslationProject
+    from project_client_contact_details import contact_details
+    from schemas import TranslationProjectUpdate
+
+    db, (actor, _, _) = environment
+    db.autoflush = False
+    client = Client(id=uuid4(), client_code='TP-SELECT', client_name='笔译客户')
+    project = TranslationProject(id=uuid4(), order_no='TP-261026-901', project_name='培训.pptx',
+                                 client_id=client.id, created_by=actor.id)
+    db.add_all([client, project])
+    db.flush()
+    replace_details(db, client, [ClientContactPersonInput(
+        name='张经理', contact_method='保留电话', description='最新说明',
+        job_title='经理', department='采购部', company='客户公司',
+    )])
+    db.commit()
+    before = contact_details(db, client)
+
+    db.info['client_contacts_visible'] = False
+    assert not crud.get_translation_project(db, project.id).contact_name
+    crud.update_translation_project(
+        db, project.id, TranslationProjectUpdate(contact_name='张经理'), actor_user_id=actor.id,
+    )
+    db.expire_all()
+    assert crud.get_translation_project(db, project.id).contact_name == '张经理'
+    assert contact_details(db, client) == before

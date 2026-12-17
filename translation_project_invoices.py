@@ -93,7 +93,8 @@ def read(db,project_id,order_id=None,*,special=False,invoice_only=False):
         state = special_settlement.invoice_state(settings.get(node['id'], {}))
         required = node['invoice_required']
         tax_mode = node['special_tax_mode']
-        totals = special_settlement.billing_totals(node)
+        from special_settlement_amounts import translation_invoice_amounts
+        totals = translation_invoice_amounts(db, root.get('client_id'), project_id, node['id'])
     else:
         record=db.query(FinanceRecord).filter_by(project_id=project_id).first()
         invoice = document_invoice(doc)

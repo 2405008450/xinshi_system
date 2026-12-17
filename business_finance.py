@@ -229,6 +229,8 @@ def context(db,module,project,payload=None,stored=None,*,_ancestors=None,amounts
     if module=='recruitment':
         from recruitment_candidate_pricing import resolve,candidates
         payload=resolve(db,project,payload)
+    from incoming_payments import project_payment
+    payload=project_payment(db,project.id,payload)
     payload['payment_registration']=registration(payload)
     actual=normalized(module,project,payload)
     amounts=totals(actual)
@@ -338,7 +340,6 @@ def merged_settlement(module:Module,uid:UUID,db=Depends(get_db),user=Depends(sou
     """合并结算第二页签的费用参考；收款仍归属有效对账单，避免重复登记。"""
     import business_finance_source as sources
     import interpretation_statement_workspace as workspace
-    from statement_periods import periods
     token=sources.MODULE.set(module)
     try:
         project,client,_,_,ws,group,mode=workspace.context(db,uid)
@@ -357,8 +358,8 @@ def merged_settlement(module:Module,uid:UUID,db=Depends(get_db),user=Depends(sou
                     if value is None:missing.add(currency)
                     else:values[currency]=values.get(currency,Decimal(0))+Decimal(str(value))
             amounts[field]={code:format(value,'.2f') for code,value in values.items() if code not in missing}
-        documents=[{key:board.get(key) for key in ('id','name','number')} for board in ws['boards']
-                   if board['group']==group and board['status']=='active' and (billing_month,period) in periods({},board)]
+        from special_settlement_amounts import settlement_documents
+        documents=settlement_documents(ws,group,mode,billing_month,period)
         checks=[('quotation_required','报价单需求'),('statement_required','对账单需求'),('invoice_required','发票需求'),('tax_basis','计费口径')]
         differences=[{'key':key,'label':label} for key,label in checks if len({str(item['payload']['settlement'].get(key)) for item in orders})>1]
         warnings=[{'id':item['id'],'order_no':item['order_no'],'reason':'缺少计费数量、单价或金额'} for item in orders if not item['billing_totals']]
@@ -395,7 +396,10 @@ def put(module:Module,uid:UUID,data:Write,db=Depends(get_db),user=Depends(source
         except ValueError as exc:raise HTTPException(422,str(exc))
     for key in ('additional_fees','workload_counts'):
         if key not in data.model_fields_set:payload[key]=previous.payload.get(key)
-    if data.payment_registration is not None:
+    from incoming_payments import preserve
+    if preserve(db,project.id,payload,previous.payload):
+        pass
+    elif data.payment_registration is not None:
         amounts=totals(normalized(module,project,payload))
         basis=payload['settlement'].get('tax_basis','legacy')
         payable=context(db,module,project,payload)['billing_totals'] if module=='annotation' else amounts['adjusted_totals' if basis=='legacy' else 'totals_'+basis]

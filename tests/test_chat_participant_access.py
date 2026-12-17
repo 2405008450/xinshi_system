@@ -244,7 +244,7 @@ def test_migration_is_repeatable_preserves_existing_members_and_does_not_readmit
 @pytest.mark.parametrize('kind', ['annotation', 'translation'])
 def test_explicit_mention_invites_valid_nonmember_and_rolls_back(kind, environment):
     db, (owner, member, outsider) = environment
-    from chat_access_service import MEMBERS, invite_mentioned_users
+    from chat_access_service import MEMBERS, invite_mentioned_users, is_member
     from models import TranslationProject
     row = project(db, owner) if kind == 'annotation' else TranslationProject(id=uuid4(), order_no='T-MENTION', project_name='隔离测试', created_by=owner.id)
     if kind == 'translation': db.add(row); db.flush()
@@ -254,12 +254,82 @@ def test_explicit_mention_invites_valid_nonmember_and_rolls_back(kind, environme
     invite_mentioned_users(db, kind, row.id, owner, [member], baseline=7)
     invite_mentioned_users(db, kind, row.id, owner, [member, outsider], baseline=7)
     assert db.get(model, (row.id, outsider.id)).last_read_sequence == 7
+    assert is_member(db, kind, row.id, outsider)
     db.rollback()
     assert db.get(model, (row.id, outsider.id)) is None
+    assert not is_member(db, kind, row.id, outsider)
     assert db.query(model).filter(column == row.id).count() == 2
     outsider.is_active = False; db.commit()
     with pytest.raises(ValueError):
         invite_mentioned_users(db, kind, row.id, owner, [outsider], baseline=7)
+
+
+def test_relayed_mention_rechecks_missing_member_before_delivery(environment, monkeypatch):
+    import asyncio
+    import json
+    from chat_access_service import member_ids
+    from chat_realtime_bus import ChatRealtimeBus
+    from models import AnnotationChatMember
+    from notification_ws import NotificationConnectionManager
+
+    db, (owner, member, outsider) = environment
+    monkeypatch.setenv('CHAT_METADATA_CACHE_TTL_SECONDS', '30')
+    monkeypatch.setattr('database.engine', db.get_bind())
+    room = uuid4()
+    assert not member_ids(db, 'annotation', room)
+    # 模拟另一后端已经提交邀请，本进程没有收到 ORM 刷新事件。
+    db.execute(AnnotationChatMember.__table__.insert().values(
+        project_id=room, user_id=member.id, following=True, last_read_sequence=0))
+    db.commit()
+    assert not member_ids(db, 'annotation', room)
+    delivered = []
+
+    async def receive(user_id, payload):
+        delivered.append((user_id, member_ids(db, 'annotation', room)))
+
+    manager = NotificationConnectionManager()
+    monkeypatch.setattr(manager, 'send_personal_message', receive)
+    bus = object.__new__(ChatRealtimeBus)
+    bus.origin = uuid4().hex
+    bus.deliver = manager.broadcast_to_users
+    payload = dict(type='chat_mention_notification', notificationId=str(uuid4()),
+                   notificationType='annotation_project_chat_mention', projectType='annotation', projectId=str(room))
+    for recipient in [member, outsider]:
+        envelope = dict(origin=uuid4().hex, users=[str(recipient.id)], event=payload)
+        asyncio.run(bus.receive(json.dumps(envelope).encode()))
+    # 无论通知发给谁，成员资格始终以数据库为准。
+    assert delivered == [(member.id, {member.id}), (outsider.id, {member.id})]
+
+
+@pytest.mark.parametrize('kind', ['annotation', 'translation'])
+def test_mention_invite_commit_rejects_late_old_membership_snapshot(kind, environment, monkeypatch):
+    from chat_access_service import MEMBERS, invite_mentioned_users, member_ids
+    from chat_metadata_cache import get_or_load, invalidate
+    from models import TranslationProject
+
+    monkeypatch.setenv('CHAT_METADATA_CACHE_TTL_SECONDS', '30')
+    db, (owner, member, _) = environment
+    row = project(db, owner) if kind == 'annotation' else TranslationProject(
+        id=uuid4(), order_no='T-INVITE', project_name='提及入群', created_by=owner.id)
+    model, column = MEMBERS[kind]
+    db.add_all([row, model(**{column.key: row.id, 'user_id': owner.id})])
+    db.commit()
+    key = (kind, str(row.id))
+    before = frozenset(member_ids(db, kind, row.id))
+    assert before == {owner.id}
+    invite_mentioned_users(db, kind, row.id, owner, [member])
+
+    # 模拟另一请求先查到旧名单，等邀请事务提交后才返回。旧结果不能污染后续请求。
+    def delayed_snapshot():
+        db.commit()
+        return before
+
+    with Session(db.get_bind()) as reader:
+        assert member_ids(db, kind, row.id) == {owner.id, member.id}
+        assert get_or_load(reader, 'members', key, lambda: pytest.fail('未提交时应保留旧缓存')) == before
+        invalidate('members', db=reader)
+        assert get_or_load(reader, 'members', key, delayed_snapshot) == before
+        assert member_ids(reader, kind, row.id) == {owner.id, member.id}
 
 
 @pytest.mark.parametrize('kind', ['annotation', 'translation', 'discussion'])

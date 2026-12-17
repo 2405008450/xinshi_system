@@ -995,41 +995,43 @@ def create_project_chat_message(
         settle_received(db, reply, sender.id)
         reply_settled = True
 
-    if commit:
-        message_id = message.id
-        db.commit()
-        created = (
-            db.query(ChatProjectMessage)
-            .options(
-                selectinload(ChatProjectMessage.mentions),
-                selectinload(ChatProjectMessage.acknowledgements),
-                selectinload(ChatProjectMessage.attachment_links).selectinload(ChatProjectMessageAttachment.attachment),
-            )
-            .filter(ChatProjectMessage.id == message_id)
-            .first()
-        )
-        if created is None:
-            raise ValueError('消息已创建，但读取消息失败')
-    else:
-        db.flush()
-        created = message
+    # 消息、提及关系和通知目标一起提交，避免通知写入失败后重试命中只有消息的幂等记录。
+    notifications = []
+    if notify:
+        if mention_recipients:
+            notifications.extend(create_notifications_for_users(
+                db, recipient_user_ids=mention_recipients, title='项目沟通提醒',
+                content=f'{message.sender_name} 在项目 {project.order_no} / {project.project_name} 中 @了你，点击查看消息',
+                notification_type='project_chat_mention', related_project_id=project.id, commit=False, batch=True,
+            ))
+        from chat_message_notifications import ordinary_notifications
+        notifications.extend(ordinary_notifications(db, 'translation', project_id, sender, mention_recipients, message))
+        from chat_notification_target import link_notifications
+        link_notifications(db, notifications, message.id)
 
+    if not commit:
+        db.flush()
+        return message
+
+    message_id = message.id
+    if notifications:
+        commit_chat_notifications(db, notifications, message_id=message_id)
+    else:
+        db.commit()
+    created = (
+        db.query(ChatProjectMessage)
+        .options(
+            selectinload(ChatProjectMessage.mentions),
+            selectinload(ChatProjectMessage.acknowledgements),
+            selectinload(ChatProjectMessage.attachment_links).selectinload(ChatProjectMessageAttachment.attachment),
+        )
+        .filter(ChatProjectMessage.id == message_id)
+        .first()
+    )
+    if created is None:
+        raise ValueError('消息已创建，但读取消息失败')
     if not notify:
         return created
-
-    notifications = []
-    if mention_recipients:
-        notifications.extend(create_notifications_for_users(
-            db, recipient_user_ids=mention_recipients, title='项目沟通提醒',
-            content=f'{created.sender_name} 在项目 {project.order_no} / {project.project_name} 中 @了你，点击查看消息',
-            notification_type='project_chat_mention', related_project_id=project.id, commit=False, batch=True,
-        ))
-    from chat_message_notifications import ordinary_notifications
-    notifications.extend(ordinary_notifications(db, 'translation', project_id, sender, mention_recipients, created))
-    if notifications:
-        from chat_notification_target import link_notifications
-        link_notifications(db, notifications, created.id)
-        commit_chat_notifications(db, notifications, message_id=created.id)
 
     _broadcast_chat_message(
         db,

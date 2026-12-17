@@ -57,11 +57,14 @@ def test_special_board_independence_mismatch_clear_and_stale_edit(environment,mo
     assert mismatch.value.status_code==422
     bad.registration.confirmation.mismatch_reason='约定减免'
     saved=payments.save(project.id,first['id'],bad,'special',db,actor)
-    generated=workspace.write(project.id,workspace.Write(revision=saved['revision'],mode='special',action='generate',months=['2026-11'],project_ids=[project.id]),db,actor)
+    with pytest.raises(HTTPException) as blocked:
+        workspace.write(project.id,workspace.Write(revision=saved['revision'],mode='special',action='generate',months=['2026-11'],project_ids=[project.id]),db,actor)
+    assert blocked.value.status_code==409
+    generated=workspace.write(project.id,workspace.Write(revision=saved['revision'],mode='special',action='new_board',board_id=first['id']),db,actor)
     second=next(row for row in generated['documents'] if row['id']!=first['id'])
     assert not payments.read(project.id,second['id'],'special',db,actor)['registration']['confirmation']['is_paid']
     units,_=payments.ledger_units(db,[finance.context(db,'project',project.id)])
-    assert len(units)==2 and sorted(row['received_totals'].get('CNY','0.00') for row in units)==['0.00','80.00']
+    assert len(units)==1 and units[0]['received_totals']=={'CNY':'80.00'}
     cleared=payments.save(project.id,first['id'],payments.Write(revision=generated['revision'],registration={'confirmation':{'is_paid':False}}),'special',db,actor)
     assert not cleared['registration']['confirmation']['is_paid']
     assert payments.history(project.id,first['id'],'special',1,db,actor)['total']==2

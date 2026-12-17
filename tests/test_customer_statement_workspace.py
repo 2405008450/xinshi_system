@@ -333,9 +333,9 @@ def test_sub_client_statement_subject_sync_is_isolated(setup):
     assert [board['fields']['subject_key'] for board in payload['boards']]==['guangzhou','guangzhou']
 
 
-def change(setup,state,action,data,mode='children',expected=200):
+def change(setup,state,action,data,mode='children',expected=200,reason=''):
     http=setup[0]
-    response=http.post(f"/translation-statement-workspaces/{state['client_id']}/actions",params={'mode':mode},json={'revision':state['revision'],'action':action,'data':data,'confirmed':True})
+    response=http.post(f"/translation-statement-workspaces/{state['client_id']}/actions",params={'mode':mode},json={'revision':state['revision'],'action':action,'data':data,'confirmed':True,'difference_reason':reason})
     assert response.status_code==expected,response.text
     return response.json()
 
@@ -518,11 +518,15 @@ def test_special_settlement_settings_are_independent_and_can_override_each_child
             for row in changed['items'][0]['children']]==[('incl_tax',True,True),('excl_tax',True,False)]
     assert changed['client_subtotals'][0]['totals_excl_tax']=={'CNY':'40.00'}
     assert changed['client_subtotals'][0]['totals_incl_tax']=={'CNY':'60.00'}
-    response=http.post('/translation-statement-workspaces/import',json={
-        'project_id':str(root.id),'months':['2026-11'],'revision':0,'confirmed':True,'settlement_scope':'special',
-    })
+    generation=dict(project_id=str(root.id),months=['2026-11'],revision=0,confirmed=True,settlement_scope='special')
+    response=http.post('/translation-statement-workspaces/import',json=generation)
+    assert response.status_code==422 and response.json()['detail']['code']=='special_difference_reason'
+    response=http.post('/translation-statement-workspaces/import',json={**generation,'difference_reason':'子单计税口径不同'})
     assert response.status_code==200,response.text
-    rows=response.json()['documents'][0]['statement']['rows']
+    board=response.json()['documents'][0]
+    assert board['fee_summary']['difference']=={'CNY':'10.00'}
+    assert board['fee_summary']['reason']=='子单计税口径不同'
+    rows=board['statement']['rows']
     assert [(row['unit_label'],row['subtotal']) for row in rows]==[('含税','30.00'),('不含税','20.00')]
     response=http.put(url,json={'order_id':str(children[0].id),'invoice_status':'issued','invoice_sent':True})
     assert response.status_code==200,response.text

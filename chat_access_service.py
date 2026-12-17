@@ -81,4 +81,7 @@ def invite_mentioned_users(db, kind, conversation_id, actor, targets, baseline=0
         rows = [dict(project_id=conversation_id, user_id=uid, last_read_sequence=baseline, **defaults)
                 for uid in sorted(new_ids)]
         db.execute(insert_member(model).values(rows).on_conflict_do_nothing())
+        # 批量邀请绕过 ORM after_flush。推送首条消息及后续 @所有人 都需要最新成员。
+        from chat_metadata_cache import invalidate_after_transaction
+        invalidate_after_transaction(db, 'members', (kind, str(conversation_id)))
     db.flush()

@@ -74,12 +74,14 @@ test('标注和笔译聊天统一支持共享收到回执', () => {
   assert.match(chatApi, /delete\(`\/project-chat\/messages\/\$\{messageId\}\/acknowledgement`\)/)
 })
 
-test('标注聊天输入 @ 自动展开用户选择并保留原提醒链路', () => {
-  assert.match(chatPanel, /props\.projectType === 'annotation' && props\.textOnly && props\.conversationMode/)
+test('标注和笔译聊天输入 @ 自动展开用户选择并保留原提醒链路', () => {
+  assert.equal(chatPanel.match(/@mention-trigger="activateAutomaticMention"/g)?.length, 2)
+  assert.equal(chatPanel.match(/@input="handleComposerInput"/g)?.length, 2)
+  assert.equal(chatPanel.match(/ref="mentionSelectRef"/g)?.length, 2)
   assert.match(chatPanel, /ref="composerInputRef"[\s\S]*@input="handleComposerInput"/)
   assert.match(chatPanel, /ref="mentionSelectRef"[\s\S]*:automatic-dropdown="automaticMentionActive"/)
-  assert.match(chatPanel, /textarea\.value\[cursor - 1\] !== '@'/)
-  assert.match(chatPanel, /previousCharacter = textarea\.value[\s\S]*A-Za-z0-9/)
+  assert.match(chatPanel, /mentionTriggerAt\(textarea\.value, cursor\)/)
+  assert.match(chatPanel, /richComposerRef\.value\?\.removeMentionTrigger\(triggerIndex\)/)
   assert.match(chatPanel, /@compositionstart="handleComposerCompositionStart"/)
   assert.match(chatPanel, /@compositionend="handleComposerCompositionEnd"/)
   assert.match(chatPanel, /handleMentionSelectionChange/)

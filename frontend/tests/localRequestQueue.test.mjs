@@ -136,3 +136,17 @@ test('会话目录不被首页后台请求堵塞，多个标签页的目录仍�
  assert.equal(started,2)
  releaseBackground();await background
 })
+
+test('付款截图进度不被同一截图的识别任务阻塞', async()=>{
+  const queue=createLocalRequestQueue({locks:lockManager(),hostname:'localhost',canceledError,slots:1})
+  const url='/finance-payment-screenshots/shop/record/ocr/image'
+  let release
+  const job=queue({url,method:'post'},()=>new Promise(resolve=>{release=resolve}))
+  await new Promise(resolve=>setImmediate(resolve))
+  try {
+    for(let i=0;i<3;i++)assert.equal(await queue({url,method:'get'},async()=>i),i)
+  } finally {
+    release()
+    await job
+  }
+})

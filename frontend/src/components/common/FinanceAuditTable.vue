@@ -1,6 +1,7 @@
 <template>
   <el-table :data="rows" row-key="id" border max-height="560" class="finance-audit-table" :span-method="span" :cell-style="cellBorder" @sort-change="emit('sort',$event)" :row-class-name="({row})=>row.customerStart?'audit-customer-start':'audit-customer-continuation'">
     <el-table-column type="index" label="序号" width="85" fixed="left" :index="index=>offset+index+1"><template #header><slot name="index-header">序号</slot></template><template #default="{row,$index}"><slot name="index" :row="row" :index="offset+$index+1">{{offset+$index+1}}</slot></template></el-table-column>
+    <el-table-column v-if="module==='all'" label="项目类型" width="105"><template #default="{row}">{{ledgerTypes[row.module]}}</template></el-table-column>
     <OrderedTableColumns :settings-key="settingsKey" preserve-fixed>
     <el-table-column v-for="column in columns" :key="column.key" :prop="column.key" :label="column.label" :min-width="column.width" sortable="custom">
       <template #header><ConfiguredColumnHeaderFilter :model-value="columnFilters[column.key]" :definition="filterDefinition(column)" @update:model-value="emit('filter',{key:column.key,value:$event})"/></template>
@@ -8,7 +9,7 @@
         <slot v-if="column.key==='followupCount'||column.key==='followupPeople'" :name="column.key" :row="row"/>
         <span v-else-if="column.key==='customer'">{{row.customerName}}</span>
         <div v-else-if="column.key==='subClient'"><slot name="sub-client" :row="row"><div v-for="child in row.subClients" :key="child.id">{{child.name}}</div><span v-if="!row.subClients.length">-</span></slot></div>
-        <template v-else-if="column.key==='pricing'">{{row.pricingModes.map(mode=>pricing[mode]||mode).join('／')}} · {{row.methods.map(mode=>modes[mode]||mode).join('／')}}</template>
+        <template v-else-if="column.key==='pricing'">{{row.pricingModes.map(mode=>row.module==='recruitment'&&['metric','workload'].includes(mode)?'按人数':pricing[mode]||mode).join('／')}} · {{row.methods.map(mode=>modes[mode]||mode).join('／')}}</template>
         <div v-else-if="column.key==='settlement'" class="audit-settlement">
           <el-button v-if="row.type==='statement'" link type="primary" @click="emit('statement',statementTarget(row))">{{row.label}}</el-button>
           <template v-else-if="row.type==='merged'">
@@ -23,15 +24,15 @@
           <span v-else-if="customOperations">{{row.projects[0].orderNo}} · {{row.projects[0].projectName}}</span><el-button v-else link type="primary" @click="emit('price',row.projects[0])">{{row.projects[0].projectName}}</el-button>
           <FinancePageSplitHint :row="row" />
         </div>
-        <template v-else-if="column.key==='amount'"><slot name="amount" :row="row"><FinanceAmountCell :excl="row.excl" :incl="row.incl" :project="row.amounts"/></slot><small v-if="row.type==='statement'&&row.subClients.length>1" class="audit-secondary">整份对账单金额，仅列一次</small></template>
-        <span v-else-if="column.key==='paymentStatus'">{{row.statusLabel||get(row.unit,'ledgerPaymentLabel')||labels[ledgerPaymentState(row.statusRow)]||'-'}}</span>
-        <span v-else-if="column.key==='received'">{{money(row.received)}}</span>
+        <template v-else-if="column.key==='amount'"><slot name="amount" :row="row"><template v-if="row.methods.includes('special')||row.unit.mode==='special'||row.unit.invoice_scope==='special'"><strong>实际结算金额</strong><div>{{Object.keys(row.amounts).length?money(row.amounts):'待结算'}}</div></template><FinanceAmountCell v-else project-label="应收金额" :excl="row.excl" :incl="row.incl" :project="row.amounts"/></slot><small v-if="row.type==='statement'&&row.subClients.length>1" class="audit-secondary">整份对账单金额，仅列一次</small></template>
+        <IncomingStatus v-else-if="column.key==='paymentStatus'" :row="row.unit">{{row.statusLabel||get(row.unit,'ledgerPaymentLabel')||labels[ledgerPaymentState(row.statusRow)]||'-'}}</IncomingStatus>
+        <span v-else-if="column.key==='received'">{{money(row.received)}}<br/><small>待收金额　{{money(Object.fromEntries(Object.entries(row.amounts||{}).map(([c,v])=>[c,Math.max(0,Number(v)-Number(row.received?.[c]||0)).toFixed(2)])))}}</small></span>
         <span v-else-if="column.key==='difference'">{{money(row.difference)}}</span>
         <span v-else-if="column.key==='manager'">{{[...new Set(row.projects.flatMap(project=>project.clientPrimaryManagerNames||[]).filter(Boolean))].join('、')||'未分配'}}</span>
         <span v-else-if="column.key==='period'">{{periods(row)}}</span>
-        <span v-else-if="column.key==='filled'">{{module==='recruitment'?'人数':'工作量'}}：{{row.projects.every(project=>project.wordCountFilled)?'已填':'未填'}} · 单价：{{row.projects.every(project=>project.unitPriceFilled)?'已填':'未填'}}</span>
-        <div v-else-if="column.key==='rebate'&&module==='translation'"><div v-for="unit in row.units" :key="unit.id"><LedgerRebate :row="unit" :can-write="canWrite" @saved="value=>unit.ledgerRebate=value"/></div></div>
-        <FinanceNotesList v-else-if="column.key==='notes'" :rows="auditNoteRows(row)" :module="module"/>
+        <span v-else-if="column.key==='filled'">{{(row.module||module)==='recruitment'?'人数':'工作量'}}：{{row.projects.every(project=>project.wordCountFilled)?'已填':'未填'}} · 单价：{{row.projects.every(project=>project.unitPriceFilled)?'已填':'未填'}}</span>
+        <div v-else-if="column.key==='rebate'&&(row.module||module)==='translation'"><div v-for="unit in row.units" :key="unit.id"><LedgerRebate :row="unit" :can-write="canWrite" @saved="value=>unit.ledgerRebate=value"/></div></div>
+        <FinanceNotesList v-else-if="column.key==='notes'" :rows="auditNoteRows(row)" :module="row.module||module"/>
         <span v-else-if="column.key==='invoice'">{{invoiceStatusLabels[get(row.unit,'invoiceStatus')]||'-'}}</span>
         <span v-else-if="column.key==='profit'">待开发</span><span v-else>-</span>
       </template>
@@ -43,6 +44,8 @@
   </el-table>
 </template>
 <script setup>
+import IncomingStatus from '@/components/common/IncomingStatus.vue'
+import {ledgerTypes} from '@/utils/ledgerTypes'
 import FinancePageSplitHint from './FinancePageSplitHint.vue'
 import FinanceAmountCell from '@/components/common/FinanceAmountCell.vue'
 import {invoiceStatusLabels} from '@/utils/documentRequirements'

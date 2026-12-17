@@ -8,7 +8,7 @@
 
             <div class="aggregate-adjustments">
               <el-form-item :label="label+'折扣'">
-                <OrderDiscountField :model-value="kind==='excl'?discountExcl:discountIncl" :disabled="disabled"
+                <OrderDiscountField :preview="orderDiscountPreview({...order,discountExcl,discountIncl},kind,order[calculated])" :model-value="kind==='excl'?discountExcl:discountIncl" :disabled="disabled"
                   :label="label+'折扣'" @update:model-value="kind==='excl'?discountExcl=$event:discountIncl=$event" />
               </el-form-item>
               <el-form-item :label="`${label}调整后金额（${order.totalAdjustment?.currency||order.currency||'CNY'}）`">
@@ -22,6 +22,7 @@
   </section>
 </template>
 <script setup>
+import {orderDiscountPreview} from '@/utils/discountPreview'
 import FinanceAmountCell from '@/components/common/FinanceAmountCell.vue'
 import ReadonlyField from './ReadonlyField.vue'
 import OrderDiscountField from './OrderDiscountField.vue'

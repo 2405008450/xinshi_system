@@ -19,7 +19,7 @@
           </AppForm>
         </AdvancedFilterPopover></el-form-item>
       </AppForm>
-      <CollapsibleHint><p class="revenue-help">收款状态按项目当前登记情况筛选，营收统一汇总财务主表的项目金额。按订单日期归属；无法识别订单日期时采用项目已有业务日期。周为周一至周日；按完整自然周期比较，当前周期可能尚未结束。币种分别统计。母单已汇总子单时只计一次，特殊结算采用单内改价前的项目金额，不再检查单价和工作量明细。</p></CollapsibleHint>
+      <CollapsibleHint><p class="revenue-help">收款状态按项目当前登记情况筛选，普通结算汇总财务主表的项目金额。按订单日期归属；无法识别订单日期时采用项目已有业务日期。周为周一至周日；按完整自然周期比较，当前周期可能尚未结束。币种分别统计。母单已汇总子单时只计一次，特殊结算采用有效对账单的实际结算金额，待结算项目暂不计入营收，不再检查单价和工作量明细。</p></CollapsibleHint>
       <details class="revenue-shortcut-section">
         <summary>排名与金额快捷筛选</summary>
         <div class="revenue-shortcuts">
@@ -97,7 +97,7 @@
               <el-table :data="data.timeline" border max-height="400"><el-table-column prop="label" label="周期" min-width="130" /><el-table-column label="日期范围" min-width="200"><template #default="{row}">{{row.start}} 至 {{row.end}}</template></el-table-column><el-table-column label="营收金额" min-width="130" align="right"><template #default="{row}">{{revenueAmount(row.amount)}}<el-tag v-if="row.missing" size="small" type="warning">待补</el-tag></template></el-table-column><el-table-column label="同比" min-width="110"><template #default="{row}">{{revenueChange(row.yoy)}}</template></el-table-column><el-table-column label="环比" min-width="110"><template #default="{row}">{{revenueChange(row.mom)}}</template></el-table-column></el-table>
             </el-tab-pane>
           </el-tabs></details>
-          <details class="revenue-tax-region" :open="sections.tax" @toggle="toggleSection('tax',$event)"><summary @click.prevent="setSection('tax',!sections.tax)">含税/不含税</summary><template v-if="sections.tax"><p class="revenue-help">沿用当前项目类型、日期、币种、客户及排名区间；税价分别汇总，营收总额仍以项目金额为准。</p><StatisticsTaxOverview v-if="data.tax_included" :revenue-currency="data.currency" :key="taxChartKey" :periods="[{orders:data.tax_orders||[]}]" :summaries="data.tax_summaries||{}"/>
+          <details class="revenue-tax-region" :open="sections.tax" @toggle="toggleSection('tax',$event)"><summary @click.prevent="setSection('tax',!sections.tax)">含税/不含税</summary><template v-if="sections.tax"><p class="revenue-help">沿用当前项目类型、日期、币种、客户及排名区间；税价分别汇总，特殊结算按实际结算金额计入营收，其他项目按项目计费金额计入。</p><StatisticsTaxOverview v-if="data.tax_included" :revenue-currency="data.currency" :key="taxChartKey" :periods="[{orders:data.tax_orders||[]}]" :summaries="data.tax_summaries||{}"/>
            <details class="revenue-distribution" :open="sections.amountCharts" @toggle="toggleSection('amountCharts',$event)"><summary @click.prevent="setSection('amountCharts',!sections.amountCharts)">含税与不含税项目金额分布（饼图）</summary><StatisticsCustomerCharts v-if="sections.amountCharts&&data.amount_charts_included" :rows="data.distribution_rows||[]" chart-group="amounts"/></details>
           </template></details>
           </template>

@@ -37,7 +37,7 @@ function resetFilters(){for(const key of Object.keys(fieldFilters))delete fieldF
 function resetColumns(){reset();resetOrder()}
 function changeFilter({key,value}){fieldFilters[key]=value;page.value=1}
 function changeSort(value){sort.value={prop:value.prop,order:value.order};page.value=1}
-function moneyRows(context){const rows=filteredRows(context);return [{label:'项目计费金额',amounts:sumAuditMoney(rows.map(row=>row.amounts))},{label:'客户实际付款',amounts:sumAuditMoney(rows.map(row=>row.received))},{label:'付款差额',amounts:sumAuditMoney(rows.map(row=>row.difference))}]}
+function moneyRows(context){const rows=filteredRows(context);return [{label:'应收金额',amounts:sumAuditMoney(rows.map(row=>row.amounts))},{label:'实收金额',amounts:sumAuditMoney(rows.map(row=>row.received))},{label:'付款差额',amounts:sumAuditMoney(rows.map(row=>row.difference))}]}
 function filteredRows(context){
   const ids=new Set(context.matchedClients.map(row=>row.id))
   return arrangeCollectionRows(props.rows.filter(row=>ids.has(row.customerId)).map(row=>({...row,followup:context.summary[row.customerId],followupKnown:context.summaryKnown})),fieldFilters,sort.value)

@@ -14,11 +14,11 @@
       <el-button :disabled="model.settlement.payments.length>=100" @click="addPayment">{{model.settlement.payment_status==='full'&&model.settlement.payments.length?'新增尾款明细':'新增付款明细'}}</el-button>
     </template>
     <div class="payment-summary">
-      <el-form-item label="应付项目计费金额"><ReadonlyField :model-value="formatFinanceAmounts(due)" source="auto" /></el-form-item>
-      <el-form-item label="实际付款（各期累计）"><ReadonlyField :model-value="formatFinanceAmounts(received)" source="auto" /></el-form-item>
-      <el-form-item label="付款差额（累计实付－应付）"><ReadonlyField :model-value="formatFinanceAmounts(difference)" source="auto" /></el-form-item>
+      <el-form-item label="应收金额"><ReadonlyField :model-value="formatFinanceAmounts(due)" source="auto" /></el-form-item>
+      <el-form-item label="实收金额"><ReadonlyField :model-value="formatFinanceAmounts(received)" source="auto" /></el-form-item>
+      <el-form-item label="付款差额（实收－应收）"><ReadonlyField :model-value="formatFinanceAmounts(difference)" source="auto" /></el-form-item>
     </div>
-    <el-alert v-if="model.settlement.payment_status==='full'&&Object.values(difference).some(value=>Number(value)!==0)" type="warning" :closable="false" title="已选已付全款，但累计实付与应付金额不一致，请核对金额并填写付款说明。" />
+    <el-alert v-if="model.settlement.payment_status==='full'&&Object.values(difference).some(value=>Number(value)!==0)" type="warning" :closable="false" title="已选已付全款，但实收金额与应收金额不一致，请核对金额并填写付款说明。" />
     <small>负数为尚欠，正数为超付；按币种核对，不自动换算。</small>
     <el-form-item label="付款说明"><el-input v-model="model.settlement.payment_note" type="textarea" :rows="2" maxlength="5000" /></el-form-item>
   </section>

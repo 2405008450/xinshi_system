@@ -2,13 +2,14 @@
   <AppForm v-loading="loading" ref="formRef" :model="form" label-position="top" :disabled="!canWrite||saving||loading">
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
     <PaymentRegistrationFields v-if="ready" v-model="form" :draft-totals="totals"
-      summary-label="客户原始计费" prefix="paymentConfirmation" />
+      summary-label="实际结算金额" prefix="paymentConfirmation" />
     <el-button v-if="ready&&canWrite" type="primary" :loading="saving" :disabled="!dirty" @click="save">保存付款情况</el-button>
     <el-button v-if="!ready&&error" @click="load">重新加载</el-button>
   </AppForm>
 </template>
 
 <script setup>
+import {sumAuditMoney} from '@/utils/financeAuditRows'
 import {computed,onBeforeUnmount,ref,watch} from 'vue'
 import {ElMessage} from 'element-plus'
 import api from '@/api'
@@ -19,22 +20,28 @@ import {paymentDetailsForm,paymentDetailsPayload} from '@/utils/paymentDetails'
 import AppForm from './AppForm.vue'
 import PaymentRegistrationFields from './PaymentRegistrationFields.vue'
 
-const props=defineProps({clientId:String,month:String,periodNumber:Number,originalTotals:Object})
+const props=defineProps({clientId:String,month:String,periodNumber:Number,boards:Array})
 const emit=defineEmits(['saved'])
 const canWrite=hasPermission('projects:write')
 const formRef=ref(),form=ref({paymentConfirmation:paymentConfirmationForm(),paymentDraft:[]})
 const ready=ref(false),loading=ref(false),saving=ref(false),error=ref(''),revision=ref(0),original=ref('')
 const endpoint=computed(()=>`/translation-statement-workspaces/${props.clientId}/special-payment/${props.month}`)
 const params=computed(()=>({period_number:props.periodNumber}))
-const totals=computed(()=>Object.entries(props.originalTotals?.billingTotals||{}).map(([currency,amount])=>
-  ({key:`billing:${currency}`,label:'客户原始计费总价',currency,amount})))
+const savedTotals=ref({})
+const totals=computed(()=>Object.entries(props.boards?sumBoards(props.boards):savedTotals.value).map(([currency,amount])=>
+  ({key:`billing:${currency}`,label:'实际结算金额',currency,amount})))
 const signature=()=>JSON.stringify([form.value.paymentConfirmation.isPaid,form.value.paymentConfirmation.paymentOption,
   form.value.paymentConfirmation.paymentTiming,form.value.paymentConfirmation.paymentAccount,form.value.paymentConfirmation.proofs,form.value.paymentConfirmation.receiptProofs,form.value.paymentConfirmation.fullPaymentAmount,
   form.value.paymentConfirmation.fullPaymentCurrency,form.value.paymentConfirmation.mismatchReason,paymentDetailsPayload(form.value.paymentDraft)])
 const dirty=computed(()=>signature()!==original.value)
 let controller,context=0
 
+function sumBoards(boards){
+  const active=boards.filter(board=>board.status!=='void')
+  return active.some(board=>board.statement.pending?.length)?{}:sumAuditMoney(active.map(board=>board.statement.totals))
+}
 function apply(data){
+  if(data.actual_totals)savedTotals.value=data.actual_totals
   form.value={paymentConfirmation:paymentConfirmationForm(data.confirmation),paymentDraft:paymentDetailsForm(data.payments)}
   revision.value=data.revision
   original.value=signature()

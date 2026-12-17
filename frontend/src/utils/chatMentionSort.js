@@ -27,6 +27,11 @@ export function groupConsecutiveMentions(items, combine = true) {
   return groups
 }
 
+// 按会话排序时，未读记录可能在下一页。其他排序只合并本段相邻的提及。
+export function mentionGroupHasUnread(group) {
+  return group.some(item => item.unread === true || item.sessionHasUnread === true)
+}
+
 export function latestMentionAt(session) {
   return (session.variants || [session]).reduce((latest, row) =>
     mentionStamp(row.latestMentionAt) > mentionStamp(latest) ? row.latestMentionAt : latest, null)

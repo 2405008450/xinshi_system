@@ -14,10 +14,13 @@ export function useChatMentionSenders(active, paramsRef = ref({ mentionKind: 'pe
   let controller
   let timer
   let scheduler
+  let refreshPending = false
   let cleanup = []
 
   async function load({ background = false } = {}) {
-    if (!active.value || (background && loading.value)) return
+    if (!active.value) return
+    if (background && loading.value) { refreshPending = true; return }
+    refreshPending = false
     controller?.abort()
     const current = new AbortController()
     controller = current
@@ -43,7 +46,10 @@ export function useChatMentionSenders(active, paramsRef = ref({ mentionKind: 'pe
     } catch {
       // 静默忽略中止或瞬时网络错误，下次刷新自动恢复。
     } finally {
-      if (version === generation) loading.value = false
+      if (version === generation) {
+        loading.value = false
+        if (refreshPending && userId === localStorage.getItem('user_id')) refresh()
+      }
     }
   }
 
@@ -54,6 +60,7 @@ export function useChatMentionSenders(active, paramsRef = ref({ mentionKind: 'pe
   function cancel() {
     ++generation
     controller?.abort()
+    refreshPending = false
     loading.value = false
   }
 
@@ -68,7 +75,7 @@ export function useChatMentionSenders(active, paramsRef = ref({ mentionKind: 'pe
     if (active.value) load()
     cleanup = [
       subscribe('chat_mentions_refresh', () => load()),
-      ...['chat_mention_changed', 'chat_realtime_recovered', 'connected', 'foreground'].map(event => subscribe(event, refresh)),
+      ...['chat_mention_notification', 'chat_mention_changed', 'chat_realtime_recovered', 'connected', 'foreground'].map(event => subscribe(event, refresh)),
       ...['chat_sessions_changed', 'annotation_chat_changed', 'direct_chat_changed'].map(event => subscribe(event, payload => {
         if (['read', 'recall'].includes(payload?.kind)) refresh()
       })),

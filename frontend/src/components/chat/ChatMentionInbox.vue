@@ -41,7 +41,7 @@
         :title="`${item.title} · ${item.senderName}：${screenshotPreview(item.preview)}`" @click="select(item)">
         <span class="chat-mention-inbox__avatar" aria-hidden="true">{{ chatAvatarText(item.senderName) }}</span>
         <span class="chat-mention-inbox__content">
-          <span v-if="index === 0" class="chat-mention-inbox__title">
+          <span v-if="index === 0" class="chat-mention-inbox__title" :class="{ 'has-unread-mention': mentionGroupHasUnread(group) }">
             <strong>{{ item.title }}</strong>
             <time :title="formatBusinessDateTime(item.createdAt)">{{ chatDateLabel(item.createdAt) }}</time>
           </span>
@@ -70,7 +70,7 @@ import {chatRequest} from '@/api/projectChat'
 import {matchesSearchFields} from '@/utils/searchMatching'
 import { screenshotPreview } from '@/utils/screenshotReferences'
 import { computed, onBeforeUnmount, ref, toRef, watch } from 'vue'
-import { groupConsecutiveMentions, mentionHistoryRanges, mentionSortOptions } from '@/utils/chatMentionSort'
+import { groupConsecutiveMentions, mentionGroupHasUnread, mentionHistoryRanges, mentionSortOptions } from '@/utils/chatMentionSort'
 import { useChatMentions } from '@/composables/useChatMentions'
 import { chatAvatarText, chatDateLabel } from '@/utils/chatLayout'
 import { formatBusinessDateTime } from '@/utils/dateTime'
@@ -165,7 +165,7 @@ function select(item) { selectedMessageId.value = item.messageId; emit('locate',
 .chat-mention-inbox__content{display:flex;flex:1;min-width:0;flex-direction:column;gap:5px}
 .chat-mention-inbox__title{display:flex;align-items:center;gap:6px}
 .chat-mention-inbox__title strong{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;font-weight:600;color:#334155}
-.chat-mention-inbox__message.is-unread .chat-mention-inbox__title strong{color:#b91c1c}
+.chat-mention-inbox__title.has-unread-mention strong{color:#b91c1c}
 .chat-mention-inbox__content time{margin-left:auto;flex:none;font-size:10.5px;color:#94a3b8;font-variant-numeric:tabular-nums}
 .chat-mention-inbox__sender{display:flex;align-items:center;gap:6px;font-size:11px;color:#64748b}
 .chat-mention-inbox__sender > span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

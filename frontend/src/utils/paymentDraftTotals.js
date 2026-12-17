@@ -21,7 +21,7 @@ export function paymentDraftTotals(order,calculated){
   }
   const mode=effectiveBillingTaxMode(order)
   const items=[]
-  for(const [key,label,totals] of [['billing','计费总价',mode==='incl_tax'?incl:excl],['excl','不含税总价',excl],['incl','含税总价',incl]]){
+  for(const [key,label,totals] of [['billing','项目计费金额',mode==='incl_tax'?incl:excl],['excl','不含税总价',excl],['incl','含税总价',incl]]){
     for(const [currency,amount] of Object.entries(totals))items.push({key:`${key}:${currency}`,label,currency,amount:Number(amount).toFixed(2),taxMode:key==='billing'?mode:key==='incl'?'incl_tax':'excl_tax'})
   }
   return items
@@ -35,7 +35,7 @@ export function settlementDraftTotals(order,calculated){
   const items=new Map(own.map(item=>[item.key,item]))
   for(const child of order.children||[]){
     for(const [kind,label,values,taxMode] of [
-      ['billing','计费总价',child.billingTotals,effectiveBillingTaxMode(child)],
+      ['billing','项目计费金额',child.billingTotals,effectiveBillingTaxMode(child)],
       ['excl','不含税总价',child.totalsExclTax,'excl_tax'],
       ['incl','含税总价',child.totalsInclTax,'incl_tax'],
     ]){

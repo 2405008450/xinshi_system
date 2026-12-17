@@ -23,6 +23,13 @@ def board_context(db,target,board_id,mode,lock=False):
 
 
 def initial(db,board,ws):
+    from incoming_payments import board_entry,registration as auto_registration
+    linked=board_entry(db,board['id'])
+    base=original_registration(db,board,ws)
+    return auto_registration(linked,base) if linked else base
+
+
+def original_registration(db,board,ws):
     if board.get('payment_registration') is not None:return deepcopy(board['payment_registration'])
     ids={line['root_id'] for line in board['statement']['rows'] if line.get('counted_in_total',True)}
     module=board['group'].split(':',1)[0]
@@ -58,6 +65,8 @@ class Write(BaseModel):
 def save(target:UUID,board_id:str,data:Write,mode:workspace.Mode='monthly',db=Depends(get_db),user=Depends(get_current_user)):
     finance.permission(db,user,'project',True)
     client,storage,payload,ws,group,board=board_context(db,target,board_id,mode,True)
+    from incoming_payments import board_entry
+    if board_entry(db,board_id):raise HTTPException(409,'请从进账核对调整已核对付款')
     if ws['revision']!=data.revision:raise HTTPException(409,'对账单或付款已修改，请重新读取后保存')
     before=deepcopy(ws)
     value={'settlement':{},'payment_registration':data.registration.model_dump(mode='json')}
@@ -76,6 +85,8 @@ def confirm(target:UUID,board_id:str,data:PaymentConfirm,mode:workspace.Mode='mo
     if not can_manage_hr(db,user):raise HTTPException(403,'仅行政部人员可确认付款')
     client,storage,payload,ws,group,board=board_context(db,target,board_id,mode,True)
     if ws['revision']!=data.revision:raise HTTPException(409,'付款或对账单已修改，请重新读取')
+    from incoming_payments import board_entry
+    if board_entry(db,board_id):raise HTTPException(409,'请在进账核对中确认该笔流水')
     before=deepcopy(ws);value=initial(db,board,ws)
     mark_confirmed(value,user,data.payment_id);board['payment_registration']=value
     workspace.store(db,user,client,storage,payload,ws,group,'确认对账单付款',before)

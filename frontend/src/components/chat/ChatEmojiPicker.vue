@@ -17,10 +17,9 @@
       </div>
       <div :key="active" class="chat-emoji-grid" :class="{ 'is-stickers': active !== 0 }"
         role="group" :aria-label="chatEmojiGroups[active].label" @mousedown.prevent @keydown="move">
-        <button v-for="item in chatEmojiGroups[active].items" :key="item.text" type="button"
-          :disabled="disabled" :title="item.label" :aria-label="item.label" @click="choose(item.text)">
-          <ChatSticker v-if="item.face" :sticker="item" small />
-          <span v-else class="chat-emoji-symbol" aria-hidden="true">{{ item.text }}</span>
+        <button v-for="item in chatEmojiGroups[active].items" :key="item.text" type="button" :class="{ 'is-wide': active === 0 && !item.name }"
+          :disabled="disabled" :title="item.label" :aria-label="item.name || item.label" @click="choose(item.text)">
+          <ChatSticker :sticker="item" small :compact="!!item.name" />
         </button>
       </div>
     </div>
@@ -51,12 +50,27 @@ function dismiss() {
 watch(() => props.disabled, value => { if (value) visible.value = false })
 
 function move(event) {
-  const columns = active.value ? 3 : 6
-  const delta = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -columns, ArrowDown: columns }[event.key]
-  if (!delta) return
+  const { key, target } = event
+  if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(key)) return
   event.preventDefault()
   const buttons = [...event.currentTarget.querySelectorAll('button')]
-  buttons[buttons.indexOf(event.target) + delta]?.focus()
+  const index = buttons.indexOf(target)
+  if (key === 'ArrowLeft' || key === 'ArrowRight') {
+    buttons[index + (key === 'ArrowLeft' ? -1 : 1)]?.focus()
+    return
+  }
+  // 常用区末行的两张贴图各占三格，按相邻行实际位置寻找最近的按钮。
+  const direction = key === 'ArrowUp' ? -1 : 1
+  const center = button => button.offsetLeft + button.offsetWidth / 2
+  const distance = button => Math.abs(center(button) - center(target))
+  let next
+  for (let i = index + direction; buttons[i]; i += direction) {
+    const button = buttons[i]
+    if (button.offsetTop === target.offsetTop) continue
+    if (next && next.offsetTop !== button.offsetTop) break
+    if (!next || distance(button) < distance(next)) next = button
+  }
+  next?.focus()
 }
 
 async function choose(text) {
@@ -92,5 +106,6 @@ async function choose(text) {
 .chat-emoji-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:3px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
 .chat-emoji-grid.is-stickers{grid-template-columns:repeat(3,minmax(0,1fr))}
 .chat-emoji-grid button{display:flex;align-items:center;justify-content:center;padding:6px 1px;min-height:43px}
-.chat-emoji-symbol{font:24px/1.2 "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif}
+.chat-emoji-grid button.is-wide{grid-column:span 3}
+.chat-emoji-grid:not(.is-stickers) button:not(.is-wide){padding:2px 0}
 </style>

@@ -95,3 +95,15 @@ def test_translation_table_fee_save_preserves_base_price_and_can_clear(setup):
     assert any(row['language_pair']=='整理单价' and row['subtotal']=='10.00' for row in statement['rows'])
     cleared=finance.save_table_cell(db,actor,first.id,finance.TablePatch(version=saved['version'],order_id=first.id,additional_fees={}))
     assert cleared['item']['totals_excl_tax']==before
+
+def test_fee_discount_preview_respects_rounding_and_manual_final():
+    node=dict(additional_fees={'layout':dict(amount='0.01',quantity_mode='manual',quantity_override=1)},
+              totals_excl_tax={'CNY':'35.00'},calculated_totals_excl_tax={'CNY':'80.01'},
+              total_adjustment={'currency':'CNY','excl_discount':50,'excl_tax':'35.00'},
+              discounted_totals={'excl_tax':'40.01'},incomplete=False)
+    apply_translation(node)
+    assert node['discounted_totals']=={'excl_tax':'40.02'}
+    assert node['totals_excl_tax']=={'CNY':'35.00'}
+    node['additional_fees']['sorting']=dict(amount='1.00',quantity_mode='manual',quantity_override=None)
+    apply_translation(node)
+    assert 'excl_tax' not in node['discounted_totals']

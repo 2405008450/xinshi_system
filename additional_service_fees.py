@@ -73,6 +73,7 @@ def apply_translation(node):
     values=lines(node.get('additional_fees'),matrix=node.get('word_count_matrix'))
     node['additional_fee_lines']=values
     node['additional_fee_pending']=any(line['total'] is None for line in values)
+    incomplete_discounts=set()
     for line in values:
         currency=line.get('currency','CNY')
         for basis in ('excl_tax','incl_tax'):
@@ -82,6 +83,9 @@ def apply_translation(node):
             if basis=='excl_tax':fields+=['totals','adjusted_totals']
             if line['quantity'] is None or unit is None:
                 for field in fields:node[field]={code:amount for code,amount in node.get(field,{}).items() if code!=currency}
+                if (node.get('total_adjustment') or {}).get('currency')==currency:
+                    incomplete_discounts.add(basis)
+                    node.get('discounted_totals',{}).pop(basis,None)
                 if line['quantity'] is None:node['incomplete']=True
                 continue
             amount=(Decimal(str(unit))*Decimal(line['quantity'])).quantize(Decimal('.01'),rounding=ROUND_HALF_UP)
@@ -89,6 +93,10 @@ def apply_translation(node):
             manual=adjustment.get(basis)
             if manual is None and not node.get('price_aggregate') and node.get('pricing_mode')!='fixed':manual=node.get('adjusted_total_incl_tax' if basis=='incl_tax' else 'adjusted_total')
             discount=adjustment.get('incl_discount' if basis=='incl_tax' else 'excl_discount')
+            if discount is not None and adjustment.get('currency')==currency and basis not in incomplete_discounts:
+                preview=node.setdefault('discounted_totals',{})
+                fee_after_discount=(amount*Decimal(str(discount))/100).quantize(Decimal('.01'),rounding=ROUND_HALF_UP)
+                preview[basis]=format(Decimal(str(preview.get(basis,0)))+fee_after_discount,'.2f')
             for field in fields:
                 if field!='calculated_totals_'+basis and manual is not None and (adjustment.get('currency') or node.get('currency'))==currency:continue
                 addition=amount

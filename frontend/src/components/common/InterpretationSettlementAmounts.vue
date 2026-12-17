@@ -8,7 +8,7 @@
             <h4 v-if="currencies.length>1" :class="{'total-filled':hasAmount(currency,basis)}">{{basis.label}}{{fixed?'固定收费':'总价'}} <small>{{currency}}</small></h4>
             <div class="amount-inputs">
               <el-form-item v-if="!fixed" label="自动计算" :data-dialog-field-search-aliases="basis.label+'总价'"><ReadonlyField :model-value="baseTotal(currency,basis.value)" source="auto" /></el-form-item>
-              <el-form-item v-if="!fixed" label="折扣" :data-dialog-field-search-label="basis.label+'折扣'"><OrderDiscountField :model-value="adjustment(currency)[basis.key+'_discount']" :label="currency+' '+basis.label+'折扣'" @update:model-value="set(currency,basis.key+'_discount',$event)" /></el-form-item>
+              <el-form-item v-if="!fixed" label="折扣" :data-dialog-field-search-label="basis.label+'折扣'"><OrderDiscountField :preview="discountPreview(interpretationFinanceTotals(model,basis.value,false,false)[currency],adjustment(currency)[basis.key+'_discount'],currency)" :model-value="adjustment(currency)[basis.key+'_discount']" :label="currency+' '+basis.label+'折扣'" @update:model-value="set(currency,basis.key+'_discount',$event)" /></el-form-item>
               <el-form-item :label="fixed?'固定收费':'调整后金额'" :data-dialog-field-search-label="basis.label+(fixed?'固定收费':'调整后金额')" :data-dialog-field-search-aliases="basis.label+'调整后价格'"><el-input-number :model-value="manualAmount(currency,basis)" :aria-label="currency+' '+basis.label+(fixed?'固定收费':'调整后金额')" :min="0" :precision="2" :controls="false" placeholder="选填" @update:model-value="setAmount(currency,basis,$event)" /></el-form-item>
             </div>
           </div>
@@ -20,6 +20,7 @@
   </section>
 </template>
 <script setup>
+import {discountPreview} from '@/utils/discountPreview'
 import FinanceAmountCell from '@/components/common/FinanceAmountCell.vue'
 import {formatFinanceAmount} from '@/utils/financeAmountDisplay'
 import {computed} from 'vue'

@@ -59,6 +59,7 @@ import { chatScreenshotImageApi, screenshotImageApi } from '@/utils/screenshotIm
 import { registerScreenshotUpload } from '@/utils/screenshotUploads'
 import {isEditorAttachment,checkEditorAttachment,editorAttachmentAccept,editorAttachmentHint} from '@/utils/editorAttachmentFiles'
 import {chatClipboardFiles} from '@/utils/chatFileTypes'
+import { richMentionTrigger } from '@/utils/chatMentionInput'
 
 const props = defineProps({
   modelValue: { type: Object, default: null },
@@ -74,7 +75,7 @@ const props = defineProps({
   minHeight: { type: String, default: '132px' }
 })
 
-const emit = defineEmits(['update:modelValue', 'update:plainText', 'uploading-change'])
+const emit = defineEmits(['update:modelValue', 'update:plainText', 'uploading-change', 'mention-trigger'])
 
 const emptyDocument = () => ({ type: 'doc', content: [{ type: 'paragraph' }] })
 const minHeight = computed(() => props.minHeight)
@@ -191,6 +192,23 @@ async function addDesignFiles(files){
 }
 function chooseDesignFiles(event){const files=Array.from(event.target.files||[]);event.target.value='';void addDesignFiles(files)}
 
+// 仅在聊天输入时触发。粘贴、草稿恢复、格式变化不会意外打开人员选择。
+function handleChatMention(view, event) {
+  if (!props.chatScreenshots || props.disabled || event.isComposing || !/^[@＠]$/.test(event.data)) return false
+  queueMicrotask(() => {
+    if (view.isDestroyed || !view.hasFocus()) return
+    const trigger = richMentionTrigger(view.state.selection)
+    if (trigger >= 0) emit('mention-trigger', trigger)
+  })
+  return false
+}
+
+function removeMentionTrigger(position) {
+  const current = editor.value
+  if (!current?.isEditable || position < 0 || richMentionTrigger(current.state.selection) !== position) return
+  current.commands.deleteRange({ from: position, to: position + 1 })
+}
+
 const editor = useEditor({
   content: (props.enableLinks ? linkifyDocument(props.modelValue) : props.modelValue) || emptyDocument(),
   extensions: [
@@ -204,7 +222,7 @@ const editor = useEditor({
     ...(imageApi.value ? [createAuthenticatedImage((src,...args)=>src.startsWith('screenshot://')?screenshotImageApi.read(src,...args):imageApi.value.read(src,...args))] : [])
   ],
   editorProps: {
-    handleDOMEvents: { paste: handleImagePaste },
+    handleDOMEvents: { paste: handleImagePaste, input: handleChatMention, compositionend: handleChatMention },
     handleDrop: (view,event) => {const files=Array.from(event.dataTransfer?.files||[]);if(files.some(isEditorAttachment)&&imageApi.value){event.preventDefault();void addDesignFiles(files);return true}return files.length&&imageApi.value?handleImagePaste(view,{clipboardData:{files,getData:()=>''},preventDefault:()=>event.preventDefault()}):false},
     handleClick: (view, pos, event) => props.enableLinks ? handleWebLinkClick(view, pos, event) : false,
     handlePaste: (view, event, slice) => props.plainTextPaste
@@ -255,6 +273,7 @@ function insertText(text) {
 
 defineExpose({
   insertText,
+  removeMentionTrigger,
   addScreenshots,
   cleanupDraftImages,
   markImagesSaved,

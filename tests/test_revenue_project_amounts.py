@@ -1,11 +1,11 @@
-"""营收只累计主表项目金额，不执行明细验证或采用单内改价；隔离数据库。"""
+"""普通结算累计主表项目金额，特殊结算取有效单据；隔离数据库。"""
 from uuid import uuid4
 from tests.test_chat_participant_access import environment
 from tests.test_customer_statements import context, project
 import translation_revenue as revenue
 
 
-def test_all_five_type_options_use_project_amounts_for_every_settlement_mode(context, monkeypatch):
+def test_all_types_exclude_unsettled_special_amounts(context, monkeypatch):
     from models import SubClient
     from interpretation_models import InterpretationProject
     from annotation_models import AnnotationProject
@@ -51,14 +51,14 @@ def test_all_five_type_options_use_project_amounts_for_every_settlement_mode(con
     monkeypatch.setattr('interpretation_statement_workspace.rendered', unexpected)
     base = dict(anchor='2026-11-15', client_id=str(clients[0].id), include_trend=False,
                 include_ranking=True, include_tax=False, include_customer_charts=False, include_amount_charts=False)
-    amounts = dict(translation='2000.00', interpretation='400.00', annotation='400.00', recruitment='400.00', all='3200.00')
+    amounts = dict(translation='1500.00', interpretation='300.00', annotation='300.00', recruitment='300.00', all='2400.00')
     for module, expected in amounts.items():
         response = http.get('/translation-revenue', params={**base, 'project_type':module,
                             'client_basis':'{"'+str(clients[0].id)+'":"incl"}'})
         assert response.status_code == 200, response.text
         result = response.json()
         assert result['overall']['amount'] == expected, (module, result)
-        assert result['overall']['missing'] == 0
+        assert result['overall']['missing'] == (4 if module=='all' else 1)
     assert 'revenue_project_amount_cache' not in db.info
     assert 'revenue_annotation_hierarchy' not in db.info
     assert not db.new and not db.dirty and not db.deleted

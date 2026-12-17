@@ -6,7 +6,7 @@
   <template v-else>
    <el-table-column prop="date" label="归属日期" width="100"/>
    <el-table-column label="单价" min-width="190"><template #default="{row}"><div v-for="(price,index) in row.prices||[]" :key="index" class="revenue-order-rate"><strong v-if="price.label">{{price.label}}</strong><div v-if="price.excl!=null">不含税 {{formatUnitPrice(price.excl,price)}}</div><div v-if="price.incl!=null">含税 {{formatUnitPrice(price.incl,price)}}</div><div v-if="price.legacy!=null">{{formatUnitPrice(price.legacy,price)}}</div></div><span v-if="!row.prices?.length">{{row.pricing_mode==='fixed'?'固定收费':'—'}}</span></template></el-table-column>
-   <el-table-column label="总价" min-width="198"><template #default="{row}"><FinanceAmountCell :excl="row.totals_excl_tax" :incl="row.totals_incl_tax" :project="row.billing_totals"/></template></el-table-column>
+   <el-table-column label="总价" min-width="198"><template #default="{row}"><FinanceAmountCell :discount-order="row" :excl="row.totals_excl_tax" :incl="row.totals_incl_tax" :project="row.billing_totals"/></template></el-table-column>
   </template>
  </el-table>
 </template>

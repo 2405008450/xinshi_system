@@ -144,6 +144,36 @@ def test_notify_annotation_members_permissions_and_mentions(notify_env, monkeypa
     assert db.query(AppNotification).filter_by(recipient_user_id=extra.id, is_read=False).count() == 0
 
 
+def test_mention_new_member_receives_live_message_target_and_immediate_broadcast(notify_env, monkeypatch):
+    from annotation_chat_service import send_message
+    from chat_access_service import member_ids
+    from models import AnnotationChatMember, AppNotification
+    from routers.chat_sessions import mention_target
+    from schemas import AnnotationProjectChatMessageCreate as Payload
+    from test_chat_participant_access import project
+
+    monkeypatch.setenv('CHAT_METADATA_CACHE_TTL_SECONDS', '30')
+    db, (owner, recipient, outsider) = notify_env
+    row = project(db, owner)
+    db.add(AnnotationChatMember(project_id=row.id, user_id=owner.id, following=True, last_read_sequence=0))
+    db.commit()
+    assert member_ids(db, 'annotation', row.id) == {owner.id}
+    broadcasts = []
+    monkeypatch.setattr('project_chat_crud.broadcast_to_users',
+                        lambda ids, event: broadcasts.append((event['type'], set(ids))))
+    first = send_message(db, row.id, owner, Payload(
+        content='@member 请确认', mentioned_user_ids=[recipient.id], client_message_id=uuid4()))
+    assert ('chat_message', {recipient.id}) in broadcasts
+    assert ('chat_mention_changed', {recipient.id}) in broadcasts
+    notice = db.query(AppNotification).filter_by(recipient_user_id=recipient.id).one()
+    assert mention_target(notice.id, db, recipient)['message_id'] == first.id
+    second = send_message(db, row.id, owner, Payload(content='@所有人 再确认', mention_all=True, client_message_id=uuid4()))
+    assert [person.mentioned_user_id for person in second.mentions] == [recipient.id]
+    assert db.query(AppNotification).filter_by(
+        recipient_user_id=recipient.id, notification_type='annotation_project_chat_mention', is_read=False).count() == 2
+    assert db.get(AnnotationChatMember, (row.id, outsider.id)) is None
+
+
 def test_notify_discussion_members_read_and_recall(notify_env, monkeypatch):
     db, users = notify_env
     from models import AppNotification
@@ -159,6 +189,8 @@ def test_notify_discussion_members_read_and_recall(notify_env, monkeypatch):
     assert broadcasts == [({users[0].id, users[1].id}, {
         'type': 'chat_sessions_changed', 'projectType': 'discussion',
         'projectId': str(room), 'membersChanged': False, 'kind': 'message',
+        'messageId': str(first['id']),
+        'message': {**first, 'can_recall': False, 'can_edit': False, 'is_favorited': False, 'is_acknowledged': False},
     })]
     notice = db.query(AppNotification).one()
     assert notice.notification_type == 'discussion_chat' and notice.recipient_user_id == users[1].id
@@ -173,6 +205,58 @@ def test_notify_discussion_members_read_and_recall(notify_env, monkeypatch):
     second = service.send(db, users[0], room, MessageCreate(content='新消息', client_message_id=uuid4()))
     recall(room, int(second['id']), db, users[0])
     assert db.query(AppNotification).filter_by(is_read=False).count() == 0
+
+
+def test_translation_mention_failure_and_retry_are_atomic(notify_env, monkeypatch):
+    import project_chat_crud as service
+    from models import (AppNotification, ChatMentionNotificationTarget, ChatProjectEnabled,
+                        ChatProjectMemberPref, ChatProjectMention, ChatProjectMessage, TranslationProject)
+    from routers.chat_sessions import mention_target
+
+    db, (sender, recipient, _) = notify_env
+    row = TranslationProject(id=uuid4(), order_no='TP-RETRY', project_name='提醒重试', created_by=sender.id)
+    db.add(row)
+    db.flush()
+    db.add(ChatProjectEnabled(id=uuid4(), project_id=row.id, enabled=True, enabled_by=sender.id))
+    db.add(ChatProjectMemberPref(project_id=row.id, user_id=sender.id, last_read_sequence=0))
+    db.commit()
+    events = []
+    event.listen(db, 'after_commit', lambda session: events.append('commit'))
+    monkeypatch.setattr(service, 'dispatch_personal_message',
+                        lambda uid, event: events.append((uid, event['notification']['notification_type'])))
+    monkeypatch.setattr(service, 'broadcast_to_users', lambda ids, event: events.append(event['type']))
+    request_id = uuid4()
+
+    def send(**options):
+        return service.create_project_chat_message(db, row.id, sender, content='@member 请确认',
+            mentioned_user_ids=[recipient.id], client_message_id=request_id, **options)
+
+    def fail_target(*args, **kwargs):
+        raise RuntimeError('模拟通知目标保存失败')
+
+    with monkeypatch.context() as patch:
+        patch.setattr('chat_notification_target.link_notifications', fail_target)
+        with pytest.raises(RuntimeError, match='通知目标保存失败'):
+            send()
+    db.rollback()
+    assert not events
+    assert db.get(ChatProjectMemberPref, (row.id, recipient.id)) is None
+    for model in (ChatProjectMessage, ChatProjectMention, AppNotification, ChatMentionNotificationTarget):
+        assert db.query(model).count() == 0
+
+    # 外层事务自行控制的任务交接不提交，也不推送。
+    send(commit=False, notify=False)
+    assert db.query(AppNotification).count() == 0 and not events
+    db.rollback()
+
+    sent = send()
+    assert send().id == sent.id
+    assert events == ['commit', (recipient.id, 'project_chat_mention'), 'chat_mention_changed', 'chat_message']
+    assert db.query(ChatProjectMessage).count() == db.query(ChatProjectMention).count() == 1
+    notice = db.query(AppNotification).one()
+    assert notice.related_project_type == 'translation'
+    assert notice.related_project_id == notice.related_entity_id == row.id
+    assert mention_target(notice.id, db, recipient)['message_id'] == sent.id
 
 
 def test_notify_translation_all_members_not_only_default(notify_env, monkeypatch):

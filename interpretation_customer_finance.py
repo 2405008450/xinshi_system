@@ -170,7 +170,9 @@ def finance_context(scope, entity, available, row, reference=None, *, include_qu
         from sqlalchemy.orm import object_session
         from interpretation_settlement_settings import effective
         session=object_session(entity) if hasattr(entity,'_sa_instance_state') else None
-        if session:payload=effective(session,entity,payload)
+        if session:
+            from incoming_payments import project_payment
+            payload=project_payment(session,entity.id,effective(session,entity,payload))
     invoice=payload.pop('invoice', None)
     payload.pop('_oral_workspace', None)
     payload.pop('_oral_invoice_requests', None)
@@ -317,7 +319,10 @@ def save(db, user, scope, target, data, *, commit=True):
         keys=[oral_key(item) for item in payload['rates']]
         if len(keys)!=len(set(keys)):raise HTTPException(422,'同方向、货币、单位及时长的客户参考价不能重复')
     if scope == 'project':
-        if data.payment_registration is not None:
+        from incoming_payments import preserve
+        if preserve(db,entity.id,payload,before):
+            pass
+        elif data.payment_registration is not None:
             payload['settlement'] = settlement(payload).model_dump(mode='json')
             from interpretation_payment_registration import prepare
             prepare(payload, before, billing_totals(payload, calculate(payload)))
@@ -429,11 +434,10 @@ def merged_settlement(target:UUID,db=Depends(get_db),user=Depends(get_current_us
                 else:values[currency]=values.get(currency,Decimal(0))+Decimal(str(value))
         totals[field]={key:format(value,'.2f') for key,value in values.items() if key not in missing}
     import interpretation_statement_workspace as workspace
-    from statement_periods import periods
     *_,ws,group,_=workspace.context(db,target,mode)
     period=settlement(saved.payload if saved else {}).period_number
-    documents=[{key:board.get(key) for key in ('id','name','number')} for board in ws['boards']
-               if board['group']==group and board['status']=='active' and (month,period) in periods({},board)]
+    from special_settlement_amounts import settlement_documents
+    documents=settlement_documents(ws,group,mode,month,period)
     checks=[('quotation_required','报价单需求'),('statement_required','对账单需求'),('invoice_required','发票需求'),('tax_basis','计费口径')]
     differences=[{'key':key,'label':label,'project_ids':[item['id'] for item in orders]} for key,label in checks if len({str(item['payload'].get('settlement',{}).get(key)) for item in orders})>1]
     warnings=[]

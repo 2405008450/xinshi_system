@@ -1,3 +1,4 @@
+import {chatDec17Help} from './dec17OperationsHelp.js'
 import {chatDec16Help,projectContextDec16Help} from './dec16OperationsHelp.js'
 import {mentionGroupingHelp, chatLocalPreviewHelp} from './dec15LaterHelp.js'
 import {reportReminderHelp, weeklyShiftOrderHelp} from './dec15OperationsHelp.js'
@@ -14,8 +15,9 @@ import {mentionSenderWorkflowHelp,taskProgressWorkflowHelp,filePreviewWorkflowHe
 import {translationDeadlineHelpSection} from './nov30HelpContent.js'
 import {linkedClockCorrectionHelp} from './dec01HelpContent.js'
 import {chatShiftHelpSection,chatAcknowledgementHelpSection,selectedMentionHelpSection} from './nov30HelpContent.js'
-export const chatNavigationHelpUpdatedAt='2026-12-16'
+export const chatNavigationHelpUpdatedAt='2026-12-17'
 export const chatNavigationHelpSections=[
+ chatDec17Help,
  chatDec16Help,projectContextDec16Help,
  mentionGroupingHelp, chatLocalPreviewHelp,
  reportReminderHelp, weeklyShiftOrderHelp,
@@ -84,7 +86,7 @@ export const chatNavigationHelpSections=[
   '文字格式可多选，同时满足才命中。例如红字与加粗同时勾选，只找同时带这两种格式的内容。']},
  {id:'chat-emoji',group:'消息与检索',title:'发送表情和翻译行业贴图',steps:[
   '在聊天输入框的工具栏点击笑脸，选择常用表情、翻译梗或工作交流。选中的内容会插入光标所在位置，已选中的文字会被替换。',
-  '单独发送一条翻译梗或工作交流短句，会显示小猫贴图。和其他文字一起发送时，保留表情和短句。确认内容后点击发送。']},
+  '「常用」里有 32 张小猫贴图。把鼠标移到表情上可预览配文，例如「笑出两行泪」「气到炸毛」。最后一行是「鞠躬闪了腰」和「丝滑下跪」。单独发送时显示大图，和文字一起发送或连续插入多张时按顺序显示小图。']},
  {id:'chat-text-format',group:'消息与检索',title:'红字、高亮、加粗与下划线',steps:[
   '先选中输入框中的文字，再点击文字格式。支持红字、蓝字、浅蓝高亮、黄色高亮、加粗，以及黑/红/蓝色下划线。',
   '清除格式只清除选中范围；继续编辑时按文字变化调整已有标记。未选中文字时会提示先选择。',
@@ -149,7 +151,7 @@ chatNavigationHelpSections.push({id:'technical-chat-report-prefill',group:'通�
 
 chatNavigationHelpSections.push({id:'chat-pinned-selected-colors',group:'入口与目录',title:'置顶灰蓝底与当前选中浅绿底',images:[{src:'/help/20261208/chat-pinned-selected.png',alt:'置顶未选中为灰蓝底，当前会话为浅绿底',caption:'全部会话目录使用相同的置顶、选中规则（实际组件、演示数据）'},{src:'/help/20261208/chat-pinned-active.png',alt:'已置顶会话选中后改为浅绿色',caption:'同一会话既置顶又选中时，优先显示选中底色（实际组件、演示数据）'}],paragraphs:['全部群聊、近期会话等列表中，未选中的置顶会话使用灰蓝色；当前选中会话使用浅绿色，已置顶且选中时也使用浅绿色。置顶向上箭头、桌面置顶图钉与收藏星号仍分别操作。','笔译会话顶部方向及交稿时间也适用于桌面置顶窗口。标注的客户经理、项目经理、我是项目经理与项目状态按钮，在关联项目讨论群及小窗中使用同一项目资料。']})
 
-chatNavigationHelpSections.push({id:'chat-mention-inbox-read-colors',group:'入口与目录',title:'@我历史提及列表的已读与未读颜色',images:[{src:'/help/20261210/chat-mention-inbox-read-state.png',alt:'历史提及列表已读与未读颜色对照',caption:'实际历史提及组件：已读项目恢复普通标题颜色，保留非红色提及标记；未读仍标红（演示数据）'}],paragraphs:['@我、@所有人的历史提及列表按每条消息的未读状态显示颜色。已读标题恢复普通颜色，个人提及保留浅黄底棕色[@我]，全体提及保留浅蓝底普通文字；未读标题和提及标记显示红色，并显示未读提示。','近期群聊的@我列表及数量只包含群聊提及；私聊保留私聊区红色未读数字，不混入群聊提及。这个入口展示的是逐条历史提及，与按会话汇总的近期群聊列表不同。已读消息继续保留在历史列表；选择、定位消息不会直接把其他尚未阅读的提及改为已读。']})
+chatNavigationHelpSections.push({id:'chat-mention-inbox-read-colors',group:'入口与目录',title:'@我历史提及列表的已读与未读颜色',images:[{src:'/help/20261210/chat-mention-inbox-read-state.png',alt:'历史提及列表已读与未读颜色对照',caption:'实际历史提及组件：已读项目恢复普通标题颜色，保留非红色提及标记；未读仍标红（演示数据）'}],paragraphs:['@我、@所有人的历史提及列表按每条消息的未读状态显示颜色。同一会话合并显示时，只要这一组还有未读提及，会话名就保持红色。「按会话」还会检查当前筛选范围内下一页的未读提及。全部读完后标题恢复普通颜色。每条未读提及单独标红并显示「未读」，已读的[@我]保留浅黄底棕字，已读的@所有人保留浅蓝底。','近期群聊的@我列表及数量只包含群聊提及；私聊保留私聊区红色未读数字，不混入群聊提及。这个入口展示的是逐条历史提及，与按会话汇总的近期群聊列表不同。已读消息继续保留在历史列表；选择、定位消息不会直接把其他尚未阅读的提及改为已读。']})
 
 chatNavigationHelpSections.push({id:'chat-urgent-project-notice-avatar',group:'入口与目录',title:'紧急项目预告知的红色急字图标',paragraphs:[
 '近期群聊中，当前消息为紧急项目预告知时，左侧原姓名或群名首字改为红色急字。会话目录、历史会话列表使用同样规则，已读或未读不改变急字颜色。',

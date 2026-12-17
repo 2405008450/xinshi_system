@@ -20,7 +20,7 @@ from models import TranslationProject, TranslationSubOrder, Client, SubClient
 from routers.auth import get_current_user, require_module_access
 from search_matching import matches_keywords
 from revenue_payment_status import payment_state,matches_payment,board_payment_states
-from translation_document_requirements import load_order_pricing_modes
+from translation_document_requirements import load_order_pricing_modes, attach as attach_documents
 
 router = APIRouter(prefix='/translation-revenue', tags=['客户营收统计'])
 ZERO = Decimal('0')
@@ -447,7 +447,9 @@ def other_entries(db, module, client_id, fields, earliest, end, detail_key=None,
                     from business_finance import context as business_context
                     value=value or business_context(db,module,project,stored=record,amounts_only=True)
                     if value.get('billed_by_parent'):continue
-                entry = dict(id=f'{module}:{project.id}',key=uid or 'unlinked:' + str(project.id), client_id=uid, module=module,
+                special = (value or {}).get('settlement_mode') == 'special' or (
+                    (getattr(record, 'payload', None) or {}).get('settlement', {}).get('payment_method') == 'special')
+                entry = dict(special=special,id=f'{module}:{project.id}',key=uid or 'unlinked:' + str(project.id), client_id=uid, module=module,
                                     client_name=(client.client_name or client.client_short_name) if client else '未关联客户',
                                     client_short_name=(client.client_short_name or '') if client else '',
                                     day=dates[project.id], order_no=project.order_no or '未登记订单号', project_name=project.project_name,
@@ -588,7 +590,7 @@ def revenue(period: Literal['week', 'month', 'quarter', 'year', 'all'] = 'month'
     if amount_min is not None and amount_max is not None and amount_min > amount_max:
         amount_min, amount_max = amount_max, amount_min
     client_modes(client_basis)  # 保留旧接口参数格式校验，不采用旧统计口径。
-    modes = {}  # 营收统一使用财务主表项目金额，旧版客户税价选择不再改变营收。
+    modes = {}  # 特殊结算采用有效单据实际金额，其余采用财务主表项目金额，旧版客户税价选择不再改变营收。
     detail_key = None
     if detail_client:
         unlinked = detail_client.startswith('unlinked:')
@@ -642,6 +644,7 @@ def revenue(period: Literal['week', 'month', 'quarter', 'year', 'all'] = 'month'
     with project_amount_cache(db):
         for offset in range(0, len(project_ids), 500):
             projects = projects_query.filter(TranslationProject.id.in_(project_ids[offset:offset + 500])).all()
+            attach_documents(db, projects)
             load_order_pricing_modes(db, projects)
             # 计价树仍读取方向元数据与同月结算口径，必须批量预载。
             # 否则公网数据库下每个订单都会重复往返查询。
@@ -661,7 +664,7 @@ def revenue(period: Literal['week', 'month', 'quarter', 'year', 'all'] = 'month'
                 project.client_short_name = parent.client_short_name if parent else None
                 node = finance.tree(project, summary_only=True, include_version=False, amounts_only=True)['item']
                 uid = str(parent.id) if parent else None
-                entry = {'id':f'translation:{project.id}','key': uid or 'unlinked:' + str(project.id), 'client_id': uid, 'module': 'translation',
+                entry = {'special':node.get('payment_method')=='special','id':f'translation:{project.id}','key': uid or 'unlinked:' + str(project.id), 'client_id': uid, 'module': 'translation',
                          'client_name': parent.client_name if parent else '未关联客户（未关联）',
                          'client_short_name': parent.client_short_name or '' if parent else '', 'day': dates[project.id],
                          'order_no': node['order_no'] or '未登记订单号', 'project_name': node['project_name'],
@@ -681,6 +684,10 @@ def revenue(period: Literal['week', 'month', 'quarter', 'year', 'all'] = 'month'
         for entry in extra:
             for field in FIELDS.values():
                 currencies.update(entry[field])
+    from special_settlement_amounts import apply_revenue
+    apply_revenue(db, entries)
+    for entry in entries:
+        currencies.update(entry['billing_totals'])
     if detail_key is not None:
         entries.sort(key=lambda entry: (entry['day'], entry['order_no']), reverse=True)
         return {'items': [{**order, 'date': entry['day'].isoformat() if entry['day']!=date.min else None}

@@ -307,9 +307,11 @@ def list_mentions(db, user, *, keyword='', before=None, limit=50, project_type=N
     directions = [False, ascending, ascending, ascending]
     values_from = lambda row: [int(bool(row.unread)), row.stamp.isoformat(), row.kind, row.sequence_no]
     if sort == 'session_desc':
-        # 先对所有符合筛选条件的提及取各会话的最新时间，再在外层分页。
-        latest = func.max(table.c.stamp).over(partition_by=(table.c.kind, table.c.project_id))
-        table = query.add_columns(latest.label('session_latest')).subquery()
+        # 先按筛选后的整组提及计算，未读消息即使在下一页也能标红会话标题。
+        session_key = (table.c.kind, table.c.project_id)
+        latest = func.max(table.c.stamp).over(partition_by=session_key)
+        has_unread = func.max(unread_order).over(partition_by=session_key)
+        table = query.add_columns(latest.label('session_latest'), has_unread.label('session_has_unread')).subquery()
         query = db.query(table)
         columns = [table.c.session_latest, table.c.kind, table.c.project_id, table.c.stamp, table.c.sequence_no]
         directions = [False] * len(columns)
@@ -340,7 +342,17 @@ def list_mentions(db, user, *, keyword='', before=None, limit=50, project_type=N
     items=[]
     for row in rows[:limit]:
         pid=UUID(row.project_id)
-        items.append(dict(message_id=str(row.message_id) if row.kind=='discussion' else UUID(row.message_id),sequence_no=row.sequence_no,key=f'{row.kind}:{pid}',project_id=pid,project_type=row.kind,title=row.title or '未命名会话',subtitle=row.subtitle or '',sender_id=_normalize_uid(row.sender_id),sender_name=row.sender_name,preview=' '.join((row.content or '').split())[:500] or '[附件]',created_at=api_time(row.stamp),unread=bool(row.unread),mention_all=bool(row.mention_all)))
+        item = dict(
+            message_id=str(row.message_id) if row.kind == 'discussion' else UUID(row.message_id),
+            sequence_no=row.sequence_no, key=f'{row.kind}:{pid}', project_id=pid, project_type=row.kind,
+            title=row.title or '未命名会话', subtitle=row.subtitle or '',
+            sender_id=_normalize_uid(row.sender_id), sender_name=row.sender_name,
+            preview=' '.join((row.content or '').split())[:500] or '[附件]',
+            created_at=api_time(row.stamp), unread=bool(row.unread), mention_all=bool(row.mention_all),
+        )
+        if sort == 'session_desc':
+            item['session_has_unread'] = bool(row.session_has_unread)
+        items.append(item)
     has_more=len(rows)>limit
     cursor=None
     if has_more and items:

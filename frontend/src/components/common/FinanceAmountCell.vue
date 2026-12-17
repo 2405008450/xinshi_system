@@ -6,14 +6,17 @@
   <slot :basis="basis" :field="basis==='incl'?'totals_incl_tax':'totals_excl_tax'" :camel-field="basis==='incl'?'totalInclTax':'totalPrice'">
    <ReadonlyField :model-value="money(basis==='incl'?incl:excl)" source="auto" />
   </slot>
-  <slot name="project" :basis="basis"><strong class="finance-project-amount">项目金额：{{money(projectFollowsBasis?(basis==='incl'?incl:excl):project)}}</strong></slot>
+  <small v-for="line in lines" :key="line" class="finance-discount-line">{{line}}</small>
+  <slot name="project"  :basis="basis"><strong class="finance-project-amount">{{projectLabel}}：{{money(projectFollowsBasis?(basis==='incl'?incl:excl):project)}}</strong></slot>
  </div>
 </template>
 <script setup>
 import {computed,watch} from 'vue'
 import ReadonlyField from './ReadonlyField.vue'
 import {normalizeBillingBasis,resolveAutoFinanceBasis,singleFilledFinanceBasis} from '@/utils/financeAmountBasis'
-const props=defineProps({excl:[Object,String,Number],incl:[Object,String,Number],project:[Object,String,Number],tabs:Boolean,projectFollowsBasis:Boolean,billingBasis:String,resetKey:[String,Number,Boolean,Object]})
+import {discountLines} from '@/utils/interpretationCustomerFinance'
+const lines=computed(()=>discountLines(props.discountOrder?.payload,props.discountOrder?.module, basis.value,props.discountOrder))
+const props=defineProps({projectLabel:{type:String,default:'项目计费金额'},discountOrder:Object,excl:[Object,String,Number],incl:[Object,String,Number],project:[Object,String,Number],tabs:Boolean,projectFollowsBasis:Boolean,billingBasis:String,resetKey:[String,Number,Boolean,Object]})
 const currencyLabel=computed(()=>{const codes=[...new Set([props.excl,props.incl].flatMap(value=>value&&typeof value==='object'?Object.keys(value):[]))];return codes.length===1?' '+codes[0]:''})
 const basis=defineModel('basis',{type:String,default:'excl'})
 const billingBasisValue=computed(()=>normalizeBillingBasis(props.billingBasis))

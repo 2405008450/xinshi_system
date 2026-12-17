@@ -197,8 +197,11 @@
                         @cancel="cancelEditMessage"
                       />
                       <template v-else>
-                      <div><div v-if="textOnly || (chatStickerFor(item.message.content) && !richTextHasImages(item.message.contentJson))" class="chat-bubble__text"><ChatFormattedText :message="item.message" /></div>
-                        <ScreenshotText v-else-if="screenshotIds(item.message.content).length && !richTextHasImages(item.message.contentJson)" :text="item.message.content" :chat-message-id="item.message.id" /><RichTextContent v-else :document="highlightedMentionDocument(item.message)" :fallback="item.message.content" :chat-message-id="item.message.id" /></div>
+                      <div>
+                        <ScreenshotText v-if="!textOnly && screenshotIds(item.message.content).length && !richTextHasImages(item.message.contentJson)" chat-stickers :text="item.message.content" :chat-message-id="item.message.id" />
+                        <div v-else-if="textOnly || usePlainMessage(item.message)" class="chat-bubble__text"><ChatFormattedText :message="item.message" /></div>
+                        <RichTextContent v-else chat-stickers :document="highlightedMentionDocument(item.message)" :fallback="item.message.content" :chat-message-id="item.message.id" />
+                      </div>
                         <span v-if="item.message.editedAt" class="chat-edited-tag" :title="`已编辑于 ${chatMessageTime(item.message.editedAt)}`">已编辑</span>
                       </template>
                       <el-tag v-if="item.message.topicPath" size="small" effect="plain" class="chat-visible-topic">{{ item.message.topicPath }}</el-tag>
@@ -330,11 +333,9 @@
                 @cancel="cancelEditMessage"
               />
               <template v-else>
-                <div
-                  v-if="textOnly || (chatStickerFor(message.content) && !richTextHasImages(message.contentJson))"
-                  class="chat-message-card__content"
-                ><ChatFormattedText :message="message" /></div>
-                <ScreenshotText v-else-if="screenshotIds(message.content).length && !richTextHasImages(message.contentJson)" :text="message.content" :chat-message-id="message.id" /><RichTextContent v-else :document="message.contentJson" :fallback="message.content" :chat-message-id="message.id" />
+                <ScreenshotText v-if="!textOnly && screenshotIds(message.content).length && !richTextHasImages(message.contentJson)" chat-stickers :text="message.content" :chat-message-id="message.id" />
+                <div v-else-if="textOnly || usePlainMessage(message)" class="chat-message-card__content"><ChatFormattedText :message="message" /></div>
+                <RichTextContent v-else chat-stickers :document="message.contentJson" :fallback="message.content" :chat-message-id="message.id" />
                 <span v-if="message.editedAt" class="chat-edited-tag" :title="`已编辑于 ${chatMessageTime(message.editedAt)}`">已编辑</span>
               </template>
               <div v-if="message.metadata?.tasks?.length" class="handover-task-list">
@@ -408,8 +409,12 @@
             <div class="chat-composer__mention-wrap">
               <ChatEmojiPicker :input="textOnly ? composerInputRef : richComposerRef" :disabled="sending || composerScreenshotUploading" />
               <el-select
+                ref="mentionSelectRef"
                 v-model="composer.mentionedUserIds"
                 @visible-change="handleMentionVisible"
+                :automatic-dropdown="automaticMentionActive"
+                @change="handleMentionSelectionChange"
+                @keydown.esc.capture="handleMentionEscape"
                 :filter-method="value => mentionSearchQuery = value"
                 popper-class="chat-mention-user-options"
                 multiple
@@ -442,12 +447,16 @@
               maxlength="10000"
               show-word-limit
               placeholder="输入项目沟通内容…"
+              @input="handleComposerInput"
+              @compositionstart="handleComposerCompositionStart"
+              @compositionend="handleComposerCompositionEnd"
             />
             <RichTextComposer ref="richComposerRef" chat-screenshots format-colors
               v-else
               v-model="composer.contentJson"
               :disabled="sending"
               placeholder="输入项目沟通内容…"
+              @mention-trigger="activateAutomaticMention"
               @update:plain-text="composer.content = $event"
               @uploading-change="composerScreenshotUploading = $event"
             />
@@ -547,6 +556,7 @@
               :disabled="sending"
               min-height="64px"
               placeholder="输入项目沟通内容…"
+              @mention-trigger="activateAutomaticMention"
               @update:plain-text="composer.content = $event"
               @uploading-change="composerScreenshotUploading = $event"
             />
@@ -601,6 +611,7 @@ import ChatInitialLoad from './chat/ChatInitialLoad.vue'
 import { useRecalledMessageDrafts } from '@/composables/useRecalledMessageDrafts'
 import { combineRecallDraft } from '@/utils/recallDrafts'
 import { mentionAudience } from '@/utils/mentionAudience'
+import { mentionTriggerAt } from '@/utils/chatMentionInput'
 import { projectMentionOrder } from '@/utils/projectMentionOrder'
 import { useAnnotationMentionManagers } from '@/composables/useAnnotationMentionManagers'
 import ChatFormattingToolbar from '@/components/chat/ChatFormattingToolbar.vue'
@@ -752,7 +763,11 @@ const mentionSearchQuery = ref(''), showExternalMentions = ref(false)
 function handleMentionVisible(visible) {
   desktopPresenceOpen.value = visible
   if (visible) void ensureUsersLoaded()
-  else { mentionSearchQuery.value = ''; showExternalMentions.value = false }
+  else {
+    mentionSearchQuery.value = ''
+    showExternalMentions.value = false
+    if (!props.conversationMode) resetAutomaticMentionTrigger()
+  }
 }
 const mentionUserGroups = computed(() => {
   const users = mentionAudience(
@@ -797,6 +812,7 @@ const seenMentions = ref([])
 const unreadMentions = computed(() => (chatSession.value?.mentionMessageIds || []).filter(id => !seenMentions.value.includes(id)))
 const mentionsMe = message => (message.mentions || []).some(m => String(m.mentionedUserId) === currentUserId)
 const highlightedMentionDocument = message => mentionedDocument(message, currentUserId)
+const usePlainMessage = message => !message.contentJson || (chatStickerFor(message.content) && !richTextHasImages(message.contentJson))
 let readTimer = 0, readBusy = false, lastReadSequence = 0
 async function nextUnreadMention() {
   const id = unreadMentions.value[0]
@@ -883,9 +899,6 @@ const activeFilterCount = computed(() => [
   Array.isArray(filters.dateRange) && filters.dateRange.length === 2,
   filters.favoritesOnly
 ].filter(Boolean).length)
-const automaticMentionEnabled = computed(() => (
-  props.projectType === 'annotation' && props.textOnly && props.conversationMode
-))
 const eligibleProgressMessages = computed(() => messages.value.filter(message => String(message.content || '').trim()))
 const selectedProgressMessages = computed(() => eligibleProgressMessages.value.filter(message => selectedProgressMessageIds.value.has(String(message.id))))
 const selectedProgressCharacterCount = computed(() => selectedProgressMessages.value.reduce((total, message, index) => {
@@ -1448,30 +1461,31 @@ const handleMentionPopoverHide = () => {
 }
 
 const handleMentionEscape = () => {
+  if (!automaticMentionActive.value && !props.conversationMode) return
   closeMentionPopover()
-  nextTick(() => composerInputRef.value?.focus?.())
+  nextTick(() => (props.textOnly ? composerInputRef : richComposerRef).value?.focus?.())
 }
 
 const activateAutomaticMention = async (triggerIndex) => {
+  if (automaticMentionActive.value || sending.value || !props.active) return
   automaticMentionActive.value = true
   automaticMentionTriggerIndex.value = triggerIndex
   mentionIdsAtAutomaticTrigger.value = new Set(composer.mentionedUserIds.map(id => String(id)))
-  mentionPopoverVisible.value = true
-  await ensureUsersLoaded()
+  if (props.conversationMode) mentionPopoverVisible.value = true
+  void ensureUsersLoaded()
   await nextTick()
-  mentionSelectRef.value?.focus?.()
+  if (automaticMentionActive.value) mentionSelectRef.value?.focus?.()
 }
 
 // 只识别刚在光标前输入的独立 @；排除邮箱、账号等英文字符紧邻的场景。
 const handleComposerInput = () => {
-  if (!automaticMentionEnabled.value || composerIsComposing.value || automaticMentionActive.value) return
+  if (composerIsComposing.value || automaticMentionActive.value) return
   nextTick(() => {
     const textarea = composerInputRef.value?.textarea
     const cursor = textarea?.selectionStart
-    if (!Number.isInteger(cursor) || cursor < 1 || textarea.value[cursor - 1] !== '@') return
-    const previousCharacter = textarea.value[cursor - 2] || ''
-    if (/[A-Za-z0-9._%+-]/.test(previousCharacter)) return
-    activateAutomaticMention(cursor - 1)
+    if (!Number.isInteger(cursor) || cursor !== textarea.selectionEnd) return
+    const match = mentionTriggerAt(textarea.value, cursor)
+    if (match?.query === '') activateAutomaticMention(match.start)
   })
 }
 
@@ -1490,11 +1504,14 @@ const handleMentionSelectionChange = (selectedUserIds) => {
   if (!hasNewMention) return
 
   const triggerIndex = automaticMentionTriggerIndex.value
-  if (triggerIndex >= 0 && composerInputRef.value?.textarea?.value[triggerIndex] === '@') {
+  if (!props.textOnly) {
+    richComposerRef.value?.removeMentionTrigger(triggerIndex)
+  } else if (triggerIndex >= 0 && ['@', '＠'].includes(composerInputRef.value?.textarea?.value[triggerIndex])) {
     composer.content = editScreenshotText(composer.content, triggerIndex, triggerIndex + 1, '')
   }
   closeMentionPopover()
   nextTick(() => {
+    if (!props.textOnly) return richComposerRef.value?.focus?.()
     const textarea = composerInputRef.value?.textarea
     composerInputRef.value?.focus?.()
     const cursor = Math.min(Math.max(triggerIndex, 0), textarea?.value.length ?? 0)

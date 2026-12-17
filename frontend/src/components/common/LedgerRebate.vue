@@ -4,12 +4,12 @@
     <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" title="返点" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch" /></template>
     <div ref="body">
       <p>{{row.ledgerLabel}}</p>
-      <el-alert v-if="row.ledgerPending" title="项目金额尚未填写完整，返点金额待核实" type="warning" :closable="false" />
+      <el-alert v-if="row.ledgerPending" title="应收金额尚未填写完整，返点金额待核实" type="warning" :closable="false" />
       <AppForm ref="formRef" :model="form" :rules="rules" label-position="top">
         <el-form-item label="返点人" prop="recipient"><el-select :model-value="form.recipientContactId?'contact:'+form.recipientContactId:form.recipient" filterable allow-create default-first-option clearable :loading="contactsLoading" :disabled="!canWrite" placeholder="选择客户／子客户联系人，或自行填写" style="width:100%" @change="selectRecipient"><el-option v-for="person in contacts" :key="person.id" :value="'contact:'+person.id" :label="`${person.name}（${person.sub_client_id?'子客户：'+person.scope:'客户联系人'}）`"/></el-select><small v-if="contactsError">{{contactsError}}，仍可自行填写返点人。</small></el-form-item>
         <el-form-item label="返点比例（%）" prop="rate"><el-input-number v-model="form.rate" :min="0" :max="100" :precision="6" :disabled="!canWrite" /></el-form-item>
         <el-form-item label="项目计费金额"><ReadonlyField :model-value="money(row.ledgerAmounts)" source="auto" /></el-form-item>
-        <el-form-item label="返点金额（项目金额 × 返点比例）"><ReadonlyField :model-value="money(amounts)" source="auto" /></el-form-item>
+        <el-form-item label="返点金额（应收金额 × 返点比例）"><ReadonlyField :model-value="money(amounts)" source="auto" /></el-form-item>
         <el-form-item label="客户付款状态"><ReadonlyField :model-value="row.ledgerPaymentLabel||'未付款'" source="auto" /></el-form-item>
         <el-form-item label="返点付款状态" prop="paymentStatus"><el-select v-model="form.paymentStatus" :disabled="!canWrite"><el-option label="未支付" value="unpaid" /><el-option label="已部分支付" value="partial" /><el-option label="全部支付" value="full" /></el-select></el-form-item>
         <el-form-item v-if="form.paymentStatus==='partial'" label="已支付返点金额" prop="paidAmounts"><div v-for="(_,currency) in row.ledgerAmounts" :key="currency">{{currency}} <el-input-number v-model="form.paidAmounts[currency]" :min="0" :precision="2" :disabled="!canWrite" /></div></el-form-item>

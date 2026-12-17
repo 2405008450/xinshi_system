@@ -66,6 +66,7 @@ class StatementWorkspaceHistory(Base):
 
 
 class ImportRequest(BaseModel):
+    difference_reason:str=Field(default='',max_length=1000)
     assign_output_period:bool=False
     unassigned_period:bool=False
     project_months:list[str]|None=Field(default=None,min_length=1,max_length=36)
@@ -118,9 +119,10 @@ def generation_key(data):
 
 
 class ActionRequest(BaseModel):
+    difference_reason:str=Field(default='',max_length=1000)
     model_config=ConfigDict(extra='forbid')
     revision:int=Field(ge=1)
-    action:Literal['select_collection_account','set_special_invoice','remove_special_projects','restore_special_projects','set_board_period','set_historical_status','edit_customer_note','accept_pending','set_board_status','create_board','add_billing_period','delete_boards','edit_board','edit_row','edit_document','change_company_subject','sync_customer_notes','rename_board','merge_boards','split_board','move_tasks','schedule_tasks','cancel_pending','reorder_boards','position_board','restore_task','restore_history']
+    action:Literal['difference_reason','select_collection_account','set_special_invoice','remove_special_projects','restore_special_projects','set_board_period','set_historical_status','edit_customer_note','accept_pending','set_board_status','create_board','add_billing_period','delete_boards','edit_board','edit_row','edit_document','change_company_subject','sync_customer_notes','rename_board','merge_boards','split_board','move_tasks','schedule_tasks','cancel_pending','reorder_boards','position_board','restore_task','restore_history']
     data:dict
     confirmed:bool=False
 
@@ -481,6 +483,10 @@ def serialize(row,mode='children',user=None,db=None,settlement_scope=None):
     from types import SimpleNamespace
     assignments=project_billing_assignments(db or object_session(row),[UUID(uid) for uid in payload.get('roots',{})]) if row else {}
     project_periods={uid:period_fields(translation_state(db or object_session(row),SimpleNamespace(order_no=root.get('order_no')),assignments.get(uid,{}))) for uid,root in payload.get('roots',{}).items()}
+    from special_settlement_amounts import summary
+    for board in payload['boards']:
+        if board.get('settlement_scope')=='special':
+            board['fee_summary']=summary(payload,board,display_data(payload,board,group_directions=False))
     return {'client_id':str(row.client_id) if row else None,'revision':row.revision if row else 0,'payload':payload,'project_billing_periods':project_periods,
             'private_settings_available':private_settings,
             'capabilities':access.capabilities(db or object_session(row),user,row.client_id,payload) if row and user else {'edit_content':False,'cross_client':False},
@@ -1056,14 +1062,28 @@ def read_special_payment(client_id:UUID,month:str,period_number:int|None=Query(N
                          db=Depends(get_db),user=Depends(read_access)):
     key=special_payment_key(month,period_number)
     row=workspace(db,client_id)
-    return (row.payload.get('special_payments',{}).get(key) if row else None) or {
+    payment=(row.payload.get('special_payments',{}).get(key) if row else None) or {
         'revision':0,'confirmation':{},'payments':[],
     }
+    from incoming_payments import special_entry,registration
+    linked=special_entry(db,client_id,month,period_number)
+    if linked:payment={**payment,**registration(linked,payment)}
+    totals={}
+    for board in row.payload['boards'] if row else []:
+        if board.get('settlement_scope')!='special' or board.get('status')=='void':continue
+        if isinstance(period_number,int) and document_status.number(board)!=period_number:continue
+        paper=display_data(row.payload,board,group_directions=False)
+        if month not in paper['months']:continue
+        if paper['pending']:return {**payment,'actual_totals':{}}
+        for code,value in paper['totals'].items():totals[code]=totals.get(code,Decimal(0))+Decimal(str(value))
+    return {**payment,'actual_totals':{code:format(value,'.2f') for code,value in totals.items()}}
 
 
 @router.put('/{client_id}/special-payment/{month}')
 def save_special_payment(client_id:UUID,month:str,data:SpecialPaymentWrite,period_number:int|None=Query(None,ge=1),
                          db=Depends(get_db),user=Depends(write_access)):
+    from incoming_payments import special_entry
+    if special_entry(db,client_id,month,period_number):raise HTTPException(409,'请从进账核对调整已核对付款')
     key=special_payment_key(month,period_number)
     row=workspace(db,client_id,True)
     projects=source.crud.get_translation_projects(db,limit=None,field_filters={
@@ -1384,7 +1404,7 @@ def edit_document(payload,data,mode):
 @router.post('/{client_id}/actions')
 def action(client_id:UUID,request:ActionRequest,mode:Literal['parents','all','children']='children',db=Depends(get_db),user=Depends(write_access),settlement_scope:StatementScope|None=None):
     if not request.confirmed:raise HTTPException(422,'请在弹窗确认后应用修改')
-    content_action=request.action in ('select_collection_account','set_historical_status','edit_customer_note','edit_document','edit_row','edit_board','change_company_subject','sync_customer_notes','restore_task','restore_history')
+    content_action=request.action in ('difference_reason','select_collection_account','set_historical_status','edit_customer_note','edit_document','edit_row','edit_board','change_company_subject','sync_customer_notes','restore_task','restore_history')
     if content_action:
         preliminary=workspace(db,client_id)
         lock_clients=access.content_clients(client_id,preliminary.payload if preliminary else empty_payload())
@@ -1413,7 +1433,11 @@ def action(client_id:UUID,request:ActionRequest,mode:Literal['parents','all','ch
     if content_action:
         access.require(db,user,access.content_clients(client_id,payload),'edit_content')
     changes={};label=request.action
-    if request.action=='select_collection_account':
+    if request.action=='difference_reason':
+        board=board_by_id(payload,data.get('board_id'))
+        if board.get('settlement_scope')!='special' or board.get('status')=='void':raise HTTPException(422,'请选择有效特殊结算单')
+        label='登记结算差额原因'
+    elif request.action=='select_collection_account':
         from statement_collection_accounts import snapshot
         board=board_by_id(payload,data.get('board_id'))
         if board.get('status')=='void':raise HTTPException(422,'废除对账单不能修改收款信息')
@@ -1694,6 +1718,8 @@ def action(client_id:UUID,request:ActionRequest,mode:Literal['parents','all','ch
             subject=resolve_subject(data['fields']['company'])
             from finance_subject_sync import synchronize
             if subject:synchronize(db,user,client_id,subject,board.get('sub_client_id'),translation_payload=payload)
+    from special_settlement_amounts import reconcile
+    reconcile(before,payload,request.difference_reason,target=data.get('board_id') if request.action=='difference_reason' else None)
     row=save(db,user,client_id,row,before,payload,label,changes)
     return serialize(row,mode,user=user,db=db,settlement_scope=settlement_scope)
 

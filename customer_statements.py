@@ -844,6 +844,8 @@ def build_statement(db,project_id,order_id,month,scope,order_display='children',
                 settlement_period_number=item.get('settlement_period_number'),
                 unit_price=str(unit) if unit is not None else None,unit_label='含税' if item.get('special_tax_mode',item.get('effective_billing_tax_mode'))=='incl_tax' else '不含税' if item.get('special_tax_mode',item.get('effective_billing_tax_mode'))=='excl_tax' else label,currency=currency,subtotal=money(amount),
                 remarks=item.get('customer_explanation') or ''))
+            if special and not item.get('price_aggregate'):
+                rows[-1]['source_billing']={key:str(value) for key,value in (item.get('billing_totals') or {}).items()}
             if student_statement:
                 rows[-1].update(student_name=student, file_type_secondary=item.get('certificate_category') or '')
                 if quantity_basis or not basis:

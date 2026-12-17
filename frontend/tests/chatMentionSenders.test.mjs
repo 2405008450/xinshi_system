@@ -1,8 +1,33 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { runInNewContext } from 'node:vm'
 
 const read = path => readFileSync(new URL(`../src/${path}`, import.meta.url), 'utf8')
+
+test('跨端提及在发送人列表首次加载期间到达，加载完成后合并补查未读数', async t => {
+  const events = new Map(), requests = []
+  const source = read('composables/useChatMentionSenders.js').replace(/^import .*$/gm, '').replace('export function', 'function')
+  const state = runInNewContext(source + '\nuseChatMentionSenders({value:true})', {
+    ref: value => ({ value }), onMounted: fn => fn(), onBeforeUnmount: fn => t.after(fn),
+    watch() {}, setInterval() {}, clearInterval() {}, AbortController,
+    localStorage: { getItem: () => 'tester' },
+    chatLoadDeadline: run => run(),
+    chatRequest: () => new Promise(resolve => requests.push(resolve)),
+    createCoalescedRefresh: run => ({ schedule: run, stop() {} }),
+    subscribe(type, fn) { events.set(type, fn); return () => events.delete(type) },
+  })
+  events.get('chat_mention_notification')({ notificationId: 'remote-id' })
+  events.get('chat_mention_changed')()
+  assert.equal(requests.length, 1)
+  requests[0]({ items: [], total: 0, unreadTotal: 0 })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(requests.length, 2)
+  requests[1]({ items: [{ name: '测试', unreadCount: 1 }], total: 1, unreadTotal: 1 })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(state.unreadTotal.value, 1)
+  assert.equal(state.items.value[0].unreadCount, 1)
+})
 
 test('useChatMentions 透传 sender_id 参数并返回聚合提及人列表', () => {
   const composable = read('composables/useChatMentions.js')

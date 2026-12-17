@@ -47,6 +47,7 @@
 </template>
 <script setup>
 import { chatFileAccept, chatFileHint } from '@/utils/chatFileTypes'
+import { hasSelectedMention } from '@/utils/chatMentionInput'
 import { screenshotIds, screenshotText, screenshotValue, screenshotPreview } from '@/utils/screenshotReferences'
 import { computed, inject, nextTick } from 'vue'
 import { ElInput as BaseInput } from 'element-plus'
@@ -66,7 +67,7 @@ const legacyImageIds = computed(() => screenshotIds(content.value))
 const plainContent = computed({ get: () => screenshotText(content.value), set: value => { content.value = screenshotValue(value, legacyImageIds.value) } })
 function removeLegacyImage(id) { content.value = screenshotValue(plainContent.value, legacyImageIds.value.filter(value => value !== id)) }
 const { statuses: desktopPresence, workStatuses, loading: desktopPresenceLoading } = useDesktopPresence(computed(() => mentionCandidates.value.filter(user=>!user.all && !user.managerGroup).map(user => user.id)), computed(() => props.active && mentionOpen.value))
-const selectedPeople=computed(()=>(selectedMentionPeople?.()||[]).filter(person=>person.name&&content.value.includes(`@${person.name} `)))
+const selectedPeople = computed(() => (selectedMentionPeople?.() || []).filter(person => hasSelectedMention(content.value, person.name)))
 function keepMentionFocus(event) {
   // 搜索框需要获得焦点；候选按钮保留输入光标，确保选择时替换正确的 @ 文本。
   if (!event.target.closest('input')) event.preventDefault()

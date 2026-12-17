@@ -80,6 +80,21 @@ def test_business_special_board_shared_invoice(environment,monkeypatch,module):
     try:
         state=workspace.write(project.id,workspace.Write(revision=0,mode='special',action='generate',months=['2026-11'],project_ids=[project.id]),db,actor)
         board=next(board for board in state['documents'] if board['statement']['rows'])
+        update=workspace.Write(revision=state['revision'],mode='special',action='edit_row',board_id=board['id'],
+            data={'row_id':board['statement']['rows'][0]['line_id'],'fields':{'subtotal':'75'}})
+        from fastapi import HTTPException
+        with pytest.raises(HTTPException) as error:
+            workspace.write(project.id,update,db,actor)
+        assert error.value.detail['code']=='special_difference_reason'
+        db.rollback()
+        update.difference_reason='客户折让'
+        changed=workspace.write(project.id,update,db,actor)
+        fee=changed['documents'][0]['fee_summary']
+        assert fee['difference']=={'CNY':'-25.00'} and fee['reason']=='客户折让'
+        from special_settlement_amounts import apply_revenue
+        entry=dict(id=module+':'+str(project.id),client_id=str(client.id),module=module,special=True)
+        apply_revenue(db,[entry])
+        assert entry['billing_totals']==fee['actual']=={'CNY':'75.00'}
         assert_shared(db,actor,module,client.id,board['id'])
         import interpretation_invoice_requests as requests
         monkeypatch.setattr(requests,'profile',lambda *_:{'party':{},'parties':[{}],'subject_key':'guangzhou','invoice_type':'electronic_normal'})
@@ -89,7 +104,7 @@ def test_business_special_board_shared_invoice(environment,monkeypatch,module):
         unit=next(unit for unit in service.present(db,module,service.ledger(db,actor,module)) if unit.get('invoice_scope')=='special')
         snapshot=requests.preview(db,actor,project.id,unit_refs=[service.UnitRef(client_id=client.id,unit_id=unit['id'],version=unit['invoice_version'])])
         assert snapshot['projects'][0]['settlement_unit']['invoice_scope']=='special'
-        assert snapshot['projects'][0]['totals']==unit['ledger_amounts']
+        assert snapshot['projects'][0]['totals']==unit['ledger_amounts']==fee['actual']
     finally:sources.MODULE.reset(token)
 
 

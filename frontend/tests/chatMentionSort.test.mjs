@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { compareMentionSessions, groupConsecutiveMentions, latestMentionAt } from '../src/utils/chatMentionSort.js'
+import { compareMentionSessions, groupConsecutiveMentions, mentionGroupHasUnread, latestMentionAt } from '../src/utils/chatMentionSort.js'
 
 test('按时间只合并相邻的同会话提及，同名不同会话和被隔开的会话各自显示标题', () => {
   const items = ['discussion:a', 'discussion:a', 'annotation:a', 'discussion:a']
@@ -10,6 +10,16 @@ test('按时间只合并相邻的同会话提及，同名不同会话和被隔�
   assert.equal(groups[0][1], items[1])
   assert.equal(groupConsecutiveMentions(items, false).length, 4)
   assert.deepEqual(groupConsecutiveMentions([]), [])
+})
+
+test('会话标题按整组未读状态标红，首条已读、未读在下一页及最后一条已读均能正确显示', () => {
+  const latest = { key: 'discussion:a', unread: false }
+  const older = { key: latest.key, unread: true }
+  const groups = groupConsecutiveMentions([latest, older, { key: 'discussion:b', unread: false }, latest])
+  assert.deepEqual(groups.map(mentionGroupHasUnread), [true, false, false])
+  assert.equal(latest.unread, false)
+  assert.equal(mentionGroupHasUnread([{ ...latest, sessionHasUnread: true }]), true)
+  assert.equal(mentionGroupHasUnread([latest, { ...older, unread: false }]), false)
 })
 
 const rows = [

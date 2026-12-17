@@ -6,6 +6,7 @@
 - 默认 TTL 30 秒，支持变更入口按命名空间主动失效，亦可通过 CHAT_METADATA_CACHE_TTL_SECONDS=0 关闭。
 """
 import os
+from itertools import chain
 from threading import RLock
 from time import monotonic
 
@@ -14,7 +15,9 @@ from sqlalchemy.orm import Session
 
 _LOCK = RLock()
 _STORE: dict[tuple, tuple[float, object]] = {}
+_LOADING: dict[tuple, object] = {}
 _MAX_ENTRIES = 4096
+_PENDING_KEYS = '_chat_metadata_pending_keys'
 
 _PERMISSION_TABLES = frozenset({'role', 'user_role', 'role_permission', 'app_user'})
 _ROOM_TABLES = frozenset({
@@ -31,6 +34,17 @@ _RATE_TABLES = frozenset({'customer_translation_rate', 'customer_translation_rat
 
 
 def _install_invalidation_hooks() -> None:
+    @event.listens_for(Session, 'after_transaction_end')
+    def _clear_pending_keys(session, transaction):
+        if transaction.parent is not None:
+            return
+        keys = session.info.pop(_PENDING_KEYS, None)
+        if keys:
+            with _LOCK:
+                for key in keys:
+                    _STORE.pop(key, None)
+                    _LOADING.pop(key, None)
+
     @event.listens_for(Session, 'after_flush')
     def _invalidate_on_flush(session, _flush_context):
         changed_all = set()
@@ -91,27 +105,54 @@ def _bind_scope(db) -> int:
     return id(bind)
 
 
+def invalidate_after_transaction(db, namespace: str, key) -> None:
+    """事务内直接读库，不把未提交的变更写进共享缓存。提交或回滚后清除旧值。"""
+    db.info.setdefault(_PENDING_KEYS, set()).add((_bind_scope(db), namespace, key))
+
+
+def invalidate_missing_members(bind, kind, conversation_id, recipients) -> None:
+    """其他后端已发出提及。若本进程的名单缺少收件人，下次访问须重新核实成员资格。"""
+    full_key = (id(bind), 'members', (kind, str(conversation_id)))
+    with _LOCK:
+        hit = _STORE.get(full_key)
+        if hit is not None and not hit[1].issuperset(recipients):
+            _STORE.pop(full_key, None)
+        _LOADING.pop(full_key, None)
+
+
 def get_or_load(db, namespace: str, key, loader, *, ttl: float | None = None):
     effective_ttl = _ttl_seconds() if ttl is None else max(0.0, float(ttl))
     if effective_ttl <= 0:
         return loader()
     full_key = (_bind_scope(db), namespace, key)
+    if full_key in getattr(db, 'info', {}).get(_PENDING_KEYS, ()):
+        return loader()
     now = monotonic()
     with _LOCK:
         hit = _STORE.get(full_key)
         if hit is not None and hit[0] > now:
             return hit[1]
-    value = loader()
-    expires_at = monotonic() + effective_ttl
-    with _LOCK:
-        if len(_STORE) >= _MAX_ENTRIES:
-            expired = [k for k, (exp, _) in _STORE.items() if exp <= now]
-            for k in expired:
-                _STORE.pop(k, None)
+        token = _LOADING.setdefault(full_key, object())
+    try:
+        value = loader()
+        expires_at = monotonic() + effective_ttl
+        with _LOCK:
+            # 查询期间可能已提交新成员或有其他查询先返回，旧快照不能再写回。
+            if _LOADING.get(full_key) is not token:
+                return value
             if len(_STORE) >= _MAX_ENTRIES:
-                _STORE.clear()
-        _STORE[full_key] = (expires_at, value)
-    return value
+                expired = [k for k, (exp, _) in _STORE.items() if exp <= now]
+                for k in expired:
+                    _STORE.pop(k, None)
+                if len(_STORE) >= _MAX_ENTRIES:
+                    _STORE.clear()
+            _STORE[full_key] = (expires_at, value)
+            del _LOADING[full_key]
+        return value
+    finally:
+        with _LOCK:
+            if _LOADING.get(full_key) is token:
+                del _LOADING[full_key]
 
 
 def invalidate(namespace: str | None = None, *, db=None) -> None:
@@ -119,13 +160,15 @@ def invalidate(namespace: str | None = None, *, db=None) -> None:
     with _LOCK:
         if namespace is None and scope is None:
             _STORE.clear()
+            _LOADING.clear()
             return
         to_delete = [
-            k for k in _STORE
+            k for k in chain(_STORE, _LOADING)
             if (scope is None or k[0] == scope) and (namespace is None or k[1] == namespace)
         ]
         for k in to_delete:
             _STORE.pop(k, None)
+            _LOADING.pop(k, None)
 
 
 def cached_has_table(db, table_name: str) -> bool:

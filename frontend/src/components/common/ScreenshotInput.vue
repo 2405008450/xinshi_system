@@ -7,7 +7,7 @@
         <span>{{ uploading ? '正在上传…' : allowInvoiceFiles ? '上传截图或发票文件' : '导入截图文件' }}</span>
         <input type="file" :accept="allowInvoiceFiles ? 'image/*,.pdf,application/pdf,.ofd,application/ofd' : 'image/*'" multiple :disabled="uploading" @change="choose" />
       </label>
-      <label :title="editorAttachmentHint"><span>上传附件</span><input type="file" :accept="editorAttachmentAccept" multiple :disabled="uploading" aria-label="上传附件" @change="choose" /></label>
+      <label v-if="!imagesOnly" :title="editorAttachmentHint"><span>上传附件</span><input type="file" :accept="editorAttachmentAccept" multiple :disabled="uploading" aria-label="上传附件" @change="choose" /></label>
       <component :is="collapseScreenshotHint ? CollapsibleHint : 'div'" :style="collapseScreenshotHint ? undefined : {display:'contents'}" title="截图／附件提示">
       <small>{{ allowInvoiceFiles ? '支持拖入截图、PDF 或 OFD，发票文件最大 10 MB' : chat ? '在输入框按 Ctrl+V 粘贴截图；聊天截图保留30天' : '在输入框按 Ctrl+V 粘贴截图，长期保存' }}</small>
       <small v-if="uploadHelp" class="app-screenshot-upload-help">{{ uploadHelp }}</small>
@@ -33,7 +33,7 @@ import { clipboardScreenshotFiles } from '@/utils/screenshotFiles'
 import {isEditorAttachment,editorAttachmentAccept,editorAttachmentHint} from '@/utils/editorAttachmentFiles'
 defineOptions({inheritAttrs:false})
 const ScreenshotText=defineAsyncComponent(()=>import('./ScreenshotText.vue'))
-const props=defineProps({screenshotToolsPrefix:{type:String,default:''},modelValue:[String,Number],type:{type:String,default:'text'},showScreenshotTools:{type:Boolean,default:true},autocomplete:Boolean,allowScreenshots:Boolean,hideScreenshotTools:Boolean,collapseScreenshotHint:Boolean,allowInvoiceFiles:Boolean,invoiceRequestId:String,invoiceOrderNo:String,uploadHelp:String,screenshotLimit:{type:Number,default:9}})
+const props=defineProps({screenshotToolsPrefix:{type:String,default:''},modelValue:[String,Number],type:{type:String,default:'text'},showScreenshotTools:{type:Boolean,default:true},autocomplete:Boolean,allowScreenshots:Boolean,imagesOnly:Boolean,hideScreenshotTools:Boolean,collapseScreenshotHint:Boolean,allowInvoiceFiles:Boolean,invoiceRequestId:String,invoiceOrderNo:String,uploadHelp:String,screenshotLimit:{type:Number,default:9}})
 const desktopInvoiceDrag=Boolean(window.xinshiDesktop?.prepareInvoiceFile && window.xinshiDesktop?.dragStatementFile)
 const emit=defineEmits(['update:modelValue','input','change','uploading-change','attachment-added'])
 const attrs=useAttrs(),control=ref(),root=ref(),enabled=ref(true),chat=ref(false),uploading=ref(false),error=ref('')
@@ -72,6 +72,7 @@ function invoiceFileExtension(file) {
 const reservedReference = 'screenshot://00000000-0000-0000-0000-000000000000#' + '0'.repeat(64)
 async function add(files) {
   if (!files.length || !enabled.value || readonly.value) return
+  if (props.imagesOnly && files.some(file=>isEditorAttachment(file) || !file.type.startsWith('image/'))) { error.value='请导入截图图片'; return }
   pendingFiles.push(...files)
   if (uploading.value) return
   error.value = ''

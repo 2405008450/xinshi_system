@@ -69,6 +69,7 @@ import {quoteSpeakerMention,clearAutomaticQuoteMention} from '@/utils/quoteSpeak
 import ChatFormattedText from './ChatFormattedText.vue'
 import {rebaseTextFormat,formatText} from '@/utils/chatTextFormat'
 import DiscussionMentionInput from './DiscussionMentionInput.vue'
+import { mentionSelection as buildMentionSelection } from '@/utils/chatMentionInput'
 import ChatFileDropOverlay from './ChatFileDropOverlay.vue'
 import {createChatFileDrop} from '@/utils/chatFileDrop'
 import DiscussionSearchFilters from './DiscussionSearchFilters.vue'
@@ -172,7 +173,12 @@ const screenshotUploading=ref(false)
 const mentionUsers=ref([]),mentionSelection=ref({mentionedUserIds:[],mentionAll:false})
 const automaticQuoteMention=ref(null)
 function selectedMentionPeople(){return mentionSelection.value.selectedUsers || (mentionSelection.value.mentionedUserIds||[]).map(id=>mentionUsers.value.find(person=>person.id===id)||{id})}
-function applyQuoteMention(result){content.value=result.content;automaticQuoteMention.value=result.automatic;mentionSelection.value={selectedUsers:result.selectedUsers,mentionedUserIds:result.selectedUsers.filter(person=>!person.all&&person.id!=='__all__').map(person=>person.id),mentionAll:result.selectedUsers.some(person=>person.all||person.id==='__all__')};if(result.warning)ElMessage.warning(result.warning)}
+function applyQuoteMention(result) {
+  content.value = result.content
+  automaticQuoteMention.value = result.automatic
+  mentionSelection.value = { selectedUsers: result.selectedUsers, ...buildMentionSelection(result.selectedUsers) }
+  if (result.warning) ElMessage.warning(result.warning)
+}
 async function quoteMessage(message){if(sending.value||retryPayload.value)return;await ensureMentionUsers();if(!canRefresh()||sending.value||retryPayload.value)return;const result=quoteSpeakerMention({content:content.value,selectedUsers:selectedMentionPeople(),automatic:automaticQuoteMention.value,message,currentUserId,users:mentionUsers.value});replyTo.value=message;applyQuoteMention(result);await nextTick();input.value?.focus()}
 function cancelQuote(){if(sending.value||retryPayload.value)return;applyQuoteMention(clearAutomaticQuoteMention(content.value,selectedMentionPeople(),automaticQuoteMention.value));replyTo.value=null}
 watch(replyTo,value=>{if(!value&&automaticQuoteMention.value)applyQuoteMention(clearAutomaticQuoteMention(content.value,selectedMentionPeople(),automaticQuoteMention.value))})

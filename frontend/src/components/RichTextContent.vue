@@ -6,7 +6,10 @@
 <script setup>
 import { onBeforeUnmount, watch } from 'vue'
 import { Editor, EditorContent } from '@tiptap/vue-3'
+import { Extension } from '@tiptap/core'
 import StarterKit from '@tiptap/starter-kit'
+import ChatSticker from './chat/ChatSticker.vue'
+import { createChatStickerPlugin } from '@/utils/chatStickerDecorations'
 import { TextColor, YellowHighlight, ColoredUnderline } from '@/utils/richTextMarks'
 import { linkifyDocument, noticeLinkOptions } from '@/utils/richTextLinks'
 import { createAuthenticatedImage } from '@/utils/richTextImages'
@@ -16,6 +19,7 @@ import { screenshotImageApi } from '@/utils/screenshotImageApi'
 const props = defineProps({
   document: { type: Object, default: null },
   enableLinks: Boolean,
+  chatStickers: Boolean,
   chatMessageId: [String, Number],
   imageApi: { type: Object, default: null },
   fallback: { type: String, default: '' }
@@ -26,6 +30,10 @@ const editor = props.document
       content: props.enableLinks ? linkifyDocument(props.document) : props.document,
       editable: false,
       extensions: [StarterKit.configure({ underline:false, link: props.enableLinks ? noticeLinkOptions : false }), TextColor, YellowHighlight, ColoredUnderline,
+        ...(props.chatStickers ? [Extension.create({
+          name: 'chatStickers',
+          addProseMirrorPlugins: () => [createChatStickerPlugin(ChatSticker)],
+        })] : []),
         createAuthenticatedImage((src, signal) => props.imageApi && !src.startsWith('screenshot://')
           ? props.imageApi.read(src, signal)
           : screenshotImageApi.read(src, signal, props.chatMessageId ? { chat_message_id: props.chatMessageId } : undefined))]

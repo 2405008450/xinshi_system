@@ -3,12 +3,14 @@
     <RouteSectionNavigation :items="sections" label="财务管理分类">
       <template #actions>
         <el-button link type="primary" @click="helpVisible=true">帮助</el-button>
-        <el-button class="revenue-entry" size="small" @click="revenueVisible=true">营收统计</el-button>
+        <el-button class="revenue-entry" size="small" @click="ledgerVisible=true">查账追账</el-button>
+        <el-button size="small" @click="revenueVisible=true">营收统计</el-button>
       </template>
     </RouteSectionNavigation>
     <FinanceWorkflowHelp v-model="helpVisible" />
+    <BusinessFinanceLedgerDialog v-if="ledgerVisible" v-model="ledgerVisible" @saved="mainTable?.reloadProjects?.()" />
     <RevenueStatisticsDialog v-model="revenueVisible" />
-    <component :is="activeComponent" v-if="activeComponent" :key="activeModule">
+    <component ref="mainTable" :is="activeComponent" v-if="activeComponent" :key="activeModule">
       <template v-if="activeModule === 'translation'" #project-type-filter>
         <el-form-item label="项目类型">
           <el-select model-value="translation" aria-label="项目类型" style="width: 160px">
@@ -31,6 +33,8 @@ import RouteSectionNavigation from '@/components/common/RouteSectionNavigation.v
 import FinanceWorkflowHelp from '@/components/common/FinanceWorkflowHelp.vue'
 import RevenueStatisticsDialog from '@/components/common/RevenueStatisticsDialog.vue'
 
+const BusinessFinanceLedgerDialog=defineAsyncComponent(()=>import('@/components/common/BusinessFinanceLedgerDialog.vue'))
+const ledgerVisible=ref(false),mainTable=ref()
 const route = useRoute()
 const helpVisible=ref(false)
 const revenueVisible=ref(false)

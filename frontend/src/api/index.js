@@ -93,6 +93,21 @@ api.interceptors.response.use(
       await ElMessageBox.alert(`${detail.message}\n\n${affected}`,'项目重复归属有效对账单',{type:'warning',confirmButtonText:'知道了'}).catch(()=>{})
       error.response.data.detail=detail.message
     }
+    if(detail?.code==='special_difference_reason'&&error.config&&!error.config.differenceRetried){
+      const {ElMessageBox}=await import('element-plus/es/components/message-box/index.mjs')
+      const lines=detail.boards.map(board=>board.name+'　'+Object.entries(board.difference).map(([code,value])=>code+' '+value).join('、'))
+      let reason
+      try{
+        const result=await ElMessageBox.prompt(lines.join('；'),'请填写结算差额原因（必填）',{
+          type:'warning',inputType:'textarea',inputPlaceholder:'说明实际结算金额与原项目计费金额不一致的原因',
+          inputValidator:value=>!!value?.trim()&&value.length<=1000||'请填写差额原因，最多 1000 字',
+          confirmButtonText:'确认并保存',cancelButtonText:'取消',closeOnClickModal:false,
+        })
+        reason=result.value.trim()
+      }catch{return Promise.reject(new axios.CanceledError('未填写差额原因，已取消保存',error.config))}
+      const data=typeof error.config.data==='string'?JSON.parse(error.config.data):error.config.data
+      return api.request({...error.config,differenceRetried:true,data:{...data,difference_reason:reason}})
+    }
     if(error.response?.status===409&&detail?.code==='statement_billing_adjustment_required'&&error.config){
       const [{ElMessageBox},{h}]=await Promise.all([import('element-plus/es/components/message-box/index.mjs'),import('vue')])
       const label=value=>`${value.month} · ${value.number?`第${value.number}期`:'未分账期'}`

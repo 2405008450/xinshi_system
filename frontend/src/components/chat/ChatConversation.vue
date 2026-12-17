@@ -44,6 +44,7 @@ import ChatLocalPreview from '@/components/chat/ChatLocalPreview.vue'
 import { useChatLocal, useNetworkReplay } from '@/composables/useChatLocal'
 import { chatFileCategory, chatFileMaxBytes, chatFileHint, chatFileSupported, chatClipboardFiles } from '@/utils/chatFileTypes'
 import { mentionAudience } from '@/utils/mentionAudience'
+import { hasSelectedMention, mentionSelection, mentionTriggerAt } from '@/utils/chatMentionInput'
 import {openFilePreview} from '@/utils/filePreview'
 import {chatLoadDeadline} from '@/utils/chatLoadDeadline'
 import { matchesSearch } from '@/utils/searchMatching'
@@ -582,10 +583,10 @@ async function onInput() {
   if (composing.value) return
   await nextTick()
   const textarea = input.value?.textarea, cursor = textarea?.selectionStart || 0
-  const match = (textarea?.value || '').slice(0, cursor).match(/(?:^|[^A-Za-z0-9@])@([^\s@]*)$/u)
+  const match = mentionTriggerAt(textarea?.value || '', cursor)
   if (!match || textarea.selectionStart !== textarea.selectionEnd) { closeMention(); return }
-  mentionTrigger = cursor - match[1].length - 1
-  mentionQuery.value = match[1]; mentionIndex.value = 0; mentionOpen.value = true
+  mentionTrigger = match.start
+  mentionQuery.value = match.query; mentionIndex.value = 0; mentionOpen.value = true
   positionMention()
 }
 function positionMention() {
@@ -687,9 +688,8 @@ async function send() {
   closeMention()
   const payload = retryPayload.value || {
     content: outgoingContent(),
-    contentJson:contentJson.value, mentionManagers:mentionIds.value.includes('__managers__')&&content.value.includes('@所有项目经理+客户经理 '),
-    mentionAll: mentionIds.value.includes('__all__') && content.value.includes('@所有人 '),
-    mentionedUserIds: mentionIds.value.filter(id => [...group.eligibleUsers, ...group.invitableUsers].some(u => u.id === id && content.value.includes(`@${u.name} `))),
+    contentJson: contentJson.value,
+    ...mentionSelection(selectedMentionPeople().filter(person => hasSelectedMention(content.value, person.name))),
     attachmentIds: files.value.map(f => f.data.id),
     replyToMessageId: replyTo.value?.id || null,
     clientMessageId: newMessageId(),

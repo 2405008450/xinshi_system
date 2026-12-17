@@ -25,7 +25,12 @@ export function useChatMentions(keyword, active, filters = ref({}), anchor = ref
 
   async function load({ append = false, background = false, recover = false } = {}) {
     if (!active.value || (append && (!hasMore.value || loading.value))) return
-    if (background && loading.value && !recover) { refreshPending = true; return }
+    // inflightKey 管请求互斥，loading 只表示首次加载和用户操作。恢复连接时也让手动翻页先完成。
+    if (background && inflightKey && (!recover || (loading.value && items.value.length))) {
+      refreshPending = true
+      return
+    }
+    const silent = background && !loading.value
     const params = { keyword: keyword.value, project_type: filters.value.projectType || undefined,
       project_status: filters.value.projectStatus || undefined, project_id: filters.value.projectId || undefined, sort: filters.value.sort || undefined,
       mention_kind: filters.value.mentionKind || undefined, sender_id: filters.value.senderId || undefined, sender_name: filters.value.senderName || undefined, sender_names: filters.value.senderNames?.length ? JSON.stringify(filters.value.senderNames) : undefined, include_senders: filters.value.includeSenders || undefined }
@@ -49,14 +54,16 @@ export function useChatMentions(keyword, active, filters = ref({}), anchor = ref
     const remaining = extending ? new Set(items.value.map(row => row.messageId)) : null
     const collected = []
     let before = append ? nextBefore : null
-    loading.value = true
-    error.value = ''
+    if (!silent) {
+      loading.value = true
+      error.value = ''
+    }
     if (!append && !background && !extending) {
       items.value = []; total.value = 0
       if (loadedRangeIndex !== rangeIndex) senders.value = []
       loadedScope = ''; loadedRangeIndex = -1
     }
-    if (!append && (!background || extending)) { hasMore.value = false; nextBefore = null }
+    if (!append && !silent) { hasMore.value = false; nextBefore = null }
     try {
       let data
       // 实时刷新保留已展开的历史范围，避免浏览旧消息时突然跳回第一页。
@@ -69,6 +76,7 @@ export function useChatMentions(keyword, active, filters = ref({}), anchor = ref
       } while (data.hasMore && before && (collected.length < target || remaining?.size ||
         (!append && anchor.value && !collected.some(row => row.messageId === anchor.value))))
       const rows = append ? [...items.value, ...collected] : collected
+      error.value = ''
       items.value = [...new Map(rows.map(row => [row.messageId, row])).values()]
       loadedScope = scope
       loadedRangeIndex = rangeIndex
@@ -77,7 +85,7 @@ export function useChatMentions(keyword, active, filters = ref({}), anchor = ref
       hasMore.value = !!data.hasMore
       nextBefore = data.nextBefore
     } catch (e) {
-      if (version === generation && (!current.signal.aborted || e.code==='CHAT_LOAD_TIMEOUT')) error.value = e.detail || e.message || '提及消息加载失败'
+      if (!silent && version === generation && (!current.signal.aborted || e.code==='CHAT_LOAD_TIMEOUT')) error.value = e.detail || e.message || '提及消息加载失败'
     } finally {
       if (version === generation) {
         loading.value = false

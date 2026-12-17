@@ -88,6 +88,9 @@ def generate(db,user,client,row,before,payload,data,statements,mode,excluded=0):
         task=dict(id=task_id,board_id=board['id'],month=item['month'],rows=item['rows'],
                   original=deepcopy(dict(board_id=board['id'],month=item['month'],rows=item['rows'])))
         payload['tasks'][task_id]=task;generated[task_id]=task
+    if data.settlement_scope=='special':
+        from special_settlement_amounts import reconcile
+        reconcile(before,payload,data.difference_reason)
     changes=work.mark_generated_statement_required(db,user,generated)
     saved=work.save(db,user,client.id,row,before,payload,'按首账期生成对账单',
         dict(months=months,superseded_boards=sorted(superseded),statement_requirements=changes,project_billing_period_changes=period_changes),

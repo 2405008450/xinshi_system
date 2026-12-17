@@ -36,8 +36,13 @@ def test_normal_statement_batch_export_stays_in_selected_scope(environment,monke
 def test_special_inline_invoice_export_and_new_board_are_independent(environment,monkeypatch):
     db,actor,project,state,board=generated(environment,monkeypatch)
     before=deepcopy(finance.record(db,'project',project.id).payload)
-    state=workspace.write(project.id,workspace.Write(revision=state['revision'],mode='special',action='edit_document',board_id=board['id'],data={'fields':{'name':'独立特殊结算演示'},'rows':[{'row_id':board['statement']['rows'][0]['line_id'],'fields':{'subtotal':'320.50','basis':'人工核对','quantity':'2'}}]}),db,actor)
+    state=workspace.write(project.id,workspace.Write(revision=state['revision'],mode='special',action='edit_document',difference_reason='协商金额',board_id=board['id'],data={'fields':{'name':'独立特殊结算演示'},'rows':[{'row_id':board['statement']['rows'][0]['line_id'],'fields':{'subtotal':'320.50','basis':'人工核对','quantity':'2'}}]}),db,actor)
     assert state['documents'][0]['statement']['totals']=={'CNY':'320.50'}
+    from special_settlement_amounts import apply_revenue
+    entry=dict(id='interpretation:'+str(project.id),client_id=str(project.client_id),module='interpretation',special=True)
+    apply_revenue(db,[entry])
+    assert entry['billing_totals']==state['documents'][0]['fee_summary']['actual']=={'CNY':'320.50'}
+    assert state['documents'][0]['fee_summary']['difference']=={'CNY':'220.50'}
     state=workspace.write(project.id,workspace.Write(revision=state['revision'],mode='special',action='set_special_invoice',board_id=board['id'],data={'invoice_required':True,'status':'issued','proofs':'演示发票资料','subject_key':'shenzhen'}),db,actor)
     docs=special.documents(db,actor)
     assert len(docs)==1 and docs[0]['totals']=={'CNY':'320.50'}
@@ -78,7 +83,7 @@ def test_special_invoice_request_uses_board_amount_and_does_not_write_project_in
     monkeypatch.setattr(requests,'batch_settings',lambda *_:{'revision':1,'users':[{'id':str(receiver.id),'name':receiver.full_name}],'user_ids':[str(receiver.id)]})
     monkeypatch.setattr('invoice_workflow.recipient_settings_by_subject',lambda *_:{})
     monkeypatch.setattr(requests,'commit_notices',lambda db,notices:db.commit())
-    state=workspace.write(project.id,workspace.Write(revision=state['revision'],mode='special',action='edit_document',board_id=board['id'],data={'rows':[{'row_id':board['statement']['rows'][0]['line_id'],'fields':{'subtotal':'388.00'}}]}),db,sender)
+    state=workspace.write(project.id,workspace.Write(revision=state['revision'],mode='special',action='edit_document',difference_reason='协商金额',board_id=board['id'],data={'rows':[{'row_id':board['statement']['rows'][0]['line_id'],'fields':{'subtotal':'388.00'}}]}),db,sender)
     refs=[requests.StatementRef(board_id=board['id'],revision=state['revision'])]
     preview=requests.preview(db,sender,project.id,statement_refs=refs)
     assert preview['projects'][0]['totals']=={'CNY':'388.00'}

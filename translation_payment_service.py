@@ -129,6 +129,10 @@ def read(db, project):
         proofs=proof_map.get(str(row.id),confirmation.get('proofs','') if index==0 else ''),
         matched_order_ids=match_map.get(str(row.id),[]),
         **confirmation_fields(row)).model_dump(mode='json') for index,row in enumerate(rows)]
+    from incoming_payments import index as incoming_index, registration
+    linked = incoming_index(db).get(str(project.id))
+    if linked:
+        values = registration(linked,{'payments':values})['payments']
     version = hashlib.sha256(json.dumps([str(finance.id) if finance else None,values,confirmation,
         [(str(row.confirmed_by),str(row.confirmed_at),str(row.updated_at)) for row in rows]],sort_keys=True).encode()).hexdigest()
     return dict(project_id=project.id,order_no=project.order_no,project_name=project.source_file_name or project.project_name,version=version,payments=values,confirmation=confirmation)

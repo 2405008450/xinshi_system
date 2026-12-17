@@ -11,6 +11,8 @@ def project(row):
         'id','order_no','project_name','client_id','client_short_name','client_name','sub_client_id',
         'sub_client_short_name','sub_client_name','client_manager','client_manager_name','client_primary_manager_names',
         'invoice_required','invoice_status','invoice_proofs','invoice_customer_sent','page_split',
+        'currency','totals_excl_tax','totals_incl_tax','calculated_totals_excl_tax','calculated_totals_incl_tax',
+        'adjusted_totals','adjusted_total','adjusted_total_incl_tax','discounted_totals',
         'billing_month','first_billing_period','second_billing_period','statement_status','project_status',
     )} | dict(first_billing_period=first,client_short_name=row.get('parent_client_short_name') or row.get('client_short_name'),
              payment_method=row.get('payment_method') or row.get('settlement_mode') or setting.get('payment_method') or 'individual',
@@ -85,7 +87,8 @@ def business_units(rows, boards, covered):
                        'payment_status':'full' if label=='已付全款' else 'unpaid' if label=='未付款' else 'mid' if 'mid' in states else 'deposit',
                        'ledger_root_ids':[row['id'] for row in members],
                        'ledger_months':sorted({row['billing_month'] for row in members if row.get('billing_month')}),
-                       'ledger_amounts':money_sum(row.get('billing_totals') for row in members),
+                       'ledger_amounts':{} if mode=='special' else money_sum(row.get('billing_totals') for row in members),
+                       'ledger_pending':mode=='special',
                        'ledger_received_totals':money_sum(row.get('received_totals') for row in members),
                        'ledger_payment_difference':money_sum(row.get('payment_difference') for row in members)})
     return attach(result,rows)

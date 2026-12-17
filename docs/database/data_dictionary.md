@@ -3800,3 +3800,6 @@ client_name_mode 支持 full/short/hidden，默认full；hidden_columns 兼容�
 - `customer_notice_section`：客户须知独立栏目。字段沿用须知公共结构：`id UUID` 主键、`module VARCHAR(20)` 固定 `customer`，`section_key VARCHAR(80)` 唯一，`title VARCHAR(100)`，`parent_id UUID` 同模块自关联，`sort_order INTEGER`，`has_content/is_active BOOLEAN`，`content_json JSONB`，`search_text TEXT`，`updated_by UUID` 用户关联，`updated_at/structure_updated_at TIMESTAMPTZ`。同模块父子外键、模块及ID组合唯一约束、父级排序索引。所有业务时间由现有须知服务按UTC+8生成和展示。
 - `customer_notice_attachment`：附件 `id UUID` 主键、`section_id UUID` 栏目外键及索引、`original_name VARCHAR(255)`、`storage_name VARCHAR(80)` 唯一、`content_type VARCHAR(255)`、`file_size INTEGER`（1～20MiB）、`uploaded_by UUID`、`uploaded_at TIMESTAMPTZ`。沿用须知附件目录隔离、权限及清理。创建入口：`tools/apply_customer_notices_migration.py`，重复执行仅检查并创建新表，不修改既有表。
 - `/project-notices/customer/*`：复用须知的栏目树、正文、全文检索、结构整理及附件接口；读取使用客户管理查看/编辑权限，写入使用 `clients:write`；与项目须知的数据表及权限相互独立。启动自动结构迁移保持关闭。
+
+### finance_payment_screenshot（四类项目共用的付款截图）
+id UUID 主键，account 收款账户代码，draft_key 在编时等于账户代码且唯一，确认后为空。content 长期业务截图引用与备注，results 按截图 UUID 保存 PaddleOCR 文本，revision 防止覆盖其他人的编辑。created_by、created_at 为创建人 UUID 和创建时间，confirmed_by、confirmed_name、confirmed_at 为确认人 UUID、姓名快照和确认时间。时间为带时区时间，接口按 UTC+8。按 account、confirmed_at 索引查询历史。

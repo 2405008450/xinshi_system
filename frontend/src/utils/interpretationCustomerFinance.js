@@ -1,3 +1,5 @@
+import {discountPreview} from './discountPreview.js'
+import {businessAmounts} from './businessFinanceAmounts.js'
 import {invoiceStatusLabels} from './documentRequirements.js'
 import {additionalFeeRates} from './additionalServiceFees.js'
 import {formatFinanceMoney,formatFinanceAmount,formatFinanceUnitPrice,formatFinanceTaxPrice} from './financeAmountDisplay.js'
@@ -89,6 +91,44 @@ export function interpretationWorkload(row,module='interpretation'){
   return `${row.quantity} ${row.unit}${hours}`
 }
 
+// 金额明细、其他财务窗口和修改记录共用。已调整的总价不能反推折前金额。
+export function discountLines(data,module='interpretation',basis,order){
+  const adjustments=data?.settlement_adjustments||[]
+  const lines=[]
+  for(const [key,tax,label] of [['excl','excl_tax','不含税'],['incl','incl_tax','含税'],['legacy','legacy','税口径未确认']]){
+    if(basis&&basis!==key&&key!=='legacy')continue
+    const active=adjustments.filter(row=>row[key+'_discount']!=null)
+    if(!active.length)continue
+    let bases
+    for(const row of active){
+      const rate=row[key+'_discount'],currency=row.currency,manual=row[key+'_amount']
+      const saved=order?.[tax==='legacy'?'adjusted_totals':'totals_'+tax]?.[currency]
+      let preview
+      if(manual==null&&saved!=null){
+        preview='折后金额 '+currency+' '+saved
+      }else{
+        if(!bases){
+          if(module==='interpretation'){
+            const money=row=>({...row,taxPrices:taxPriceForm(row.taxPrices||row.tax_prices)})
+            const draft={...emptyInterpretationFinance(),...data,settlement:data.settlement||{}}
+            for(const field of ['rates','fixed_totals','adjusted_totals'])draft[field]=(draft[field]||[]).map(money)
+            if(draft.overtime)draft.overtime={...money(draft.overtime),rates:(draft.overtime.rates||[]).map(money)}
+            bases=interpretationFinanceTotals(draft,tax,false,false)
+          }else{
+            const rates=(order?.price_lines||data.rates||[]).map(r=>({...r,taxPrices:taxPriceForm(r.taxPrices||r.tax_prices)}))
+            const model={...data,rates,salary_pricing:order?.price_lines?false:data.salary_pricing}
+            bases=order?.price_aggregate&&!order.children?.length||!order&&data.aggregate_children?{}:
+              businessAmounts(model,tax,order?.price_aggregate?order.children:null,false)
+          }
+        }
+        preview=discountPreview(bases[currency],rate,currency)
+      }
+      lines.push(label+'折扣 '+rate+'% · '+preview+(manual==null?'':' · 调整后金额 '+currency+' '+formatFinanceAmount(manual,module)))
+    }
+  }
+  return lines
+}
+
 export function financeSummary(data={},module='interpretation'){
   const priceSummary=(value,currency,unit='',totals=true)=>taxPriceSummary(value,currency,unit,totals,(amount,key)=>formatFinanceTaxPrice(amount,module,key))
   const rates=(data.rates||[]).map(row=>{
@@ -102,7 +142,10 @@ export function financeSummary(data={},module='interpretation'){
   }
   for(const row of data.adjusted_totals||[])rates.push(priceSummary(row.taxPrices||row.tax_prices,row.currency)||`原调整总价（税口径未确认）：${row.currency} ${formatFinanceAmount(row.amount,module)}`)
   for(const row of data.fixed_totals||[])rates.push(`固定收费：${priceSummary(row.taxPrices||row.tax_prices,row.currency)||row.currency+' '+formatFinanceAmount(row.amount,module)}`)
-  for(const row of data.settlement_adjustments||[])rates.push(`结算调整 ${row.currency}：${['excl','incl','legacy'].flatMap((key,index)=>[row[key+'_discount']!=null?['不含税','含税','税口径未确认'][index]+'折扣 '+row[key+'_discount']+'%':'',row[key+'_amount']!=null?'调整后金额 '+formatFinanceAmount(row[key+'_amount'],module):'']).filter(Boolean).join('；')}`)
+  rates.push(...discountLines(data,module))
+  for(const row of data.settlement_adjustments||[])for(const [key,label] of [['excl','不含税'],['incl','含税'],['legacy','税口径未确认']]){
+    if(row[key+'_amount']!=null&&row[key+'_discount']==null)rates.push(label+'调整后金额 '+row.currency+' '+formatFinanceAmount(row[key+'_amount'],module))
+  }
   if(data.invoice){
     const labels=invoiceStatusLabels
     rates.push(`发票状态：${labels[data.invoice.invoice_status]||'未开票'}`)

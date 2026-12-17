@@ -7,14 +7,13 @@
           <template v-if="canReadProjects">
             <el-button @click="openDocument('quotation')">报价单</el-button>
             <el-button @click="openDocument('statement')">对账单</el-button>
-            <el-button @click="openInvoice">发票</el-button><el-button @click="openSpecial">特殊结算</el-button><el-button @click="ledgerVisible=true">查账追账</el-button>
+            <el-button @click="openInvoice">发票</el-button><el-button @click="openSpecial">特殊结算</el-button>
           </template>
           <TableColumnSettings v-model="selectedKeys" settings-key="interpretation-customer-finance" :columns="columns" @reset="resetColumns" />
         </div>
       </div>
     </template>
     <CustomerQuotationDialog v-if="quotationVisible" v-model="quotationVisible" module="interpretation" :projects="documentProjects" :focus-board-id="actionRow?.statementBoardId" :query="queryParams()" @saved="saved" />
-    <BusinessFinanceLedgerDialog ref="ledgerRef" @price="openPrice" @statement="row=>openDocument('statement',row)" @invoice="row=>openDocument('invoice',row)" v-if="ledgerVisible" v-model="ledgerVisible" module="interpretation" :query="queryParams()" />
     <InterpretationStatementDialog v-if="statementVisible" v-model="statementVisible" :project-id="actionRow?.id" :projects="documentProjects" :focus-board-id="actionRow?.statementBoardId" :query="queryParams()" :initial-mode="specialEntry?'special':undefined" />
     <FinanceInvoiceWorkspace module="interpretation" v-if="invoiceVisible" v-model="invoiceVisible" :scope-order="actionRow?{id:actionRow.billing_root_id||actionRow.id,clientId:actionRow.client_id}:undefined" :query="queryParams()"
       :can-write="canWrite" @saved="saved" @statement="openDocument('statement',actionRow)" @price="openPrice(actionRow)" />
@@ -55,10 +54,11 @@
               <strong>{{currency}}</strong><ReadonlyField :model-value="baseAmount(row,currency,field)" source="auto" />
               <template v-if="canWrite&&row.ready"><label>折扣（%）<el-input-number :model-value="amountAdjustment(row,currency)[amountPrefix(field)+'_discount']" :min="1" :max="99" :precision="0" :controls="false" placeholder="01–99" :disabled="settlementSaving.has(row.id)" @change="value=>saveAmountCell(row,currency,amountPrefix(field)+'_discount',value)" /></label><label>调整后价格<el-input-number :model-value="amountAdjustment(row,currency)[amountPrefix(field)+'_amount']" :min="0" :precision="2" :controls="false" placeholder="选填，优先于折扣" :disabled="settlementSaving.has(row.id)" @change="value=>saveAmountCell(row,currency,amountPrefix(field)+'_amount',value)" /></label></template>
               <template v-else><small>折扣：{{amountAdjustment(row,currency)[amountPrefix(field)+'_discount']??'—'}}%</small><small>调整后价格：{{amountAdjustment(row,currency)[amountPrefix(field)+'_amount']??'—'}}</small></template>
+              <small v-if="amountAdjustment(row,currency)[amountPrefix(field)+'_discount']!=null">{{discountPreview(baseAmount(row,currency,field),amountAdjustment(row,currency)[amountPrefix(field)+'_discount'],currency)}}</small>
               <strong>结算总价：{{row[field]?.[currency]??'待填写'}}</strong>
             </div>
 </template></FinanceAmountCell>
-          <template v-else-if="column.key==='payment_status'"><span>{{cell(row,column.key)}}</span><el-button v-if="canWrite" link type="primary" @click="(row.effective_settlement_mode||row.settlement_mode)==='special'?openDocument('statement',row):openPrice(row)">登记／修改付款</el-button></template>
+          <template v-else-if="column.key==='payment_status'"><IncomingStatus :row="row">{{cell(row,column.key)}}</IncomingStatus><el-button v-if="canWrite" link type="primary" @click="(row.effective_settlement_mode||row.settlement_mode)==='special'?openDocument('statement',row):openPrice(row)">登记／修改付款</el-button></template>
           <template v-else-if="column.key==='rates'&&row.pricing_mode==='fixed'"><span class="finance-text">{{cell(row,column.key)}}</span></template>
           <template v-else-if="column.key==='rates'&&row.pricing_mode!=='fixed'"><span class="finance-text">{{financeSummary({rates:row.payload?.rates||[],has_overtime:row.payload?.has_overtime,overtime:row.payload?.overtime})}}</span><InlineInterpretationRates v-if="canWrite&&row.ready" :row="row" @saved="saved"/></template>
           <template v-else-if="['rates','workload'].includes(column.key)&&row.pricing_mode!=='fixed'&&row.payload?.rates?.length">
@@ -80,7 +80,7 @@
     </el-table>
     <el-pagination v-model:current-page="page" :total="total" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" layout="sizes, total, prev, pager, next" @current-change="load"  @size-change="page=1;load()"/>
     <details v-if="!embeddedProjects"><summary style="cursor:pointer;font-weight:600">当前筛选金额小计</summary><el-descriptions :column="3" border>
-      <el-descriptions-item label="总价／项目金额"><FinanceAmountCell :excl="totalsExclTax" :incl="totalsInclTax" :project="billingTotals"/></el-descriptions-item>
+      <el-descriptions-item label="总价／项目计费金额"><FinanceAmountCell :excl="totalsExclTax" :incl="totalsInclTax" :project="billingTotals"/></el-descriptions-item>
       <el-descriptions-item label="计费合计"><span class="finance-text">{{formatFinanceAmounts(billingTotals)}}</span></el-descriptions-item>
     </el-descriptions></details>
     <p v-if="!embeddedProjects && incomplete">{{incomplete}} 个项目尚未填写计费金额。</p>
@@ -88,6 +88,8 @@
 <FinanceChangeHistoryDialog v-model="historyVisible" module="interpretation" :project-id="historyOrder?.id" :order-no="historyOrder?.order_no"/>
 </template>
 <script setup>
+import {discountPreview} from '@/utils/discountPreview'
+import IncomingStatus from '@/components/common/IncomingStatus.vue'
 import FinanceManagerFilterButton from '@/components/common/FinanceManagerFilterButton.vue'
 import InterpretationTableDocuments from '@/components/common/InterpretationTableDocuments.vue'
 import {requestInterpretationPricingModeSwitch} from '@/utils/interpretationPricingModeSwitch'
@@ -119,7 +121,6 @@ import {hasPermission} from '@/utils/permission'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 import FinanceManagerNameSelect from '@/components/common/FinanceManagerNameSelect.vue'
 import CustomerQuotationDialog from '@/components/common/CustomerQuotationDialog.vue'
-import BusinessFinanceLedgerDialog from '@/components/common/BusinessFinanceLedgerDialog.vue'
 import InterpretationStatementDialog from '@/components/common/InterpretationStatementDialog.vue'
 import FinanceInvoiceWorkspace from '@/components/common/FinanceInvoiceWorkspace.vue'
 import ProjectListRowActions from '@/components/common/ProjectListRowActions.vue'
@@ -132,7 +133,7 @@ import OrderBillingPeriodDialog from '@/components/common/OrderBillingPeriodDial
 const billingTarget=ref(null)
 import AdvancedFilterPopover from '@/components/common/AdvancedFilterPopover.vue'
 const emit=defineEmits(['saved'])
-function saved(){emit('saved');void load();void ledgerRef.value?.reload()}
+function saved(){emit('saved');void load()}
 const props=defineProps({clientId:{type:[String,Number],default:''},clientScope:Boolean,embeddedProjects:Boolean})
 const columns=[
   {key:'order_no',label:'订单号',width:155},
@@ -147,11 +148,11 @@ const columns=[
   {key:'billing_month',label:'账单月份',width:105},
   {key:'rates',label:'客户单价',width:186},
   {key:'workload',label:'工作量统计',width:155},
-  {key:'totals_excl_tax',label:'总价／项目金额',width:250},
+  {key:'totals_excl_tax',label:'总价／项目计费金额',width:250},
   {key:'explanation',label:'内部/客户说明',width:165},
   {key:'payment_status',label:'付款状态',width:140},
-  {key:'received_totals',label:'实际付款（各期累计）',width:155},
-  {key:'payment_difference',label:'付款差额（实付－应付）',width:165},
+  {key:'received_totals',label:'实收金额',width:155},
+  {key:'payment_difference',label:'付款差额（实收－应收）',width:165},
   {key:'totals',label:'原总价（税口径未确认）',width:185},
   {key:'adjusted_totals',label:'调整后总价',width:145},
 ]
@@ -164,7 +165,7 @@ const {selectedKeys,isVisible,reset:resetColumns}=useTableColumns('interpretatio
 const visibleColumns=computed(()=>columns.filter(col=>isVisible(col.key)))
 const canWrite=hasPermission('projects:write'),selfName=localStorage.getItem('user_full_name')||localStorage.getItem('user_name')||'当前用户'
 const canReadProjects=hasPermission('projects:read')||canWrite
-const ledgerRef=ref(null),ledgerVisible=ref(false),specialEntry=ref(false)
+const specialEntry=ref(false)
 function openInvoice(){actionRow.value=null;invoiceVisible.value=true}
 function openSpecial(){actionRow.value=null;specialEntry.value=true;statementVisible.value=true}
 const quotationVisible=ref(false),statementVisible=ref(false),invoiceVisible=ref(false)

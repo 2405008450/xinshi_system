@@ -1,6 +1,56 @@
 <template>
-  <span class="chat-sticker" :class="{ 'is-small': small }" :style="{ '--fur': colors[sticker.fur] }">
-    <svg viewBox="0 0 100 80" fill="none" stroke="#393445" stroke-width="2.6"
+  <span class="chat-sticker" :class="{ 'is-small': small, 'is-compact': compact }" :style="{ '--fur': colors[sticker.fur] }">
+    <ChatReactionCat v-if="prop === 'reaction'" :face="face" />
+    <svg v-else-if="face === 'bow' || face === 'kneel'" viewBox="0 0 100 80" fill="none" stroke="#393445" stroke-width="2.5"
+      stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <ellipse cx="52" cy="73" rx="40" ry="4" fill="#354969" opacity=".1" stroke="none" />
+      <g v-if="face === 'bow'">
+        <!-- 橘猫深鞠躬，尾巴还翘着，腰先闪了。 -->
+        <path d="M77 44Q94 44 91 28" stroke-width="10"/>
+        <path d="M77 44Q94 44 91 28" stroke="var(--fur)" stroke-width="5"/>
+        <path fill="var(--fur)" d="M34 27Q45 13 68 24Q85 31 81 52L79 69Q78 74 67 72L58 72Q53 70 58 64L61 62L58 50L39 48Z"/>
+        <path fill="#fff5dc" stroke="none" d="M44 43Q64 42 66 58L61 56L59 49L46 47Z"/>
+        <path d="M70 57L69 63Q63 65 65 71M73 33L67 36M77 39L71 42" stroke-width="2"/>
+        <path fill="var(--fur)" d="M42 47L53 47Q58 61 49 68Q43 72 39 65L36 58Z"/>
+        <path fill="var(--fur)" d="M9 43L6 26Q5 21 11 23L23 29Q29 26 36 27L44 17Q48 13 50 19L54 34Q64 46 55 56Q49 64 29 65Q10 66 7 53Q6 48 9 43Z"/>
+        <path fill="#f89085" stroke="none" d="M12 38L11 28L20 33ZM40 29L46 21L49 32Z"/>
+        <path d="M24 33L26 36M29 32L31 36M35 32L36 35" opacity=".35"/>
+        <path d="M14 47L21 49L15 53M38 44L31 49L39 50" stroke-width="3"/>
+        <path fill="#ff928e" d="M23 58Q26 50 31 57Z" stroke-width="2"/>
+        <path d="M13 57L17 56M38 54L42 53" stroke="#ed7867" stroke-width="3.4"/>
+        <path d="M10 53L3 53M12 58L5 61M48 48L57 45M49 53L58 54" stroke-width="1.8"/>
+        <path fill="#7bdcff" d="M46 32Q39 45 48 43Q54 42 46 32Z" stroke-width="1.6"/>
+        <path d="M18 18Q22 10 30 9M26 20L32 16" stroke="#7586af" stroke-width="2.6"/>
+        <path fill="#ffe56c" stroke="#de5344" stroke-width="2.3" d="M62 19L54 7L66 11L73 2L74 13L86 10L76 23L75 18L69 20L67 16Z"/>
+      </g>
+      <g v-else>
+        <!-- 双爪合十、泪眼汪汪，膝盖着地还向前滑。 -->
+        <path d="M72 18H87M78 26H96M81 34H89M85 56H97" stroke="#789cca" stroke-width="3"/>
+        <path d="M64 61Q84 57 79 45" stroke-width="10"/>
+        <path d="M64 61Q84 57 79 45" stroke="var(--fur)" stroke-width="5"/>
+        <path fill="var(--fur)" d="M34 40L56 34Q67 44 66 58L76 62Q85 60 85 67Q85 72 78 72H29Q20 72 23 64Q25 59 34 60Z"/>
+        <path fill="#ffd4ae" d="M42 60Q49 63 62 60" stroke-width="2"/>
+        <path fill="var(--fur)" d="M55 54Q64 57 61 64L72 65Q80 62 80 68Q80 73 74 73H43Q34 73 36 66Q38 60 48 61"/>
+        <path d="M62 64L56 66M73 68L73 71" stroke-width="1.8"/>
+        <path fill="var(--fur)" d="M15 21L14 7Q14 3 18 5L30 11Q40 8 49 11L60 5Q65 2 65 8L64 21Q74 34 62 42Q55 47 37 46Q16 46 12 36Q9 29 15 21Z"/>
+        <path fill="#fa9695" stroke="none" d="M18 17L18 9L26 14ZM54 14L61 9L60 18Z"/>
+        <path d="M33 14L34 16M39 13V16M45 14L44 16" opacity=".35"/>
+        <path d="M14 32L6 31M16 37L8 40M59 31L70 29M59 36L69 39" stroke-width="1.8"/>
+        <g v-for="x in [25,48]" :key="x" :transform="'translate(' + x + ' 28)'">
+          <ellipse rx="6.7" ry="7.5" fill="#393445"/>
+          <circle cx="-2" cy="-2.5" r="3" fill="white" stroke="none"/>
+          <circle cx="2.5" cy="1" r="1.5" fill="white" stroke="none"/>
+          <path d="M-6 4Q0 1 6 4L5 12Q0 17-5 12Z" fill="#82deff" stroke="#498bbd" stroke-width="1.3"/>
+        </g>
+        <path d="M20 19L26 17M47 17L53 19" stroke-width="2"/>
+        <ellipse cx="36" cy="37" rx="3.5" ry="4" fill="#ff8d90" stroke-width="2"/>
+        <path fill="var(--fur)" d="M32 53L27 44Q25 40 21 43Q17 46 24 56Q27 60 35 57"/>
+        <path fill="var(--fur)" d="M48 47Q42 55 33 48L29 43Q25 40 24 45Q24 52 31 57Q45 66 54 51"/>
+        <path d="M7 68L16 70L11 59L21 65" stroke="#f18b33" stroke-width="3"/>
+        <path d="M10 75H33M53 76H70M88 70H97" stroke="#83aed6" stroke-width="2.2"/>
+      </g>
+    </svg>
+    <svg v-else viewBox="0 0 100 80" fill="none" stroke="#393445" stroke-width="2.6"
       stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       <ellipse cx="50" cy="72" rx="37" ry="5" fill="#354969" opacity=".09" stroke="none" />
       <g :transform="pose">
@@ -106,14 +156,15 @@
         <path v-if="!['clock','lens'].includes(prop)" d="M62 70q0-11 10-11 10 0 8 11-10 6-18 0Z"/>
       </g>
     </svg>
-    <span>{{ sticker.label }}</span>
+    <span>{{ compact ? sticker.name : sticker.label }}</span>
   </span>
 </template>
 
 <script setup>
 import { computed } from 'vue'
-const props = defineProps({ sticker: { type: Object, required: true }, small: Boolean })
-const colors = { orange: '#ffc06c', slate: '#bdcbe1', cream: '#fff0d1', rose: '#ffbdc3', lilac: '#d5c4ff', mint: '#a8e5d9' }
+import ChatReactionCat from './ChatReactionCat.vue'
+const props = defineProps({ sticker: { type: Object, required: true }, small: Boolean, compact: Boolean })
+const colors = { orange: '#ffc06c', slate: '#bdcbe1', cream: '#fff0d1', rose: '#ffbdc3', lilac: '#d5c4ff', mint: '#a8e5d9', coral: '#ff866c' }
 const face = computed(() => props.sticker.face)
 const prop = computed(() => props.sticker.prop)
 const pose = computed(() => {
@@ -128,4 +179,6 @@ const pose = computed(() => {
 .chat-sticker svg{display:block;width:108px;max-width:100%;height:auto}
 .chat-sticker.is-small{font-size:11px;font-weight:500;line-height:1.3;overflow-wrap:anywhere;text-wrap:balance}
 .chat-sticker.is-small svg{width:65px}
+.chat-sticker.is-compact{gap:0;color:#43536a}
+.chat-sticker.is-compact svg{width:48px}
 </style>

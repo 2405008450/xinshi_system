@@ -27,7 +27,7 @@
           <span :class="{ 'reference-mention-highlight': part.highlight }">
             <template v-for="(seg, segIndex) in splitUrgentText(part.text)" :key="segIndex">
               <span v-if="seg.urgent" class="reference-urgent-badge">急</span>
-              <ScreenshotText v-else :text="seg.text" :chat-message-id="node.id" :chat-kind="projectType" />
+              <ScreenshotText v-else chat-stickers :text="seg.text" :chat-message-id="node.id" :chat-kind="projectType" />
             </template>
           </span>
         </template>

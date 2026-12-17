@@ -2350,6 +2350,8 @@ app.include_router(system_change_audit_router)
 
 from finance_collection_followup import router as finance_collection_followup_router
 app.include_router(finance_collection_followup_router)
+from finance_payment_screenshots import router as payment_screenshots_router
+app.include_router(payment_screenshots_router)
 from finance_delegated_invoice import router as finance_delegated_invoice_router
 app.include_router(finance_delegated_invoice_router)
 from business_options import router as business_options_router

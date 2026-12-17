@@ -38,7 +38,7 @@ import {hasPermission} from '@/utils/permission'
 const props=defineProps({module:{type:String,required:true},clientId:{type:[String,Number],default:''},clientScope:Boolean,embeddedProjects:Boolean})
 const taxPriceSummary=(value,currency,unit='',totals=true)=>rawTaxPriceSummary(value,currency,unit,totals,(amount,key)=>formatFinanceTaxPrice(amount,props.module,key))
 const moduleLabel=computed(()=>props.module==='annotation'?'标注':'招聘')
-const columns=[{key:'order_no',label:'订单号',width:180},{key:'project_name',label:'项目名称',width:220},{key:'client_name',label:'客户',width:150},{key:'project_status',label:'项目状态',width:150},{key:'unit_prices',label:'客户单价（按税口径）',width:300},{key:'totals_excl_tax',label:'总价／项目金额',width:230}]
+const columns=[{key:'order_no',label:'订单号',width:180},{key:'project_name',label:'项目名称',width:220},{key:'client_name',label:'客户',width:150},{key:'project_status',label:'项目状态',width:150},{key:'unit_prices',label:'客户单价（按税口径）',width:300},{key:'totals_excl_tax',label:'总价／项目计费金额',width:230}]
 const {selectedKeys,isVisible,reset:resetColumns}=useTableColumns(`${props.module}-customer-finance`,columns,columns.map(row=>row.key),{keyAliases:{totals_incl_tax:'totals_excl_tax'}})
 const visibleColumns=computed(()=>columns.filter(row=>isVisible(row.key)))
 const canWrite=hasPermission('projects:write'),editor=ref(),filters=reactive({keyword:''}),rows=ref([]),total=ref(0),page=ref(1),limit=ref(10),loading=ref(false),error=ref(''),totalsExcl=ref({}),totalsIncl=ref({}),missingTotals=ref({})

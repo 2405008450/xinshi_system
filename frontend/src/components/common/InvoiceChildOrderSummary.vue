@@ -13,7 +13,7 @@
         <el-table-column label="是否需发票" width="110">
           <template #default="{row}">{{ documentRequirementLabel(special?row.specialInvoiceRequired:invoiceRequirement(row)) }}</template>
         </el-table-column>
-        <el-table-column label="总价／项目金额" min-width="230"><template #default="{row}"><FinanceAmountCell :excl="row.totalsExclTax" :incl="row.totalsInclTax" :project="row.billingTotals"><template #default="{basis}"><ReadonlyField :model-value="formatTotals(row[basis==='incl'?'totalsInclTax':'totalsExclTax'],row[basis==='incl'?'adjustedTotalsInclTax':'adjustedTotalsExclTax'])" source="auto"/><OrderPriceDetails :order="row" :side="basis"/></template></FinanceAmountCell></template></el-table-column>
+        <el-table-column label="总价／项目计费金额" min-width="230"><template #default="{row}"><FinanceAmountCell :excl="row.totalsExclTax" :incl="row.totalsInclTax" :project="row.billingTotals"><template #default="{basis}"><ReadonlyField :model-value="formatTotals(row[basis==='incl'?'totalsInclTax':'totalsExclTax'],row[basis==='incl'?'adjustedTotalsInclTax':'adjustedTotalsExclTax'])" source="auto"/><OrderPriceDetails :order="row" :side="basis"/></template></FinanceAmountCell></template></el-table-column>
         <el-table-column v-if="allowOpen||allowStatement" label="操作" :width="allowStatement?150:100">
           <template #default="{row}">
             <el-button v-if="allowOpen&&!row.fixedPricingFrom" link type="primary" @click="emit('invoice',row)">开具</el-button>

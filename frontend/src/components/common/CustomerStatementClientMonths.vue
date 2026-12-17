@@ -17,10 +17,11 @@
                   <el-select :model-value="entry.client.progress||'not_started'" :disabled="!canWrite||progressSaving.has(monthKey(client,entry))" size="small" :aria-label="`${entry.month} ${settlementScope==='special'?'特殊结算':'对账单'}进度`" style="width:115px" @click.stop @mousedown.stop @dragstart.prevent.stop @change="saveProgress(entry,$event)">
                     <el-option label="未开始" value="not_started" /><el-option label="部分完成" value="partial" /><el-option label="全部完成" value="completed" />
                   </el-select>
+                  <el-button v-if="canExpand" size="small" @mousedown.stop @keydown.stop @dragstart.prevent.stop @click.stop="emit('invoice',{clientId:client.id,name:client.shortName||client.name,months:[entry.month],periodNumber})">发票</el-button>
                 </div>
               </template>
               <CustomerStatementSubClientWorkspaces v-if="required&&settlementScope!=='special'" :client="entry.client" :month="entry.month" :period-number="periodNumber" :manager-query="managerQuery" />
-              <CustomerStatementClientWorkspace :client="entry.client" :month="entry.month" :period-number="periodNumber" :settlement-scope="settlementScope" :required="required" :moving="moving" :manager-query="managerQuery" @invoice="emit('invoice',$event)" @move-client="emit('move-client',$event)" />
+              <CustomerStatementClientWorkspace :client="entry.client" :month="entry.month" :period-number="periodNumber" :settlement-scope="settlementScope" :required="required" :moving="moving" :manager-query="managerQuery" @move-client="emit('move-client',$event)" />
             </el-collapse-item>
           </el-collapse>
         </el-collapse-item>

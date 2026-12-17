@@ -11,7 +11,7 @@ from routers.auth import get_current_user,require_any_permission
 from chat_time import now,api_time
 from annotation_progress_time import business_datetime
 
-Module=Literal['translation','interpretation','annotation','recruitment']
+Module=Literal['all','translation','interpretation','annotation','recruitment']
 class FinanceCollectionFollowup(Base):
     __tablename__='finance_collection_followup'
     id=Column(Uuid,primary_key=True,default=uuid4)
@@ -50,16 +50,20 @@ def clients(module:Module,only_mine:bool=False,manager_ids:list[UUID]|None=Query
     from finance_manager_scope import manager_fields
     from sqlalchemy import func
     fields=manager_fields(db,user,manager_ids,only_mine,client_manager,manager_basis,excluded_customers=excluded_customers)
-    if module=='translation':
-        import crud
-        model=TranslationProject
-        projects=db.query(model).outerjoin(Client,model.client_id==Client.id).outerjoin(SubClient,model.sub_client_id==SubClient.id).filter(model.annotation_migrated_at.is_(None))
-        projects=crud._apply_translation_project_filters(projects,field_filters=fields)
-    else:
-        from translation_revenue import other_project_query
-        model,projects=other_project_query(db,module,None,fields,None)
-        if projects is None:return {'items':[],'total':0}
-    ids=projects.with_entities(func.coalesce(model.client_id,SubClient.parent_client_id)).distinct()
+    ids=[]
+    for module in (['translation','interpretation','annotation','recruitment'] if module=='all' else [module]):
+        if module=='translation':
+            import crud
+            model=TranslationProject
+            projects=db.query(model).outerjoin(Client,model.client_id==Client.id).outerjoin(SubClient,model.sub_client_id==SubClient.id).filter(model.annotation_migrated_at.is_(None))
+            projects=crud._apply_translation_project_filters(projects,field_filters=fields)
+        else:
+            from translation_revenue import other_project_query
+            model,projects=other_project_query(db,module,None,fields,None)
+            if projects is None:continue
+        ids.append(projects.with_entities(func.coalesce(model.client_id,SubClient.parent_client_id)).distinct())
+    if not ids:return {'items':[],'total':0}
+    ids=ids[0].union(*ids[1:]) if len(ids)>1 else ids[0]
     query=db.query(Client).filter(Client.id.in_(ids))
     if client_id:query=query.filter(Client.id==client_id)
     total=query.count()
@@ -68,7 +72,8 @@ def clients(module:Module,only_mine:bool=False,manager_ids:list[UUID]|None=Query
 @router.get('/summary')
 def summary(module:Module,client_ids:list[UUID]=Query(...,min_length=1,max_length=500),person_id:UUID|None=None,db=Depends(get_db)):
     ready(db);model=FinanceCollectionFollowup
-    query=db.query(model.client_id,model.person_id,model.person_name,func.count(model.id),func.max(model.occurred_at)).filter(model.module==module,model.client_id.in_(client_ids))
+    query=db.query(model.client_id,model.person_id,model.person_name,func.count(model.id),func.max(model.occurred_at)).filter(model.client_id.in_(client_ids))
+    if module!="all":query=query.filter(model.module==module)
     if person_id:query=query.filter(model.person_id==person_id)
     clients={str(uid):dict(client_id=str(uid),count=0,people=[]) for uid in client_ids}
     people={};client_people={str(uid):{} for uid in client_ids}
@@ -88,7 +93,8 @@ def summary(module:Module,client_ids:list[UUID]=Query(...,min_length=1,max_lengt
 def listing(client_id:UUID,module:Module,person_id:UUID|None=None,skip:int=Query(0,ge=0),limit:int=Query(20,ge=1,le=100),db=Depends(get_db)):
     ready(db)
     if not db.get(Client,client_id):raise HTTPException(404,'客户不存在')
-    query=db.query(FinanceCollectionFollowup).filter_by(client_id=client_id,module=module)
+    query=db.query(FinanceCollectionFollowup).filter_by(client_id=client_id)
+    if module!="all":query=query.filter_by(module=module)
     if person_id:query=query.filter_by(person_id=person_id)
     total=query.count();rows=query.order_by(FinanceCollectionFollowup.occurred_at.desc(),FinanceCollectionFollowup.id.desc()).offset(skip).limit(limit).all()
     return {'items':[serialize(row) for row in rows],'total':total}

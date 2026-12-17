@@ -46,9 +46,9 @@
       <ReadonlyField :model-value="calculationText" source="auto" />
       <details class="sheet-disclosure">
         <summary>折扣</summary>
-        <ReadonlyField v-if="readonly" :model-value="draft[discountKey]==null?'—':String(draft[discountKey]).padStart(2,'0')+' 折'" source="auto" />
+        <ReadonlyField v-if="readonly" :model-value="draft[discountKey]==null?'—':draft[discountKey]+'%'" source="auto" />
         <OrderDiscountField v-else v-model="draft[discountKey]" :label="amountLabel+'折扣'" @commit="commit(discountKey)" />
-      <small v-if="discountedAmount!=null">折后 {{row.totalAdjustment?.currency||draft.currency}} {{formatFinanceAmount(discountedAmount,'translation')}}</small>
+        <small v-if="draft[discountKey]!=null">{{discountText}}</small>
       </details>
       <component :is="pricingMode==='fixed'?'div':'details'" v-if="!row.priceAggregate && !row.fixedPricingFrom" class="sheet-disclosure">
         <small v-if="pricingMode==='fixed'">登记金额</small>
@@ -80,6 +80,7 @@
 </template>
 
 <script setup>
+import {orderDiscountPreview} from '@/utils/discountPreview'
 import ProjectBillingPeriods from './ProjectBillingPeriods.vue'
 import {formatFinanceAmount} from '@/utils/financeAmountDisplay'
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
@@ -118,6 +119,11 @@ const currencies=['CNY','USD','HKD','EUR','GBP','JPY']
 const amountKey=computed(()=>props.field==='totalInclTax'?'adjustedTotalInclTax':'adjustedTotal')
 const adjustmentKey=computed(()=>props.field==='totalInclTax'?'totalAdjustmentIncl':'totalAdjustmentExcl')
 const discountKey=computed(()=>props.field==='totalInclTax'?'discountIncl':'discountExcl')
+const discountText=computed(()=>{
+  const incl=props.field==='totalInclTax'
+  const totals=props.row.priceAggregate?props.row[incl?'calculatedTotalsInclTax':'calculatedTotalsExclTax']:amounts.value
+  return orderDiscountPreview({...props.row,...draft.value},incl?'incl':'excl',totals)
+})
 const discountedAmount=computed(()=>props.row.discountedTotals?.[props.field==='totalInclTax'?'inclTax':'exclTax'])
 const usesOrderAdjustment=computed(()=>props.row.priceAggregate||pricingMode.value==='fixed')
 const adjustmentPlaceholder=computed(()=>props.row.priceAggregate?'采用下级汇总':props.row.fixedPricingFrom?'选填':'采用登记金额')

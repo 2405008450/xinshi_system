@@ -14,14 +14,15 @@
     <p>匹配 {{matched.length}} 个项目。<el-button link @click="filters.workload='missing';apply()">未填{{module==='recruitment'?'人数':'工作量'}} {{processed.filter(row=>!row.completion.workload).length}} 项</el-button><el-button link @click="filters.price='missing';apply()">未填单价 {{processed.filter(row=>!row.completion.price).length}} 项</el-button></p>
     <el-table ref="processTable" v-loading="loading" :data="pageRows" :cell-style="cellBorder" @expand-change="expandRow" @sort-change="changeColumnSort" border row-key="id">
       <el-table-column type="index" label="序号" width="65" align="center" fixed="left" :index="index=>(page-1)*unifiedPageSize+index+1"/>
-      <el-table-column v-for="column in processColumns" :key="column.key" :prop="column.key" :label="column.label" :min-width="column.width" sortable="custom">
+      <el-table-column v-if="module==='all'" label="项目类型" width="100"><template #default="{row}">{{ledgerTypes[row.module]}}</template></el-table-column>
+      <el-table-column v-for="column in processColumns"  :key="column.key" :prop="column.key" :label="column.label" :min-width="column.width" sortable="custom">
         <template #header><ConfiguredColumnHeaderFilter :definition="columnDefinition(column)" :model-value="columnFilterDraft[column.key]" @update:model-value="value=>changeColumnFilter(column.key,value)" @change="applyColumnFilters" /></template>
         <template #default="{row}">
           <template v-if="['order_no','project_name','client_name','manager_name'].includes(column.key)">
             {{row[column.key]||'-'}}<FinancePageSplitHint v-if="column.key==='order_no'" :row="row" />
           </template>
           <template v-else-if="column.key==='boards'"><span v-if="!row.statement_required">无需对账单</span><span v-else-if="!row.statement_known">待核对</span><el-button v-else-if="!row.boards.length" link type="warning" @click="emit('statement',row)">尚无有效对账单 · 打开</el-button><el-button v-for="(board,index) in row.boards" :key="board.id||board.boardId||index" link type="primary" @click="emit('statement',{...row,statementBoardId:board.id||board.boardId})">{{board.number||board.boardName||board.name||'有效对账单 '+(index+1)}}</el-button></template>
-          <template v-else><FinanceProcessCompletionCell :module="module" :row="row" :field="column.key" @price="emit('price',$event)"/><FinanceWorkloadConsistencyCell v-if="column.key==='workload'" :module="module" :row="row" @price="emit('price',$event)"/></template>
+          <template v-else><FinanceProcessCompletionCell :module="row.module" :row="row" :field="column.key" @price="emit('price',$event)"/><FinanceWorkloadConsistencyCell v-if="column.key==='workload'" :module="row.module" :row="row" @price="emit('price',$event)"/></template>
         </template>
       </el-table-column>
       <el-table-column label="操作" width="150" fixed="right"><template #default="{row}"><el-button v-if="(row.effective_settlement_mode||row.settlement_mode||row.paymentMethod)==='special'" link @click="emit('statement',{...row,auditStatementMode:'special'})">特殊结算</el-button><el-button v-else link @click="emit('price',row)">价格与付款</el-button></template></el-table-column>
@@ -29,6 +30,7 @@
   </section>
 </template>
 <script setup>
+import {ledgerTypes,selectedModules} from '@/utils/ledgerTypes'
 import FinancePageSplitHint from './FinancePageSplitHint.vue'
 import ConfiguredColumnHeaderFilter from './ConfiguredColumnHeaderFilter.vue'
 import {financeProcessColumns,financeProcessFieldValue,arrangeFinanceProcessRows} from '@/utils/financeProcessTable'
@@ -63,10 +65,16 @@ const requirementFilters=[{key:'quotation',label:'报价单需求'},{key:'statem
 const advancedVisible=ref(false)
 const advancedKeys=['unitConsistency','statisticsConsistency','direction',...requirementFilters.map(field=>field.key)]
 const advancedCount=computed(()=>advancedKeys.filter(key=>!!filters[key]).length)
-const filters=reactive({keyword:'',workload:'',price:'',statement:'',unitConsistency:'',statisticsConsistency:'',direction:'',quotation:'',statementRequirement:'',tax:'',months:[]}),rows=ref([]),documents=ref([]),loading=ref(false),error=ref(''),progressError=ref(''),known=ref(false),page=ref(1),keyword=ref('')
+const filters=reactive({keyword:'',workload:'',price:'',statement:'',unitConsistency:'',statisticsConsistency:'',direction:'',quotation:'',statementRequirement:'',tax:'',months:[]}),rows=ref([]),loading=ref(false),error=ref(''),progressError=ref(''),page=ref(1),keyword=ref('')
 const processColumns=computed(()=>financeProcessColumns.map(column=>column.key==='workload'&&props.module==='recruitment'?{...column,label:'人数填写'}:column))
-const processed=computed(()=>normalizeFinanceProcessRows(rows.value.filter(row=>!row.billed_by_parent),props.module,row=>({...row,client_name:financeClientShortName(row),statement_required:props.module==='translation'?(row.statementRequired??row.statement_required)===true:row.payload?.settlement?.statement_required!==false,statement_known:props.module==='translation'?Array.isArray(row.statementStatus??row.statement_status):known.value,boards:props.module==='translation'?(row.statementStatus??row.statement_status??[]):documents.value.filter(board=>board.status==='active'&&board.project_ids.includes(row.billing_root_id||row.rootId||row.id))})))
-const baseMatched=computed(()=>processed.value.filter(row=>matchesSearchFields(financeProcessSearchFields(row),keyword.value)&&(!filters.months.length||filters.months.includes(row.billing_month))&&financeWorkloadMatch(row,'units',filters.unitConsistency)&&financeWorkloadMatch(row,'statistics',filters.statisticsConsistency)&&requirementFilters.every(field=>!filters[field.key]||row.requirements[field.key]===(filters[field.key]==='filled'))&&(!filters.direction||row.directionFilled===(filters.direction==='filled'))&&(!filters.workload||row.completion.workload===(filters.workload==='filled'))&&financeProcessPriceMatch(row,props.module,filters.price)&&(!filters.statement||(filters.statement==='not_required'?!row.statement_required:row.statement_required&&row.statement_known&&(row.boards.length>0)===(filters.statement==='present')))))
+const processed=computed(()=>rows.value.flatMap(({values,module,known,documents})=>
+  normalizeFinanceProcessRows(values.filter(row=>!row.billed_by_parent),module,row=>({
+    ...row,module,client_name:financeClientShortName(row),
+    statement_required:module==='translation'?(row.statementRequired??row.statement_required)===true:row.payload?.settlement?.statement_required!==false,
+    statement_known:module==='translation'?Array.isArray(row.statementStatus??row.statement_status):known,
+    boards:module==='translation'?(row.statementStatus??row.statement_status??[]):documents.filter(board=>board.status==='active'&&board.project_ids.includes(row.billing_root_id||row.rootId||row.id))
+  }))))
+const baseMatched=computed(()=>processed.value.filter(row=>matchesSearchFields(financeProcessSearchFields(row),keyword.value)&&(!filters.months.length||filters.months.includes(row.billing_month))&&financeWorkloadMatch(row,'units',filters.unitConsistency)&&financeWorkloadMatch(row,'statistics',filters.statisticsConsistency)&&requirementFilters.every(field=>!filters[field.key]||row.requirements[field.key]===(filters[field.key]==='filled'))&&(!filters.direction||row.directionFilled===(filters.direction==='filled'))&&(!filters.workload||row.completion.workload===(filters.workload==='filled'))&&financeProcessPriceMatch(row,row.module,filters.price)&&(!filters.statement||(filters.statement==='not_required'?!row.statement_required:row.statement_required&&row.statement_known&&(row.boards.length>0)===(filters.statement==='present')))))
 const processTable=ref(),columnFilters=reactive({}),columnFilterDraft=reactive({}),columnSort=ref({});let columnTimer
 const matched=computed(()=>arrangeFinanceProcessRows(baseMatched.value,columnFilters,columnSort.value))
 function columnDefinition(column){if(['order_no','project_name','client_name','manager_name','boards'].includes(column.key))return {...column,type:'text'};const values=new Set();const visit=rows=>rows.forEach(row=>{values.add(financeProcessFieldValue(row,column.key));visit(row.children||[])});visit(processed.value);return {...column,type:'select',multiple:true,options:[...values].sort().map(value=>({label:value,value}))}}
@@ -85,7 +93,43 @@ function queue(){clearTimeout(timer);if(!filters.keyword.trim())apply();else tim
 function clearAdvanced(){for(const key of advancedKeys)filters[key]='';apply()}
 function reset(){managerOverride.value=null;clearTimeout(columnTimer);for(const key of Object.keys(columnFilters))delete columnFilters[key];for(const key of Object.keys(columnFilterDraft))delete columnFilterDraft[key];columnSort.value={};processTable.value?.clearSort();Object.assign(filters,{keyword:'',workload:'',price:'',statement:'',months:[]});advancedVisible.value=false;clearAdvanced();void load()}
 watch(()=>[filters.workload,filters.price,filters.statement,filters.unitConsistency,filters.statisticsConsistency,filters.direction,filters.quotation,filters.statementRequirement,filters.tax,JSON.stringify(filters.months)],()=>page.value=1)
-async function load(){controller?.abort();const request=controller=new AbortController(),current=++sequence;loading.value=true;error.value='';progressError.value='';known.value=false;documents.value=[];try{const params=scopedParams();const values=[];let skip=0,total=0;do{const query={...params,skip,limit:100};const data=props.module==='translation'?await getCustomerFinancePage({...query,ledger_audit:true,group_clients:false,expand_all_orders:true},{signal:request.signal}):await api.get(props.module==='interpretation'?'/interpretation-customer-finance/page':`/business-finance/${props.module}/page`,{params:query,paramsSerializer:{indexes:null},signal:request.signal,timeout:60000});values.push(...data.items);total=data.total;skip+=100}while(skip<total&&!request.signal.aborted);if(current!==sequence)return;rows.value=values;apply();if(props.module!=='translation'){const clients=[...new Set(values.map(row=>row.client_id).filter(Boolean))];try{const boards=[];for(let i=0;i<clients.length;i+=100){const data=await api.get(`/business-finance/document-workspace/${props.module}/progress`,{params:{client_ids:clients.slice(i,i+100)},paramsSerializer:{indexes:null},signal:request.signal,timeout:60000});if(data.warning_client_ids?.length)throw Error('部分历史账单不完整');boards.push(...data.documents)}if(current===sequence){documents.value=boards;known.value=true}}catch(e){if(!request.signal.aborted)progressError.value='有效对账单尚未核对：'+getLocalizedErrorMessage(e,'请重新查询')}}}catch(e){if(current===sequence&&!request.signal.aborted)error.value=getLocalizedErrorMessage(e,'财务流程查询失败')}finally{if(current===sequence)loading.value=false}}
+async function loadModule(module,params,signal){
+  const values=[],documents=[]
+  for(let skip=0;!signal.aborted;skip+=100){
+    const query={...params,skip,limit:100}
+    const data=module==='translation'
+      ?await getCustomerFinancePage({...query,ledger_audit:true,group_clients:false,expand_all_orders:true},{signal})
+      :await api.get(module==='interpretation'?'/interpretation-customer-finance/page':'/business-finance/'+module+'/page',{params:query,paramsSerializer:{indexes:null},signal,timeout:60000})
+    values.push(...data.items)
+    if(!data.items.length||skip+100>=data.total)break
+  }
+  if(module!=='translation'){
+    const clients=[...new Set(values.map(row=>row.client_id).filter(Boolean))]
+    try{
+      for(let i=0;i<clients.length;i+=100){
+        const data=await api.get('/business-finance/document-workspace/'+module+'/progress',{params:{client_ids:clients.slice(i,i+100)},paramsSerializer:{indexes:null},signal,timeout:60000})
+        if(data.warning_client_ids?.length)throw Error('部分历史账单不完整')
+        documents.push(...data.documents)
+      }
+    }catch{return {module,values,known:false,documents:[]}}
+  }
+  return {module,values,known:true,documents}
+}
+async function load(){
+  controller?.abort()
+  const request=controller=new AbortController(),current=++sequence
+  loading.value=true
+  error.value=progressError.value=''
+  rows.value=[]
+  try{
+    const results=await Promise.all(selectedModules(props.module).map(type=>loadModule(type,scopedParams(),request.signal)))
+    if(current!==sequence)return
+    rows.value=results
+    if(results.some(r=>!r.known))progressError.value='部分有效对账单尚未核对，请重新查询'
+    apply()
+  }catch(e){if(current===sequence&&!request.signal.aborted)error.value=getLocalizedErrorMessage(e,'财务流程查询失败')}
+  finally{if(current===sequence)loading.value=false}
+}
 watch(()=>[props.module,JSON.stringify(props.query)],()=>{managerOverride.value=null;void load()},{immediate:true})
 const refreshEvents=['translation-word-count-saved','translation-statements-changed','customer-order-finance-saved','invoice-parties-changed']
 function refreshSaved(){void load()}

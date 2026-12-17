@@ -20,9 +20,9 @@
         <h4 class="statement-client-context">{{[clientContext.name||clientName,clientContext.subClientName,clientFilters.month].filter(Boolean).join(' · ')}}</h4>
         <CustomerStatementWorkspace :key="`${clientContext.id}:${clientContext.subClientId||''}:${clientFilters.month}`" :client-id="clientContext.id" :manager-query="selectedManagerQuery" :sub-client-id="clientContext.subClientId" :period-number="clientFilters.period" :settlement-scope="settlementScope" :billing-month="clientFilters.month" :focus-board-id="focusedBoardId" :visible-board-ids="focusedBoardId?[focusedBoardId]:[]" lock-month :enforce-statement-requirement="settlementScope!=='special'" :project-selection="options=>contextProjects?.statementSelection(options)" :project-reload="()=>contextProjects?.reloadProjects()" :project-preview="()=>contextProjects?.previewProjects()" @loaded="clientName=$event.client_name||clientName">
           <template #customer-projects="{months,mode,reload,selectionChanged,previewChanged}">
-            <StatementClientFinance ref="contextProjects" :manager-query="selectedManagerQuery" :client-id="clientContext.id" :sub-client-id="clientContext.subClientId" :period-number="clientFilters.period" :settlement-scope="settlementScope" hide-special-payment client-scope statement-client-view hide-statement-preview :require-statement-for-selection="settlementScope!=='special'" :initial-month="clientFilters.month" :preview-months="months" :preview-mode="mode" @statement-selection-change="selectionChanged" @statement-preview-change="previewChanged" @special-payment-saved="reload" @saved="$event?.id && emit('saved',$event)" />
+            <StatementClientFinance ref="contextProjects" :statement-root-filter="clientFilters.month===clientContext.month?clientContext.rootIds:undefined" :manager-query="selectedManagerQuery" :client-id="clientContext.id" :sub-client-id="clientContext.subClientId" :period-number="clientFilters.period" :settlement-scope="settlementScope" hide-special-payment client-scope statement-client-view hide-statement-preview :require-statement-for-selection="settlementScope!=='special'" :initial-month="clientFilters.month" :preview-months="months" :preview-mode="mode" @statement-selection-change="selectionChanged" @statement-preview-change="previewChanged" @special-payment-saved="reload" @saved="$event?.id && emit('saved',$event)" />
           </template>
-          <template v-if="settlementScope==='special'" #payment-region="{reload}"><SpecialSettlementPayment :client-id="clientContext.id" :month="clientFilters.month" :period-number="clientFilters.period" :original-totals="contextProjects?.specialOriginalTotals" @saved="reload" /></template>
+          <template v-if="settlementScope==='special'" #payment-region="{reload,boards}"><SpecialSettlementPayment :client-id="clientContext.id" :month="clientFilters.month" :period-number="clientFilters.period" :boards="boards" @saved="reload" /></template>
           <template #client-actions="{reload}">
             <CustomerStatementActions :client="clientContext" :settlement-scope="settlementScope" @merged="reload" />
           </template>
@@ -32,7 +32,7 @@
     </div>
     <template #footer><el-button @click="beforeClose(()=>emit('update:modelValue',false))">关闭</el-button></template>
   </DraggableFormDialog>
-  <InvoiceWorkspace v-if="invoiceVisible" ref="invoiceWorkspace" v-model="invoiceVisible" module="translation" :query="selectedManagerQuery" initial-settlement-scope="special" @saved="emit('invoice-saved',$event)"/>
+  <InvoiceWorkspace v-if="invoiceVisible" ref="invoiceWorkspace" v-model="invoiceVisible" module="translation" :query="selectedManagerQuery" :statement-filter="invoiceFilter" :initial-settlement-scope="invoiceFilter?'':'special'" @saved="emit('invoice-saved',$event)"/>
   <DraggableFormDialog v-model="managerPickerVisible" title="客户经理筛选" append-to-body
     class="statement-manager-dialog" width="min(560px, calc(100vw - 32px))" top="10vh" :close-on-click-modal="false">
     <FinanceManagerFilterFields v-model:scope="managerDraftScope" v-model:basis="managerDraftBasis"
@@ -71,7 +71,12 @@ const props=defineProps({modelValue:Boolean,billingMonth:String,clientContext:Ob
   managerLabel:{type:String,default:'全部'},managerQuery:{type:Object,default:()=>({})}})
 const clientsRef=ref(),contextProjects=ref(),clientName=ref('')
 const invoiceVisible=ref(false)
-async function openClientInvoice(){if(!await confirmClose())return;invoiceVisible.value=true}
+const invoiceFilter=ref()
+async function openClientInvoice(scope){
+  if(!await confirmClose())return
+  invoiceFilter.value=scope
+  invoiceVisible.value=true
+}
 
 
 const invoiceWorkspace=ref()

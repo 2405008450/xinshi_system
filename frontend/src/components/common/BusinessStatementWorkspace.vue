@@ -20,8 +20,8 @@
           <el-empty v-if="!groups.some(group=>group.required===required)&&!loading" description="当前月份没有匹配客户" :image-size="65"/>
           <el-collapse v-model="expanded">
             <el-collapse-item v-for="group in groups.filter(group=>group.required===required)" :key="group.key" :name="group.key">
-              <template #title><div class="statement-client-title" :draggable="canWrite&&!special" @dragstart="startDrag($event,group)"><strong>{{group.name}}</strong><span v-if="group.month">{{group.month}}</span><el-tag size="small" :type="group.progress==='completed'?'success':'info'">{{progressLabel(group.progress)}}</el-tag><small>{{group.items.length}} 个项目 · 客户经理：{{group.managers.join('、')||'未分配'}}</small></div></template>
-              <div class="statement-client-actions"><el-button v-if="special" @click="emit('invoice',{id:group.clientId,name:group.name,month:group.month||filters.months[0]})">发票</el-button><span>项目金额：{{money(group.amounts)}}</span></div>
+              <template #title><div class="statement-client-title" :draggable="canWrite&&!special" @dragstart="startDrag($event,group)"><strong>{{group.name}}</strong><span v-if="group.month">{{group.month}}</span><el-tag size="small" :type="group.progress==='completed'?'success':'info'">{{progressLabel(group.progress)}}</el-tag><el-button v-if="!special||required" size="small" :disabled="!group.clientId" @mousedown.stop @keydown.stop @dragstart.prevent.stop @click.stop="openGroupInvoice(group)">发票</el-button><small>{{group.items.length}} 个项目 · 客户经理：{{group.managers.join('、')||'未分配'}}</small></div></template>
+              <div class="statement-client-actions"><span>项目金额：{{money(group.amounts)}}</span></div>
               <CustomerStatementSubClientWorkspaces v-if="!special" :client="subClientWorkspace(group)" :month="group.month" :manager-query="effectiveManagerQuery"><template #workspace="{child}"><StatementDetail :model-value="true" embedded :module="module" :project-id="child.scope.id" :projects="child.items" :query="effectiveManagerQuery" initial-mode="sub_client" :initial-months="group.month?[group.month]:filters.months" @saved="saved(group)" @payment-state="value=>{paymentStates[group.key+':'+child.id]=value;emitPaymentState()}"/></template></CustomerStatementSubClientWorkspaces><section v-for="scope in statementScopes(group).filter(item=>special||item.settlement_mode!=='sub_client')" :key="scope.id+':'+scope.settlement_mode" class="statement-inline-scope"><h4 v-if="statementScopes(group).length>1">{{modes[scope.settlement_mode]}}<template v-if="scope.settlement_mode==='individual'"> · {{scope.order_no}}</template></h4><StatementDetail :model-value="true" embedded :module="module" :project-id="scope.id" :projects="group.items" :query="effectiveManagerQuery" :initial-project-statuses="filters.statuses" :initial-mode="special?'special':scope.settlement_mode" :initial-months="group.month?[group.month]:filters.months" @saved="saved(group)" @payment-state="value=>{paymentStates[group.key]=value;emitPaymentState()}"><template #client-actions><el-button v-if="!special&&canWrite" link :disabled="saving" @click="moveClient(group,!required)">{{required?'移至无需对账单':'移至需对账单'}}</el-button></template></StatementDetail></section>
             </el-collapse-item>
           </el-collapse>
@@ -30,6 +30,7 @@
     </div>
     <template #footer><el-button @click="load">重新加载</el-button><el-button @click="emit('update:modelValue',false)">关闭</el-button></template>
   </component>
+  <FinanceInvoiceWorkspace v-if="invoiceFilter" :model-value="true" :module="module" :query="effectiveManagerQuery" :statement-filter="invoiceFilter" @update:model-value="value=>{if(!value)invoiceFilter=null}" @saved="load"/>
   <StatementDetail v-if="target" :model-value="true" :module="module" :project-id="target.id" :projects="[target]" :query="effectiveManagerQuery" :initial-project-statuses="filters.statuses" :initial-mode="special?'special':undefined" :initial-months="targetMonths" @update:model-value="value=>{if(!value)target=null}" @saved="saved"/>
 </template>
 
@@ -60,6 +61,11 @@ import DialogFieldSearchHeader from './DialogFieldSearchHeader.vue'
 import AppForm from './AppForm.vue'
 import FinanceManagerNameSelect from './FinanceManagerNameSelect.vue'
 import FinanceNoteCell from './FinanceNoteCell.vue'
+const FinanceInvoiceWorkspace=defineAsyncComponent(()=>import('./FinanceInvoiceWorkspace.vue'))
+const invoiceFilter=ref(null)
+function openGroupInvoice(group){
+  invoiceFilter.value={clientId:group.clientId,name:group.name,months:group.month?[group.month]:[...filters.months]}
+}
 const StatementDetail=defineAsyncComponent(()=>import('./InterpretationStatementDialog.vue'))
 const props=defineProps({modelValue:Boolean,module:{type:String,required:true},query:{type:Object,default:()=>({})},initialMode:String,embedded:Boolean})
 const emit=defineEmits(['manager-rows','update:modelValue','saved','payment-state','invoice'])

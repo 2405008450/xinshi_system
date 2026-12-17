@@ -23,7 +23,7 @@ const details=computed(()=>{
       const parts=[]
       if(discount!=null){
         const discounted=discountedTotals[kind+'Tax']??discountedTotals[kind+'_tax']
-        parts.push(String(discount).padStart(2,'0')+' 折'+(discounted==null?'':' · 折后 '+format(discounted)))
+        parts.push('折扣 '+discount+'%'+(discounted==null?' · 折后金额待计算':' · 折后金额 '+format(discounted)))
       }
       if(adjusted!=null)parts.push('调整后 '+format(adjusted))
       return parts.length?[{kind,label:props.side?'':label+'：',description:parts.join('；')}]:[]

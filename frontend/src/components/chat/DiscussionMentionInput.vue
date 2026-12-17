@@ -40,6 +40,7 @@ import ChatDesktopPresence from './ChatDesktopPresence.vue'
 import {useDesktopPresence} from '@/composables/useDesktopPresence'
 import {editScreenshotText,screenshotEditorText} from '@/utils/screenshotReferences'
 import {mentionAudience} from '@/utils/mentionAudience'
+import { hasSelectedMention, mentionSelection, mentionTriggerAt } from '@/utils/chatMentionInput'
 const props=defineProps({modelValue:{type:String,default:''},users:{type:Array,default:()=>[]},disabled:Boolean,roomId:String,contentJson:Object,selectedUsers:{type:Array,default:()=>[]}})
 const emit=defineEmits(['update:modelValue','update:contentJson','selection','send','uploading-change','mention-open'])
 const field=ref(),open=ref(false),query=ref(''),selected=ref(0),composing=ref(false),chosen=ref([...props.selectedUsers])
@@ -65,19 +66,30 @@ const showExternal=ref(false)
 watch(open, value=>{if(!value)showExternal.value=false})
 const current=localStorage.getItem('user_id')||''
 let trigger=-1
-const mentioned=(text,name)=>{const token=`@${name}`;for(let at=text.indexOf(token);at>=0;at=text.indexOf(token,at+1)){if(!/^[\p{L}\p{N}_]/u.test(text.slice(at+token.length,at+token.length+1)))return true}return false}
 const managerGroup = {id:'__managers__',name:'所有项目经理+客户经理',managerGroup:true}
 const candidates=computed(()=>[...(managerGroup.name.includes(query.value) ? [managerGroup] : []), ...mentionAudience(props.users.filter(person=>!person.outside),props.users.filter(person=>person.outside),{query:query.value,expanded:showExternal.value,currentUserId:current})])
 const {statuses:presence,workStatuses,loading:presenceLoading}=useDesktopPresence(computed(()=>candidates.value.filter(person=>!person.all&&!person.managerGroup).map(person=>person.id)),open)
 watch([()=>props.selectedUsers,()=>props.modelValue],([selectedUsers,value])=>{
   // 文本与外部选人状态同一轮更新；保留本控件刚选中的人员，避免互相覆盖。
   const people=[...new Map([...selectedUsers,...chosen.value].map(person=>[person.id,person])).values()]
-  const valid=value?people.filter(person=>mentioned(value,person.name)):[]
+  const valid=value?people.filter(person=>hasSelectedMention(value,person.name)):[]
   chosen.value=valid
   if(valid.length===selectedUsers.length&&valid.every((person,index)=>person.id===selectedUsers[index].id&&person.name===selectedUsers[index].name&&!!person.all===!!selectedUsers[index].all&&!!person.managerGroup===!!selectedUsers[index].managerGroup))return
-  emit('selection',{mentionManagers:valid.some(person=>person.managerGroup),mentionedUserIds:valid.filter(person=>!person.all&&!person.managerGroup).map(person=>person.id),mentionAll:valid.some(person=>person.all),selectedUsers:valid})
+  emit('selection',{...mentionSelection(valid),selectedUsers:valid})
 },{flush:'post'})
-async function changed(){if(composing.value)return;await nextTick();const input=field.value?.textarea;if(!input)return;const cursor=input.selectionStart;const match=input.value.slice(0,cursor).match(/(?:^|[^A-Za-z0-9@])@([^\s@]*)$/u);if(!match||input.selectionStart!==input.selectionEnd){open.value=false;return}trigger=cursor-match[1].length-1;query.value=match[1];selected.value=0;if(!open.value)emit('mention-open');open.value=true}
+async function changed() {
+  if (composing.value) return
+  await nextTick()
+  const input = field.value?.textarea
+  if (!input) return
+  const match = mentionTriggerAt(input.value, input.selectionStart)
+  if (!match || input.selectionStart !== input.selectionEnd) { open.value = false; return }
+  trigger = match.start
+  query.value = match.query
+  selected.value = 0
+  if (!open.value) emit('mention-open')
+  open.value = true
+}
 async function choose(person){if(trigger<0)return;if(!person.all&&!person.managerGroup&&!chosen.value.some(value=>value.id===person.id)&&chosen.value.filter(value=>!value.all&&!value.managerGroup).length>=20){ElMessage.warning('每条消息最多提及20人');return}const input=field.value.textarea;const token=`@${person.name} `;const end=trigger+token.length;if(!chosen.value.some(value=>value.id===person.id))chosen.value.push(person);updateText(editScreenshotText(textValue.value,trigger,input.selectionStart,token));open.value=false;await nextTick();field.value.focus();input.setSelectionRange(end,end)}
 async function insert(){const input=field.value?.textarea;const visible=input?.value??screenshotEditorText(textValue.value),start=input?.selectionStart??visible.length,end=input?.selectionEnd??start;const token=(start&&!/\s$/.test(visible.slice(0,start))?' ':'')+'@';updateText(editScreenshotText(textValue.value,start,end,token));await nextTick();field.value?.focus();input?.setSelectionRange(start+token.length,start+token.length);changed()}
 function keydown(event){if((uploading.value || imageUploading.value) && event.key==='Enter' && !event.shiftKey){event.preventDefault();return;}if(event.isComposing||composing.value||event.keyCode===229)return;if(open.value){if(event.key==='Escape'){event.preventDefault();event.stopPropagation();open.value=false;return}if(['ArrowDown','ArrowUp'].includes(event.key)){event.preventDefault();selected.value=(selected.value+(event.key==='ArrowDown'?1:-1)+candidates.value.length)%Math.max(1,candidates.value.length);return}if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();if(candidates.value[selected.value])choose(candidates.value[selected.value]);return}}if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();emit('send')}}

@@ -15,28 +15,38 @@ def generate(setup,state=None,board=None):
     return result.json()
 
 
-def test_same_month_duplicate_projects_are_independent_and_never_sync_finance(setup):
+def test_same_month_regeneration_only_counts_active_statement(setup):
     http,db,clients,_,actor,first,_=setup
-    state=generate(setup);original=deepcopy(first.customer_charge_items[0].unit_price_excl_tax)
-    state=generate(setup,state)
-    assert len(state['documents'])==2
-    assert all(board['status']=='active' and board['period_number'] is None for board in state['documents'])
-    assert len(state['payload']['tasks'])==2
-    assert len({line['task_id'] for task in state['payload']['tasks'].values() for line in task['rows']})==1
-    first_board,second_board=state['documents']
-    line=first_board['statement']['rows'][0]
-    state=change(setup,state,'edit_row',dict(board_id=first_board['id'],row_id=line['_row_id'],fields={'subtotal':'999.00','remarks':'仅本单备注'}))
-    assert state['documents'][0]['statement']['totals']=={'CNY':'999.00'}
-    assert state['documents'][1]['statement']['totals']!=state['documents'][0]['statement']['totals']
+    state=generate(setup)
+    board=state['documents'][0]
+    fields=dict(board_id=board['id'],row_id=board['statement']['rows'][0]['_row_id'],fields={'subtotal':'999.00','remarks':'仅本单备注'})
+    assert change(setup,state,'edit_row',fields,expected=422,reason='  ')['detail']['code']=='special_difference_reason'
+    state=change(setup,state,'edit_row',fields,reason='另计加急费')
+    assert state['documents'][0]['fee_summary']==dict(original={'CNY':'123.40'},actual={'CNY':'999.00'},difference={'CNY':'875.60'},pending=False,reason='另计加急费')
+    from special_settlement_amounts import apply_revenue
+    entry=dict(id='translation:'+str(first.id),client_id=str(clients[0].id),module='translation',special=True,order_no=first.order_no,project_name=first.project_name)
+    apply_revenue(db,[entry])
+    assert entry['billing_totals']=={'CNY':'999.00'}
+    from translation_revenue import router as revenue_router
+    http.app.include_router(revenue_router)
+    revenue=http.get('/translation-revenue',params=dict(anchor='2026-10-15',project_type='translation',client_id=str(clients[0].id)))
+    assert revenue.json()['overall']['amount']=='999.00',revenue.text
+    from tests.test_finance_settlement_ledger import query
+    audit=query(setup,billing_months=['2026-10'])
+    assert audit['settlement_summary']['billing_totals']==entry['billing_totals']
+    from invoice_settlement_units import ledger
+    units=ledger(db,actor,'translation',client_id=clients[0].id)
+    assert next(unit for unit in units if unit.get('ledger_board_id')==board['id'])['ledger_amounts']==entry['billing_totals']
+    assert service.source.finance.read(db,first.id)['item'].get('customer_explanation','')!='仅本单备注'
     refreshed=http.get(f"/translation-statement-workspaces/{clients[0].id}",params={'settlement_scope':'special'}).json()
     assert refreshed['documents'][0]['statement']['rows'][0]['remarks']=='仅本单备注'
-    assert first.customer_charge_items[0].unit_price_excl_tax==original
-    assert service.source.finance.read(db,first.id)['item'].get('customer_explanation','')!='仅本单备注'
-    ids=[key for key,task in state['payload']['tasks'].items() if task['board_id']==first_board['id']]
-    state=change(setup,state,'remove_special_projects',dict(board_id=first_board['id'],task_ids=ids))
-    assert not state['documents'][0]['statement']['rows'] and state['documents'][1]['statement']['rows']
-    state=generate(setup,state,first_board['id'])
-    assert all(board['statement']['rows'] for board in state['documents'])
+    assert refreshed['documents'][0]['fee_summary']['reason']=='另计加急费'
+    assert http.get(f"/translation-statement-workspaces/{clients[0].id}/special-payment/2026-10").json()['actual_totals']==entry['billing_totals']
+    assert service.source.finance.read(db,first.id)['item']['billing_totals']=={'CNY':'123.40'}
+    state=generate(setup,state)
+    assert sum(board['status']=='active' for board in state['documents'])==1
+    apply_revenue(db,[entry])
+    assert entry['billing_totals']=={'CNY':'123.40'}
 
 
 def test_special_new_board_has_no_period_and_invoice_is_board_local(setup):
@@ -56,7 +66,7 @@ def test_invoice_preview_uses_statement_amount_and_rejects_stale_document(setup)
     apply_migration(db.connection());db.commit();http.app.include_router(invoice_workflow.router)
     state=generate(setup);board=state['documents'][0]
     line=board['statement']['rows'][0]
-    state=change(setup,state,'edit_row',dict(board_id=board['id'],row_id=line['_row_id'],fields={'subtotal':'333.00'}))
+    state=change(setup,state,'edit_row',dict(board_id=board['id'],row_id=line['_row_id'],fields={'subtotal':'333.00'}),reason='协商金额')
     ref=dict(client_id=state['client_id'],board_id=board['id'],revision=state['revision'])
     data=dict(project_ids=[str(first.id)],statement_refs=[ref],settlement_scope='special')
     response=http.post('/invoice-workflow/requests/preview',json=data)
@@ -79,15 +89,15 @@ def test_invoice_preview_uses_statement_amount_and_rejects_stale_document(setup)
 
 def test_restore_removed_project_preserves_edits_and_other_later_changes(setup):
     http,db,clients,_,actor,first,_=setup
-    state=generate(setup);state=generate(setup,state)
+    state=generate(setup);state=change(setup,state,'create_board',dict(board_id=state['documents'][0]['id'],name='新单'))
     board,other=state['documents'];line=board['statement']['rows'][0]
-    state=change(setup,state,'edit_row',dict(board_id=board['id'],row_id=line['_row_id'],fields={'subtotal':'777.00','remarks':'删除前备注'}))
+    state=change(setup,state,'edit_row',dict(board_id=board['id'],row_id=line['_row_id'],fields={'subtotal':'777.00','remarks':'删除前备注'}),reason='补收')
     task_id=next(uid for uid,task in state['payload']['tasks'].items() if task['board_id']==board['id'])
     state=change(setup,state,'remove_special_projects',dict(board_id=board['id'],task_ids=[task_id]))
     archived=state['payload']['boards'][0]['removed_projects'][0]
     assert archived['actor_name'] and archived['removed_at'].endswith('+08:00')
     state=change(setup,state,'rename_board',dict(board_id=other['id'],name='删除后另外修改的名称'))
-    result=http.post(f"/translation-statement-workspaces/{clients[0].id}/actions",params={'settlement_scope':'special'},json={'revision':state['revision'],'action':'restore_special_projects','data':{'board_id':board['id'],'removed_project_ids':[archived['id']]},'confirmed':True})
+    result=http.post(f"/translation-statement-workspaces/{clients[0].id}/actions",params={'settlement_scope':'special'},json={'revision':state['revision'],'action':'restore_special_projects','difference_reason':'恢复原补收','data':{'board_id':board['id'],'removed_project_ids':[archived['id']]},'confirmed':True})
     assert result.status_code==200,result.text
     restored=result.json()
     assert restored['documents'][0]['statement']['totals']=={'CNY':'777.00'}

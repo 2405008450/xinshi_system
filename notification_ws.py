@@ -90,7 +90,14 @@ class NotificationConnectionManager:
             self.disconnect(user_id, websocket)
 
     async def broadcast_to_users(self, user_ids: Iterable[UUID], payload: dict) -> None:
-        for user_id in dict.fromkeys(user_ids):
+        recipients = dict.fromkeys(user_ids)
+        if (payload.get('relayed') and payload.get('type') == 'chat_mention_notification'
+                and payload.get('projectType') in ('annotation', 'translation', 'discussion')):
+            # 先让旧成员名单失效，防止点击刚收到的邀请提醒时仍被当成群外人员。
+            from chat_metadata_cache import invalidate_missing_members
+            from database import engine
+            invalidate_missing_members(engine, payload['projectType'], payload['projectId'], recipients)
+        for user_id in recipients:
             await self.send_personal_message(user_id, payload)
 
     async def force_disconnect_user(self, user_id: UUID, reason: str = '账号已停用') -> None:

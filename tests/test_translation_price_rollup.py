@@ -62,6 +62,7 @@ def test_discount_and_adjustment_roll_up_with_price_precedence(data):
     assert node['totals_excl_tax'] == {'CNY': '34.00'}
     assert node['totals_incl_tax'] == {'CNY': '51.50'}
     assert node['children'][0]['discounted_totals']['incl_tax'] == '43.34'
+    assert node['discount_bases']['excl_tax']=={'CNY':'34.00'}
     node = adjust(root, excl_tax=0)
     assert node['totals_excl_tax'] == {'CNY': '0.00'}
     node = adjust(root, excl_tax=None)

@@ -66,6 +66,8 @@ def price_details(node):
 
 def apply_total_adjustment(node, adjustment, matches):
     if node.get('price_aggregate'):
+        # 保留本级调整前的子单结算合计。calculated_totals 仍保留原始计价口径。
+        node['discount_bases']={kind:dict(node['totals_'+kind]) for kind in ('excl_tax','incl_tax')}
         currencies = set(node['totals_excl_tax']) | set(node['totals_incl_tax'])
         if len(currencies) == 1:
             node['currency'] = next(iter(currencies))

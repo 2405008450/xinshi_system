@@ -2,7 +2,7 @@
   <div class="business-finance-detail-content">
     <el-descriptions :column="2" border size="small">
       <el-descriptions-item v-for="column in columns" :key="column.key" :label="column.label">
-        <FinanceAmountCell v-if="column.key==='tax_prices'" :excl="row.totals_excl_tax" :incl="row.totals_incl_tax" :project="row.billing_totals"/>
+        <FinanceAmountCell v-if="column.key==='tax_prices'" :discount-order="row" :excl="row.totals_excl_tax" :incl="row.totals_incl_tax" :project="row.billing_totals"/>
         <FinanceManagerRolesCell v-else-if="column.key==='client_manager_name'" :row="row"/>
         <template v-else>{{cell(row,column.key)||'—'}}</template>
       </el-descriptions-item>

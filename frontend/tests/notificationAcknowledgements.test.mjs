@@ -191,6 +191,81 @@ test('总结同步与资源需求只通过会话通知发送 Windows 提醒，�
 })
 
 
+test('业务通知挂起或失败不阻塞个人提及，补查与跨端推送按通知去重', async t => {
+  const pending = Promise.withResolvers()
+  const mention = { id: 'room-at', notification_type: 'discussion_chat_mention', is_read: false }
+  const rows = [mention]
+  const mounted = mountChat(browsers(), {}, undefined, true, {
+    getNotifications: params => params.channel === 'business' ? pending.promise : Promise.resolve(rows),
+  })
+  t.after(mounted.unmount)
+  await flush()
+  assert.deepEqual(mounted.desktops.map(entry => entry.notification.id), ['room-at'])
+  mounted.subscriptions.chat_mention_notification({ notificationId: 'room-at', notificationType: 'discussion_chat_mention' })
+  pending.reject(new Error('业务通知暂不可用'))
+  await flush()
+  rows.unshift({ id: 'project-at', notification_type: 'project_chat_mention', is_read: false })
+  mounted.subscriptions.connected()
+  await flush()
+  assert.deepEqual(mounted.desktops.map(entry => entry.notification.id), ['room-at', 'project-at'])
+})
+
+test('首次补查途中连续收到提及变更时，在旧结果返回后补查一次', async t => {
+  const initial = Promise.withResolvers()
+  const mention = { id: 'direct-at', notification_type: 'direct_chat_mention', is_read: false }
+  let calls = 0, businessCalls = 0
+  const mounted = mountChat(browsers(), {}, undefined, true, {
+    getNotifications: params => {
+      if (params.channel === 'business') { businessCalls++; return Promise.resolve([]) }
+      return ++calls === 1 ? initial.promise : Promise.resolve([mention])
+    },
+    createCoalescedRefresh: run => ({ schedule: run, stop() {} }),
+  })
+  t.after(mounted.unmount)
+  await flush()
+  mounted.subscriptions.chat_mention_changed()
+  mounted.subscriptions.chat_realtime_recovered()
+  assert.equal(calls, 1)
+  initial.resolve([])
+  await flush()
+  assert.equal(calls, 2)
+  assert.equal(businessCalls, 1)
+  assert.deepEqual(mounted.desktops.map(entry => entry.notification.id), ['direct-at'])
+  mounted.subscriptions.notification({ notification: mention })
+  assert.equal(mounted.desktops.length, 1)
+})
+
+test('恢复前台、切换账号和卸载均拦截两路迟到通知', async () => {
+  const browser = browsers(), requests = []
+  const mounted = mountChat(browser, {}, undefined, true, {
+    getNotifications: ({ channel }, { signal }) => new Promise(resolve => requests.push({ channel, signal, resolve })),
+  })
+  const finish = batch => {
+    const pair = requests.splice(0)
+    assert.equal(pair.length, 2)
+    for (const { channel, resolve } of pair) {
+      resolve([{ id: channel + batch, notification_type: channel === 'chat' ? 'project_chat_mention' : 'chat_summary' }])
+    }
+    return pair
+  }
+  const first = finish('old')
+  mounted.subscriptions.foreground()
+  assert.ok(first.every(request => request.signal.aborted))
+  browser.storage.setItem('user_id', 'bob')
+  finish('previous-user')
+  await flush()
+  assert.equal(mounted.desktops.length, 0)
+  mounted.subscriptions.connected()
+  finish('fresh')
+  await flush()
+  assert.deepEqual(mounted.desktops.map(entry => entry.notification.id).sort(), ['businessfresh', 'chatfresh'])
+  mounted.subscriptions.connected()
+  mounted.unmount()
+  assert.ok(finish('after-unmount').every(request => request.signal.aborted))
+  await flush()
+  assert.equal(mounted.desktops.length, 2)
+})
+
 test('普通私聊历史与实时消息都不产生浮窗', async () => {
   const browser = browsers(), item = { ...invite, id: 'old-direct', notification_type: 'direct_chat' }
   const mounted = mountChat(browser, item)

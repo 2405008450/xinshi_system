@@ -71,6 +71,9 @@ def result(client,ws,group,mode,candidates=None):
             if board['id'] not in before:times.setdefault(board['id'],item['created_at'])
     def present(board):
         output=rendered({**board,'generated_at':board.get('generated_at') or times.get(board['id'])})
+        if mode=='special':
+            from special_settlement_amounts import summary
+            output['fee_summary']=summary(ws,board,output['statement'])
         if output['statement'].get('client_name') in (client.client_name,client.client_short_name):output['statement'].setdefault('client_short_name',client.client_short_name)
         return output
     output=dict(client_id=str(client.id),client_name=client.client_short_name or client.client_name,revision=ws['revision'],mode=mode,group=group,private_settings_editable=private_statement_settings_available(),
@@ -156,6 +159,7 @@ def validate(ws,group,mode):
 
 
 class Write(BaseModel):
+    difference_reason:str=Field(default='',max_length=1000)
     assign_output_period:bool=False
     unassigned_period:bool=False
     project_months:list[str]|None=Field(default=None,min_length=1,max_length=36)
@@ -164,7 +168,7 @@ class Write(BaseModel):
     generation_source:Literal['direct','preview']='direct'
     revision:int=Field(ge=0)
     mode:Mode
-    action:Literal['set_order_display','split_board','move_board','edit_document','set_special_invoice','select_collection_account','generate','new_board','set_status','set_period','merge','remove_projects','restore_project','add_projects','move_projects','schedule','cancel_pending','edit_row','edit_header','restore_version','reorder']
+    action:Literal['difference_reason','set_order_display','split_board','move_board','edit_document','set_special_invoice','select_collection_account','generate','new_board','set_status','set_period','merge','remove_projects','restore_project','add_projects','move_projects','schedule','cancel_pending','edit_row','edit_header','restore_version','reorder']
     months:list[str]=Field(default_factory=list,max_length=36)
     period_number:int|None=Field(default=None,ge=1,le=999)
     project_ids:list[UUID]=Field(default_factory=list,max_length=500)
@@ -279,6 +283,8 @@ def write(target:UUID,data:Write,db=Depends(get_db),user=Depends(get_current_use
             entity=db.get(sources.model(),UUID(uid));record=sources.record(db,entity.id)
             lines=sources.lines(entity,record.payload if record else {},selected_sources[uid]['payload'].get('settlement',{}).get('tax_basis','legacy'))
             for line in lines:
+                if mode=='special':
+                    line['source_billing']={k:str(v) for k,v in (selected_sources[uid].get('billing_totals') or {}).items()}
                 line.update(first_billing_period=selected_sources[uid].get('first_billing_period'),second_billing_period=selected_sources[uid].get('second_billing_period'))
             board['statement']['rows'].extend(lines)
         board['months']=sorted(set(board['months'])|set(months))
@@ -307,7 +313,9 @@ def write(target:UUID,data:Write,db=Depends(get_db),user=Depends(get_current_use
     else:
         if not board:raise HTTPException(404,'对账单不存在')
         if board['status']!='active' and action!='set_status':raise HTTPException(409,'请先恢复为有效对账单，再编辑')
-        if action=='set_status':
+        if action=='difference_reason':
+            if mode!='special':raise HTTPException(422,'请选择特殊结算单')
+        elif action=='set_status':
             if details.get('status') not in ('active','void'):raise HTTPException(422,'状态无效')
             board['status']=details['status']
         elif action=='set_period':
@@ -460,6 +468,9 @@ def write(target:UUID,data:Write,db=Depends(get_db),user=Depends(get_current_use
             for item in ws['boards']:
                 if item['group']==group and item['status']=='active':item['statement'].update(deepcopy(values))
     validate(ws,group,mode)
+    if mode=='special':
+        from special_settlement_amounts import reconcile
+        reconcile(before,ws,data.difference_reason,group,data.board_id if action=='difference_reason' else None)
     store(db,user,client,storage,payload,ws,group,action,before,material_board_ids={board['id']} if action in ('generate','add_projects') and board else None)
     response=result(client,ws,group,mode)
     if action=='generate':response['generated_board_ids']=[board['id']]

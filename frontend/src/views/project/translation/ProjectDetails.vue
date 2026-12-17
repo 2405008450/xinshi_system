@@ -423,7 +423,7 @@
                     :client-id="form.clientId" :fetch-parent-client-suggestions="fetchParentClientSuggestions"
                     @select="handleClientSelect" @input="handleClientShortNameInput" @clear="clearSelectedClient" />
 <ProjectSubClientFields :project="form" @change="values=>Object.assign(form,values)" :active="dialogVisible" />
-<ProjectClientContactFields :active="dialogVisible" v-model:contact-job-title="form.clientContactJobTitle" v-model:contact-department="form.clientContactDepartment" v-model:contact-company="form.clientContactCompany" :client-id="form.clientId" :sub-client-id="form.secondSubClientId || form.subClientId" v-model:contact-name="form.contactName" v-model:contact-method="form.clientContactMethod" v-model:contact-description="form.clientContactDescription" v-model:contact-version="form.clientContactVersion" v-model:contacts-visible="form.clientContactsVisible">
+<ProjectClientContactFields :key="contactFormRevision" v-model:contact-edits="form.clientContactEdits" :active="dialogVisible" v-model:contact-job-title="form.clientContactJobTitle" v-model:contact-department="form.clientContactDepartment" v-model:contact-company="form.clientContactCompany" :client-id="form.clientId" :sub-client-id="form.secondSubClientId || form.subClientId" v-model:contact-name="form.contactName" v-model:contact-method="form.clientContactMethod" v-model:contact-description="form.clientContactDescription" v-model:contact-version="form.clientContactVersion" v-model:contacts-visible="form.clientContactsVisible">
   <template v-if="contactFileTypeDefault && projectFilesTabRef" #afterName>
     <TranslationContactFileTypes :review="motherCertificate?.review && motherCertificate.category === projectFilesTabRef.fileTypes.second" v-model="projectFilesTabRef.fileTypes" :default-type="contactFileTypeDefault"
       :disabled="!canWriteProjectFiles || projectFilesTabRef.fileLoading || !!projectFilesTabRef.fileLoadError || submitLoading" />
@@ -1053,7 +1053,7 @@ import OrderInheritedExtras from './components/OrderInheritedExtras.vue'
 import SubOrderManagement from './SubOrderManagement.vue'
 import ProjectClientContactFields from '@/components/common/ProjectClientContactFields.vue'
 import TranslationContactFileTypes from './components/TranslationContactFileTypes.vue'
-import {emptyProjectContactDetails,projectContactPayload} from '@/utils/projectClientContacts'
+import {emptyProjectContactDetails,translationContactPayload} from '@/utils/projectClientContacts'
 import {paymentConfirmationForm} from '@/utils/paymentConfirmation'
 import {getStatementPreference as getClientStatementPreference} from '@/api/customerStatements'
 import {linkSavedCollection} from '@/utils/savedDataRegistry'
@@ -1668,6 +1668,7 @@ watch(()=>arrangementMode.value?arrangementColumnKeys.value:visibleColumnKeys.va
   }
 })
 const form = reactive(createEmptyProjectForm())
+const contactFormRevision = ref(0)
 const contactFileTypeDefault = computed(() =>
   canReadProjectFiles && form.clientShortName?.trim() === '凯琛留学教育' ? '证件类' : ''
 )
@@ -1746,6 +1747,8 @@ const { beginDraft, pauseDraft, clearDraft, startFreshDraft } = useFormDraft({
     }
     const orderNo = form.orderNo
     assignReactive(form, createEmptyProjectForm, draft)
+    // 恢复同名联系人草稿时也要读取最新名录，保留草稿中确实编辑的字段及其版本。
+    contactFormRevision.value++
     if (!form.id) {
       form.orderNo = orderNo
       quotationDraftDirty.value = Boolean(draft.quotationDraft)
@@ -2033,7 +2036,7 @@ const handlePageSizeChange = () => {
   applyPagination()
 }
 const cleanPayload = (payload) => {
-  const result = { ...payload, ...projectContactPayload(payload) }
+  const result = translationContactPayload(payload)
   delete result.clientSource
   if (Object.hasOwn(result, 'sourceFileName')) {
     result.sourceFileName = String(result.sourceFileName || '').trim()

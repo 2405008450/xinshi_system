@@ -110,7 +110,9 @@ def ready(db):
 
 def read(db,project_id):
     row=db.get(TranslationPaymentConfirmation,project_id) if ready(db) else None
-    return record_value(row)
+    from incoming_payments import index, confirmation
+    linked = index(db).get(str(project_id))
+    return {**record_value(row),**confirmation(linked)} if linked else record_value(row)
 
 
 def record_value(row):
@@ -152,7 +154,7 @@ def project_totals(db,project_id):
         project=crud.get_translation_project(db,project_id)
         summary=payment_summary(db,project,node['payment_method'])
         if summary['order_count']>1 and not summary['pending']:
-            items.extend({'key':f'monthly:{currency}','label':'订单汇总总价','currency':currency,
+            items.extend({'key':f'monthly:{currency}','label':'费用汇总','currency':currency,
                           'amount':format(amount,'.2f'),'taxMode':None}
                          for currency,amount in summary['billing_totals'].items())
         # Historical confirmations can still point to a generated statement.
@@ -162,7 +164,7 @@ def project_totals(db,project_id):
                 items.extend({'key':f'statement:{currency}','label':'对账单总价','currency':currency,
                               'amount':format(amount,'.2f'),'taxMode':None}
                              for currency,amount in statement['billing_totals'].items())
-    for key,label,field in [('billing','计费总价','billing_totals'),('excl','不含税总价','totals_excl_tax'),('incl','含税总价','totals_incl_tax'),('adjusted','调整后总价','adjusted_totals')]:
+    for key,label,field in [('billing','项目计费金额','billing_totals'),('excl','不含税总价','totals_excl_tax'),('incl','含税总价','totals_incl_tax'),('adjusted','调整后总价','adjusted_totals')]:
         for currency,amount in node.get(field,{}).items():
             items.append({'key':f'{key}:{currency}','label':label,'currency':currency,'amount':format(Decimal(amount),'.2f'),
                           'taxMode':node.get('effective_billing_tax_mode') if key=='billing' else 'incl_tax' if key=='incl' else 'excl_tax' if key=='excl' else None})
@@ -181,7 +183,9 @@ def attach(db,projects):
     values={row.project_id:row for row in db.query(TranslationPaymentConfirmation).filter(TranslationPaymentConfirmation.project_id.in_([project.id for project in projects])).all()} if projects and ready(db) else {}
     for project in projects:
         row=values.get(project.id)
-        project.payment_confirmation=record_value(row)
+        from incoming_payments import index, confirmation
+        linked=index(db).get(str(project.id))
+        project.payment_confirmation={**record_value(row),**confirmation(linked)} if linked else record_value(row)
 
 
 def payment_match_roots(db, project_id):
@@ -235,6 +239,9 @@ def already_cleared(payload,current):
 
 def save(db,project_id,payload,actor_id,cleared_payments=None,detail_proofs=None,payment_details_before=None,payment_details_after=None,*,confirm_full=False,detail_order=None,detail_matches=None,detail_receipts=None):
     if payload is None:return read(db,project_id)
+    from incoming_payments import index
+    if str(project_id) in index(db):
+        raise HTTPException(409,'已通过进账核对登记，请在进账核对中调整')
     if not ready(db):raise HTTPException(503,'付款确认存储尚未初始化')
     # 所有入口锁同一母订单，状态与既有付款记录不会分别覆盖。
     project=db.query(TranslationProject).filter_by(id=project_id).with_for_update().first()
@@ -384,6 +391,8 @@ def history(db,project_id,page=1,page_size=10):
 
 
 def recheck_after_fee_change(db,project_id,actor_id):
+    from incoming_payments import index
+    if str(project_id) in index(db):return read(db,project_id)
     current=read(db,project_id)
     if not current['is_paid'] or (current['payment_option']!='full' and current['full_payment_source']!='details') or current['full_payment_amount'] is None:return current
     totals=project_totals(db,project_id)['items']

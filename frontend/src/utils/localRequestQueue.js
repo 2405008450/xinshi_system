@@ -44,7 +44,8 @@ export function createLocalRequestQueue({ locks, hostname, canceledError, slots 
     const receivedReports = read && /^\/?daily-reports\/received\/?(?:\?|$)/.test(config.url || '')
     const background = read && /^\/?notifications(?:\/|\?|$)/.test(config.url || '')
     // 高频通知不能占满业务队列，慢财务也不能阻塞工作报告；每类仍跨标签页串行。
-    const name = auth ? 'xinshi-local-api-auth' : mentionRead ? 'xinshi-local-api-chat-mentions' : catalog ? 'xinshi-local-api-chat-catalog' : options ? 'xinshi-local-api-options' : report ? 'xinshi-local-api-reports' : financePage ? 'xinshi-local-api-finance-page' : receivedReports ? 'xinshi-local-api-received-reports' : background ? 'xinshi-local-api-notifications' : `xinshi-local-api-${nextSlot++ % slots}`
+    const receiptProgress = read && /^\/?finance-payment-screenshots\/[^/]+\/[^/]+\/ocr\/[^/]+$/.test(config.url || '')
+    const name = receiptProgress ? 'xinshi-local-api-receipt-progress' : auth ? 'xinshi-local-api-auth' : mentionRead ? 'xinshi-local-api-chat-mentions' : catalog ? 'xinshi-local-api-chat-catalog' : options ? 'xinshi-local-api-options' : report ? 'xinshi-local-api-reports' : financePage ? 'xinshi-local-api-finance-page' : receivedReports ? 'xinshi-local-api-received-reports' : background ? 'xinshi-local-api-notifications' : `xinshi-local-api-${nextSlot++ % slots}`
     try {
       return await locks.request(name, { mode: 'exclusive', ...(config.signal ? { signal: config.signal } : {}) }, () => {
         if (config.signal?.aborted) throw canceledError(config)

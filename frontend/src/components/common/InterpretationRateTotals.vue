@@ -6,12 +6,15 @@
     <details class="rate-adjustments"><summary>折扣 / 调整后价格</summary><div class="rate-adjustment-inputs">
      <el-form-item label="折扣（%）"><el-input-number :model-value="value(currency,basis.prefix+'_discount')" :min="1" :max="99" :precision="0" :controls="false" placeholder="90 即九折" @update:model-value="update(currency,basis.prefix+'_discount',$event)"/></el-form-item>
      <el-form-item label="调整后价格"><el-input-number :model-value="value(currency,basis.prefix+'_amount')" :min="0" :precision="2" :controls="false" :placeholder="discounted(basis,currency)" @update:model-value="update(currency,basis.prefix+'_amount',$event)"/></el-form-item>
-    </div></details>
+    </div>
+    <small v-if="value(currency,basis.prefix+'_discount')!=null">{{discountPreview(totals(basis.key)[currency],value(currency,basis.prefix+'_discount'),currency)}}</small>
+    </details>
    </div>
   </div>
  </div>
 </template>
 <script setup>
+import {discountPreview} from '@/utils/discountPreview'
 import {computed} from 'vue'
 import ReadonlyField from './ReadonlyField.vue'
 import {quotationMoney} from '@/utils/quotation'

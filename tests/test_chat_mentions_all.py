@@ -22,7 +22,7 @@ def chat_env(environment,monkeypatch):
     for model in [ChatProjectMessage,ChatProjectMention,AppNotification,DiscussionMessage]:
         event.listen(model,'before_insert',defaults);callbacks.append(model)
     monkeypatch.setattr(project_chat_crud,'_push_notifications',lambda *args:None)
-    monkeypatch.setattr(direct_chat_service,'publish',lambda *args:None)
+    monkeypatch.setattr(direct_chat_service,'publish',lambda *args, **kwargs:None)
     import discussion_mentions
     monkeypatch.setattr(discussion_mentions,'eligible_users',lambda session,room,ids=None:session.query(type(users[0])).filter(type(users[0]).is_active.is_(True),type(users[0]).id.in_(ids) if ids is not None else True).all())
     try:yield db,users
@@ -268,6 +268,8 @@ def test_personal_mentions_by_session_use_latest_matching_time_across_pages(chat
         assert page['total'] == len(expected)
         item, = page['items']
         assert (item['project_id'], item['message_id'], item['unread']) == (project_id, message_id, unread)
+        # A 首条已读且其他未读提及都在后续页，会话仍应提示未读。
+        assert item['session_has_unread'] is True
         assert item['created_at'].utcoffset() == timedelta(hours=8)
         cursor = page['next_before']
         assert page['has_more'] == bool(cursor) == (index + 1 < len(expected))
@@ -279,10 +281,18 @@ def test_personal_mentions_by_session_use_latest_matching_time_across_pages(chat
     second = list_mentions(db, receiver, **filters, before=first['next_before'])
     assert first['total'] == second['total'] == 2
     assert first['items'][0]['message_id'] == a_last
+    assert first['items'][0]['session_has_unread'] is False
     assert second['items'][0]['message_id'] == b_last
+    assert second['items'][0]['session_has_unread'] is True
     assert not second['has_more']
     extended = list_mentions(db, receiver, **{**filters, 'history_range': 'yesterday', 'limit': 10})
     assert [row['message_id'] for row in extended['items']] == [mid for _, mid, _ in expected]
+    assert all(row['session_has_unread'] is True for row in extended['items'])
+
+    # B 还有其他发送人、其他关键词及 @所有人 的未读提及，不应影响当前筛选。
+    mark_views(db, 'annotation', b, receiver, [str(b_first), str(b_last)])
+    refreshed = list_mentions(db, receiver, **{**filters, 'history_range': 'yesterday', 'limit': 10})
+    assert [row['session_has_unread'] for row in refreshed['items']] == [True, True, True, False, False]
 
 
 def test_mention_history_range_api_uses_cumulative_hong_kong_days(chat_env, monkeypatch):
@@ -319,12 +329,14 @@ def test_mention_history_range_api_uses_cumulative_hong_kong_days(chat_env, monk
         data = response.json()
         assert data['total'] == count
         assert [row['message_id'] for row in data['items']] == [str(i) for i in range(1, count + 1)]
+        assert all(row['session_has_unread'] is True for row in data['items'])
         assert all(row['created_at'].endswith('+08:00') for row in data['items'])
         assert data['senders'] == [dict(name=sender.full_name, count=count, unread=count)]
     # 按发送人补查首条未读时也必须使用当前范围。
     unread = client.get('/chat/mentions', params=dict(history_range='today', sort='time_desc',
                                                       sender_name=sender.full_name, limit=1)).json()
     assert unread['total'] == 2 and unread['items'][0]['message_id'] == '1'
+    assert 'session_has_unread' not in unread['items'][0]
     original = client.get('/chat/mentions', params=params).json()
     assert original['total'] == len(stamps)
     assert client.get('/chat/mentions', params={**params, 'history_range': 'all'}).json() == original
@@ -397,7 +409,8 @@ def test_project_send_explicitly_invites_outsider_with_message(kind, mention_all
     db, (sender, receiver, outsider) = chat_env
     from models import TranslationProject, ChatProjectEnabled, ChatProjectMessage, AppNotification
     from annotation_models import AnnotationProject
-    from chat_access_service import MEMBERS
+    from chat_access_service import MEMBERS, is_member
+    from routers.chat_sessions import mention_target
     from schemas import AnnotationProjectChatMessageCreate
     import annotation_chat_service
     import project_chat_crud
@@ -413,6 +426,9 @@ def test_project_send_explicitly_invites_outsider_with_message(kind, mention_all
     else:
         message = project_chat_crud.create_project_chat_message(db, row.id, sender, '@outsider', mentioned_user_ids=[outsider.id], mention_all=mention_all, client_message_id=uuid4())
     assert db.get(model, (row.id, outsider.id)) is not None
+    assert is_member(db, kind, row.id, outsider)
+    notice = db.query(AppNotification).filter_by(recipient_user_id=outsider.id).one()
+    assert mention_target(notice.id, db, outsider)['message_id'] == message.id
     assert db.query(ChatProjectMessage).count() == before_messages + 1
     assert db.query(AppNotification).count() > before_notices
     assert {person.mentioned_user_id for person in message.mentions} == ({outsider.id, receiver.id} if mention_all else {outsider.id})
@@ -472,6 +488,7 @@ def test_project_receipt_clears_only_matching_mention(chat_env):
 @pytest.mark.parametrize('mention_all', [False, True])
 def test_discussion_explicit_invitation_is_atomic_and_idempotent(chat_env, monkeypatch, mention_all):
     db, (sender, receiver, outsider) = chat_env
+    from chat_access_service import is_member
     from discussion_chat_models import DiscussionMember, DiscussionMessage, DiscussionMention
     from models import AppNotification
     from routers.discussion_chat import MessageCreate
@@ -482,18 +499,22 @@ def test_discussion_explicit_invitation_is_atomic_and_idempotent(chat_env, monke
     original_create = discussion_mentions.create
     def fail_after_mentions(*args):
         original_create(*args)
+        # 模拟发送普通通知时在事务内读取名单，随后提交失败。
+        assert is_member(db, 'discussion', room, outsider)
         raise RuntimeError('隔离测试：模拟发送失败')
     monkeypatch.setattr(discussion_mentions, 'create', fail_after_mentions)
     with pytest.raises(RuntimeError):
         service.send(db, sender, room, payload)
     db.rollback()
     assert db.get(DiscussionMember, (room, outsider.id)) is None
+    assert not is_member(db, 'discussion', room, outsider)
     assert db.query(DiscussionMessage).count() == 0
     assert db.query(AppNotification).count() == 0
     monkeypatch.setattr(discussion_mentions, 'create', original_create)
     message = service.send(db, sender, room, payload)
     membership = db.get(DiscussionMember, (room, outsider.id))
     assert membership is not None and membership.last_read_id == int(message['id']) - 1
+    assert is_member(db, 'discussion', room, outsider)
     mentions = db.query(DiscussionMention).filter_by(message_id=int(message['id'])).all()
     assert {row.user_id for row in mentions} == ({receiver.id, outsider.id} if mention_all else {outsider.id})
     assert not next(row for row in mentions if row.user_id == outsider.id).is_all
