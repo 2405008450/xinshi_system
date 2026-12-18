@@ -255,3 +255,14 @@ test('升级折算退款：周期内升档按未使用天数退回原套餐费�
   const again = prorationRefunds(rows, { existing: [...rows, { ...refunds[0] }] })
   assert.ok(again[0].duplicate && !again[1].duplicate)
 })
+
+import { convertAmount, convertedMoneyList } from '../src/views/technology/aiUsage.js'
+
+test('汇率换算：同币种不折算，支持手动微调汇率后合并多币种金额', () => {
+  const rates = { CNY: 1, USD: 7.2, HKD: 0.9 }
+  assert.equal(convertAmount(100, 'USD', 'USD', rates), 100)
+  assert.equal(convertAmount(10, 'USD', 'CNY', rates), 72)
+  assert.equal(convertAmount(90, 'CNY', 'HKD', rates), 100)
+  assert.equal(convertedMoneyList([{ amount: 10, currency: 'USD' }, { amount: 28, currency: 'CNY' }], 'CNY', rates), '¥100.00')
+  assert.equal(convertedMoneyList([{ amount: 10, currency: 'USD' }, { amount: 28, currency: 'CNY' }], '', rates), '$10.00 + ¥28.00')
+})

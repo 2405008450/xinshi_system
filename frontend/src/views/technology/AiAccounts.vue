@@ -11,7 +11,7 @@
           <div><h3>月费趋势（{{ feeTrendRangeLabel }}）</h3><p>点击柱形切换当前查看月份，坐标窗口保持稳定；实色为已录入账单，斜纹为预估月费</p></div>
           <div class="head-tools">
             <div class="legend"><span><i class="lg-act"></i>已记账</span><button type="button" class="lg-toggle" :class="{ off: !showEstimate }" :title="showEstimate ? '点击隐藏预估，只看已录入的账单' : '点击显示预估月费'" @click="toggleEstimate"><i class="lg-est"></i>预估</button></div>
-            <div v-if="currencies.length > 1" class="seg">
+            <div v-if="!displayCurrency && currencies.length > 1" class="seg">
               <button v-for="c in currencies" :key="c" type="button" :class="{ on: currency === c }" @click="currency = c">{{ c }}</button>
             </div>
             <div class="win-nav" aria-label="趋势窗口翻页">
@@ -39,7 +39,7 @@
           <header class="md-head">
             <div class="md-title">
               <b>{{ fullMonthLabel }} 月费构成</b>
-              <span v-if="monthDetail.rows.length">合计 <em>{{ moneyList(monthDetail.total) }}</em>（已记账 {{ moneyList(monthDetail.actual) }}<template v-if="monthDetail.expected.length"> · 预估 {{ moneyList(monthDetail.expected) }}</template>）</span>
+              <span v-if="monthDetail.rows.length">合计 <em>{{ showMoney(monthDetail.total) }}</em>（已记账 {{ showMoney(monthDetail.actual) }}<template v-if="monthDetail.expected.length"> · 预估 {{ showMoney(monthDetail.expected) }}</template>）</span>
             </div>
             <button v-if="monthBillRows.length" type="button" class="link" @click="showBillList">查看 {{ monthBillRows.length }} 笔账单明细 →</button>
           </header>
@@ -58,7 +58,7 @@
                 <span v-if="r.unpaid" class="md-tag unpaid">未结</span>
               </div>
               <div class="md-bar"><i :style="{ width: detailShare(r) }" :class="{ est: !r.bills.length }"></i></div>
-              <b class="md-amt">{{ moneyList(r.total) }}</b>
+              <b class="md-amt">{{ showMoney(r.total) }}</b>
             </li>
           </ul>
           <div v-else class="md-empty">{{ fullMonthLabel }}没有账单，也没有处于订阅期间、填了费用的账号</div>
@@ -73,7 +73,7 @@
           <li v-for="p in payers" :key="p.name">
             <span class="avatar" :style="{ background: avatarColor(p.name) }">{{ p.name === '未登记' ? '?' : p.name.slice(-2) }}</span>
             <div class="payer-body">
-              <div class="payer-line"><strong>{{ p.name }}</strong><b>{{ moneyList(p.totals) }}</b></div>
+              <div class="payer-line"><strong>{{ p.name }}</strong><b>{{ showMoney(p.totals) }}</b></div>
               <small>{{ p.count }} 个账号 · {{ p.methods.join('、') }}</small>
             </div>
           </li>
@@ -90,7 +90,7 @@
               <button type="button" role="tab" :aria-selected="listMode === 'bills'" :class="{ on: listMode === 'bills' }" @click="listMode = 'bills'">{{ monthLabel }}账单明细<span>{{ monthBillRows.length }}</span></button>
             </div>
             <p v-if="listMode === 'accounts'">当前查看 {{ fullMonthLabel }} 记账状态（卡片底部）</p>
-            <p v-else>{{ fullMonthLabel }}已录入 {{ monthBillRows.length }} 笔账单 · 合计 {{ moneyList(monthBillsTotal) }}（点击任意行可编辑）</p>
+            <p v-else>{{ fullMonthLabel }}已录入 {{ monthBillRows.length }} 笔账单 · 合计 {{ showMoney(monthBillsTotal) }}（点击任意行可编辑）</p>
           </div>
           <div class="tools">
             <el-input v-if="listMode === 'accounts'" v-model="keyword" clearable placeholder="搜索账号、套餐、使用人、项目" class="search" />
@@ -135,7 +135,7 @@
                   <td>{{ row.bill.bill_date || row.bill.month }}</td>
                   <td class="note-cell" :title="[row.bill.invoice_no, row.bill.note].filter(Boolean).join(' · ')">{{ [row.bill.invoice_no, row.bill.note].filter(Boolean).join(' · ') || '—' }}</td>
                   <td><span class="tag" :class="row.bill.status === '已付' ? 'tag-on' : 'tag-warn'">{{ row.bill.status }}</span></td>
-                  <td class="num" :class="{ refund: row.bill.kind === '退款' }"><b>{{ row.bill.kind === '退款' ? '-' : '' }}{{ money(row.bill.amount, row.bill.currency) }}</b></td>
+                  <td class="num" :class="{ refund: row.bill.kind === '退款' }" :title="displayCurrency && displayCurrency !== row.bill.currency ? `原币 ${money(row.bill.amount, row.bill.currency)}` : ''"><b>{{ row.bill.kind === '退款' ? '-' : '' }}{{ showSingle(row.bill.amount, row.bill.currency) }}</b></td>
                   <td class="act" @click.stop>
                     <button type="button" class="mini" @click="openBill(row.account, row.bill)">编辑</button>
                   </td>
@@ -176,8 +176,8 @@
 
             <div class="fee">
               <div>
-                <b>{{ a.fee == null ? '未填写' : money(a.fee, a.currency) }}</b><span>/ {{ a.billing_cycle === '年付' ? '年' : '月' }}</span>
-                <small v-if="a.billing_cycle === '年付' && a.monthly_fee != null">折合 {{ money(a.monthly_fee, a.currency) }}/月</small>
+                <b :title="displayCurrency && displayCurrency !== a.currency && a.fee != null ? `原币 ${money(a.fee, a.currency)}` : ''">{{ a.fee == null ? '未填写' : showSingle(a.fee, a.currency) }}</b><span>/ {{ a.billing_cycle === '年付' ? '年' : '月' }}</span>
+                <small v-if="a.billing_cycle === '年付' && a.monthly_fee != null">折合 {{ showSingle(a.monthly_fee, a.currency) }}/月</small>
               </div>
               <div class="pay">
                 <span class="pill">{{ a.payment_method }}</span>
@@ -201,12 +201,12 @@
               <template v-if="store.billsOf(a.id).length">
                 <span>
                   ✓ {{ monthLabel }} {{ store.billsOf(a.id).length }} 笔
-                  <b>{{ moneyList(sumByCurrency(store.billsOf(a.id), signedAmount)) }}</b>
+                  <b :title="moneyList(sumByCurrency(store.billsOf(a.id), signedAmount))">{{ showMoney(sumByCurrency(store.billsOf(a.id), signedAmount)) }}</b>
                   <em v-if="store.billsOf(a.id).some(b => b.status === '未结')" class="unpaid">含未结</em>
                   <em v-if="store.isPending(a.id)" class="unpaid">月费未记</em>
                 </span>
               </template>
-              <span v-else-if="store.isPending(a.id)">{{ monthLabel }}待记账，预估 {{ money(a.monthly_fee, a.currency) }}</span>
+              <span v-else-if="store.isPending(a.id)">{{ monthLabel }}待记账，预估 {{ showSingle(a.monthly_fee, a.currency) }}</span>
               <span v-else-if="store.isInPeriod(a.id)">{{ monthLabel }}未填预估月费</span>
               <span v-else>{{ a.status === '已停用' ? '已停用' : `${monthLabel}不在订阅期内` }}</span>
               <span class="charge-actions">
@@ -291,14 +291,16 @@ import AppForm from '@/components/common/AppForm.vue'
 import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'
 import AiBillDialog from './AiBillDialog.vue'
 import AiAccountHistory from './AiAccountHistory.vue'
-import { activeInMonth, currentMonth, money, moneyList, providerColor, shiftMonth, signedAmount, sumByCurrency } from './aiUsage'
+import { DEFAULT_FX_RATES, activeInMonth, convertAmount, convertedMoneyList, currentMonth, money, moneyList, providerColor, shiftMonth, signedAmount, sumByCurrency } from './aiUsage'
 
 const props = defineProps({
   store: { type: Object, required: true },
   month: { type: String, required: true },
   trendEnd: { type: String, default: '' },
   maxMonth: { type: String, default: '' },
-  provider: { type: String, default: '' }
+  provider: { type: String, default: '' },
+  displayCurrency: { type: String, default: '' },
+  fxRates: { type: Object, default: () => DEFAULT_FX_RATES }
 })
 defineEmits(['update:month', 'shift-window'])
 const store = props.store
@@ -349,18 +351,28 @@ const currencies = computed(() => {
   const set = new Set([...store.charges.value.map(c => c.currency), ...store.accounts.value.filter(a => a.monthly_fee != null).map(a => a.currency)])
   return set.size ? [...set] : ['USD']
 })
+const showMoney = list => convertedMoneyList(list, props.displayCurrency, props.fxRates)
+const showSingle = (amount, cur) => {
+  if (amount == null) return '—'
+  if (!props.displayCurrency || props.displayCurrency === cur) return money(amount, cur)
+  return money(Math.round(convertAmount(amount, cur, props.displayCurrency, props.fxRates) * 100) / 100, props.displayCurrency)
+}
 const currencyPick = ref('')
-const currency = computed({ get: () => currencies.value.includes(currencyPick.value) ? currencyPick.value : currencies.value[0], set: v => { currencyPick.value = v } })
+const currency = computed({
+  get: () => props.displayCurrency || (currencies.value.includes(currencyPick.value) ? currencyPick.value : currencies.value[0]),
+  set: v => { currencyPick.value = v }
+})
 const accountIds = computed(() => new Set(byProvider.value.map(a => a.id)))
 const feeTrend = computed(() => {
   const now = currentMonth()
+  const convertAll = !!props.displayCurrency
   return Array.from({ length: 6 }, (_, i) => {
     const m = shiftMonth(effectiveTrendEnd.value, i - 5)
-    const list = store.charges.value.filter(c => c.month === m && c.currency === currency.value && accountIds.value.has(c.account_id))
-    const actual = list.reduce((n, c) => n + signedAmount(c), 0)
+    const list = store.charges.value.filter(c => c.month === m && accountIds.value.has(c.account_id) && (convertAll || c.currency === currency.value))
+    const actual = list.reduce((n, c) => n + convertAmount(signedAmount(c), c.currency, currency.value, props.fxRates), 0)
     // 订阅期间内、当月还没有「订阅」账单的账号，按月费预估。
-    const estimated = showEstimate.value ? byProvider.value.filter(a => a.currency === currency.value && a.monthly_fee != null && activeInMonth(a, m, now) && !store.hasSubscriptionBillIn(a.id, m)) : []
-    const expected = estimated.reduce((n, a) => n + a.monthly_fee, 0)
+    const estimated = showEstimate.value ? byProvider.value.filter(a => (convertAll || a.currency === currency.value) && a.monthly_fee != null && activeInMonth(a, m, now) && !store.hasSubscriptionBillIn(a.id, m)) : []
+    const expected = estimated.reduce((n, a) => n + convertAmount(a.monthly_fee, a.currency, currency.value, props.fxRates), 0)
     return { month: m, future: m > now, actual: Math.round(actual * 100) / 100, expected: Math.round(expected * 100) / 100, bills: list.length, estimated: estimated.length }
   })
 })
@@ -401,7 +413,10 @@ const monthDetail = computed(() => {
       unpaid: bills.some(b => b.status === '未结')
     }
   }).filter(Boolean)
-  const main = r => r.total.find(t => t.currency === currency.value)?.amount ?? r.total[0]?.amount ?? 0
+  const main = r => {
+    if (props.displayCurrency) return r.total.reduce((n, t) => n + convertAmount(t.amount, t.currency, props.displayCurrency, props.fxRates), 0)
+    return r.total.find(t => t.currency === currency.value)?.amount ?? r.total[0]?.amount ?? 0
+  }
   rows.sort((a, b) => main(b) - main(a))
   return {
     rows, peak: Math.max(0, ...rows.map(main)),
@@ -412,7 +427,9 @@ const monthDetail = computed(() => {
 })
 const visibleDetailRows = computed(() => detailExpanded.value ? monthDetail.value.rows : monthDetail.value.rows.slice(0, 6))
 const detailShare = r => {
-  const v = r.total.find(t => t.currency === currency.value)?.amount ?? r.total[0]?.amount ?? 0
+  const v = props.displayCurrency
+    ? r.total.reduce((n, t) => n + convertAmount(t.amount, t.currency, props.displayCurrency, props.fxRates), 0)
+    : (r.total.find(t => t.currency === currency.value)?.amount ?? r.total[0]?.amount ?? 0)
   return monthDetail.value.peak ? Math.max(3, 100 * v / monthDetail.value.peak) + '%' : '0%'
 }
 const listSection = ref()

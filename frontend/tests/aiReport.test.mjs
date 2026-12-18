@@ -39,3 +39,12 @@ test('费用汇总：累计、月均、近三月、退款冲减、按币种分�
   assert.equal(year.total, 105)
   assert.match(reportCsv(r), /2026-08,100,-30,10,80,100/)
 })
+
+test('费用汇总开启统一币种折算：把 USD 与 CNY 按设定汇率合并为 CNY', () => {
+  const rates = { CNY: 1, USD: 7.2 }
+  const r = buildCostReport({ bills, usage, accounts, endpoints }, { currency: 'CNY', now: '2026-12', convertAll: true, rates })
+  // USD 105 * 7.2 = 756，加 CNY 99 = 855
+  assert.equal(r.total, 855)
+  assert.equal(r.otherCurrencies.length, 0)
+  assert.ok(r.convertAll)
+})

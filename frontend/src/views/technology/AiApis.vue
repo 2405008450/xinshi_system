@@ -7,7 +7,7 @@
       <section class="card span-2">
         <header class="card-head">
           <div><h3>近六个月 API 费用</h3><p>按接口堆叠；点击柱形切换月份</p></div>
-          <div v-if="currencies.length > 1" class="seg"><button v-for="c in currencies" :key="c" type="button" :class="{ on: currency === c }" @click="currency = c">{{ c }}</button></div>
+          <div v-if="!displayCurrency && currencies.length > 1" class="seg"><button v-for="c in currencies" :key="c" type="button" :class="{ on: currency === c }" @click="currency = c">{{ c }}</button></div>
         </header>
         <div class="bars">
           <button v-for="p in trend" :key="p.month" type="button" class="bar-col" :class="{ active: p.month === month, future: p.month > maxMonth }" :title="p.parts.map(x => `${x.name}：${money(x.cost, currency)}`).join('\n')" @click="p.month <= maxMonth && $emit('update:month', p.month)">
@@ -26,8 +26,8 @@
           <li v-for="(g, i) in projectRank" :key="g.name">
             <span class="no" :class="'r' + (i + 1)">{{ i + 1 }}</span>
             <div class="rb">
-              <div class="rl"><strong>{{ g.name }}</strong><b>{{ moneyList(g.cost) }}</b></div>
-              <div class="rbar"><i :style="{ width: share(g.cost[0]?.amount, projectRank[0].cost[0]?.amount) }"></i></div>
+              <div class="rl"><strong>{{ g.name }}</strong><b>{{ showMoney(g.cost) }}</b></div>
+              <div class="rbar"><i :style="{ width: share(rankAmount(g.cost), rankAmount(projectRank[0].cost)) }"></i></div>
               <small>{{ g.endpoints }} 个接口 · Token {{ compact(g.tokens) }}{{ g.requests != null ? ` · 请求 ${compact(g.requests)}` : '' }}</small>
             </div>
           </li>
@@ -66,13 +66,13 @@
               <div><dt>计费</dt><dd>{{ e.billing_mode }} · {{ e.payment_method }}{{ e.payer_name ? ` · ${e.payer_name}` : '' }}</dd></div>
             </dl>
             <div class="nums">
-              <div><span>本月费用</span><b>{{ moneyList(sumByCurrency(store.usageOf(e.id, month), u => u.cost)) }}</b></div>
+              <div><span>本月费用</span><b>{{ showMoney(sumByCurrency(store.usageOf(e.id, month), u => u.cost)) }}</b></div>
               <div><span>Token</span><b>{{ compact(store.tokens(store.usageOf(e.id, month))) }}</b></div>
               <div><span>请求</span><b>{{ compact(requestsOf(e.id)) }}</b></div>
             </div>
             <div v-if="e.billing_mode === '预充值'" class="balance" :class="balanceLevel(e)">
-              <span>余额</span><b>{{ e.balance?.length ? moneyList(e.balance) : '未登记充值' }}</b>
-              <small v-if="e.total_funded?.length">累计充值 {{ moneyList(e.total_funded) }}</small>
+              <span>余额</span><b>{{ e.balance?.length ? showMoney(e.balance) : '未登记充值' }}</b>
+              <small v-if="e.total_funded?.length">累计充值 {{ showMoney(e.total_funded) }}</small>
             </div>
             <div class="chips">
               <span v-for="p in projectsOf(e)" :key="p" class="proj">{{ p }}</span>
@@ -155,9 +155,16 @@ import AppForm from '@/components/common/AppForm.vue'
 import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'
 import AiApiImport from './AiApiImport.vue'
 import AiApiUsageDialog from './AiApiUsageDialog.vue'
-import { compact, isOfficial, money, moneyList, providerColor, shiftMonth, sumByCurrency } from './aiUsage'
+import { DEFAULT_FX_RATES, compact, convertAmount, convertedMoneyList, isOfficial, money, moneyList, providerColor, shiftMonth, sumByCurrency } from './aiUsage'
 
-const props = defineProps({ store: { type: Object, required: true }, month: { type: String, required: true }, maxMonth: { type: String, required: true }, provider: { type: String, default: '' } })
+const props = defineProps({
+  store: { type: Object, required: true },
+  month: { type: String, required: true },
+  maxMonth: { type: String, required: true },
+  provider: { type: String, default: '' },
+  displayCurrency: { type: String, default: '' },
+  fxRates: { type: Object, default: () => DEFAULT_FX_RATES }
+})
 defineEmits(['update:month'])
 const store = props.store
 
@@ -194,17 +201,25 @@ const balanceLevel = e => {
 const relayOptions = computed(() => [...new Set(store.endpoints.value.map(e => e.channel).filter(c => c && !isOfficial(c)))])
 
 // 趋势
+const showMoney = list => convertedMoneyList(list, props.displayCurrency, props.fxRates)
+const rankAmount = list => (list || []).reduce((n, item) => n + convertAmount(item.amount, item.currency, props.displayCurrency || list[0]?.currency, props.fxRates), 0)
 const currencies = computed(() => { const s = new Set(store.usage.value.map(u => u.currency)); return s.size ? [...s] : ['USD'] })
 const currencyPick = ref('')
-const currency = computed({ get: () => currencies.value.includes(currencyPick.value) ? currencyPick.value : currencies.value[0], set: v => { currencyPick.value = v } })
-const trend = computed(() => Array.from({ length: 6 }, (_, i) => {
-  const m = shiftMonth(props.month, i - 5)
-  const parts = byProvider.value.map(e => ({
-    id: e.id, name: e.name, provider: e.provider,
-    cost: store.usageOf(e.id, m).filter(u => u.currency === currency.value).reduce((n, u) => n + (u.cost || 0), 0)
-  })).filter(x => x.cost > 0)
-  return { month: m, parts, total: Math.round(parts.reduce((n, x) => n + x.cost, 0) * 100) / 100 }
-}))
+const currency = computed({
+  get: () => props.displayCurrency || (currencies.value.includes(currencyPick.value) ? currencyPick.value : currencies.value[0]),
+  set: v => { currencyPick.value = v }
+})
+const trend = computed(() => {
+  const convertAll = !!props.displayCurrency
+  return Array.from({ length: 6 }, (_, i) => {
+    const m = shiftMonth(props.month, i - 5)
+    const parts = byProvider.value.map(e => ({
+      id: e.id, name: e.name, provider: e.provider,
+      cost: store.usageOf(e.id, m).filter(u => convertAll || u.currency === currency.value).reduce((n, u) => n + convertAmount(u.cost || 0, u.currency, currency.value, props.fxRates), 0)
+    })).filter(x => x.cost > 0)
+    return { month: m, parts, total: Math.round(parts.reduce((n, x) => n + x.cost, 0) * 100) / 100 }
+  })
+})
 const peak = computed(() => Math.max(0, ...trend.value.map(p => p.total)))
 const barHeight = v => !v || !peak.value ? '0%' : Math.max(3, 100 * v / peak.value) + '%'
 
@@ -218,7 +233,7 @@ const projectRank = computed(() => {
   return [...map].map(([name, list]) => ({
     name, cost: sumByCurrency(list, u => u.cost), tokens: store.tokens(list), endpoints: new Set(list.map(u => u.endpoint_id)).size,
     requests: list.some(u => u.requests != null) ? list.reduce((n, u) => n + (u.requests || 0), 0) : null
-  })).sort((a, b) => (b.cost[0]?.amount || 0) - (a.cost[0]?.amount || 0))
+  })).sort((a, b) => rankAmount(b.cost) - rankAmount(a.cost))
 })
 
 // 导入与录入

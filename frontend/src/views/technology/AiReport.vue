@@ -1,17 +1,22 @@
 <template>
   <div class="rep">
     <div v-if="store.error.value" class="err"><span>{{ store.error.value }}</span><button type="button" @click="store.load()">重试</button></div>
+    <div v-if="unsyncedOpenRouter" class="sync-tip">
+      <span>检测到本地有 <b>OpenRouter 对账数据</b>（共 {{ unsyncedOpenRouter.months }} 个月）尚未同步到数据库，因此当前「API 用量」未包含该部分费用。</span>
+      <button type="button" @click="$emit('goto-apis')">前往「API 接口与用量」同步 →</button>
+    </div>
 
     <section class="card bar">
       <div class="seg">
         <button v-for="r in ranges" :key="r.value" type="button" :class="{ on: store.range.value === r.value }" @click="store.range.value = r.value">{{ r.label }}</button>
       </div>
-      <div v-if="store.currencies.value.length > 1" class="seg">
+      <div v-if="!store.convertAll.value && store.currencies.value.length > 1" class="seg">
         <button v-for="c in store.currencies.value" :key="c" type="button" :class="{ on: store.currency.value === c }" @click="store.currency.value = c">{{ c }}</button>
       </div>
       <span class="scope">
         <template v-if="r.first">统计 {{ r.first }} ~ {{ now }}，共 {{ r.span }} 个月（{{ r.paidMonths }} 个月有支出）</template>
         <template v-else>{{ store.loading.value ? '正在读取…' : '该范围内还没有费用记录' }}</template>
+        <em v-if="r.convertAll" class="other">已按设定汇率折算为 {{ cur }}</em>
         <em v-for="o in r.otherCurrencies" :key="o.currency" class="other">另有 {{ money(o.amount, o.currency) }}</em>
       </span>
       <button type="button" class="btn-line" :disabled="!r.months.length" @click="exportCsv">导出月度汇总 CSV</button>
@@ -124,9 +129,23 @@
 import { computed } from 'vue'
 import { money, providerColor } from './aiUsage'
 import { reportCsv } from './aiReport'
+import { readStatement } from './openRouterStatement'
 
-const props = defineProps({ store: { type: Object, required: true }, now: { type: String, required: true } })
+const props = defineProps({ store: { type: Object, required: true }, now: { type: String, required: true }, syncTick: { type: Number, default: 0 } })
+defineEmits(['goto-apis'])
 const store = props.store
+
+const unsyncedOpenRouter = computed(() => {
+  void props.syncTick
+  try {
+    const owner = localStorage.getItem('user_id')
+    if (!owner || localStorage.getItem('xinshi.openrouter.synced.v1.' + owner)) return null
+    const saved = localStorage.getItem('xinshi.openrouter.statement.v1.' + owner)
+    if (!saved) return null
+    const parsed = readStatement(JSON.parse(saved))
+    return { months: parsed.rows.length }
+  } catch { return null }
+})
 const r = computed(() => store.report.value)
 const cur = computed(() => r.value.currency)
 const ranges = [{ value: 'all', label: '全部' }, { value: 'year', label: '今年' }, { value: '12m', label: '近 12 个月' }]
@@ -175,6 +194,8 @@ button { font: inherit; cursor: pointer; }
 h3, p { margin: 0; }
 .err { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-radius: 12px; background: #fef2f2; color: #b91c1c; font-size: 13px; }
 .err button { margin-left: auto; border: 0; background: #b91c1c; color: #fff; border-radius: 8px; padding: 4px 12px; }
+.sync-tip { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px 16px; border-radius: 12px; background: #fffbeb; border: 1px solid #fde68a; color: #92400e; font-size: 13px; }
+.sync-tip button { margin-left: auto; border: 0; background: #d97706; color: #fff; border-radius: 8px; padding: 5px 12px; font-size: 12px; font-weight: 600; }
 .card { min-width: 0; padding: 20px; border-radius: 18px; background: #fff; border: 1px solid var(--line); box-shadow: 0 1px 2px rgba(15,23,42,.04); }
 .bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 14px 18px; }
 .scope { flex: 1; font-size: 13px; color: var(--ink-2); }

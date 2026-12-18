@@ -58,6 +58,32 @@
             <button type="button" class="month-step" aria-label="下个月" title="下个月" :disabled="month >= maxMonth" @click="stepMonth(1)">›</button>
           </div>
           <button v-if="month !== nowMonth && view !== 'report'" type="button" class="btn-today" @click="selectMonth(nowMonth)">本月</button>
+          <div class="fx-bar" role="group" aria-label="显示币种与汇率">
+            <div class="fx-seg">
+              <button v-for="c in fxOptions" :key="c.value" type="button" :class="{ on: fx.displayCurrency.value === c.value }" @click="fx.setDisplayCurrency(c.value)">{{ c.label }}</button>
+            </div>
+            <el-popover v-model:visible="fxPopOpen" trigger="click" placement="bottom-end" :width="280" popper-class="ai-fx-popper" @show="openFxDraft">
+              <template #reference>
+                <button type="button" class="fx-tune" :title="`点击微调汇率（当前 1 USD = ${fx.rates.USD} CNY）`">
+                  1 USD ≈ {{ fx.rates.USD }} CNY ⚙
+                </button>
+              </template>
+              <div class="fx-pop">
+                <header><strong>手动微调汇率（兑 CNY）</strong><span>实时生效并保存在本地</span></header>
+                <div class="fx-rows">
+                  <label v-for="c in FX_CURRENCIES" :key="c">
+                    <span>1 {{ c }} =</span>
+                    <el-input-number v-model="fxDraft[c]" size="small" :min="0.0001" :precision="4" :step="0.01" controls-position="right" />
+                    <em>CNY</em>
+                  </label>
+                </div>
+                <footer>
+                  <button type="button" class="fx-reset" @click="resetFxDraft">恢复默认</button>
+                  <button type="button" class="fx-apply" @click="applyFxDraft">应用</button>
+                </footer>
+              </div>
+            </el-popover>
+          </div>
           <button v-if="view === 'accounts'" type="button" class="btn-light" @click="accountsRef?.openEditor()">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
             新增账号
@@ -90,19 +116,19 @@
       <div v-else-if="view === 'apis'" class="kpis">
         <div class="kpi kpi-main">
           <span class="kpi-label">{{ monthLabel }} · API 费用</span>
-          <strong class="money" :title="moneyList(apis.stats.value.cost)">{{ moneyList(apis.stats.value.cost) }}</strong>
+          <strong class="money" :title="moneyList(apis.stats.value.cost)">{{ showMoney(apis.stats.value.cost) }}</strong>
           <span class="kpi-sub">{{ apis.stats.value.recorded }} / {{ apis.stats.value.endpoints }} 个使用中接口已录入本月</span>
         </div>
         <div class="kpi"><span class="kpi-label">Token</span><strong>{{ compact(apis.stats.value.tokens) }}</strong><span class="kpi-sub">输入 + 输出</span></div>
         <div class="kpi"><span class="kpi-label">请求数</span><strong>{{ compact(apis.stats.value.requests) }}</strong><span class="kpi-sub">未提供的不计</span></div>
         <div class="kpi"><span class="kpi-label">调用项目</span><strong>{{ apis.loaded.value ? apis.stats.value.projects : '—' }}</strong><span class="kpi-sub">按用量记录中的项目</span></div>
-        <div class="kpi"><span class="kpi-label">预充值余额</span><strong class="money-sm" :title="prepaidBalance">{{ prepaidBalance }}</strong><span class="kpi-sub">{{ apis.stats.value.prepaid.length }} 个预充值接口</span></div>
+        <div class="kpi"><span class="kpi-label">预充值余额</span><strong class="money-sm" :title="prepaidBalanceRaw">{{ prepaidBalance }}</strong><span class="kpi-sub">{{ apis.stats.value.prepaid.length }} 个预充值接口</span></div>
       </div>
       <div v-else-if="view === 'accounts'" class="kpis">
         <div class="kpi kpi-main">
           <span class="kpi-label">{{ monthLabel }} · 已记账月费</span>
-          <strong class="money" :title="moneyList(accounts.stats.value.actual)">{{ moneyList(accounts.stats.value.actual) }}</strong>
-          <span class="kpi-sub">预估每月 {{ moneyList(accounts.stats.value.expected) }}</span>
+          <strong class="money" :title="moneyList(accounts.stats.value.actual)">{{ showMoney(accounts.stats.value.actual) }}</strong>
+          <span class="kpi-sub">预估每月 {{ showMoney(accounts.stats.value.expected) }}</span>
         </div>
         <div class="kpi"><span class="kpi-label">使用中账号</span><strong>{{ accounts.loaded.value ? accounts.stats.value.active : '—' }}</strong><span class="kpi-sub">已停用 {{ accounts.stats.value.stopped }}</span></div>
         <div class="kpi"><span class="kpi-label">本月待记账</span><strong :class="{ warn: accounts.stats.value.pending }">{{ accounts.loaded.value ? accounts.stats.value.pending : '—' }}</strong><span class="kpi-sub">{{ accounts.stats.value.unpaid ? `另有 ${accounts.stats.value.unpaid} 笔账单未结` : '有月费但未登记订阅账单' }}</span></div>
@@ -126,7 +152,7 @@
         </div>
         <div class="kpi">
           <span class="kpi-label">API 费用</span>
-          <strong class="money-sm" :title="moneyList(monthCost)">{{ hasMonth ? moneyList(monthCost) : '—' }}</strong>
+          <strong class="money-sm" :title="moneyList(monthCost)">{{ hasMonth ? showMoney(monthCost) : '—' }}</strong>
           <span class="kpi-sub">{{ hasMonth ? `${current.length} 条月度记录` : '本月暂无记录' }}</span>
         </div>
         <div class="kpi">
@@ -142,7 +168,7 @@
       </div>
     </section>
 
-    <OpenRouterStatement v-if="view === 'apis' && (!apisProvider || apisProvider === 'OpenRouter')" :store="apis" @synced="onStatementSynced" />
+    <OpenRouterStatement v-if="view === 'apis' && (!apisProvider || apisProvider === 'OpenRouter')" :store="apis" :display-currency="fx.displayCurrency.value" :fx-rates="fx.rates" @synced="onStatementSynced" />
 
     <!-- 服务商筛选 -->
     <nav v-if="view !== 'report'" class="chips" aria-label="服务商筛选">
@@ -157,8 +183,8 @@
       </button>
     </nav>
 
-    <AiReport v-if="view === 'report'" :store="reportStore" :now="nowMonth" />
-    <AiApis v-if="view === 'apis'" ref="apisRef" :store="apis" :month="apisMonth" :max-month="nowMonth" :provider="apisProvider" @update:month="selectMonth" />
+    <AiReport v-if="view === 'report'" :store="reportStore" :now="nowMonth" :sync-tick="apis.version.value" @goto-apis="view = 'apis'" />
+    <AiApis v-if="view === 'apis'" ref="apisRef" :store="apis" :month="apisMonth" :max-month="nowMonth" :provider="apisProvider" :display-currency="fx.displayCurrency.value" :fx-rates="fx.rates" @update:month="selectMonth" />
 
     <AiAccounts
       v-if="view === 'accounts'"
@@ -168,6 +194,8 @@
       :trend-end="accountsTrendEnd"
       :max-month="nowMonth"
       :provider="accountsProvider"
+      :display-currency="fx.displayCurrency.value"
+      :fx-rates="fx.rates"
       @update:month="selectAccountsMonth"
       @shift-window="shiftAccountsWindow"
     />
@@ -258,7 +286,7 @@
                 <em v-if="g.total != null && summary.total">{{ pct(g.total, summary.total) }}</em>
               </div>
               <div class="meter"><i :style="{ width: share(g.total, resourcePeak) }"></i></div>
-              <div v-if="g.cost.length" class="tile-cost">费用 <b>{{ moneyList(g.cost) }}</b><span v-if="g.requests != null"> · 请求 {{ compact(g.requests) }}</span></div>
+              <div v-if="g.cost.length" class="tile-cost">费用 <b :title="moneyList(g.cost)">{{ showMoney(g.cost) }}</b><span v-if="g.requests != null"> · 请求 {{ compact(g.requests) }}</span></div>
               <div class="tile-foot">
                 <span class="channel" :class="isOfficial(g.source.channel) ? 'official' : 'relay'">{{ isOfficial(g.source.channel) ? '官方' : '中转' }}<template v-if="!isOfficial(g.source.channel)"> · {{ g.source.channel }}</template></span>
                 <span v-for="p in g.projectList" :key="p" class="proj">{{ p }}</span>
@@ -278,7 +306,7 @@
               <div class="rank-body">
                 <div class="rank-line"><strong>{{ g.key || '未分配' }}</strong><b>{{ compact(g.total) }}</b></div>
                 <div class="rank-bar"><i :style="{ width: share(g.total, projectGroups[0].total) }"></i></div>
-                <small>{{ g.resourceCount }} 个接口<template v-if="g.total != null && summary.total"> · 占 {{ pct(g.total, summary.total) }}</template><template v-if="g.cost.length"> · {{ moneyList(g.cost) }}</template></small>
+                <small>{{ g.resourceCount }} 个接口<template v-if="g.total != null && summary.total"> · 占 {{ pct(g.total, summary.total) }}</template><template v-if="g.cost.length"> · {{ showMoney(g.cost) }}</template></small>
               </div>
             </li>
           </ol>
@@ -299,7 +327,7 @@
 
     </template>
 
-    <p v-if="view === 'report'" class="foot">按香港时间（UTC+8）自然月统计 · 不含未来月份 · 不同币种分别统计，不做汇率换算</p>
+    <p v-if="view === 'report'" class="foot">按香港时间（UTC+8）自然月统计 · 不含未来月份 · {{ fx.displayCurrency.value ? `已按设定汇率折算为 ${fx.displayCurrency.value}` : '不同币种分别统计，可在右上角切换 CNY 折算' }}</p>
     <p v-else-if="view === 'usage'" class="foot">按香港时间（UTC+8）自然月统计 · 数据来自企业数据库中的 API 月度用量 · 不同币种分别汇总</p>
     <p v-else-if="view === 'apis'" class="foot">用量按「月份 × 项目 × 模型」保存在企业数据库 · 不保存完整 API Key · 时间戳按香港时间归入月份</p>
     <p v-else class="foot">账号与月费保存在企业数据库 · 仅开发／IT 部与系统管理员可见 · 密码按需读取，不随列表下发 · 不同币种分别汇总</p>
@@ -307,12 +335,13 @@
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { businessDateTimeInputValue } from '@/utils/dateTime'
-import { breakdown, compact, isOfficial, money, moneyList, providerColor, providers, shiftMonth, sumByCurrency, summarize, syncTrendWindow } from './aiUsage'
+import { DEFAULT_FX_RATES, FX_CURRENCIES, breakdown, compact, convertedMoneyList, isOfficial, money, moneyList, providerColor, providers, shiftMonth, sumByCurrency, summarize, syncTrendWindow } from './aiUsage'
 import { useAiAccounts } from './aiAccounts'
 import { useAiApis } from './aiApis'
 import { useAiReport } from './aiReportStore'
+import { useAiFx } from './aiFx'
 import AiAccounts from './AiAccounts.vue'
 import AiApis from './AiApis.vue'
 import OpenRouterStatement from './OpenRouterStatement.vue'
@@ -337,9 +366,18 @@ const VIEW_KEY = 'xinshi.aiUsage.view'
 const view = ref(['accounts', 'apis', 'report'].includes(localStorage.getItem(VIEW_KEY)) ? localStorage.getItem(VIEW_KEY) : 'usage')
 const accountsRef = ref()
 const apisRef = ref()
+const fx = useAiFx()
+const fxOptions = [{ value: '', label: '原币' }, { value: 'CNY', label: 'CNY' }, { value: 'USD', label: 'USD' }]
+const fxPopOpen = ref(false)
+const fxDraft = reactive({ ...DEFAULT_FX_RATES })
+function openFxDraft() { Object.assign(fxDraft, fx.rates) }
+function resetFxDraft() { Object.assign(fxDraft, DEFAULT_FX_RATES); fx.resetRates() }
+function applyFxDraft() { fx.updateRates(fxDraft); fxPopOpen.value = false }
+const showMoney = list => convertedMoneyList(list, fx.displayCurrency.value, fx.rates)
+
 const accounts = useAiAccounts(accountsMonth, accountsTrendEnd)
 const apis = useAiApis(apisMonth)
-const reportStore = useAiReport(accounts, apis, nowMonth)
+const reportStore = useAiReport(accounts, apis, nowMonth, fx)
 const rep = computed(() => reportStore.report.value)
 // 「用量分析」读取数据库中的 API 月度用量。
 const rows = computed(() => apis.analysisRows.value)
@@ -411,11 +449,15 @@ const apiProviderChips = computed(() => {
   const names = [...new Set([...apis.endpoints.value.map(e => e.provider), ...rows.value.map(r => r.provider)])]
   return names.map(name => ({ name, total: summarize(monthAll.value.filter(r => r.provider === name)).total }))
 })
-const prepaidBalance = computed(() => moneyList(sumByCurrency(apis.stats.value.prepaid.flatMap(e => e.balance || []))))
+const prepaidBalanceRaw = computed(() => moneyList(sumByCurrency(apis.stats.value.prepaid.flatMap(e => e.balance || []))))
+const prepaidBalance = computed(() => showMoney(sumByCurrency(apis.stats.value.prepaid.flatMap(e => e.balance || []))))
 const monthCost = computed(() => sumByCurrency(current.value.filter(r => r.cost != null), r => r.cost))
 function onStatementSynced(latestMonth) {
-  if (latestMonth && !apis.monthUsage.value.length) {
-    apisMonth.value = latestMonth > nowMonth ? nowMonth : latestMonth
+  const target = latestMonth && latestMonth <= nowMonth ? latestMonth : nowMonth
+  if (!apis.monthUsage.value.length) apisMonth.value = target
+  if (!rows.value.some(r => r.month === usageMonth.value)) {
+    usageMonth.value = target
+    usageTrendEnd.value = target
   }
 }
 // 有数据后把用量分析定位到最近有记录的月份。
@@ -548,6 +590,23 @@ h1, h2, h3, h4, p { margin: 0; }
 .month-trigger.open .caret { transform: rotate(180deg); color: #fff; }
 .btn-today { height: 40px; padding: 0 14px; border-radius: 12px; border: 1px solid rgba(165,180,252,.4); background: rgba(99,102,241,.22); color: #e0e7ff; font-size: 13px; font-weight: 600; transition: background .15s, color .15s; }
 .btn-today:hover { background: rgba(99,102,241,.38); color: #fff; }
+.fx-bar { display: inline-flex; align-items: center; gap: 6px; height: 40px; padding: 0 6px; border-radius: 12px; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.12); }
+.fx-seg { display: inline-flex; gap: 2px; }
+.fx-seg button { border: 0; padding: 4px 10px; border-radius: 8px; background: transparent; color: #94a3b8; font-size: 12px; font-weight: 600; }
+.fx-seg button:hover { color: #fff; }
+.fx-seg button.on { background: rgba(99,102,241,.45); color: #fff; }
+.fx-tune { border: 0; border-left: 1px solid rgba(255,255,255,.14); padding: 4px 6px 4px 10px; background: transparent; color: #cbd5e1; font-size: 12px; white-space: nowrap; }
+.fx-tune:hover { color: #fff; }
+.fx-pop { display: flex; flex-direction: column; gap: 12px; }
+.fx-pop header { display: flex; flex-direction: column; gap: 2px; }
+.fx-pop header strong { font-size: 14px; color: #0b1020; }
+.fx-pop header span { font-size: 11px; color: #64748b; }
+.fx-rows { display: flex; flex-direction: column; gap: 8px; }
+.fx-rows label { display: grid; grid-template-columns: 58px 1fr 34px; align-items: center; gap: 8px; font-size: 13px; color: #334155; }
+.fx-rows em { font-style: normal; font-size: 12px; color: #64748b; }
+.fx-pop footer { display: flex; justify-content: space-between; gap: 8px; padding-top: 4px; }
+.fx-reset { border: 1px solid #e2e8f0; background: #fff; color: #475569; padding: 5px 12px; border-radius: 8px; font-size: 12px; }
+.fx-apply { border: 0; background: #4f46e5; color: #fff; padding: 5px 14px; border-radius: 8px; font-size: 12px; font-weight: 600; }
 .trend-tools { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .win-nav { display: inline-flex; gap: 4px; }
 .win-nav button { width: 28px; height: 28px; border-radius: 8px; border: 1px solid var(--line); background: #fff; color: var(--ink-2); font-size: 16px; line-height: 1; display: grid; place-items: center; transition: border-color .15s, color .15s; }

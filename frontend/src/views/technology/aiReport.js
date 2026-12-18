@@ -49,10 +49,15 @@ function group(entries, keyOf, extra = () => ({})) {
 }
 
 // range: 'all' 全部 | 'year' 今年 | '12m' 近 12 个月（含本月）
-export function buildCostReport(sources, { currency = 'USD', now, range = 'all' } = {}) {
+// convertAll: true 时把所有币种按 rates 折算为 currency 后合并统计；false 时只筛选 currency 原币种
+import { DEFAULT_FX_RATES, convertAmount } from './aiUsage.js'
+
+export function buildCostReport(sources, { currency = 'USD', now, range = 'all', convertAll = false, rates = DEFAULT_FX_RATES } = {}) {
   const all = costEntries(sources).filter(e => e.month <= now)
   const currencies = [...new Set(all.map(e => e.currency))].sort()
-  const entriesAll = all.filter(e => e.currency === currency)
+  const entriesAll = convertAll
+    ? all.map(e => ({ ...e, amount: convertAmount(e.amount, e.currency, currency, rates), origCurrency: e.currency, currency }))
+    : all.filter(e => e.currency === currency)
   const start = range === 'year' ? now.slice(0, 4) + '-01' : range === '12m' ? shiftMonth(now, -11) : null
   const entries = start ? entriesAll.filter(e => e.month >= start) : entriesAll
   const sum = list => round(list.reduce((n, e) => n + e.amount, 0))
@@ -89,14 +94,14 @@ export function buildCostReport(sources, { currency = 'USD', now, range = 'all' 
   const bySource = { sub: sum(entries.filter(e => e.source === '订阅' && e.kind !== '退款')), refund: sum(entries.filter(e => e.kind === '退款')), api: sum(entries.filter(e => e.source === 'API')) }
 
   return {
-    currency, currencies, range, first, span, paidMonths, total, current, peak, months, bySource,
+    currency, currencies, range, convertAll, first, span, paidMonths, total, current, peak, months, bySource,
     avgMonthly: span ? round(total / span) : null,
     avgPaidMonth: paidMonths ? round(total / paidMonths) : null,
     last3Avg, annualized: last3Avg == null ? null : round(last3Avg * 12),
     ytd: sum(entriesAll.filter(e => e.month >= now.slice(0, 4) + '-01')),
     lifetime: sum(entriesAll),
     byProvider, byItem, byPayer, byProject,
-    otherCurrencies: currencies.filter(c => c !== currency).map(c => ({ currency: c, amount: sum(all.filter(e => e.currency === c && (!start || e.month >= start))) }))
+    otherCurrencies: convertAll ? [] : currencies.filter(c => c !== currency).map(c => ({ currency: c, amount: sum(all.filter(e => e.currency === c && (!start || e.month >= start))) }))
   }
 }
 

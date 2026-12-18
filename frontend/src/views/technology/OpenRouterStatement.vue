@@ -2,11 +2,11 @@
   <section class="statement" aria-label="OpenRouter 对账">
     <header>
       <strong>OpenRouter 对账</strong>
-      <span v-if="data">截至 {{ data.asOf }} · USD</span>
+      <span v-if="data">截至 {{ data.asOf }} · {{ targetCurrency }}<template v-if="displayCurrency && displayCurrency !== 'USD'">（按汇率折算）</template></span>
       <small v-if="data && syncedTarget">已同步至「{{ syncedTarget }}」· 计入上方统计与费用汇总</small>
       <small v-else>仅当前浏览器和账号可见 · 尚未同步到上方统计与费用汇总</small>
       <div class="head-actions">
-        <button v-if="data && store" type="button" class="sync-btn" :disabled="syncing" @click="syncToDb">
+        <button v-if="data && store" type="button" class="sync-btn" :disabled="syncing" @click="syncToDb(false)">
           {{ syncing ? '正在同步…' : syncedTarget ? '重新同步到统计' : '同步到上方统计' }}
         </button>
         <button type="button" @click="picker.click()">{{ data ? '更新对账文件' : '导入对账文件' }}</button>
@@ -22,10 +22,10 @@
     </details>
     <template v-if="data">
       <div class="metrics">
-        <div>OpenRouter 额度消耗<b :title="usdExact(data.credits)">{{ usd(data.credits) }}</b>{{ num(data.platformRequests) }} 次非 BYOK 请求</div>
-        <div>BYOK 用量参考<b :title="usdExact(data.byok)">{{ usd(data.byok) }}</b>{{ num(data.byokRequests) }} 次请求 · 以供应商账单为准</div>
+        <div>OpenRouter 额度消耗（{{ data.rows.length }} 个月累计）<b :title="usdExact(data.credits)">{{ usd(data.credits) }}</b>{{ num(data.platformRequests) }} 次非 BYOK 请求</div>
+        <div>BYOK 用量参考（{{ data.rows.length }} 个月累计）<b :title="usdExact(data.byok)">{{ usd(data.byok) }}</b>{{ num(data.byokRequests) }} 次请求 · 以供应商账单为准</div>
         <div>当前余额<b :title="usdExact(data.balance)">{{ usd(data.balance) }}</b>累计充值 {{ usd(data.funded) }} · {{ data.transactions.length }} 笔</div>
-        <div>全部 Token<b>{{ num(data.input + data.output) }}</b>输入 {{ num(data.input) }} · 输出 {{ num(data.output) }}</div>
+        <div>全部 Token（{{ data.rows.length }} 个月累计）<b>{{ num(data.input + data.output) }}</b>输入 {{ num(data.input) }} · 输出 {{ num(data.output) }}</div>
       </div>
       <p>平台扣款仅取 Credits Usage。BYOK 用量不再相加，Token 含两类请求。<span v-if="data.difference">官网余额与充值减额度消耗的差额为 {{ usd(data.difference) }}，待核对。</span></p>
       <details>
@@ -55,12 +55,17 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { computed, ref, watch } from 'vue'
+import { ElMessage } from 'element-plus'
 import { createAiApiTopup } from '@/api/aiSubscriptions'
+import { DEFAULT_FX_RATES, convertAmount } from './aiUsage'
 import { buildOpenRouterSyncPayload, readStatement } from './openRouterStatement'
 
-const props = defineProps({ store: Object })
+const props = defineProps({
+  store: Object,
+  displayCurrency: { type: String, default: '' },
+  fxRates: { type: Object, default: () => DEFAULT_FX_RATES }
+})
 const emit = defineEmits(['synced'])
 
 const picker = ref(null)
@@ -70,9 +75,19 @@ const data = ref(null)
 const error = ref('')
 const syncing = ref(false)
 const num = n => n.toLocaleString('en-US')
-// 金额以百万分之一美元保存；展示时保留 2 位小数（不足 1 美分的非零金额保留 4 位），精确值放在悬停提示里。
-const usd = n => { const v = n / 1e6; const d = v && Math.abs(v) < 0.01 ? 4 : 2; return v.toLocaleString('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: d }) }
-const usdExact = n => (n / 1e6).toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 6 })
+const targetCurrency = computed(() => props.displayCurrency || 'USD')
+// 金额以百万分之一美元保存；跟随顶部币种切换与汇率微调实时折算，悬停提示保留精确原币值。
+const usd = n => {
+  const raw = n / 1e6
+  const cur = targetCurrency.value
+  const v = cur === 'USD' ? raw : convertAmount(raw, 'USD', cur, props.fxRates)
+  const d = cur === 'JPY' ? 0 : (v && Math.abs(v) < 0.01 ? 4 : 2)
+  return v.toLocaleString('en-US', { style: 'currency', currency: cur, minimumFractionDigits: cur === 'JPY' ? 0 : 2, maximumFractionDigits: d })
+}
+const usdExact = n => {
+  const raw = (n / 1e6).toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 6 })
+  return targetCurrency.value === 'USD' ? raw : `原币 ${raw}`
+}
 const owner = localStorage.getItem('user_id')
 const key = 'xinshi.openrouter.statement.v1.' + owner
 const syncKey = 'xinshi.openrouter.synced.v1.' + owner
@@ -81,6 +96,13 @@ const syncedTarget = computed(() => {
   if (!props.store || !syncedId.value) return ''
   return props.store.endpoints.value.find(e => e.id === syncedId.value)?.name || ''
 })
+// 本地有未同步的对账数据时，等 API 列表加载完自动同步一次，无需用户手动点按钮。
+let autoSynced = false
+watch(() => props.store?.loaded.value, loaded => {
+  if (!loaded || autoSynced || !data.value || syncedTarget.value) return
+  autoSynced = true
+  syncToDb(false)
+}, { immediate: true })
 try {
   const saved = owner && localStorage.getItem(key)
   if (saved) data.value = readStatement(JSON.parse(saved))
@@ -102,17 +124,16 @@ function save(contents) {
   syncedId.value = ''
   data.value = next
   error.value = ''
+  // 导入新对账文件后自动同步到企业数据库，避免上下板块数据脱节。
+  if (props.store) syncToDb(true)
 }
 
-async function syncToDb() {
-  if (!data.value || !props.store) return
+async function syncToDb(silent = false) {
+  if (!data.value || !props.store || syncing.value) return
+  if (!props.store.loaded.value) await props.store.load()
   let target = props.store.endpoints.value.find(e => e.id === syncedId.value)
     || props.store.endpoints.value.find(e => e.provider === 'OpenRouter' && e.status === '使用中' && e.billing_mode === '预充值')
     || props.store.endpoints.value.find(e => e.provider === 'OpenRouter' && e.status === '使用中')
-  const actionText = target
-    ? `将把 ${data.value.rows.length} 个月的平台用量（仅计 Credits Usage，不含 BYOK）和新增充值记录同步到接口「${target.name}」，并替换该接口在这些月份的原有记录。`
-    : `将自动新建预充值接口「OpenRouter 平台」，并导入 ${data.value.rows.length} 个月的平台用量（仅计 Credits Usage，不含 BYOK）与 ${data.value.transactions.length} 笔充值记录。`
-  try { await ElMessageBox.confirm(actionText, '同步到上方统计与费用汇总', { type: 'info', confirmButtonText: '开始同步' }) } catch { return }
 
   syncing.value = true
   try {
@@ -133,7 +154,7 @@ async function syncToDb() {
     syncedId.value = target.id
     const latestMonth = data.value.rows[0]?.month || ''
     emit('synced', latestMonth)
-    ElMessage.success(`已同步 ${usage.length} 个月用量、新增 ${topups.length} 笔充值到「${target.name}」`)
+    if (!silent) ElMessage.success(`已同步 ${usage.length} 个月用量、新增 ${topups.length} 笔充值到「${target.name}」`)
   } catch (e) {
     ElMessage.error(e?.response?.data?.detail?.toString?.() || e?.message || '同步失败')
   } finally {

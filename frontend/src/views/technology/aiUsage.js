@@ -409,3 +409,36 @@ export function prorationRefunds(bills, { cycle = '月付', existing = bills } =
   }
   return refunds
 }
+
+// 参考汇率：1 单位外币兑人民币（CNY）
+export const DEFAULT_FX_RATES = { CNY: 1, USD: 7.25, HKD: 0.93, EUR: 7.85, JPY: 0.048 }
+export const FX_CURRENCIES = ['USD', 'HKD', 'EUR', 'JPY']
+
+export function convertAmount(amount, fromCurrency, toCurrency, rates = DEFAULT_FX_RATES) {
+  if (amount == null) return null
+  const n = Number(amount)
+  if (!toCurrency || !fromCurrency || fromCurrency === toCurrency) return n
+  const fromRate = Number(rates?.[fromCurrency] ?? DEFAULT_FX_RATES[fromCurrency])
+  const toRate = Number(rates?.[toCurrency] ?? DEFAULT_FX_RATES[toCurrency])
+  if (!fromRate || !toRate) return n
+  return n * fromRate / toRate
+}
+
+export function sumConverted(items, targetCurrency, rates = DEFAULT_FX_RATES, amountOf = item => item.amount, currencyOf = item => item.currency) {
+  if (!targetCurrency) return sumByCurrency(items, amountOf, currencyOf)
+  let total = 0
+  let has = false
+  for (const item of items) {
+    const raw = amountOf(item)
+    if (raw == null) continue
+    total += convertAmount(raw, currencyOf(item), targetCurrency, rates)
+    has = true
+  }
+  return has ? [{ currency: targetCurrency, amount: Math.round(total * 100) / 100 }] : []
+}
+
+export function convertedMoneyList(list, targetCurrency, rates = DEFAULT_FX_RATES) {
+  if (!list.length) return '—'
+  if (!targetCurrency) return moneyList(list)
+  return moneyList(sumConverted(list, targetCurrency, rates))
+}
