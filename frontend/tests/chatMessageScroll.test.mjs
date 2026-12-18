@@ -10,6 +10,7 @@ function createMockContainer({ clientHeight = 400, scrollHeight = 2000, scrollTo
   const container = {
     clientHeight,
     scrollHeight,
+    style: { overflowAnchor: 'auto' },
     firstElementChild: {},
     _scrollTop: scrollTop,
     get scrollTop() { return this._scrollTop },
@@ -72,6 +73,8 @@ test('createChatMessageScroller 在上方图片撑高后自动二次对齐，用
   try {
     scroller.scrollTo(() => env.container, () => env.target)
     assert.equal(env.container.scrollTop, 840)
+    assert.equal(env.container.style.overflowAnchor, 'none')
+    env.container.dispatch('scroll')
     assert.equal(scroller.isLocating(), true)
     assert.deepEqual(lockEvents, [true])
 
@@ -80,6 +83,8 @@ test('createChatMessageScroller 在上方图片撑高后自动二次对齐，用
     env.target.offsetTop += 260
     env.triggerResize()
     assert.equal(env.container.scrollTop, 1100)
+    env.container.dispatch('scroll')
+    assert.equal(scroller.isLocating(), true)
 
     // 模拟图片 load 事件再次微调高度 +130px
     env.container.scrollHeight += 130
@@ -90,12 +95,82 @@ test('createChatMessageScroller 在上方图片撑高后自动二次对齐，用
     // 用户主动滚轮后立即停止守护，后续高度变化不再抢占滚动条
     env.container.dispatch('wheel')
     assert.equal(scroller.isLocating(), false)
+    assert.equal(env.container.style.overflowAnchor, 'auto')
     assert.deepEqual(lockEvents, [true, false])
     env.container.scrollTop = 600
     env.container.scrollHeight += 200
     env.target.offsetTop += 200
     env.triggerResize()
     assert.equal(env.container.scrollTop, 600)
+  } finally {
+    scroller.stop()
+    env.restore()
+  }
+})
+
+test('拖动 Element Plus 的同级滚动条时立即结束定位，忽略其他滚动条', () => {
+  const env = createMockContainer()
+  const scroller = createChatMessageScroller()
+  const parent = new EventTarget()
+  parent.classList = { contains: name => name === 'el-scrollbar' }
+  env.container.parentElement = parent
+  try {
+    scroller.scrollTo(env.container, env.target)
+    parent.closest = () => ({ parentElement: {} })
+    parent.dispatchEvent(new Event('pointerdown'))
+    assert.equal(scroller.isLocating(), true)
+    parent.closest = selector => selector === '.el-scrollbar__bar' ? { parentElement: parent } : null
+    parent.dispatchEvent(new Event('pointerdown'))
+    assert.equal(scroller.isLocating(), false)
+  } finally {
+    scroller.stop()
+    env.restore()
+  }
+})
+
+for (const firstEvent of ['scroll', 'load', 'resize', 'requestAnimationFrame']) {
+  test(`手动翻页后先收到 ${firstEvent} 时不再将窗口拉回定位消息`, () => {
+    const env = createMockContainer()
+    const scroller = createChatMessageScroller()
+    const previousFrame = globalThis.requestAnimationFrame
+    const frames = []
+    globalThis.requestAnimationFrame = callback => frames.push(callback)
+    try {
+      scroller.scrollTo(env.container, env.target)
+      env.container.scrollTop = 420
+      env.container.scrollHeight += 200
+      env.target.offsetTop += 200
+      if (firstEvent === 'resize') env.triggerResize()
+      else if (firstEvent === 'requestAnimationFrame') frames.shift()()
+      else env.container.dispatch(firstEvent)
+      assert.equal(scroller.isLocating(), false)
+      for (const callback of frames) callback()
+      env.container.dispatch('load')
+      env.triggerResize()
+      assert.equal(env.container.scrollTop, 420)
+    } finally {
+      scroller.stop()
+      globalThis.requestAnimationFrame = previousFrame
+      env.restore()
+    }
+  })
+}
+
+test('容器变高导致浏览器自动限制滚动位置时，后续图片仍能正常对齐', () => {
+  const env = createMockContainer({ scrollHeight: 1250 })
+  const scroller = createChatMessageScroller()
+  try {
+    scroller.scrollTo(env.container, env.target)
+    assert.equal(env.container.scrollTop, 840)
+    env.container.clientHeight = 500
+    env.container.scrollTop = 750
+    env.container.dispatch('scroll')
+    assert.equal(scroller.isLocating(), true)
+    env.triggerResize()
+    env.container.scrollHeight += 200
+    env.target.offsetTop += 200
+    env.container.dispatch('load')
+    assert.equal(env.container.scrollTop, 950)
   } finally {
     scroller.stop()
     env.restore()

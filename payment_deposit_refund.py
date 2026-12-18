@@ -23,12 +23,12 @@ def refund_fields(confirmation):
 
 
 def statement_member(node, board_id):
-    """只在原匹配单据上统计该笔全款和定金，避免拆单后重复带入其他单据。"""
-    source = node.get('deposit_refund_board')
+    """只在原匹配单据统计进账，避免拆单后重复带入其他单据。"""
+    source = node.get('incoming_board') or node.get('deposit_refund_board')
     if not source or not board_id or str(source) == str(board_id):
         return node
     item = dict(node)
-    for key in (*refund_fields(node), 'incoming_note', 'payment_confirmation', 'ledger_payment_source_id'):
+    for key in (*refund_fields(node), 'incoming_board', 'incoming_note', 'payment_confirmation', 'ledger_payment_source_id'):
         item.pop(key, None)
     item.update(payment_status='unpaid', payment_received_totals={}, received_totals={},
                 payment_actual_total=None, payment_amount_mismatch=False)

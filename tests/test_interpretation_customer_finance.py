@@ -74,3 +74,26 @@ def test_manager_scope_default_self_and_switch(environment, monkeypatch):
     assert finance.page(only_mine=False,**args)['total']==2
     assert finance.page(only_mine=False,client_manager=other.username,**args)['total']==1
     assert finance.page(only_mine=False,keyword='筛选 财务',**args)['total']==2
+
+
+def test_finance_summary_uses_parent_of_all_filtered_projects_before_paging(environment, monkeypatch):
+    from models import Client, SubClient
+    db, (user, _, _) = environment
+    monkeypatch.setattr(finance, 'user_has_permission', lambda *_: True)
+    parent = Client(id=uuid4(), client_code='F-01', client_name='甲公司')
+    other = Client(id=uuid4(), client_code='F-02', client_name='乙公司')
+    child = SubClient(id=uuid4(), parent_client_id=parent.id, sub_client_code='F-01-01', client_name='甲分公司')
+    db.add_all([parent, other, child])
+    db.flush()
+    db.add_all([
+        InterpretationProject(id=uuid4(), client_id=parent.id, order_no='I-FIN-1', project_name='同客口译一'),
+        InterpretationProject(id=uuid4(), sub_client_id=child.id, order_no='I-FIN-2', project_name='同客口译二'),
+        InterpretationProject(id=uuid4(), client_id=other.id, order_no='I-FIN-3', project_name='另一项目'),
+    ])
+    db.flush()
+    args = dict(db=db, user=user, only_mine=False, limit=1)
+    for skip in (0, 1):
+        result = finance.page(keyword='同客', skip=skip, **args)
+        assert result['total'] == 2
+        assert result['summary_client_id'] == result['items'][0]['client_id'] == str(parent.id)
+    assert finance.page(skip=0, **args)['summary_client_id'] is None

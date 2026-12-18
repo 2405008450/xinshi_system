@@ -44,7 +44,7 @@ with sync_playwright() as p:
     page.screenshot(path=str(shots/'chat-screenshot-retry.png'))
     page.locator('#retry').get_by_role('button',name='重新加载',exact=True).click()
     expect(page.locator('#retry img')).to_be_visible()
-    expect(page.locator('#expired')).to_contain_text('已超过30天保留期')
+    expect(page.locator('#expired')).to_contain_text('聊天截图已过期，文字记录仍保留')
     page.evaluate("message.id='321';delete message.optimisticStatus")
     expect(page.locator('#sent img')).to_be_visible()
     page.wait_for_function("document.querySelector('#sent img')?.complete")

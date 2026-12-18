@@ -9,16 +9,16 @@
      <ReadonlyField v-if="module==='annotation'&&row.pricing_scope_choices?.length" :model-value="rate.direction" source="auto"/><el-input v-else-if="module!=='recruitment'" v-model="rate.direction" size="small" :aria-label="'收费类型 '+(index+1)" placeholder="收费类型" :disabled="locked" @blur="saveRate(rate)" @keyup.enter="saveRate(rate)"/>
      <template v-if="module==='recruitment'&&state.draft.salary_pricing">
       <el-select v-model="rate.salary_period" size="small" aria-label="薪资类型" :disabled="locked" @change="saveRate(rate)"><el-option label="月薪" value="monthly"/><el-option label="年薪" value="annual"/></el-select>
-      <ReadonlyField :model-value="rate.salary_basis??'候选人薪资待填写'" source="auto"/>
+      <ReadonlyField :model-value="formatFinanceAmount(rate.salary_basis,module,null,'候选人薪资待填写','total',row)" source="auto"/>
       <label>倍数<el-input-number v-model="rate.salary_multiplier" :precision="6" :min="0" :controls="false" :disabled="locked" aria-label="薪资倍数" @blur="saveRate(rate)" @keyup.enter="saveRate(rate)"/></label>
       <el-button v-for="person in people(rate)" :key="person.id" link type="primary" @click="emit('candidates',{...rate,salary_candidate_ids:[person.id]})">{{person.name}}</el-button>
      </template>
      <template v-else>
       <el-select v-model="rate.currency" size="small" aria-label="单价币种" :disabled="locked" @change="saveRate(rate)"><el-option v-for="code in currencies" :key="code" :value="code"/></el-select>
       <el-select v-if="module==='annotation'" v-model="rate.unit" size="small" aria-label="计价单位" filterable allow-create :disabled="locked" @change="saveRate(rate)"><el-option v-for="unit in units" :key="unit" :value="unit"/></el-select><ReadonlyField v-else model-value="人" source="auto"/>
-      <label v-if="state.draft.settlement.tax_basis==='legacy'">原单价（税口径未确认）<el-input-number v-model="rate.amount" :precision="6" :min="0" :controls="false" :disabled="locked" aria-label="原客户单价" @blur="saveRate(rate)"/></label>
-      <label>不含税<el-input-number v-model="rate.taxPrices.unitPriceExclTax" :precision="6" :min="0" :controls="false" :disabled="locked" :aria-label="'不含税客户单价 '+(index+1)" @blur="saveRate(rate)" @keyup.enter="saveRate(rate)"/></label>
-      <label>含税<el-input-number v-model="rate.taxPrices.unitPriceInclTax" :precision="6" :min="0" :controls="false" :disabled="locked" :aria-label="'含税客户单价 '+(index+1)" @blur="saveRate(rate)" @keyup.enter="saveRate(rate)"/></label>
+      <label v-if="state.draft.settlement.tax_basis==='legacy'">原单价（税口径未确认）<FinanceNumberInput :module="module" :client-id="row.client_id" kind="unit_price" v-model="rate.amount" :precision="6" :min="0" :controls="false" :disabled="locked" aria-label="原客户单价" @blur="saveRate(rate)"/></label>
+      <label>不含税<FinanceNumberInput :module="module" :client-id="row.client_id" kind="unit_price" v-model="rate.taxPrices.unitPriceExclTax" :precision="6" :min="0" :controls="false" :disabled="locked" :aria-label="'不含税客户单价 '+(index+1)" @blur="saveRate(rate)" @keyup.enter="saveRate(rate)"/></label>
+      <label>含税<FinanceNumberInput :module="module" :client-id="row.client_id" kind="unit_price" v-model="rate.taxPrices.unitPriceInclTax" :precision="6" :min="0" :controls="false" :disabled="locked" :aria-label="'含税客户单价 '+(index+1)" @blur="saveRate(rate)" @keyup.enter="saveRate(rate)"/></label>
      </template>
      <div class="inline-business-actions"><el-button v-if="index===state.draft.rates.length-1&&canAdd" link type="primary" :disabled="locked||state.draft.rates.length>=100" @click="add">新增明细</el-button><el-button link type="danger" :disabled="locked" @click="remove(index)">移除明细</el-button></div>
     </template>
@@ -30,6 +30,8 @@
  </div>
 </template>
 <script setup>
+import FinanceNumberInput from '@/components/common/FinanceNumberInput.vue'
+import {formatFinanceAmount} from '@/utils/financeAmountDisplay'
 import {computed} from 'vue'
 import ReadonlyField from './ReadonlyField.vue'
 import {annotationProjectTypeOptions as types} from '@/utils/annotationCatalog'

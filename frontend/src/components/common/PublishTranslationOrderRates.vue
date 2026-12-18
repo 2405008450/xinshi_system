@@ -6,6 +6,7 @@
 </template>
 
 <script setup>
+import {formatFinanceUnitPrice} from '@/utils/financeAmountDisplay'
 import {ref} from 'vue'
 import {ElMessage, ElMessageBox} from 'element-plus'
 import {synchronizeCustomerRates} from '@/api/customerFinanceSync'
@@ -29,9 +30,10 @@ async function publish(toSubClient){
     const label=`${subClientId?'子客户':'客户'}「${buyer}」`
     const prices=node.prices.filter(price=>taxUnitAmount(price.taxPrices,price.amount)!=null)
     if(!library?.ready || !prices.length)throw new Error('参考价尚未就绪，或该订单没有已填写的单价')
+    const unitPrice=value=>formatFinanceUnitPrice(value,'translation','—',node)
     const priceLabels=prices.map(price=>[price.languagePair,
-      taxPriceSummary(price.taxPrices,price.currency,`${price.unitSize}单位`,false) ||
-        `${price.currency} ${price.amount} / ${price.unitSize}`].join(' ')).join('；')
+      taxPriceSummary(price.taxPrices,price.currency,`${price.unitSize}单位`,false,unitPrice) ||
+        `${price.currency} ${unitPrice(price.amount)} / ${price.unitSize}`].join(' ')).join('；')
     try{
       await ElMessageBox.confirm(`将订单 ${node.orderNo} 的单价同步至${label}参考价。\n${priceLabels}`,
         '确认同步项目单价',{type:'warning'})

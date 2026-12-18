@@ -559,13 +559,59 @@ def _overwritten_rows(db, day, *, current=None):
 
 
 def _legacy_remarks(db,rows):
-    """从对应版本原表补显旧流水缺少的备注及账户信息，不修改原记录或付款。"""
+    """按提取版本补显户名候选、日期、疑似收入、备注和账户，不修改原记录或付款。"""
     from sqlalchemy import tuple_
+    from incoming_payments import clean, parse
+    from payment_screenshot_table import bank_fields, unclear_income_label
+    from receipt_amount import amount as receipt_amount
     from payment_receipt_remarks import attach_remarks
     from payment_receipt_accounts import attach_accounts
     current, history = defaultdict(list), defaultdict(list)
+
+    def merged_amounts(table):
+        """旧版广发收支共用一个格。只读本格，单个无符号数字不代表收入。"""
+        columns = None
+        for line,row in enumerate(table['rows'],1):
+            cells = [clean(c.get('text')) for c in row]
+            fields = [bank_fields(c) for c in cells]
+            labels = [label for group in fields for label in group]
+            if '对方户名' in labels or '交易时间' in labels and '收入' in labels:
+                columns = None
+                if (labels.count('收入')==labels.count('支出')==1 and labels.count('币种')<=1
+                        and ('币种' not in labels or ['币种'] in fields)
+                        and not any(unclear_income_label(c) for c in cells)
+                        and all(c.get('colspan',1)==c.get('rowspan',1)==1 for c in row)):
+                    for i,group in enumerate(fields):
+                        if group in (['收入','支出'],['支出','收入']):
+                            columns = (len(cells),i,fields.index(['币种']) if ['币种'] in fields else None)
+                continue
+            if not columns or len(row)!=columns[0] or any(
+                    c.get('colspan',1)!=1 or c.get('rowspan',1)!=1 for c in row):
+                continue
+            _,i,currency = columns
+            if currency is not None and cells[currency] not in ('CNY','人民币','人民币元','RMB'):
+                continue
+            value = receipt_amount(str(row[i].get('text') or ''))
+            if value:
+                yield line, ('possible_income' if '+' in cells[i] else 'unverified_amount', value)
+
+    def has_amount(entry):
+        return any(entry.get(k) for k in ('amount','possible_income','unverified_amount'))
+
+    def needs_bank_row(entry):
+        return ((not entry.get('at') or not has_amount(entry))
+                and not entry.get('recognition_issue')
+                and not (entry.get('target') or entry.get('manual_input') or entry.get('manual_edit'))
+                and entry.get('account') in ('gz_gf','sh_gf','sz_pa_web','sz_pa_mobile')
+                and entry.get('reason') in ('请核实收支列及金额','请核对表头、交易时间、币种及收入金额',
+                                            '请核实平安手机流水的账号、币种和收入金额'))
+    def needs_payer_candidates(entry):
+        return (entry.get('payer_review') and entry.get('payer')
+                and not any(entry.get(k) for k in ('target','manual_input','manual_edit','excluded')))
+
     for entry in rows:
-        if 'transaction_remark_items' in entry and 'transaction_fields' in entry:
+        if ('transaction_remark_items' in entry and 'transaction_fields' in entry
+                and not needs_bank_row(entry) and not needs_payer_candidates(entry)):
             continue
         line = entry.get('source_line') or entry['line']
         if line<=0:
@@ -599,6 +645,44 @@ def _legacy_remarks(db,rows):
                            and (not stamp or not e.get('extracted_at') or stamp==e['extracted_at'])]
                 if not targets:
                     continue
+                # 仅展示同一提取版本、同一行、同一初读户名的复读结果，不替换核对或入账依据。
+                for e in targets:
+                    if not needs_payer_candidates(e):
+                        continue
+                    line = e.get('source_line') or e['line']
+                    if 0 < line <= len(table['rows']):
+                        for cell in table['rows'][line-1]:
+                            if cell.get('ocr_candidates') and clean(cell.get('text')) == clean(e['payer']):
+                                e['payer_candidates'] = list(dict.fromkeys(cell['ocr_candidates']))
+                                break
+                pending = [e for e in targets if needs_bank_row(e)]
+                if pending:
+                    parsed = {r['line']:r for r in parse(table)}
+                    merged = dict(merged_amounts(table)) if account in ('gz_gf','sh_gf') else {}
+                    for e in pending:
+                        line = e.get('source_line') or e['line']
+                        source = parsed.get(line)
+                        if not source or source.get('payer')!=e.get('payer'):
+                            continue
+                        if source.get('recognition_issue'):
+                            e['recognition_issue'] = source['recognition_issue']
+                        if not source.get('at'):
+                            continue
+                        if not e.get('at'):
+                            e.update(at=source['at'],date_only=source.get('date_only',False))
+                        # 只投影同一版本、同一行的原文收入，不复制入账金额、指纹或匹配关系。
+                        if (not e.get('payer') or has_amount(e)
+                                or _iso_time(e['at'])!=source['at'] or (e.get('currency') or 'CNY')!='CNY'
+                                or any(e.get(k) and e[k]!=source.get(k) for k in ('serial','counterparty'))):
+                            continue
+                        # 收支冲突时只保留原表的收入栏作为历史归组证据，不传给付款查重或自动核对。
+                        if source.get('ocr_income'):
+                            e['ocr_income'] = source['ocr_income']
+                        if income := source.get('possible_income') or source.get('amount'):
+                            e['possible_income'] = income
+                        elif line in merged:
+                            field,value = merged[line]
+                            e[field] = value
                 entries = [dict(line=e.get('source_line') or e['line'],payer=e.get('payer'),counterparty=e.get('counterparty')) for e in targets]
                 automatic = can_auto_match(account,table) and not any(e.get('reason')=='待人工录入流水' for e in targets)
                 attach_remarks(table,entries,auto=automatic,account=account)
@@ -623,14 +707,20 @@ def _summary_status(row):
             return PENDING
         if reason:
             return '需人工核对'
-        return '人工已核对' if row.get('match_origin') == 'manual' else '系统已成功核对'
+        if row.get('match_origin') == 'manual':
+            return '人工已核对'
+        return '系统已成功核对（可能需退定金）' if row['target'].get('possible_deposit_refund') else '系统已成功核对'
     if row.get('resolution')=='已取消核对':
         return '已取消'
+    if row.get('duplicate_payment'):
+        return '重复流水'
+    if row.get('amount_review') or row.get('unverified_amount') or row.get('sub_client_review') or row.get('payer_review') or row.get('possible_income'):
+        return '需人工核对'
     if row.get('account') in PERSONAL and (row.get('fingerprint') or
             any(v for k,v in row.items() if k.endswith('_evidence'))):
         return '需人工核对'
     if not row.get('fingerprint'):
-        return '待录入'
+        return '识别异常，待核实'
     if row.get('similar') or row.get('recheck_conflict'):
         return '需人工核对'
     if row.get('no_projects') or '系统中没有该客户的项目' in reason:
@@ -672,7 +762,7 @@ def _unparsed_times(db, rows):
 
 @router.get('/gz_gf/incoming')
 def incoming(db=Depends(get_db),user=Depends(read),extraction_day:date|None=None,include_overwritten:bool=False):
-    from incoming_payments import incoming_display_rows
+    from incoming_payments import incoming_display_rows, records, show_duplicate_payments
     rows=[dict(entry) for entry in incoming_display_rows(db)]
     # 只对旧记录取原表推断时间，避免每次刷新都传输全部历史 OCR 结果。
     legacy=defaultdict(list)
@@ -699,6 +789,7 @@ def incoming(db=Depends(get_db),user=Depends(read),extraction_day:date|None=None
             rows = [r for r in rows if (r.get('extracted_at') or '')[:10]==day]
         rows.extend(history)
     _legacy_remarks(db,rows)
+    show_duplicate_payments(rows, records(db))
     for row in rows:
         _summary_fields(row)
     if day or include_overwritten:
@@ -740,6 +831,7 @@ class Review(BaseModel):
     amount_client_id: UUID | None = None
     action: Literal['review','options','manual','retry','cancel','exclude','restore']='review'
     stage: Literal['full','deposit','mid','final']='full'
+    mid_no: int | None = Field(None, gt=0, strict=True)
     match_note: str = Field('',max_length=1000)
     difference_reason: str = Field('',max_length=1000)
     payer: str = Field('',max_length=250)

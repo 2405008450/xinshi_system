@@ -22,6 +22,7 @@ test('讨论断线跨过多页后按游标补齐消息', async () => {
     searchParams:()=>({}), searchFiltering:{value:false}, canRefresh:()=>true,
     keyword: { value: '' }, favoritesOnly: { value: false }, error: { value: '' },
     storageReady: { value: true }, atBottom: () => false,
+    lastRealMessageId: () => messages.value.at(-1)?.id, followNewMessages: async () => {},
     messageScroller: { isLocating: () => false },
     merge: incoming => { messages.value.push(...incoming) },
     chatRequest: async (path, { params, signal }) => {
@@ -50,13 +51,14 @@ test('切回已打开的讨论群时复用消息，过期后补查而不重置',
   runInNewContext('let pollTimer, requestVersion = 0, controller, searchTimer, pendingFilterReset;\n' + watcher, {
     props: { active: true, projectId: "room" }, searchFiltering: {value:false}, editingMessageId: {value:""}, replyTo: {value:null}, sessions:{value:[]},
     watch: (_, effect) => { activate = effect }, storageReady, loading: { value: false }, messageFreshness,
+    earlierController: undefined, loadingEarlier: { value: false },
     refresh: reset => {
       assert.equal(reset, true)
       refreshes++
       storageReady.value = true
       messageFreshness.begin()()
     },
-    messageScroller:{stop:()=>{}}, pruneMessageWindow:()=>{},
+    pendingLocate: undefined, cancelLocate: () => {}, messageScroller:{stop:()=>{}}, pruneMessageWindow:()=>{},
     scheduleMessageRefresh: () => { scheduled++ },
     atBottom: () => false,
     setInterval: () => 1,

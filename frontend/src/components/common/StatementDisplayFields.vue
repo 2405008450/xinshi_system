@@ -5,12 +5,11 @@
         <div class="display-grid">
           <el-form-item label="客户名称显示"><el-select :model-value="modelValue.clientNameMode||'full'" aria-label="客户名称显示" @update:model-value="update('clientNameMode',$event)"><el-option label="全称" value="full"/><el-option label="简称" value="short"/><el-option label="不显示" value="hidden"/></el-select></el-form-item>
           <el-form-item label="子客户显示"><el-select :model-value="modelValue.subClientDisplay||'header'" aria-label="子客户显示" @update:model-value="update('subClientDisplay',$event)"><el-option label="不显示" value="hidden"/><el-option label="在左上角显示" value="header"/><el-option label="在对账单中显示" value="column"/></el-select></el-form-item>
-          <el-form-item v-for="(label,kind) in financeAmountKinds" :key="kind" :label="label+'小数位数'"><el-select :model-value="modelValue.amountDigits?.[kind]??financeAmountDigits(module,kind)" :aria-label="label+'小数位数'" @change="update('amountDigits',{...modelValue.amountDigits,[kind]:$event})"><el-option v-for="value in 7" :key="value-1" :value="value-1" :label="`${value-1}位`"/></el-select></el-form-item>
         </div>
         <el-form-item label="显示信息"><div class="column-options"><el-checkbox v-for="(label,key) in metadataLabels" :key="key" :model-value="!(modelValue.hiddenColumns||[]).includes(key)" @change="toggle(key,$event)">{{label}}</el-checkbox></div></el-form-item>
         <el-form-item label="显示栏目"><div class="column-options"><el-checkbox v-for="(label,key) in labels" :key="key" :model-value="!(modelValue.hiddenColumns||[]).includes(key)" @change="toggle(key,$event)">{{label}}</el-checkbox></div></el-form-item>
       </AppForm>
-      <p>设置按当前浏览器、账号和客户保存，调整后同步用于预览、PDF、Excel 和打印。隐藏栏目不会改变原始数据或合计金额。</p>
+      <p>以上设置按当前浏览器、账号和客户保存，预览、PDF、Excel 和打印同步使用。金额小数位数请在客户档案的「财务信息 → 客户财务设置」中调整。</p>
       <el-button link @click="update('hiddenColumns',[])">显示全部栏目</el-button>
     </div>
   </div>
@@ -18,7 +17,6 @@
 <script setup>
 import {computed} from 'vue'
 import AppForm from './AppForm.vue'
-import {financeAmountKinds,financeAmountDigits} from '@/utils/financeAmountDisplay'
 const props=defineProps({modelValue:{type:Object,required:true},module:{type:String,default:'translation'},inline:Boolean})
 const emit=defineEmits(['update:modelValue'])
 const metadataLabels={statement_number:'对账单编号',billing_month:'账单月份',tax_label:'含税／不含税',issue_date:'账单日期',account_information:'收款账户信息'}

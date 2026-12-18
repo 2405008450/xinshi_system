@@ -3,9 +3,9 @@ export function salaryUnit(row,model){
   const value=salaryTerms(row,model)
   return value.salary_basis==null||value.salary_multiplier==null?undefined:Number(value.salary_basis)*Number(value.salary_multiplier)
 }
-export function salaryDescription(row,model){
+export function salaryDescription(row,model,amountText=value=>value){
   const value=salaryTerms(row,model)
-  return `${value.salary_period==='annual'?'年薪':'月薪'} ${value.salary_basis??'待填'} × ${value.salary_multiplier??'待填'}倍`
+  return `${value.salary_period==='annual'?'年薪':'月薪'} ${value.salary_basis==null?'待填':amountText(value.salary_basis)} × ${value.salary_multiplier??'待填'}倍`
 }
 export function initializeSalaryGroups(model){
   for(const row of model.rates||[]){
@@ -14,7 +14,7 @@ export function initializeSalaryGroups(model){
     Object.assign(row,{salary_group:true,salary_period:period,salary_basis:basis==null?undefined:Number(basis),salary_multiplier:multiplier==null?undefined:Number(multiplier)})
   }
 }
-export function salaryQuote(model){return (model.rates||[]).map((row,index)=>`${model.rates.length>1?'薪资类型'+(index+1)+'：':''}${salaryDescription(row,model)}`).join('；')||(model.salary_pricing&&model.salary_multiplier!=null?salaryDescription({},{...model,salary_basis:undefined}):'未填写')}
+export function salaryQuote(model,amountText){return (model.rates||[]).map((row,index)=>`${model.rates.length>1?'薪资类型'+(index+1)+'：':''}${salaryDescription(row,model,amountText)}`).join('；')||(model.salary_pricing&&model.salary_multiplier!=null?salaryDescription({},{...model,salary_basis:undefined}):'未填写')}
 
 export function candidateSalaryGroups(model,people){
   if(!model.salary_pricing||!people?.length)return model.rates

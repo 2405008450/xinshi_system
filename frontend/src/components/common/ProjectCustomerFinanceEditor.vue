@@ -17,7 +17,7 @@
                 <p v-if="row.language_display">语言范围：{{row.language_display}}</p>
                 <p v-if="!taxPriceSummary(row.taxPrices)&&row.amount!=null">原单价（税口径未确认）：{{row.currency}} {{formatFinanceUnitPrice(row.amount,module)}}/{{row.unit}}</p>
                 <el-form-item label="客户报价" :prop="`prices.${index}.amount`" :rules="[{required:true,type:'number',min:0.000001,message:'请填写大于零的不含税或含税单价',trigger:'change'}]">
-                  <TaxPriceFields v-model="row.taxPrices" :prefix="`prices.${index}.taxPrices`" @change="value=>row.amount=taxUnitAmount(value,row.amount)" />
+                  <TaxPriceFields :module="module" :client-id="context.client_id" v-model="row.taxPrices" :prefix="`prices.${index}.taxPrices`" @change="value=>row.amount=taxUnitAmount(value,row.amount)" />
                 </el-form-item>
                 <el-form-item label="货币"><el-select v-model="row.currency"><el-option v-for="option in currencyOptions" :key="option.value" v-bind="option" /></el-select></el-form-item>
                 <el-form-item label="计价单位" :prop="`prices.${index}.unit`" :rules="[{required:true,message:'请选择计价单位',trigger:'change'}]"><el-select v-model="row.unit" filterable><el-option v-for="option in unitOptions(row.unit)" :key="option.value" v-bind="option" /></el-select></el-form-item>
@@ -27,8 +27,8 @@
             </template>
             <template v-else>
               <el-form-item label="货币"><el-select v-model="draft.currency"><el-option v-for="option in currencyOptions" :key="option.value" v-bind="option" /></el-select></el-form-item>
-              <p v-if="context.legacy_amount!=null">原服务费用（税口径未确认）：{{context.currency}} {{context.legacy_amount}}</p>
-              <TaxPriceFields v-model="draft.taxPrices" prefix="taxPrices" />
+              <p v-if="context.legacy_amount!=null">原服务费用（税口径未确认）：{{context.currency}} {{formatFinanceUnitPrice(context.legacy_amount,module)}}</p>
+              <TaxPriceFields :module="module" :client-id="context.client_id" v-model="draft.taxPrices" prefix="taxPrices" />
             </template>
           </AppForm>
           <el-collapse v-if="context.id" v-model="historyExpanded" class="finance-history" @change="keys=>{if(keys.includes('history'))loadHistory()}"><el-collapse-item :title="`财务修改记录（${historyTotal}）`" name="history">
@@ -56,7 +56,7 @@ import {useDialogFieldSearch} from '@/composables/useDialogFieldSearch'
 import {annotationProjectTypeOptions} from '@/utils/annotationCatalog'
 import {settlementCurrencyOptions,settlementUnitOptions,settlementLabel} from '@/utils/talentSettlement'
 import {taxPriceForm,taxPricePayload,taxUnitAmount,taxPriceSummary as rawTaxPriceSummary} from '@/utils/taxPrices'
-import {formatFinanceTaxPrice,formatFinanceUnitPrice} from '@/utils/financeAmountDisplay'
+import {financeFormatter} from '@/utils/financeAmountDisplay'
 import {formatBusinessDateTime as formatTime} from '@/utils/dateTime'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 import {hasPermission} from '@/utils/permission'
@@ -78,8 +78,9 @@ let sequence=0,controller,original='',target=''
 const signature=()=>JSON.stringify(draft)
 function apply(data){context.value=data;draft.prices=(data.prices||[]).map(row=>({...row,amount:Number(row.amount),taxPrices:taxPriceForm(row.tax_prices)}));draft.currency=data.currency||'CNY';draft.taxPrices=taxPriceForm(data.tax_prices);original=signature()}
 function addPrice(){draft.prices.push({_key:createUuid(),project_type:projectTypes.value[0]?.value||'',amount:null,currency:'CNY',unit:'条',taxPrices:taxPriceForm(),remarks:''})}
+const {formatFinanceTaxPrice,formatFinanceUnitPrice}=financeFormatter(()=>context.value.client_id)
 const taxPriceSummary=(value,currency,unit='',totals=true)=>rawTaxPriceSummary(value,currency,unit,totals,(amount,key)=>formatFinanceTaxPrice(amount,props.module,key))
-function snapshotText(value){return props.module==='annotation'?(value.prices||[]).map(row=>`${settlementLabel(annotationProjectTypeOptions,row.project_type)}：${taxPriceSummary(row.tax_prices,row.currency,row.unit)||`原单价 ${row.currency} ${row.amount}/${row.unit}`}`).join('\n')||'无报价':taxPriceSummary(value.tax_prices,value.currency)||'税口径未填写'}
+function snapshotText(value){return props.module==='annotation'?(value.prices||[]).map(row=>`${settlementLabel(annotationProjectTypeOptions,row.project_type)}：${taxPriceSummary(row.tax_prices,row.currency,row.unit)||`原单价 ${row.currency} ${formatFinanceUnitPrice(row.amount,props.module)}/${row.unit}`}`).join('\n')||'无报价':taxPriceSummary(value.tax_prices,value.currency)||'税口径未填写'}
 async function loadHistory(summaryOnly=false){
   const seq=sequence,page=historyPage.value,cacheKey=`${page}:${listPageSize.value}`
   if(!summaryOnly&&historyCache.has(cacheKey)){history.value=historyCache.get(cacheKey);return}

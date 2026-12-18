@@ -24,6 +24,7 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import {formatFinanceUnitPrice} from '@/utils/financeAmountDisplay'
 import {ref,computed,onBeforeUnmount} from 'vue'
 import {getCustomerTranslationRates} from '@/api/translationCustomerFinance'
 import CustomerTranslationRates from './CustomerTranslationRates.vue'
@@ -39,10 +40,11 @@ const canWriteClients=hasPermission('clients:write')
 const visible=ref(false),loading=ref(false),error=ref(''),library=ref(null),unmatchedPrice=ref(false)
 const invalidUnits=computed(()=>props.prices.some(price=>!pricingUnit(price.metric,props.matrix)))
 let resolver,sequence=0
+const displayPrice=value=>formatFinanceUnitPrice(value,'translation','—',props.clientId)
 function describe(price){
   const currency=price.currency||'CNY'
   const unit=`${price.unitSize||1} ${metricName(pricingUnit(price.metric,props.matrix))}`
-  return taxPriceSummary(price.taxPrices,currency,unit,false).replaceAll('\n',' · ')||`${currency} ${price.amount} / ${unit}`
+  return taxPriceSummary(price.taxPrices,currency,unit,false,displayPrice).replaceAll('\n',' · ')||`${currency} ${displayPrice(price.amount)} / ${unit}`
 }
 const comparisons=computed(()=>props.prices.map(price=>{
   const current=(library.value?.items||[]).filter(item=>item.languagePair===price.languagePair)

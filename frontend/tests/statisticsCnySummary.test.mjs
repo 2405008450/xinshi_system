@@ -11,3 +11,8 @@ test('CNY stays one, missing FX never produces partial total',()=>{
  assert.equal(summedCnyMoney({CNY:'100.01'},{}).amount,'100.01')
  assert.deepEqual(summedCnyMoney({CNY:'100',ABC:'1'},{}),{amount:null,missing:['ABC']})
 })
+test('折合汇总按客户位数一次舍入，不先舍入到分',()=>{
+ assert.equal(summedCnyMoney({USD:'1'},{USD:{rate:'7.4999999'}},0).amount,'7')
+ assert.equal(summedCnyMoney({USD:'1'},{USD:{rate:'7.12345678'}},6).amount,'7.123457')
+ assert.equal(summedCnyMoney({CNY:'-0.0004'},{},3).amount,'0.000')
+})

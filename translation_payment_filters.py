@@ -1,4 +1,7 @@
 """付款状态筛选：四种阶段互斥，已付款汇总各已付阶段；实付尾款按全款处理。"""
+from collections import defaultdict
+from uuid import UUID
+
 from sqlalchemy import select,exists,and_,or_,false,func,case
 from models import TranslationProject,FinanceRecord,FinancePayment
 
@@ -59,42 +62,73 @@ def settlement_payment_states(db, projects):
         states.update(db.query(TranslationProject.id,state).filter(TranslationProject.id.in_(ids[offset:offset+1000])).all())
     from incoming_payments import index, possible_deposit_refund, status
     linked = index(db)
+    on_board = set()
     for uid in ids:
         if str(uid) in linked:
             states[uid]=status(linked[str(uid)])
+            if linked[str(uid)]['target'].get('board'):
+                on_board.add(uid)
     priority = {'unpaid':0,'deposit':1,'mid':2,'full':3}
     shared = {}
     result = {}
     for project_id, group in groups.items():
+        # 同月可能拆成多张单据。已明确归属单据的进账不能再扩散给同月其他结算单元。
+        if project_id in on_board:
+            result[str(project_id)] = (project_id, states[project_id], False)
+            continue
         if group not in shared:
-            source = max(group,key=lambda uid:(priority[states.get(uid,'unpaid')],
+            peers = [uid for uid in group if uid not in on_board]
+            source = max(peers,key=lambda uid:(priority[states.get(uid,'unpaid')],
                                                possible_deposit_refund(linked.get(str(uid)))))
-            shared[group] = (source,states.get(source,'unpaid'),len(group)>1)
+            shared[group] = (source,states.get(source,'unpaid'),len(peers)>1)
         result[str(project_id)] = shared[group]
     return result
 
 
 def attach_payment_status(db,result,*,settlement_states,check_amount=True):
     from decimal import Decimal
+    from finance_settlement_ledger import money_sum
+    from incoming_payments import index, confirmation as auto_payment, parts
     from payment_deposit_refund import incoming_receipt_total,refund_fields
     from translation_payment_confirmation import TranslationPaymentConfirmation,ready,record_value
     items=result.get('items',[])
     if not items:return result
     ids={settlement_states[item['id']][0] for item in items}
+    linked=index(db)
+    # 状态可以共用一个来源，但手工实付可能分别登记在不同母单。按实际登记根汇总，
+    # 银行流水则在整个结算单元只加一次，不按月、逐笔项目或当前分页重复计算。
+    peers=defaultdict(set)
+    for root,(source,_,merged) in settlement_states.items():
+        if merged and source in ids and str(source) not in linked:
+            peers[str(source)].update((root,str(source)))
+    for source in ids:
+        bank=linked.get(str(source))
+        if bank:
+            roots=bank['target']['roots']
+            if roots[0] not in peers:
+                peers[roots[0]]=set(roots)
+    ids.update(UUID(root) for roots in peers.values() for root in roots)
     amounts={str(uid):amount for uid,amount in db.query(FinanceRecord.project_id,func.sum(FinancePayment.actual_amount)).join(FinancePayment,FinancePayment.finance_id==FinanceRecord.id).filter(FinanceRecord.project_id.in_(ids)).group_by(FinanceRecord.project_id)}
     confirmations={str(row.project_id):record_value(row) for row in db.query(TranslationPaymentConfirmation).filter(TranslationPaymentConfirmation.project_id.in_(ids))} if ready(db) else {}
-    from incoming_payments import index, confirmation as auto_payment
-    linked=index(db)
+    def registered(root):
+        state=confirmations.get(root,{})
+        if state.get('is_paid') and state.get('payment_option')=='full':
+            return {state.get('full_payment_currency') or 'CNY':state.get('full_payment_amount')}
+        code=state.get('full_payment_currency') if state.get('full_payment_source')=='details' else None
+        return {code or 'CNY':amounts[root]} if amounts.get(root) else {}
+    received_by_source={}
     reference_totals={}
     for item in items:
         source_id,status,merged=settlement_states[item['id']]
         source_key=str(source_id)
         confirmation=confirmations.get(source_key,{})
-        original_currency=(confirmation.get('full_payment_currency') if confirmation.get('full_payment_source')=='details' else None) or 'CNY'
         incoming=linked.get(str(item['id'])) or linked.get(source_key)
         if incoming:
             confirmation=auto_payment(incoming)
             item['incoming_note']=confirmation['receipt_proofs']
+            item['ledger_payment_source_id']=str(incoming['target']['roots'][0])
+            if incoming['target'].get('board'):
+                item['incoming_board']=incoming['target']['board']
         amount=confirmation.get('full_payment_amount') if confirmation.get('is_paid') and confirmation.get('payment_option')=='full' else amounts.get(source_key,0)
         refund_total=incoming_receipt_total(confirmation)
         if refund_total:
@@ -102,18 +136,20 @@ def attach_payment_status(db,result,*,settlement_states,check_amount=True):
             item.update(refund_fields(confirmation),payment_received_totals={code:format(amount,'.2f')},
                         received_totals={code:format(amount,'.2f')},
                         payment_amount_mismatch=amount!=Decimal(str(confirmation['full_payment_amount'])))
-            # 即使同一对账单跨月或含逐笔项目，整单实收也只按一个来源累计一次。
-            item['ledger_payment_source_id']=str(incoming['target']['roots'][0])
             if item.get('payment_confirmation') is not None:
                 item['payment_confirmation']={**item['payment_confirmation'],**confirmation}
-        elif incoming and confirmation.get('payment_option')!='full':
-            from incoming_payments import parts
-            from finance_settlement_ledger import money_sum
+        elif (incoming or merged) and confirmation.get('payment_option')!='full':
             # 原手工实付和各次银行进账保留各自币种，不能将人民币定金算入美元尾款。
-            totals=money_sum([{original_currency:amount} if amount else {},
-                              *[{r.get('currency') or 'CNY':r['amount']} for r in parts(incoming)]])
-            amount=totals[confirmation['full_payment_currency']]
-            item['payment_received_totals']=totals
+            anchor=item.get('ledger_payment_source_id',source_key)
+            if anchor not in received_by_source:
+                sources=[registered(root) for root in peers.get(anchor, {source_key})]
+                if incoming:
+                    sources.extend({r.get('currency') or 'CNY':r['amount']} for r in parts(incoming))
+                received_by_source[anchor]=money_sum(sources)
+            totals=received_by_source[anchor]
+            if totals:
+                amount=totals.get(confirmation.get('full_payment_currency') or 'CNY',amount)
+                item['payment_received_totals']=totals
         item['payment_status']=status;item['payment_actual_total']=format(Decimal(str(amount)),'.2f') if amount is not None else None
         item['payment_currency']=confirmation.get('full_payment_currency','CNY')
         billed = item.get('billing_totals') or {}
@@ -147,7 +183,6 @@ def payment_status_condition(db,status,*,include_incoming=True):
     from payment_deposit_refund import FILTER
     flagged=false()
     if include_incoming:
-        from uuid import UUID
         from incoming_payments import index,possible_deposit_refund
         ids=[UUID(uid) for uid,row in index(db).items() if possible_deposit_refund(row)
              and row['target'].get('module')=='translation']

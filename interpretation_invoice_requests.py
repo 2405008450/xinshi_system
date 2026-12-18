@@ -116,15 +116,21 @@ def save(db,user,row,before,payload):
 
 
 def locate(db,uid,user):
-    row=db.query(finance.InterpretationCustomerFinance).filter(finance.InterpretationCustomerFinance.payload['_oral_invoice_requests'][str(uid)].as_string().is_not(None)).with_for_update().first()
-    request=(row.payload.get('_oral_invoice_requests') or {}).get(str(uid)) if row else None
+    model=finance.InterpretationCustomerFinance
+    query=db.query(model).filter(model.payload['_oral_invoice_requests'][str(uid)].as_string().is_not(None))
+    if query.with_entities(model.payload['_oral_invoice_requests'][str(uid)]['module'].as_string()).scalar()=='multi':
+        from multi_invoice_requests import lock_request
+        row,request=lock_request(db,uid)
+    else:
+        row=query.with_for_update().populate_existing().first()
+        request=(row.payload.get('_oral_invoice_requests') or {}).get(str(uid)) if row else None
     if not request:raise HTTPException(404,'开票需求不存在')
-    MODULE.set(request.get('module','interpretation'))
+    if request.get('module')!='multi':MODULE.set(request.get('module','interpretation'))
     if request['created_by']!=str(user.id) and not can_process(db,user,request):raise HTTPException(403,'无权查看该开票需求')
     return row,deepcopy(request)
 
 
-LABELS={'interpretation':'口译','annotation':'标注','recruitment':'招聘'}
+LABELS={'interpretation':'口译','annotation':'标注','recruitment':'招聘','multi':'多类项目'}
 
 
 def label(request=None):
@@ -219,6 +225,8 @@ def send(target:UUID,data:Send,db=Depends(get_db),user=Depends(get_current_user)
         return value(existing,user,db)
     snapshot=preview(db,user,target,data.subject_key,data.project_ids,data.statement_refs,data.unit_ref,data.unit_refs)
     if not snapshot['projects']:raise HTTPException(422,'当前结算范围没有需开发票项目，请先确认发票需求')
+    from invoice_settlement_units import check_project_requests
+    check_project_requests(db,MODULE.get(),snapshot['projects'])
     if data.issuer_mode=='multiple':
         configs,frozen=freeze_issuers(db,snapshot['projects'],data.buyer_issuers,lambda item:item['buyer_group'])
         snapshot['recipients']=configs['users'];snapshot['buyer_issuers']=frozen
@@ -265,7 +273,12 @@ def history(target:UUID,db=Depends(get_db),user=Depends(get_current_user)):
     finance.permission(db,user,'project')
     sources.owner(db,target)
     rows=db.query(finance.InterpretationCustomerFinance).filter(cast(finance.InterpretationCustomerFinance.payload,String).contains(str(target))).all()
-    requests=[item for row in rows for item in (row.payload.get('_oral_invoice_requests') or {}).values() if item.get('module','interpretation')==MODULE.get() and (item.get('anchor_id')==str(target) or any(project['id']==str(target) for project in item.get('snapshot',{}).get('projects',[])))]
+    def belongs(item):
+        projects=item.get('snapshot',{}).get('projects',[])
+        if item.get('module')=='multi':
+            return any(project.get('module')==MODULE.get() and str(target) in project['settlement_unit']['project_ids'] for project in projects)
+        return item.get('module','interpretation')==MODULE.get() and (item.get('anchor_id')==str(target) or any(project['id']==str(target) for project in projects))
+    requests=[item for row in rows for item in (row.payload.get('_oral_invoice_requests') or {}).values() if belongs(item)]
     return {'items':[value(item,user,db) for item in sorted(requests,key=lambda item:item['created_at'],reverse=True) if item['created_by']==str(user.id) or can_process(db,user,item)]}
 
 
@@ -298,6 +311,11 @@ def update(uid:UUID,data:Action,db=Depends(get_db),user=Depends(get_current_user
     elif data.action=='upload':
         if str(user.id) not in request['request_receipts']:raise HTTPException(409,'请先发送收到回执')
         if not data.project_id or str(data.project_id) not in {item['id'] for item in request['snapshot']['projects']}:raise HTTPException(422,'项目不属于该需求')
+        if request.get('module')=='multi':
+            from multi_invoice_requests import _save_invoice
+            _save_invoice(db,user,row,request,data)
+            db.commit()
+            return value(request,user,db)
         from statement_special_documents import validate_invoice_proofs
         validate_invoice_proofs(db,data.proofs)
         selected=next(item for item in request['snapshot']['projects'] if item['id']==str(data.project_id))
@@ -307,7 +325,15 @@ def update(uid:UUID,data:Action,db=Depends(get_db),user=Depends(get_current_user
             scope=selected['settlement_unit'];unit=current_request_unit(db,user,scope)
             current_number=unit['unit_invoice'].get('pending_issue_request') or unit['unit_invoice'].get('request_number')
             if current_number and request['snapshot'].get('request_number')!=current_number:raise HTTPException(409,'该发票已进入新的开票需求，请打开对应的新需求')
-            save_unit(db,user,scope['module'],UUID(scope['client_id']),UnitWrite(unit_id=scope['unit_id'],version=unit['invoice_version'],invoice_status=data.invoice_status,proofs=data.proofs),commit=False)
+            if not data.proofs.strip() and unit['unit_invoice'].get('proofs'):
+                previous=request.get('invoices',{}).get(str(data.project_id),{})
+                if previous.get('proofs')!=unit['unit_invoice']['proofs']:
+                    raise HTTPException(409,'发票内容已变化，请在财务发票窗口核对后再删除')
+            save_unit(db,user,scope['module'],UUID(scope['client_id']),UnitWrite(unit_id=scope['unit_id'],version=unit['invoice_version'],
+                      invoice_status=data.invoice_status,proofs=data.proofs,
+                      customer_sent=bool(unit['unit_invoice'].get('customer_sent'))),commit=False)
+            if row.payload!=before:
+                payload=deepcopy(row.payload)
             invoice=dict(invoice_status=data.invoice_status,proofs=data.proofs,subject_key=issuer['subject_key'])
         elif request['snapshot'].get('mode')=='special_statement':
             from business_special_statements import register_request_invoice
@@ -326,10 +352,17 @@ def update(uid:UUID,data:Action,db=Depends(get_db),user=Depends(get_current_user
                 business.append(db,MODULE.get(),target_entity,target_payload,user)
             elif target_row.id==row.id:payload['invoice']=invoice
             else:save(db,user,target_row,target_before,target_payload)
+        if not data.proofs.strip():
+            from invoice_proof_deletions import log_request_deletion
+            previous=request.get('invoices',{}).get(str(data.project_id),{})
+            log_request_deletion(request,user,previous.get('proofs'),project_id=str(data.project_id))
         request.setdefault('invoices',{})[str(data.project_id)]={**invoice,**who}
     elif data.action=='complete':
         if str(user.id) not in request['request_receipts']:raise HTTPException(409,'请先发送收到回执')
         if any(request.get('invoices',{}).get(item['id'],{}).get('invoice_status')!='issued' or not request.get('invoices',{}).get(item['id'],{}).get('proofs') for item in request['snapshot']['projects']):raise HTTPException(422,'请先登记所有项目的已开发票及附件')
+        if request.get('module')=='multi':
+            from multi_invoice_requests import _current
+            _current(db,user,request)
         request['completed_by']=who;notices=[notice(request['created_by'],request,f'{label(request)}开票完成','invoice_completed')]
     else:
         if not sender or not request.get('completed_by'):raise HTTPException(403,'仅需求人可在开票完成后回执')
@@ -337,3 +370,7 @@ def update(uid:UUID,data:Action,db=Depends(get_db),user=Depends(get_current_user
     request['revision']+=1;payload.setdefault('_oral_invoice_requests',{})[str(uid)]=request;save(db,user,row,before,payload)
     db.add_all(notices);commit_notices(db,notices)
     return value(request,user,db)
+
+
+from multi_invoice_requests import router as multi_invoice_router
+router.include_router(multi_invoice_router)

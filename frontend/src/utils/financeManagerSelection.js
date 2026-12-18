@@ -4,3 +4,8 @@ export function financeManagerSelection(query={},onlyMine=true){
 }
 
 export const financeManagerBasisLabel=basis=>({customer:'仅客户主负责人',project:'仅项目登记经理',either:'客户主负责人或项目登记经理'}[basis]||'仅客户主负责人')
+
+// 从进账定位对账单时只解除人员筛选，保留客户排除条件及其他查询范围。
+export function incomingStatementQuery(query) {
+  return {...query,only_mine:false,manager_ids:[],client_manager:''}
+}

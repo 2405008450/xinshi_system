@@ -73,13 +73,13 @@ def _amounts(target, unit, plans):
     for balance in target['balances']:
         code = balance['currency']
         due, received = balance['amount'], balance['received']
-        add('实际结算金额' if target['special'] else '应收金额', due, code)
+        add('实际结算金额' if target['special'] and target.get('board') else '应收金额', due, code)
         add('实收金额', received, code)
         add('未收金额', balance['remaining'], code)
         if due is not None:
             add('收款差额', Decimal(received) - Decimal(due), code)
     for ref in target.get('references', []):
-        add(ref['label'], ref['amount'])
+        add(ref['label'], ref['amount'], target['balances'][0]['currency'])
     if unit.get('ledger_kind') == 'statement':
         for code, value in (unit.get('ledger_amounts') or {}).items():
             add('对账单金额', value, code)
@@ -126,7 +126,7 @@ def _amounts(target, unit, plans):
             add(prefix+fee['label'], fee.get('total'), fee.get('currency','CNY'))
     if not unit.get('ledger_pending'):
         for (label, code), value in sums.items():
-            if not target['special'] or label!='项目计费金额':
+            if not unit.get('special_document') or label!='项目计费金额':
                 add('费用汇总' if label=='项目计费金额' else label, value, code)
     for order in unit.get('ledger_orders') or []:
         for code, value in (order.get('amounts') or {}).items():
@@ -135,10 +135,8 @@ def _amounts(target, unit, plans):
         add((line.get('order_no') or '')+' 小计', line.get('subtotal'), line.get('currency'))
     for fee in unit.get('additional_fee_lines') or []:
         add(fee['label'], fee.get('total'), fee.get('currency','CNY'))
-    mid = 0
-    for plan in plans:
+    for mid, plan in incoming.numbered_plans(plans):
         stage, code = plan.get('stage_type'), plan.get('currency') or 'CNY'
-        mid += int(stage == 'mid')
         name = f'第{mid}次进度款' if stage=='mid' else incoming.STAGES.get(stage, '付款')
         add(name+' · 预定付款金额', plan.get('planned_amount'), code)
         add(name+' · 实际付款金额', plan.get('actual_amount'), code)
@@ -176,7 +174,7 @@ def search_units(db, user, keyword, *, currency='CNY', at=None, amount=None):
                 fields.extend([row.get('order_no'), row.get('project_name'), row.get('sub_client_short_name'),
                                row.get('sub_client_name')])
         special = None
-        if target['special']:
+        if target['special'] and unit.get('special_document'):
             special = (module == 'translation', target['client'], target['board'])
             doc = unit['special_document']
             documents[special] = doc['statement']

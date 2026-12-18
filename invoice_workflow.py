@@ -342,6 +342,8 @@ def send_batch(db, actor, payload):
     if documents and not special:raise HTTPException(422,'对账单开票请使用特殊结算发票')
     if not documents and not payload.project_ids:raise HTTPException(422,'请选择项目或对账单')
     projects = unit_request_projects(db,actor,payload.unit_ref,payload.unit_refs) if payload.unit_ref or payload.unit_refs else invoice_projects(db,documents) if documents else batch_projects(db, payload.project_ids, special=special)
+    from invoice_settlement_units import check_project_requests
+    check_project_requests(db,'translation',projects)
     if payload.unit_ref or payload.unit_refs:
         projects=unit_request_projects(db,actor,payload.unit_ref,payload.unit_refs)
         allowed={uid for row in projects for uid in row['settlement_unit']['project_ids']}
@@ -455,7 +457,7 @@ def invoice_identity(project):
     return (UUID(root_id) if root_id else order_id), order_id, bool(root_id)
 
 
-def group_invoice(db, projects, *, lock=False, display_only=False):
+def group_invoice(db, projects, *, lock=False, display_only=False, request_number=None):
     from translation_project_invoices import read
     # Historical special requests identify their original board rather than a ledger unit.
     if projects[0].get('statement_board_id') and not projects[0].get('settlement_unit'):
@@ -469,6 +471,13 @@ def group_invoice(db, projects, *, lock=False, display_only=False):
                 'proofs':unit['unit_invoice'].get('proofs',''),'invoice_status':unit['unit_invoice'].get('invoice_status','unissued')}
         if unit['unit_invoice'].get('pending_issue_request') and record['invoice_status'] in ('voided','red_credited'):
             record.update(proofs='',invoice_status='unissued')
+        for event in unit['unit_invoice'].get('events', []):
+            if request_number and event.get('request_number')==request_number and event.get('kind')=='invoice_proofs_deleted':
+                record.setdefault('history',[]).append({
+                    'id':event['id'],'actor_name':event['name'],'at':event['at'],
+                    'before':{'invoice_status':event.get('status'),'proofs':event['proofs']},
+                    'after':{'invoice_status':event.get('status'),'proofs':''},
+                })
         return record,[record]
     identities = [invoice_identity(project) for project in projects]
     if lock:
@@ -533,6 +542,8 @@ def send_request(db,actor,payload):
     if not config['user_ids']:raise HTTPException(422,'请在财务设置选择开票负责人')
     invoice=read_invoice(db,project.id)
     if not invoice.get('client_id'):raise HTTPException(422,'请先为项目关联客户')
+    from invoice_settlement_units import check_project_requests
+    check_project_requests(db,'translation',[{'project_id':project.id,'client_id':invoice['client_id']}])
     sub_id = invoice.get('sub_client_id')
     client = project_invoice_profile(db, UUID(invoice['client_id']), UUID(sub_id) if sub_id else None)
     issuer=subject(db,payload.subject_key)
@@ -714,12 +725,12 @@ def read_request_invoice(request_id: UUID, project_id: UUID, db=Depends(get_db),
     shared = delivery or (uploaded if str(actor.id) not in row.recipients else None)
     if shared:
         project = projects[0]
-        current, _ = group_invoice(db, projects,display_only=True)
+        current, _ = group_invoice(db, projects,display_only=True,request_number=row.snapshot.get('request_number'))
         return {**current, 'required':True,
                 'order_no':project['order_no'],'client_name':project.get('client_name'),
                 'price_details':project.get('price_details') if len(projects)==1 else None,
                 'totals':customer_groups(projects)[0]['totals'] if len(projects)>1 else project.get('totals',{})}
-    invoice, _ = group_invoice(db, projects,display_only=True)
+    invoice, _ = group_invoice(db, projects,display_only=True,request_number=row.snapshot.get('request_number'))
     return invoice
 
 
@@ -743,7 +754,9 @@ def save_request_invoice(request_id: UUID, project_id: UUID, payload: InvoiceWri
         unit=current_request_unit(db,None,scope)
         current_number=unit['unit_invoice'].get('pending_issue_request') or unit['unit_invoice'].get('request_number')
         if current_number and row.snapshot.get('request_number')!=current_number:raise HTTPException(409,'当前发票已进入另一轮开票需求，请打开对应的新需求')
-        save_unit(db,actor,'translation',UUID(scope['client_id']),UnitWrite(unit_id=scope['unit_id'],version=payload.version,invoice_status=payload.invoice_status,proofs=payload.proofs),commit=False)
+        save_unit(db,actor,'translation',UUID(scope['client_id']),UnitWrite(unit_id=scope['unit_id'],version=payload.version,
+                  invoice_status=payload.invoice_status,proofs=payload.proofs,
+                  customer_sent=bool(unit['unit_invoice'].get('customer_sent'))),commit=False)
     for project, record in ([] if projects[0].get('settlement_unit') else zip(projects, records)):
         root, order, special = invoice_identity(project)
         save(db, root, payload.model_copy(update={'version':record['version']}), actor.id, order, special=special, commit=False)
@@ -756,7 +769,7 @@ def save_request_invoice(request_id: UUID, project_id: UUID, payload: InvoiceWri
             uploaded.pop(key, None)
     row.snapshot = {**row.snapshot, 'uploaded_invoices':uploaded}
     db.commit()
-    invoice, _ = group_invoice(db, projects)
+    invoice, _ = group_invoice(db, projects,request_number=row.snapshot.get('request_number'))
     return invoice
 
 

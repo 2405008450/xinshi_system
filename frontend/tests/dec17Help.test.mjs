@@ -48,11 +48,30 @@ test('进账帮助说明流水详情、户名匹配、状态多选和纠正已�
   assert.doesNotMatch(receipts+manual,/“系统中无法查到该客户”|点击查询结算单元|用途随流水显示|已核对、需人工核对/)
 })
 
-test('27张操作图有效，明确自定义表情名额、自动匹配边界及实际结算金额',()=>{
+test('进账帮助区分筛选后跨页查候选、逐笔确认与已入账流水的重复历史',()=>{
+  const receipts=incomingPaymentsHelp.steps.join('')
+  const manual=incomingMatchingHelp.steps.join('')
+  assert.match(receipts,/“进账截图”和“进账核对”默认折叠.*收起分区不会中断上传或提取/)
+  assert.match(receipts,/主表保留原付款.*历史记录.*不重复计入进账.*重复流水历史记录/)
+  assert.match(receipts,/广州 358.*收款账户名.*高级筛选/)
+  assert.match(receipts,/“对方户名”“收入”“结算单元”“核对结果”或“提取时间”.*升序.*降序.*恢复默认顺序.*全部筛选结果/)
+  assert.match(receipts,/系统已成功核对（可能需退定金）.*未匹配客户.*客户无项目.*未匹配结算单元.*识别异常，待核实.*重复流水.*已取消.*已剔除/)
+  assert.match(manual,/未匹配结算单元.*自动查询.*近似匹配中.*查看近似匹配结果.*打开弹窗/)
+  assert.match(manual,/全选本页.*翻页后保留勾选.*全选筛选结果.*跨页.*批量人工匹配.*逐笔确认入账/)
+  assert.match(manual,/进度款1.*进度款2.*已收的期次不能重复选择/)
+  assert.match(manual,/编辑此笔.*直接在该行修改.*确认修改并撤销匹配/)
+  for(const name of ['incoming-batch-match','incoming-stage-numbers']){
+    assert.ok(incomingMatchingHelp.images.some(image=>image.src.endsWith('/'+name+'.png')),name)
+  }
+})
+
+test('30张操作图有效，明确自定义表情名额、自动匹配边界及实际结算金额',()=>{
   const sections=[incomingPaymentsHelp,incomingMatchingHelp,settlementAmountsHelp,statementInvoiceEntryHelp,chatDec17Help,projectContactSaveHelp]
   const images=sections.flatMap(row=>row.images||[])
-  // 只统计 12 月 17 日的原图数量，后续补图也逐张校验文件、描述及重复路径。
-  assert.equal(images.filter(image => image.src.startsWith('/help/20261217/')).length,27)
+  // 统计此目录中的操作图。其他目录的补图也逐张校验文件、描述及重复路径。
+  assert.equal(images.filter(image => image.src.startsWith('/help/20261217/')).length,30)
+  assert.ok(incomingPaymentsHelp.images.some(image => image.src.endsWith('/incoming-missing-projects.png')))
+  assert.match(incomingPaymentsHelp.steps.join(''), /母客户与自己的一级子客户.*金额唯一命中.*多笔同额.*再次核对/)
   assert.ok(chatDec17Help.images.some(image => image.src.endsWith('/chat-custom-emojis.png')))
   assert.ok(incomingMatchingHelp.images.some(image => image.src.endsWith('/incoming-deposit-refund.png')))
   assert.match(incomingMatchingHelp.steps.join(''), /已收进度款.*人工核实.*已付全款（可能需退定金）/)

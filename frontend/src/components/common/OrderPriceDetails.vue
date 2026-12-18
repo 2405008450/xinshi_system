@@ -5,9 +5,10 @@
 </template>
 
 <script setup>
+import {formatFinanceAmount} from '@/utils/financeAmountDisplay'
 import {computed} from 'vue'
 
-const props=defineProps({order:Object,side:String})
+const props=defineProps({clientId:[String,Number],module:String,order:Object,side:String})
 const details=computed(()=>{
   const order=props.order||{}
   const rules=order.totalAdjustment||order.total_adjustment||{}
@@ -19,7 +20,7 @@ const details=computed(()=>{
       const discount=rules[kind+'Discount']??rules[kind+'_discount']
       const adjusted=rules[kind+'Tax']??rules[kind+'_tax']??(pricingMode==='metric'?legacy:null)
       const currency=rules.currency||order.currency||'CNY'
-      const format=amount=>`${currency} ${Number(amount).toFixed(2)}`
+      const format=amount=>`${currency} ${formatFinanceAmount(amount,props.module||order.module||'translation',2,'-','total',props.clientId||order)}`
       const parts=[]
       if(discount!=null){
         const discounted=discountedTotals[kind+'Tax']??discountedTotals[kind+'_tax']

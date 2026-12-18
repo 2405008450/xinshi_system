@@ -34,8 +34,8 @@
                     <el-form-item :data-dialog-field-search-label="rule.key+'含税单价'"
                       :data-dialog-field-search-aliases="[rule.projectSubtype,rule.category,rule.variant,rule.currency].filter(Boolean).join('、')"
                       :prop="'catalog.items.'+index+'.amount'" :rules="canWrite?[{required:true,message:'请填写含税单价',trigger:'change'}]:[]">
-                      <el-input-number v-if="canWrite" v-model="rule.amount" :aria-label="rule.key+'含税单价'" :min="0" :precision="4" :controls="false" />
-                      <ReadonlyField v-else source="auto" :aria-label="rule.key+'含税单价'" :model-value="rule.amount" />
+                      <FinanceNumberInput module="translation" :client-id="clientId" kind="unit_price" v-if="canWrite" v-model="rule.amount" :aria-label="rule.key+'含税单价'" :min="0" :precision="4" :controls="false" />
+                      <ReadonlyField v-else source="auto" :aria-label="rule.key+'含税单价'" :model-value="displayRate(rule.amount)" />
                       <span>元/{{ certificateUnit(rule) }}</span>
                     </el-form-item>
                   </td>
@@ -43,7 +43,7 @@
               </tbody>
             </table>
           </section>
-          <CustomerTranslationPriceEditor :certificate-client="!!draft.catalog" v-model="draft.prices" reference-mode :readonly="!canWrite" :disabled="saving" />
+          <CustomerTranslationPriceEditor :client-id="clientId" :certificate-client="!!draft.catalog" v-model="draft.prices" reference-mode :readonly="!canWrite" :disabled="saving" />
         </AppForm>
         <el-collapse v-model="expandedSections">
           <el-collapse-item :title="historyTotal === null ? '参考价修改记录' : `参考价修改记录（${historyTotal}）`" name="history">
@@ -72,6 +72,8 @@
   </div>
 </template>
 <script setup>
+import FinanceNumberInput from './FinanceNumberInput.vue'
+import {formatFinanceUnitPrice} from '@/utils/financeAmountDisplay'
 import ReadonlyField from './ReadonlyField.vue'
 import {certificateUnit} from '@/utils/certificatePricing'
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
@@ -98,6 +100,7 @@ const historyTotal=ref(null),historyPage=ref(1),expandedSections=ref([])
 const {fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField,clearFieldSearch}=useDialogFieldSearch(body)
 let version='',original='[[],null]',client='',sequence=0
 let rateRequest, historyRequest
+const displayRate=value=>formatFinanceUnitPrice(value,'translation','—',props.clientId)
 const certificateAmounts=()=>draft.value.catalog ? Object.fromEntries(draft.value.catalog.items.map(row=>[row.key,row.amount])) : undefined
 const signature=()=>JSON.stringify([draft.value.prices.map(ratePayload),certificateAmounts()])
 function apply(data){
@@ -121,8 +124,8 @@ function historyTitle(event) {
 }
 function historyPrice(item) {
   const size = Number(item.unitSize)
-  return taxPriceSummary(item.taxPrices, item.currency, String(size), false)
-    || `${item.currency} ${item.amount ?? '—'} / ${size}`
+  return taxPriceSummary(item.taxPrices, item.currency, String(size), false, displayRate)
+    || `${item.currency} ${displayRate(item.amount)} / ${size}`
 }
 async function loadHistory() {
   if (!visible.value || !expandedSections.value.includes('history')) return

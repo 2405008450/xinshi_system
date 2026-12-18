@@ -522,7 +522,7 @@
             <ProjectCustomerRequirements module="annotation" :project="form" @apply="values => Object.assign(form, values)" />
             <el-form-item label="（潜在）需求量"><el-input v-model="form.potentialDemand" type="textarea" :rows="5" placeholder="可填写批次、交付周期、项目周期等完整说明" /></el-form-item>
             <CollapsibleHint title="客户单价（初步）" class="annotation-preliminary-prices" data-dialog-field-search-label="客户单价（初步）">
-              <AnnotationPreliminaryPrices v-model="form.priceItems" :project-types="selectedProjectTypeOptions" :languages="currentLanguageOptions" :currency-options="currencyOptions"/>
+              <AnnotationPreliminaryPrices :client-id="form.clientId" v-model="form.priceItems" :project-types="selectedProjectTypeOptions" :languages="currentLanguageOptions" :currency-options="currencyOptions"/>
             </CollapsibleHint>
             <el-row :gutter="16">
               <el-col :xs="24" :md="12"><el-form-item label="客户编号"><ReadonlyField :model-value="form.clientCode" :source="form.clientId ? 'auto' : 'editable'" :placeholder="form.clientId ? '选择客户后自动带出' : '新客户不填则自动生成'" @update:model-value="form.clientCode = $event" /></el-form-item></el-col>

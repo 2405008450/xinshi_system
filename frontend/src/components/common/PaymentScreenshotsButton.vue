@@ -6,14 +6,16 @@
       <p>四类项目共用，按收款账户长期保存。拖入截图后自动保存并按原表还原，提取完成后自动存档，备注自动保存。</p>
         <el-tabs v-model="group" class="app-secondary-tabs">
           <el-tab-pane v-for="(items,title) in config.groups" :key="title" :label="title" :name="title">
-            <section v-if="title==='公司账户'"><strong>进账汇总</strong>
-              <IncomingReview v-bind="shared" :keys="Object.keys(items)" v-on="events"/>
+            <section v-if="title==='公司账户'">
+              <IncomingReview v-bind="shared" :keys="Object.keys(items)" v-on="events">
+                <template #heading><strong>进账汇总</strong></template>
+              </IncomingReview>
             </section>
             <details v-for="a in Object.keys(items).map(k=>accounts[k])" :key="a.key" data-dialog-field-search-group
               @toggle.self="bankToggled(a,$event)">
               <summary data-dialog-field-search-group-title>{{ a.name }}</summary>
-              <section>
-              <header><strong>进账截图</strong></header>
+              <details class="receipt-panel">
+              <summary>进账截图</summary>
               <AppForm :model="a" label-position="top" data-auto-draft="off">
                 <el-form-item :label="'信实收款截图及备注 · '+a.name">
                   <ScreenshotInput v-model="a.content" @update:model-value="queueSave(a)" allow-screenshots images-only type="textarea" :rows="2" :maxlength="20000"
@@ -96,15 +98,15 @@
                 </article>
                 <el-button v-if="a.more" link type="primary" :disabled="a.loadingFiles" @click="history(a,a.history.length)">加载更多</el-button>
               </div>
-              </section>
-              <section>
-                <strong>进账核对</strong>
+              </details>
+              <details class="receipt-panel">
+                <summary>进账核对</summary>
                 <IncomingReview v-bind="shared" :keys="[a.key]" v-on="events"/>
                 <template v-if="!automaticAccounts.includes(a.key)">
                   <p>本账户请人工核对。点击截图查看原图和识别结果。</p>
                   <el-button v-for="(id,i) in screenshotIds(a.content)" :key="id" :disabled="!isTable(a.results[id])" link type="primary" @click="preview(a.key,a,id)">核对截图 {{i+1}}</el-button>
                 </template>
-              </section>
+              </details>
             </details>
           </el-tab-pane>
           <el-tab-pane label="核对汇总" name="summary" lazy>
@@ -114,42 +116,24 @@
     <DraggableFormDialog v-model="view" title="进账截图与原表还原" append-to-body width="min(1280px, calc(100vw - 32px))" top="5vh" class="receipt-book" @closed="release">
       <div class="comparison">
         <div><strong>信实收款截图</strong><img :src="url" alt="信实收款截图"/></div>
-        <div class="result">
+        <div v-if="reading||failure" class="result">
           <strong>原表还原</strong>
           <p v-if="reading" role="status">{{progressLabel(previewId)}}</p>
-          <el-alert v-else-if="failure" :title="failure" type="warning" :closable="false"/>
-          <template v-else-if="table">
-            <p v-if="table.elapsed_seconds">本次读取共耗时 {{table.elapsed_seconds}} 秒（含排队）</p>
-            <p>{{table.layout==='pingan_web'?'按平安网页版交易时间合并上下两行':table.layout==='pingan_mobile'?'按钱袋图标和交易位置还原':table.layout==='grid'?'按表格线还原':'按文字位置推断行列'}}，请对照原图核对金额和日期。</p>
-            <div class="table-scroll" tabindex="0">
-              <table aria-label="收款截图还原表格">
-                <tbody>
-                  <tr v-for="(row,i) in table.rows" :key="i" :class="{excluded:lineMap.get(i+1)?.excluded}">
-                    <td class="line-action">
-                      第 {{i+1}} 行
-                      <template v-if="lineMap.has(i+1)">
-                        <span v-if="lineMap.get(i+1).excluded">{{lineMap.get(i+1).reason}}</span>
-                        <span v-else-if="lineMap.get(i+1).target">已入账 {{lineMap.get(i+1).reason}}</span>
-                        <span v-else>{{ lineMap.get(i+1).reason || '待核对' }}</span>
-                        <el-button v-if="config.can_confirm&&!lineMap.get(i+1).target" link :disabled="updating" type="primary" @click="toggleLine(lineMap.get(i+1))">{{lineMap.get(i+1).excluded?'恢复行':'剔除此行'}}</el-button>
-                      </template>
-                    </td>
-                    <td v-for="(cell,j) in row" :key="j" :rowspan="cell.rowspan" :colspan="cell.colspan">{{cell.text}}</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          </template>
+          <el-alert v-else :title="failure" type="warning" :closable="false"/>
         </div>
+        <IncomingSourceTable v-else-if="table" :table="table" :line-map="lineMap"
+          :can-confirm="config.can_confirm" :updating="updating" @toggle-line="toggleLine" />
       </div>
     </DraggableFormDialog>
     </div>
 </template>
 <script setup>
 import IncomingReview from './IncomingReview.vue'
+import IncomingSourceTable from './IncomingSourceTable.vue'
 import '@/styles/secondaryTabs.css'
 import IncomingNoticeGroup from './IncomingNoticeGroup.vue'
-import {ref,computed,onMounted,onBeforeUnmount} from 'vue'
+import {ref,computed,onMounted,onBeforeUnmount,provide} from 'vue'
+import {createIncomingMatchQueue} from '@/utils/incomingMatchQueue'
 import {ElMessage,ElMessageBox,ElNotification} from 'element-plus'
 import api from '@/api'
 import {acknowledgeUnsavedModel} from '@/utils/windowUnsavedState'
@@ -159,15 +143,19 @@ import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 import ScreenshotInput from './ScreenshotInput.vue'
 import IncomingPartyDetails from './IncomingPartyDetails.vue'
 import {automaticAccounts,reviewVersion} from '@/utils/incomingAccounts'
+import {sourceTableRequest} from '@/utils/incomingSourceRow'
 
 const change=ref(0),emit=defineEmits(['saved','statement','price'])
 const entries=ref([])
+const matchQueue=createIncomingMatchQueue((...args)=>api.post(...args))
+provide('incomingMatchQueue',matchQueue)
+onBeforeUnmount(matchQueue.reset)
 const paidNotices=ref({}),amountMatches=ref({}),paidLoading=ref(false),paidError=ref('')
 const shared=computed(()=>({entries:entries.value,paidNotices:paidNotices.value,amountMatches:amountMatches.value,accounts:accounts.value,admin:config.value.can_confirm,revision:change.value}))
-const events={preview:showSource,statement:r=>emit('statement',r),price:r=>emit('price',r),refresh:loadEntries,saved:batch=>{
+const events={preview:showSource,statement:r=>emit('statement',r),price:r=>emit('price',r),refresh:loadEntries,saved:(batch,changedUnit)=>{
   change.value++
   emit('saved')
-  void loadEntries()
+  void loadEntries(changedUnit)
   if(batch){
     const a=accounts.value[batch.account]
     if(a.id===batch.receipt){
@@ -196,10 +184,11 @@ async function loadPaid(id){
 }
 function refreshPayments(){
   // 付款登记只影响候选和提示，替换流水列表会关闭正在使用的匹配面板。
+  matchQueue.refresh(entries.value)
   change.value++
-  if(entries.value.some(r=>r.fingerprint&&!r.excluded))void loadPaid(seq)
+  if(entries.value.some(r=>!r.archived_override&&r.fingerprint&&!r.excluded))void loadPaid(seq)
 }
-async function loadEntries(){
+async function loadEntries(changedUnit){
   const id=++seq
   noticeRequest?.abort()
   paidNotices.value={}
@@ -207,10 +196,11 @@ async function loadEntries(){
   paidLoading.value=false
   paidError.value=''
   try{
-    const list=await api.get(base+'/gz_gf/incoming')
+    const list=await api.get(base+'/gz_gf/incoming',{params:{include_overwritten:true},timeout:120000})
     if(id===seq){
+      matchQueue.refresh(list,changedUnit)
       entries.value=list
-      if(list.some(r=>r.fingerprint&&!r.excluded))void loadPaid(id)
+      if(list.some(r=>!r.archived_override&&r.fingerprint&&!r.excluded))void loadPaid(id)
     }
   }catch(e){if(id===seq)error.value=getLocalizedErrorMessage(e,'核对记录读取失败')}
 }
@@ -522,7 +512,7 @@ function release(){
 }
 onBeforeUnmount(release)
 const sourceId=ref(''),updating=ref(false)
-const lineMap=computed(()=>new Map(entries.value.filter(r=>r.receipt===sourceId.value&&r.image===previewId.value).map(r=>[r.line,r])))
+const lineMap=computed(()=>new Map(entries.value.filter(r=>!r.archived_override&&r.receipt===sourceId.value&&r.image===previewId.value).map(r=>[r.line,r])))
 async function toggleLine(r){
   updating.value=true
   try{
@@ -534,12 +524,9 @@ async function toggleLine(r){
 }
 async function showSource(row){
   try{
-    const params={line:row.line}
-    if(row.archived_override){
-      if(row.source_event==null)throw Error('该记录仅保留原行内容')
-      params.event_index=row.source_event
-    }
-    const data=await api.get(base+'/'+row.account+'/'+row.receipt+'/source/'+row.image,{params})
+    const query=sourceTableRequest(row)
+    if(!query)throw Error('该记录仅保留原行内容')
+    const data=await api.get(query.url,{params:query.params})
     await preview(row.account,{id:row.receipt,results:{[row.image]:data},snapshot:row.archived_override||row.source_event!=null},row.image)
   }catch(e){ElMessage.error(getLocalizedErrorMessage(e,'无法读取原图'))}
 }
@@ -576,10 +563,6 @@ async function preview(key,r,id){
 }
 </script>
 <style scoped>
-.table-scroll tr.excluded td{background:var(--el-fill-color-light);color:var(--el-text-color-secondary)}
-.table-scroll tr.excluded td:not(.line-action){text-decoration:line-through}
-.line-action{min-width:120px;max-width:200px;white-space:normal;overflow-wrap:anywhere}
-.line-action span{display:block}
 .receipt-feedback{color:var(--el-text-color-primary)}
 .receipt-actions{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;font-size:13px;color:var(--el-text-color-secondary)}
 .receipt-actions .el-button+.el-button{margin-left:0}
@@ -594,6 +577,8 @@ async function preview(key,r,id){
 details{border-bottom:1px solid var(--el-border-color-light);padding:12px 0}
 summary{cursor:pointer;font-weight:600}
 details[open]>summary{color:var(--el-color-primary)}
+.receipt-panel{border:1px solid var(--el-border-color-light);border-radius:8px;margin-top:10px;padding:10px 16px}
+.receipt-panel[open]>summary{margin-bottom:10px}
 
 :global(.el-dialog.receipt-book){display:flex;flex-direction:column;max-height:90vh;overflow:hidden}
 :global(.receipt-book>.el-dialog__body){flex:1;min-height:0;overflow-y:auto}
@@ -607,9 +592,5 @@ header{margin-bottom:10px}footer,p{color:var(--el-text-color-secondary);font-siz
 .comparison{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px}
 img{display:block;width:100%;margin-top:12px}
 .result{min-width:0}
-.table-scroll{overflow:auto;max-height:65vh}
-table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
-td{padding:9px 12px;white-space:pre;line-height:1.55;height:1.55em;border:1px solid var(--el-border-color)}
-tr:hover{background:var(--el-fill-color-light)}
 @media(max-width:650px){.comparison{grid-template-columns:1fr}}
 </style>

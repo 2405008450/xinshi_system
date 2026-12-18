@@ -84,16 +84,41 @@ def statement_root_ids(db,fields,months):
     return result
 
 
+def ledger_workspaces(db, clients, *, special_only=False):
+    """台账计算只读投影。大图保留在原单据，不能用裁剪后的数据写回工作区。"""
+    from customer_statement_workspace import StatementWorkspace
+    if not clients:
+        return []
+    if db.get_bind().dialect.name != 'postgresql':
+        return db.query(StatementWorkspace).filter(StatementWorkspace.client_id.in_(clients))
+    from sqlalchemy import text
+    # 只裁剪单据抬头内的印章和 logo。保留任务、根订单、发票附件和表单字段的顺序。
+    query = text("""
+        SELECT w.client_id, w.revision, (
+            SELECT json_object_agg(f.key, CASE WHEN f.key = 'boards' THEN (
+                SELECT COALESCE(json_agg((b.board::jsonb #- '{fields,stamp_image}'
+                                                       #- '{fields,logo_image}') ORDER BY b.pos), '[]'::json)
+                  FROM json_array_elements(f.value) WITH ORDINALITY AS b(board, pos)
+            ) ELSE f.value END)
+            FROM json_each(w.payload) AS f
+        ) AS payload
+        FROM customer_statement_workspace w
+        WHERE w.client_id = ANY(:clients)
+          AND (NOT :special OR (w.payload->'boards')::jsonb @> '[{"settlement_scope":"special"}]'::jsonb)
+    """)
+    return db.execute(query, {'clients':list(clients), 'special':special_only})
+
+
 def build(db,all_nodes,matched,*,months=None,project_period_months=False):
     from payment_deposit_refund import refund_fields, statement_member
-    from customer_statement_workspace import StatementWorkspace,display_data
+    from customer_statement_workspace import display_data
     from statement_document_status import normalize,months as board_months
     from translation_statement_number import TranslationStatementNumber as Number,ready as number_ready
     from models import Client
     by_id={node['id']:node for node in all_nodes};wanted={node['id'] for node in matched}
     clients={UUID(node['client_id']) for node in all_nodes if node.get('client_id')}
     clients.update(UUID(link['client_id']) for node in all_nodes for link in node.get('statement_status',[]) if link.get('client_id'))
-    workspace_rows={row.client_id:row for row in db.query(StatementWorkspace).filter(StatementWorkspace.client_id.in_(clients))} if clients else {}
+    workspace_rows={row.client_id:row for row in ledger_workspaces(db,clients)}
     terms={str(uid):(row.payload.get('collection_terms') or {}) for uid,row in workspace_rows.items()}
     names={str(row.id):row.client_short_name or row.client_name for row in db.query(Client).filter(Client.id.in_(clients))} if clients else {}
     units=[];represented=set()
@@ -112,7 +137,7 @@ def build(db,all_nodes,matched,*,months=None,project_period_months=False):
             if not roots&wanted:continue
             members=[statement_member(by_id[key], board['id']) for key in sorted(roots) if key in by_id]
             if not members:continue
-            data=display_data(payload,board,group_directions=False)
+            data=display_data(payload,board,group_directions=False,include_private=False)
             label=('特殊结算对账单 · ' if board.get('settlement_scope')=='special' else '对账单 · ')+(board_numbers.get((uid,board['id'])) or board['name'])
             unit={**members[0], 'id':'statement:'+board['id'],'ledger_anchor_id':members[0]['id'],
                   'ledger_kind':'statement','ledger_root_ids':list(roots),'ledger_label':label,'ledger_orders':statement_details(data['rows']),

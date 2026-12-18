@@ -9,7 +9,7 @@
 
       </div>
       <el-tabs v-model="tab"><el-tab-pane label="进账核对" name="incoming"/><el-tab-pane label="查账" name="audit" /><el-tab-pane label="追账" name="collection" /><el-tab-pane label="财务流程查询" name="process"/></el-tabs>
-      <PaymentScreenshotsButton ref="receipts" v-show="tab==='incoming'" @saved="incomingChanged" @statement="openLedgerStatement" @price="openPrice"/>
+      <PaymentScreenshotsButton ref="receipts" v-show="tab==='incoming'" @saved="incomingChanged" @statement="openLedgerStatement($event,true)" @price="openPrice"/>
       <template v-if="tab==='incoming'"></template>
       <FinanceProcessQuery v-else-if="tab==='process'" :module="module" :query="{...query,...managerSelection}" @price="openPrice($event)" @statement="openLedgerStatement"/><template v-else>
       <AppForm v-if="tab==='audit'" :model="filters" inline data-auto-draft="off" @submit.prevent="search">
@@ -33,13 +33,15 @@
       <FinanceAuditTable v-if="tab==='audit'" :rows="pageRows" :offset="offset" :columns="auditVisibleColumns" :settings-key="auditSettingsKey" :module="module" :can-write="canWrite" :column-filters="auditFieldFilters" @filter="({key,value})=>auditFieldFilters[key]=value" @sort="auditSort={prop:$event.prop,order:$event.order}" @price="openPrice($event)" @statement="openLedgerStatement"/>
       <CollectionLedgerTable v-else :key="module" :module="module" :query="{...query,...managerSelection}" :rows="collectionTableRows" :can-write="canWrite" @price="openPrice($event)" @statement="openLedgerStatement"/>
 
-      <FinanceAuditStatistics v-if="tab==='audit'" :amount-rows="[{label:'应收金额',amounts:sum(groupAmounts,'billing_totals')},{label:'实收金额',amounts:sum(groupAmounts,'received_totals')},{label:'付款差额',amounts:sum(groupAmounts,'payment_difference')}]" :counts="financeAuditCounts(auditTableRows)" :module="module"><p>应收金额小计：{{money(sum(groupAmounts,'billing_totals'))}}；实收金额小计：{{money(sum(groupAmounts,'received_totals'))}}；付款差额小计：{{money(sum(groupAmounts,'payment_difference'))}}</p></FinanceAuditStatistics>
+      <FinanceAuditStatistics :client-id="summaryClientId" v-if="tab==='audit'" :amount-rows="groupAmounts" :counts="financeAuditCounts(auditTableRows)" :module="summaryModule">
+        <p><span v-for="item in groupAmounts" :key="item.label" class="ledger-subtotal">{{item.label}}小计 {{money(item)}}</span></p>
+      </FinanceAuditStatistics>
 
       <el-pagination v-if="tab==='audit'" v-model:current-page="page" v-model:page-size="size" :total="customerIds.length" :page-sizes="[10,20,50]" layout="total,sizes,prev,pager,next"/>
       </template>
     </div><template #footer><el-button v-if="tab!=='incoming'" @click="load">重新加载</el-button><el-button @click="closeLedger(()=>emit('update:modelValue',false))">关闭</el-button></template>
   </DraggableFormDialog>
-  <LedgerStatement v-if="statementRow" model-value :module="statementRow.module" :project-id="statementRow.billing_root_id||statementRow.id" :projects="[statementRow]" :focus-board-id="statementRow.statementBoardId" :initial-months="statementRow.billing_month?[statementRow.billing_month]:[]" :initial-mode="statementRow.auditStatementMode||statementRow.settlement_mode" :query="{...query,...managerSelection}" @update:model-value="statementRow=null" @saved="saved"/>
+  <LedgerStatement v-if="statementRow" model-value :module="statementRow.module" :project-id="statementRow.billing_root_id||statementRow.id" :projects="[statementRow]" :focus-board-id="statementRow.statementBoardId" :initial-months="statementRow.billing_month?[statementRow.billing_month]:[]" :initial-mode="statementRow.auditStatementMode||statementRow.settlement_mode" :query="statementQuery" @update:model-value="statementRow=null" @saved="saved"/>
   <TranslationEditor v-if="translationTarget" editor-only ref="translationEditor" @saved="saved"/>
   <InterpretationFinanceEditor v-if="oralId" ref="oral" :target-id="oralId" :can-write="canWrite" hide-trigger @saved="saved"/>
   <BusinessEditor v-if="businessRow" editor-only :key="businessRow.module" :module-override="businessRow.module" :editor-row="businessRow" @saved="saved"/>
@@ -52,7 +54,7 @@ import PaymentScreenshotsButton from './PaymentScreenshotsButton.vue'
 import InterpretationFinanceEditor from './InterpretationFinanceEditor.vue'
 import {getCustomerFinancePage} from '@/api/translationCustomerFinance'
 import {ledgerTypes,selectedModules} from '@/utils/ledgerTypes'
-import {financeManagerSelection} from '@/utils/financeManagerSelection'
+import {financeManagerSelection,incomingStatementQuery} from '@/utils/financeManagerSelection'
 import FinanceWindowManagers from './FinanceWindowManagers.vue'
 import FinanceManagerFilterButton from './FinanceManagerFilterButton.vue'
 
@@ -63,12 +65,13 @@ import FinanceAuditTable from './FinanceAuditTable.vue'
 import FinanceAuditStatistics from './FinanceAuditStatistics.vue'
 import TableColumnSettings from './TableColumnSettings.vue'
 import {useFinanceAuditColumns} from '@/composables/useFinanceAuditColumns'
-import {buildFinanceAuditRows,arrangeFinanceAuditRows,financeAuditCounts} from '@/utils/financeAuditRows'
+import {buildFinanceAuditRows,arrangeFinanceAuditRows,financeAuditCounts,auditMoneyRows} from '@/utils/financeAuditRows'
 import FinanceProcessQuery from './FinanceProcessQuery.vue'
 import CollectionLedgerTable from './CollectionLedgerTable.vue'
 import {paymentStatusFilterOptions} from '@/utils/paymentConfirmation'
 
-import {formatFinanceMoney} from '@/utils/financeAmountDisplay'
+import {formatFinanceMoney,financeSummaryModule} from '@/utils/financeAmountDisplay'
+import {formatFinanceGapMoney} from '@/utils/financeGap'
 import { useFilterSession, useFilterSessionReset } from '@/composables/useFilterSession'
 const resetRememberedFilters = useFilterSessionReset("components/common/BusinessFinanceLedgerDialog.vue")
 
@@ -78,7 +81,6 @@ import {computed,defineAsyncComponent,onBeforeUnmount,reactive,ref,watch} from '
 import api from '@/api'
 import {hasPermission} from '@/utils/permission'
 import {translationSettlementModeLabels as modes} from '@/utils/settlementModes'
-import {quotationLineCents,quotationMoney} from '@/utils/quotation'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 import {useDialogFieldSearch} from '@/composables/useDialogFieldSearch'
 import DialogFieldSearchHeader from './DialogFieldSearchHeader.vue'
@@ -99,9 +101,7 @@ function clearAdvanced(){Object.assign(filters,{mode:'',issue:'',pricing:''})}
 function search(){clearTimeout(timer);keyword.value=filters.keyword;page.value=1}
 function resetAuditFilters(){resetRememberedFilters(['filters']);for(const key of Object.keys(auditFieldFilters))delete auditFieldFilters[key];auditSort.value={}}
 const issues=computed(()=>[{value:'quantity',label:module.value==='recruitment'?'人数未填写':'工作量未填写'},{value:'price',label:'单价未填写'},{value:'invoice',label:'需发票但未开'},{value:'invoice_required',label:'需要发票'},{value:'unpaid',label:'尚未付全款'},{value:'fixed',label:'固定收费'},{value:'workload',label:module.value==='recruitment'?'按人数计费':'按工作量计费'}])
-function sum(items,key){const result={};for(const row of items)for(const [currency,value] of Object.entries(row[key]||{})){const cents=quotationLineCents({quantity:1,unit_price:value},6);if(cents!=null)result[currency]=(result[currency]||0n)+cents}return Object.fromEntries(Object.entries(result).map(([key,value])=>[key,quotationMoney(value)]))}
-
-const money=value=>formatFinanceMoney(value,module.value==='all'?'translation':module.value)
+const money=item=>(item.gap?formatFinanceGapMoney:formatFinanceMoney)(item.amounts,summaryModule.value,'待填写',summaryClientId.value,item.kind)
 const keyword=ref(filters.keyword)
 let timer
 watch(()=>filters.keyword,value=>{
@@ -125,9 +125,11 @@ function combined(filter){
 }
 const collectionTableRows=computed(()=>arrangeFinanceAuditRows(combined({})))
 const auditTableRows=computed(()=>arrangeFinanceAuditRows(combined({...filters,months:filters.months||[],statuses:filters.statuses||[],keyword:keyword.value}),auditFieldFilters,auditSort.value))
-const groupAmounts=computed(()=>auditTableRows.value.map(row=>({billing_totals:row.amounts,received_totals:row.received,payment_difference:row.difference})))
+const groupAmounts=computed(()=>auditMoneyRows(auditTableRows.value))
 const page=ref(1),size=ref(20)
 const customerIds=computed(()=>[...new Set(auditTableRows.value.map(r=>r.customerId))])
+const summaryClientId=computed(()=>customerIds.value.length===1?customerIds.value[0]:null)
+const summaryModule=computed(()=>financeSummaryModule(auditTableRows.value,module.value))
 watch([customerIds,size],()=>page.value=1)
 const offset=computed(()=>Math.max(0,auditTableRows.value.findIndex(r=>r.customerId===customerIds.value[(page.value-1)*size.value])))
 const pageRows=computed(()=>{
@@ -148,9 +150,13 @@ function translation(method,row){
   translationTarget.value={method,row}
   if(translationEditor.value)onTranslationMounted()
 }
-function openLedgerStatement(row){
-  if(row.module==='translation')return translation('openInvoiceStatement',row)
-  statementRow.value={...row,order_no:row.orderNo||row.order_no,project_name:row.projectName||row.project_name,client_id:row.clientId||row.client_id,billing_month:row.billingMonth||row.billing_month,settlement_mode:row.auditStatementMode||row.paymentMethod||row.settlement_mode}
+const statementQuery=computed(()=>{
+  const query={...props.query,...managerSelection.value}
+  return statementRow.value?.fromIncoming ? incomingStatementQuery(query) : query
+})
+function openLedgerStatement(row,fromIncoming=false){
+  if(row.module==='translation')return translation('openInvoiceStatement',{...row,fromIncoming})
+  statementRow.value={...row,fromIncoming,order_no:row.orderNo||row.order_no,project_name:row.projectName||row.project_name,client_id:row.clientId||row.client_id,billing_month:row.billingMonth||row.billing_month,settlement_mode:row.auditStatementMode||row.paymentMethod||row.settlement_mode}
 }
 let priceRequest
 async function openPrice(row){
@@ -219,6 +225,7 @@ usePrimaryManagerRefresh(load,()=>props.modelValue)
 onBeforeUnmount(()=>{controller?.abort();priceRequest?.abort();clearTimeout(timer)})
 </script>
 <style scoped>
+.ledger-subtotal{display:inline-block;margin-inline-end:1.5em}
 .ledger-type{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:8px}
 .ledger-type :deep(.el-button){margin-left:auto}
 </style>

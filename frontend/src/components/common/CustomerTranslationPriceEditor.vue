@@ -22,23 +22,24 @@
       <div class="language-price-bottom" :class="{'language-price-bottom--compact':compactActions&&index===modelValue.length-1&&$slots['price-actions']}">
       <div class="price-fields-grid" @focusout="finishPriceEdit(row,$event)">
         <el-form-item label="不含税客户单价" :class="{'price-amount-filled':row.taxPrices?.unitPriceExclTax!=null&&row.taxPrices?.unitPriceExclTax!==''}" :prop="`${fieldPrefix}.${index}.taxPrices.unitPriceExclTax`" :rules="amountRules(row)">
-          <ReadonlyField v-if="readonly" :model-value="row.taxPrices?.unitPriceExclTax??'-'" source="auto" />
-          <el-input-number v-else :model-value="row.taxPrices?.unitPriceExclTax" :min="0" :precision="4" :controls="false" :disabled="disabled" aria-label="不含税客户单价" @update:model-value="value=>setTax(row,'unitPriceExclTax',value)" />
+          <ReadonlyField v-if="readonly" :model-value="formatFinanceUnitPrice(row.taxPrices?.unitPriceExclTax)" source="auto" />
+          <FinanceNumberInput module="translation" :client-id="clientId||certificateOrder?.clientId" kind="unit_price" v-else :model-value="row.taxPrices?.unitPriceExclTax" :min="0" :precision="4" :controls="false" :disabled="disabled" aria-label="不含税客户单价" @update:model-value="value=>setTax(row,'unitPriceExclTax',value)" />
         </el-form-item>
         <el-form-item label="含税客户单价" :class="{'price-amount-filled':row.taxPrices?.unitPriceInclTax!=null&&row.taxPrices?.unitPriceInclTax!==''}" :prop="`${fieldPrefix}.${index}.taxPrices.unitPriceInclTax`" :rules="amountRules(row)">
-          <ReadonlyField v-if="readonly" :model-value="row.taxPrices?.unitPriceInclTax??'-'" source="auto" />
-          <el-input-number v-else :model-value="row.taxPrices?.unitPriceInclTax" :min="0" :precision="4" :controls="false" :disabled="disabled" aria-label="含税客户单价" @update:model-value="value=>setTax(row,'unitPriceInclTax',value)" />
+          <ReadonlyField v-if="readonly" :model-value="formatFinanceUnitPrice(row.taxPrices?.unitPriceInclTax)" source="auto" />
+          <FinanceNumberInput module="translation" :client-id="clientId||certificateOrder?.clientId" kind="unit_price" v-else :model-value="row.taxPrices?.unitPriceInclTax" :min="0" :precision="4" :controls="false" :disabled="disabled" aria-label="含税客户单价" @update:model-value="value=>setTax(row,'unitPriceInclTax',value)" />
         </el-form-item>
       </div>
       <slot v-if="index===modelValue.length-1" name="price-actions" :row="row" :index="index" />
       </div>
-      <p v-if="!row.taxPrices && row.amount!=null">原参考价（税口径未确认）：{{row.amount}}</p>
+      <p v-if="!row.taxPrices && row.amount!=null">原参考价（税口径未确认）：{{formatFinanceUnitPrice(row.amount)}}</p>
       <div v-if="matrix&&!hideCalculationSummary" class="price-preview">登记数量：{{quantity(row)??resolveRateQuantity(matrix,row.metric).error}} {{quantity(row)!=null?metricName(resolveRateQuantity(matrix,row.metric).metric):''}} · 不含税总价：{{preview(row,'unitPriceExclTax')}} · 含税总价：{{preview(row,'unitPriceInclTax')}}</div>
       <small v-if="row.referenceId&&!hideCalculationSummary">采用客户参考价（保存项目后生效）；之后可独立修改。</small>
     </div>
   </div>
 </template>
 <script setup>
+import FinanceNumberInput from '@/components/common/FinanceNumberInput.vue'
 import {ref} from 'vue'
 import {ElMessageBox} from 'element-plus'
 import {taxPriceForm,taxUnitAmount} from '@/utils/taxPrices'
@@ -53,7 +54,9 @@ import {resolveRateQuantity,metricName,projectQuantityChoices,validQuantityBasis
 import {TRANSLATION_SERVICE_CONTENT_OPTIONS} from '@/utils/translationServiceContent'
 import {fillCertificatePrice} from '@/utils/certificatePricing'
 import {fillCustomerReferencePrice} from '@/utils/customerRateMatching'
-const props=defineProps({certificateOrder:Object,certificateClient:Boolean,sectionPrefix:{type:String,default:''},modelValue:{type:Array,default:()=>[]},languagePair:String,projectSubtypes:{type:Array,default:()=>[]},fieldPrefix:{type:String,default:'prices'},matrix:Object,disabled:Boolean,readonly:Boolean,referenceMode:Boolean,hideCalculationSummary:Boolean,compactActions:Boolean,referencePrices:Array})
+import {financeFormatter} from '@/utils/financeAmountDisplay'
+const {formatFinanceAmount,formatFinanceUnitPrice}=financeFormatter(()=>props.clientId||props.certificateOrder)
+const props=defineProps({clientId:[String,Number],certificateOrder:Object,certificateClient:Boolean,sectionPrefix:{type:String,default:''},modelValue:{type:Array,default:()=>[]},languagePair:String,projectSubtypes:{type:Array,default:()=>[]},fieldPrefix:{type:String,default:'prices'},matrix:Object,disabled:Boolean,readonly:Boolean,referenceMode:Boolean,hideCalculationSummary:Boolean,compactActions:Boolean,referencePrices:Array})
 const emit=defineEmits(['update:modelValue','price-edit-finished'])
 const editedPrices=new WeakSet()
 const confirmingRemoval=ref(false)
@@ -103,7 +106,7 @@ function finishPriceEdit(row,event){
 }
 function clearReference(row){row.referenceId=null;row.referenceRevision=null}
 const quantity=row=>resolveRateQuantity(props.matrix,row.metric).quantity
-const preview=(row,key)=>{const value=calculateCustomerPrice(row.taxPrices?.[key],quantity(row),row.unitSize);return value==null?'待填写数量或单价':`${row.currency} ${value}`}
+const preview=(row,key)=>{const value=calculateCustomerPrice(row.taxPrices?.[key],quantity(row),row.unitSize);return value==null?'待填写数量或单价':`${row.currency} ${formatFinanceAmount(value)}`}
 </script>
 <style scoped>
 .language-price-bottom--compact{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start}.language-price-bottom--compact>*{min-width:0}.language-price-bottom--compact :deep(.finance-sync-actions){margin:0;padding:0;border:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.language-price-bottom--compact :deep(.finance-sync-actions .el-button){max-width:100%;padding-left:10px;padding-right:10px}.language-price-bottom--compact :deep(.finance-sync-actions .el-button>span){min-width:0;overflow:hidden;text-overflow:ellipsis}@media(max-width:1000px){.language-price-bottom--compact{grid-template-columns:minmax(0,1fr)}}

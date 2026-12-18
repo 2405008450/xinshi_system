@@ -8,7 +8,7 @@ import {financeManagerDepartmentHelp} from './financeManagerDepartmentHelp.js'
 import {invoiceWorkspaceHelp} from './invoiceWorkspaceHelp.js'
 const shot=(name,caption)=>({src:'/help/20261205/'+name+'.png',alt:caption,caption:caption+'（实际组件、演示数据）'})
 export const financialWindowControlsHelp={id:'finance-display-window-controls',group:'对账与结算',title:'显示设置与结算模式说明',images:[shot('statement-display-window-controls','客户显示设置的标题栏与窗口控制'),...['translation','interpretation','annotation','recruitment'].map((module,index)=>shot('settlement-hints-visible-'+module,['笔译','口译','标注','招聘'][index]+'价格与付款：四种结算模式说明直接显示'))],paragraphs:[
- '在当前客户内点击显示设置。拖动顶部标题栏可调整位置，右上角可最小化、最大化或关闭；重新打开恢复预设位置。客户名称、单据信息、栏目和金额位数继续只影响当前客户。',
+ '在当前客户内点击「显示设置」调整客户名称、单据信息和栏目。拖动标题栏可移动窗口，右上角可最小化、最大化或关闭，重新打开时位置复位。金额位数优先使用客户档案中的「财务信息 → 客户财务设置 → 小数位数设置」，其余项跟随「财务管理 → 财务设置 → 金额设置」中对应项目类型的设置。',
  '四类项目的价格与付款窗口中，逐笔独立结算、多单合并结算、子客户合并结算和特殊结算的说明直接显示在对应选项下方，无需点击操作提示展开。子客户未关联时仍按原规则禁用该选项，说明保持可见。',
 ]}
 export const chatRecoveryWindowHelp={id:'chat-recovery-window-controls',group:'会话与提醒',title:'多翻译方向及返回前台后的消息刷新',images:[shot('chat-direction-window-controls','在全部翻译方向窗口查看多方向并关闭')],paragraphs:[

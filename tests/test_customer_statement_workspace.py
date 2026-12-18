@@ -1045,7 +1045,12 @@ def test_inline_document_edit_audits_every_field_and_moves_month_without_changin
     state=change(setup,state,'edit_document',{'board_id':board['id'],'fields':{'company':'对账单抬头','title':'核对清单','bank_name':'对账单专用银行'},'rows':[{'row_id':line['_row_id'],'fields':{'project_name':'对账专用名称','subtotal':'42.50','remarks':'协商调整','billing_month':'2026-12'}}]})
     changed=state['documents'][0]['statement'];row=next(item for item in changed['rows'] if item['_row_id']==line['_row_id'])
     assert changed['company']=='对账单抬头' and changed['title']=='核对清单' and changed['settings']['bank_name']=='对账单专用银行'
-    assert row['project_name']=='对账专用名称' and row['subtotal']=='42.50' and row['billing_month']=='2026-12'
+    assert row['project_name']=='对账专用名称' and row['subtotal']=='123.40' and row['billing_month']=='2026-12'
+    edited=next(item for item in changed['edit_rows'] if item['_row_id']==line['_row_id'])
+    assert edited['subtotal']=='42.50' and edited['remarks']=='协商调整'
+    assert [(item['price_summary'],item['subtotal']) for item in changed['rows']
+            if item.get('price_summary') and item['root_id']==line['root_id']]==[
+        ('original','123.40'),('adjustment','-80.90'),('final','42.50')]
     assert first.project_name=='测试项目.docx' and first.customer_charge_items[0].billing_month=='2026-10'
     assert first.customer_charge_items[0].unit_price_excl_tax==100
     log=http.get(f"/translation-statement-workspaces/{state['client_id']}/history").json()['items'][0]

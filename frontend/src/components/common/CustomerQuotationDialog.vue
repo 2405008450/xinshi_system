@@ -9,7 +9,7 @@
         <div v-for="(item,index) in document.items" :key="index" class="quotation-line" data-dialog-field-search-group :data-dialog-field-search-group-title="`报价明细 ${index+1}`">
           <div class="quotation-line-heading"><strong>报价明细 {{index+1}}</strong><el-button link type="danger" @click="document.items.splice(index,1)">移除</el-button></div>
           <el-row :gutter="12"><el-col :xs="24" :md="12"><el-form-item :label="module==='recruitment'?'职位名称／服务内容':'项目/服务内容'"><el-input v-model="item.description" maxlength="1000" /></el-form-item></el-col><el-col :xs="24" :md="12"><el-form-item :label="detailLabel"><el-input v-if="isInterpretation||isBusiness" v-model="item.language_pair" maxlength="500" /><LanguagePairSelect v-else :allow-quick-input="module==='translation'" :hint-reset-key="modelValue" v-model="item.language_pair" /></el-form-item></el-col></el-row>
-          <el-row :gutter="12"><el-col :xs="12" :md="6"><el-form-item :label="module==='recruitment'?'人数':module==='annotation'?'工作量':'数量'"><el-input-number v-model="item.quantity" :min="0" :precision="4" :controls="false" /></el-form-item></el-col><el-col :xs="12" :md="6"><el-form-item label="计价单位"><el-select v-if="isInterpretation||isBusiness" v-model="item.unit" :filterable="isBusiness" :allow-create="isBusiness" default-first-option><el-option v-for="unit in unitOptions" :key="unit" :value="unit" /></el-select><el-input v-else v-model="item.unit" maxlength="50" /></el-form-item></el-col><el-col :xs="12" :md="6"><el-form-item label="单价"><el-input-number v-model="item.unit_price" :min="0" :precision="isBusiness?8:isInterpretation?6:4" :controls="false" /></el-form-item></el-col><el-col :xs="12" :md="6"><el-form-item label="货币"><el-select v-model="item.currency" :filterable="isInterpretation||isBusiness" :allow-create="isInterpretation||isBusiness"><el-option v-for="currency in currencyOptions" :key="currency" :value="currency" /></el-select></el-form-item></el-col></el-row>
+          <el-row :gutter="12"><el-col :xs="12" :md="6"><el-form-item :label="module==='recruitment'?'人数':module==='annotation'?'工作量':'数量'"><el-input-number v-model="item.quantity" :min="0" :precision="4" :controls="false" /></el-form-item></el-col><el-col :xs="12" :md="6"><el-form-item label="计价单位"><el-select v-if="isInterpretation||isBusiness" v-model="item.unit" :filterable="isBusiness" :allow-create="isBusiness" default-first-option><el-option v-for="unit in unitOptions" :key="unit" :value="unit" /></el-select><el-input v-else v-model="item.unit" maxlength="50" /></el-form-item></el-col><el-col :xs="12" :md="6"><el-form-item label="单价"><FinanceNumberInput :module="module" :client-id="quotationClientId" kind="unit_price" v-model="item.unit_price" :min="0" :precision="isBusiness?8:isInterpretation?6:4" :controls="false" /></el-form-item></el-col><el-col :xs="12" :md="6"><el-form-item label="货币"><el-select v-model="item.currency" :filterable="isInterpretation||isBusiness" :allow-create="isInterpretation||isBusiness"><el-option v-for="currency in currencyOptions" :key="currency" :value="currency" /></el-select></el-form-item></el-col></el-row>
           <p>金额：{{lineTotal(item)}} {{item.currency}}</p>
         </div>
         <el-button @click="document.items.push(newLine())">新增报价明细</el-button>
@@ -24,6 +24,8 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import FinanceNumberInput from '@/components/common/FinanceNumberInput.vue'
+import {financeFormatter,financeClientId} from '@/utils/financeAmountDisplay'
 import {financeManagerSelection} from '@/utils/financeManagerSelection'
 import FinanceWindowManagers from './FinanceWindowManagers.vue'
 import FinanceManagerFilterButton from './FinanceManagerFilterButton.vue'
@@ -43,7 +45,7 @@ import DialogFieldSearchHeader from './DialogFieldSearchHeader.vue'
 import AppForm from './AppForm.vue'
 import ReadonlyField from './ReadonlyField.vue'
 import LanguagePairSelect from '@/components/LanguagePairSelect.vue'
-const props=defineProps({modelValue:Boolean,projects:{type:Array,default:()=>[]},query:{type:Object,default:()=>({})},draftProject:{type:Object,default:null},draft:{type:Object,default:null},deferSave:Boolean,readOnly:Boolean,writePermission:{type:String,default:'projects:write'},module:{type:String,default:'translation'}})
+const props=defineProps({clientId:[String,Number],modelValue:Boolean,projects:{type:Array,default:()=>[]},query:{type:Object,default:()=>({})},draftProject:{type:Object,default:null},draft:{type:Object,default:null},deferSave:Boolean,readOnly:Boolean,writePermission:{type:String,default:'projects:write'},module:{type:String,default:'translation'}})
 const emit=defineEmits(['update:modelValue','update:draft','saved'])
 const canWrite=computed(()=>!props.readOnly&&hasPermission(props.writePermission||'projects:write'))
 const isInterpretation=computed(()=>props.module==='interpretation')
@@ -61,9 +63,13 @@ const document=reactive({title:defaultTitle(),client_name:'',items:[],notes:''})
 const {fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField,clearFieldSearch}=useDialogFieldSearch(body)
 let revision=0,sequence=0,searchSequence=0,original='',controller
 const newLine=()=>({description:'',language_pair:'',quantity:undefined,unit:defaultUnit(),unit_price:undefined,currency:'CNY'})
+const quotationClientId=computed(()=>props.deferSave
+  ? financeClientId(props.clientId)||financeClientId(props.draftProject)
+  : financeClientId(options.value.find(row=>row.id===selectedId.value))||financeClientId(props.clientId))
+const {formatFinanceSubtotal,formatFinanceAmount}=financeFormatter(quotationClientId)
 const lineCents=item=>quotationLineCents(item,isBusiness.value?8:isInterpretation.value?6:4)
-const lineTotal=item=>lineCents(item)==null?'待填写数量及单价':quotationMoney(lineCents(item))
-const totals=computed(()=>{const sums={};let incomplete=false;for(const item of document.items){const cents=lineCents(item);if(cents==null){incomplete=true;continue}const currency=item.currency||'CNY';sums[currency]=(sums[currency]||0n)+cents}return Object.entries(sums).map(([currency,value])=>`${currency} ${quotationMoney(value)}`).join('；')+(incomplete?'（部分明细待填写）':'')||'-'})
+const lineTotal=item=>lineCents(item)==null?'待填写数量及单价':formatFinanceSubtotal(quotationMoney(lineCents(item)),props.module)
+const totals=computed(()=>{const sums={};let incomplete=false;for(const item of document.items){const cents=lineCents(item);if(cents==null){incomplete=true;continue}const currency=item.currency||'CNY';sums[currency]=(sums[currency]||0n)+cents}return Object.entries(sums).map(([currency,value])=>`${currency} ${formatFinanceAmount(quotationMoney(value),props.module)}`).join('；')+(incomplete?'（部分明细待填写）':'')||'-'})
 function assign(data){data={title:data.title||defaultTitle(),client_name:data.client_name??data.clientName??'',items:(data.items||[]).map(item=>({description:item.description||'',language_pair:item.language_pair??item.languagePair??'',quantity:item.quantity,unit:item.unit||defaultUnit(),unit_price:item.unit_price??item.unitPrice,currency:item.currency||'CNY'})),notes:data.notes||''};Object.assign(document,{title:defaultTitle(),client_name:'',items:[],notes:''},JSON.parse(JSON.stringify(data)));document.items=document.items.map(item=>({...item,quantity:item.quantity==null?undefined:Number(item.quantity),unit_price:item.unit_price==null?undefined:Number(item.unit_price)}));original=JSON.stringify(document)}
 async function allowManagerChange(){if(saving.value)return false;if(JSON.stringify(document)===original)return true;try{await ElMessageBox.confirm('报价内容尚未保存，是否放弃修改并切换经理范围？','切换经理范围',{confirmButtonText:'放弃修改',cancelButtonText:'继续编辑'});return true}catch{return false}}
 async function changeManager(){selectedId.value='';options.value=[];assign({items:[]});await searchProjects('')}

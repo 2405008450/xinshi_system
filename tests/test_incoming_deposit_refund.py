@@ -233,7 +233,7 @@ def test_other_payment_states_never_create_a_deposit_refund_warning(context, kin
 
 def test_only_original_total_can_trigger_and_a_second_full_payment_is_blocked(context):
     db, actor, client, order = create_order(context, 'translation', [installment()])
-    _, _, tail, count = upload(db, actor, client.client_name, '426.50', '10')
+    _, _, tail, count = upload(db, actor, client.client_name, '426.49', '10')
     assert not count['booked'] and not tail.get('target')
     _, _, full, count = upload(db, actor, client.client_name, TOTAL, '11')
     assert count['booked'] == 1 and full['target']['possible_deposit_refund']

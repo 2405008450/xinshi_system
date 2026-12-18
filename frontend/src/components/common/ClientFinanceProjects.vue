@@ -92,9 +92,9 @@ const amountRows = computed(() => {
   const currencies = new Set([excl, incl, billing].flatMap(amounts => Object.keys(amounts || {})))
   return [...currencies].map(currency => ({
     currency,
-    excl: formatFinanceSubtotal(excl?.[currency], props.module),
-    incl: formatFinanceSubtotal(incl?.[currency], props.module),
-    billing: formatFinanceSubtotal(billing?.[currency], props.module),
+    excl: formatFinanceSubtotal(excl?.[currency], props.module, '-', props.clientId),
+    incl: formatFinanceSubtotal(incl?.[currency], props.module, '-', props.clientId),
+    billing: formatFinanceSubtotal(billing?.[currency], props.module, '-', props.clientId),
   }))
 })
 </script>

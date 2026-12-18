@@ -8,7 +8,7 @@
       title="子订单汇总单价" trigger="click" placement="bottom-end" :width="420" :persistent="false" popper-class="finance-price-settings-popper">
       <template #reference><el-button link type="primary" aria-label="查看子订单汇总单价">子订单汇总 · {{row.prices.length}} 项</el-button></template>
       <div v-if="aggregateVisible" class="aggregate-price-details">
-        <CustomerAggregatePrices :prices="row.prices" compact :can-edit="!readonly" @edit-order="openAggregateSource" />
+        <CustomerAggregatePrices :client-id="row.clientId" :prices="row.prices" compact :can-edit="!readonly" @edit-order="openAggregateSource" />
       </div>
     </el-popover>
     <small v-else-if="row.priceAggregate&&field==='unitPrice'">子订单单价待填写</small>
@@ -19,13 +19,13 @@
       <template v-else>
         <div v-for="(price,index) in draft.prices" :key="index" class="sheet-price">
           <div class="sheet-price-heading"><small v-if="new Set(draft.prices.map(item=>item.languagePair).filter(Boolean)).size>1">{{certificateDirection(price.languagePair,isCertificateClient(row))||'请选择方向'}}</small><button type="button" :aria-label="`减少单价 ${index+1}`" title="移除此单价" @click="removePrice(index)">－</button></div>
-          <small v-if="price.certificateAuto">{{price.amount == null ? '请选择流水版本' : '自动匹配 · 含税 '+price.amount+' 元/'+certificateUnit(price)}}</small>
+          <small v-if="price.certificateAuto">{{price.amount == null ? '请选择流水版本' : '自动匹配 · 含税 '+formatFinanceUnitPrice(price.amount)+' 元/'+certificateUnit(price)}}</small>
           <small v-if="showCertificateField(row) && price.amount != null && missingCertificateQuantity(row,price)" class="missing-certificate-quantity">{{ missingCertificateQuantity(row,price) }}，暂不计算总价</small>
           <small v-if="price.referenceId">来自{{price.referenceScope === 'sub_client' ? '子客户参考价' : '客户参考价'}} <button type="button" @click="useManualPrice(price,$event)">改用人工单价</button></small>
           <label class="sheet-settings-field"><span>项目子类型</span><el-select v-model="price.projectSubtype" clearable :disabled="readonly" aria-label="单价项目子类型" @change="priceChanged(price)"><el-option v-for="kind in (row.projectSubtypes?.length?row.projectSubtypes:TRANSLATION_SERVICE_CONTENT_OPTIONS)" :key="kind" :label="kind" :value="kind"/></el-select></label>
           <div class="sheet-price-tax-fields">
-            <label>未税<input :value="price.taxPrices?.unitPriceExclTax??''" type="number" min="0" step="0.0001" :aria-label="`不含税单价 ${index+1}`" @input="setPrice(price,'unitPriceExclTax',$event.target.value)" @blur="commitNumber($event,'prices')" @keydown.enter.prevent="$event.target.blur()" /></label>
-            <label>含税<input :value="price.taxPrices?.unitPriceInclTax??''" type="number" min="0" step="0.0001" :aria-label="`含税单价 ${index+1}`" @input="setPrice(price,'unitPriceInclTax',$event.target.value)" @blur="commitNumber($event,'prices')" @keydown.enter.prevent="$event.target.blur()" /></label>
+            <label>未税<input :value="unitInput(price.taxPrices?.unitPriceExclTax,index+'-excl')" @focus="editingNumber=index+'-excl'" type="number" min="0" step="0.0001" :aria-label="`不含税单价 ${index+1}`" @input="setPrice(price,'unitPriceExclTax',$event.target.value)" @blur="commitNumber($event,'prices')" @keydown.enter.prevent="$event.target.blur()" /></label>
+            <label>含税<input :value="unitInput(price.taxPrices?.unitPriceInclTax,index+'-incl')" @focus="editingNumber=index+'-incl'" type="number" min="0" step="0.0001" :aria-label="`含税单价 ${index+1}`" @input="setPrice(price,'unitPriceInclTax',$event.target.value)" @blur="commitNumber($event,'prices')" @keydown.enter.prevent="$event.target.blur()" /></label>
           </div>
           <el-popover v-model:visible="price._config" :title="`单价 ${index+1} 设置`" trigger="click" placement="left-start" :width="420" :persistent="false" popper-class="finance-price-settings-popper">
             <template #reference><button type="button" class="sheet-config-toggle" :aria-label="`单价设置 ${index+1}`">{{`${price.currency}/${Number(price.unitSize||1)} · 设置`}}</button></template>
@@ -56,13 +56,13 @@
         <summary v-else>调整后金额</summary>
         <ReadonlyField v-if="readonly" :model-value="effectiveText" source="auto" />
         <span v-else-if="multipleCurrencies" class="sheet-calculated">{{effectiveText}}</span>
-        <input v-else :value="draft[amountKey]??''" type="number" min="0" step="0.01" :aria-label="amountLabel+'调整后金额'" :placeholder="draft.pricingMode==='fixed'?'填写固定收费':calculationText" @input="draft[amountKey]=$event.target.value===''?null:Number($event.target.value)" @blur="commitNumber($event,amountKey)" @keydown.enter.prevent="$event.target.blur()" />
+        <input v-else :value="totalInput(amountKey)" @focus="editingNumber=amountKey" type="number" min="0" step="0.01" :aria-label="amountLabel+'调整后金额'" :placeholder="draft.pricingMode==='fixed'?'填写固定收费':calculationText" @input="draft[amountKey]=$event.target.value===''?null:Number($event.target.value)" @blur="commitNumber($event,amountKey)" @keydown.enter.prevent="$event.target.blur()" />
         <small v-if="!readonly">{{draft.currency||row.currency||'CNY'}}</small>
       </component>
       <details v-if="usesOrderAdjustment" class="sheet-disclosure">
         <summary>调整后金额 · {{row.totalAdjustment?.currency||draft.currency}}</summary>
         <ReadonlyField v-if="readonly" :model-value="effectiveText" source="auto" />
-        <input v-else :value="draft[adjustmentKey]??''" type="number" min="0" step="0.01" :aria-label="amountLabel+'调整后金额'" :placeholder="adjustmentPlaceholder" @input="draft[adjustmentKey]=$event.target.value===''?null:Number($event.target.value)" @blur="commitNumber($event,adjustmentKey)" @keydown.enter.prevent="$event.target.blur()" />
+        <input v-else :value="totalInput(adjustmentKey)" @focus="editingNumber=adjustmentKey" type="number" min="0" step="0.01" :aria-label="amountLabel+'调整后金额'" :placeholder="adjustmentPlaceholder" @input="draft[adjustmentKey]=$event.target.value===''?null:Number($event.target.value)" @blur="commitNumber($event,adjustmentKey)" @keydown.enter.prevent="$event.target.blur()" />
       </details>
       <small v-if="usesOrderAdjustment && !readonly && aggregateAdjustment && (draft[adjustmentKey]==null || Object.keys(effectiveTotals).length>1)">当前结算金额 {{effectiveText}}</small>
       <small v-if="!usesOrderAdjustment && !readonly && (discountedAmount!=null || draft[amountKey]!=null)">结算金额 {{effectiveText}}</small>
@@ -83,7 +83,7 @@
 <script setup>
 import {orderDiscountPreview} from '@/utils/discountPreview'
 import ProjectBillingPeriods from './ProjectBillingPeriods.vue'
-import {formatFinanceAmount} from '@/utils/financeAmountDisplay'
+import {financeFormatter} from '@/utils/financeAmountDisplay'
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import {computed,ref} from 'vue'
@@ -108,6 +108,7 @@ import {sameFinanceField} from '@/utils/financeTableDraft'
 import {newCustomerRate,nextCustomerRateDirection} from '@/utils/customerTranslationRates'
 import {taxUnitAmount} from '@/utils/taxPrices'
 import {calculateTaxOrderPriceTree,projectQuantityChoices} from '@/utils/translationQuantityBasis'
+const {formatFinanceAmount,formatFinanceUnitPrice}=financeFormatter(()=>props.row)
 const props=defineProps({field:String,row:{type:Object,required:true},state:{type:Object,required:true},prepare:Function,readonly:Boolean,billingEditable:Boolean,billingLoading:Boolean})
 const noteKind=useFinanceNoteSelection('translation',()=>props.row.id||props.row.orderNo)
 const emit=defineEmits(['commit','saved','edit-order','billing-period','retry-certificate'])
@@ -171,7 +172,16 @@ function commitNotes(field) {
   if (!notesUploading.has(field)) commit(field)
 }
 
-function commitNumber(event,field){if(event.target.validity.valid){props.state.error='';commit(field)}else props.state.error='请输入有效的非负金额'}
+// 只格式化失焦时的显示值。聚焦后显示原值，保存仍使用 draft 中的输入精度。
+const editingNumber=ref('')
+const unitInput=(value,key)=>editingNumber.value===key?value??'':formatFinanceUnitPrice(value,'translation','')
+const totalInput=key=>editingNumber.value===key?draft.value[key]??'':formatFinanceAmount(draft.value[key],'translation',2,'')
+function commitNumber(event,field){
+  if(!event.target.validity.valid){props.state.error='请输入有效的非负金额';return}
+  editingNumber.value=''
+  props.state.error=''
+  commit(field)
+}
 function setPrice(price,key,value){price.certificateAuto=false;price.manualReference=true;price.taxPrices={...price.taxPrices,[key]:value===''?null:Number(value)};price.amount=taxUnitAmount(price.taxPrices,null);price.referenceId=null;price.referenceRevision=null}
 function useManualPrice(price,event){
   const amountInput=event?.currentTarget.closest('.sheet-price')?.querySelector('input[type="number"]')

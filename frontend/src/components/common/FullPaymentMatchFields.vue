@@ -1,13 +1,14 @@
 <template>
   <div class="full-payment-match" v-loading="loading">
     <div class="full-payment-inputs" :class="{'with-account':$slots.account}">
-      <el-form-item :label="fromDetails?'实收金额':'已付全款金额'" :prop="`${prefix}.fullPaymentAmount`" :rules="[{validator:validateAmount,trigger:'change'}]"><ReadonlyField v-if="fromDetails||incomingMatched" :model-value="value.fullPaymentAmount==null?'待填写各次实际金额':value.fullPaymentAmount.toFixed(2)" source="auto" /><el-input-number v-else :model-value="value.fullPaymentAmount??undefined" :min="0" :precision="2" :controls="false" aria-label="已付全款金额" @focus="editingAmount=true" @blur="editingAmount=false" @update:model-value="update('fullPaymentAmount',$event??null)" /></el-form-item>
+      <el-form-item :label="fromDetails?'实收金额':'已付全款金额'" :prop="`${prefix}.fullPaymentAmount`" :rules="[{validator:validateAmount,trigger:'change'}]"><ReadonlyField v-if="fromDetails||incomingMatched" :model-value="value.fullPaymentAmount==null?'待填写各次实际金额':paymentAmount(value.fullPaymentAmount)" source="auto" /><FinanceNumberInput :module="module" :client-id="clientId" v-else :model-value="value.fullPaymentAmount??undefined" :min="0" :precision="2" :controls="false" aria-label="已付全款金额" @focus="editingAmount=true" @blur="editingAmount=false" @update:model-value="update('fullPaymentAmount',$event??null)" /></el-form-item>
       <el-form-item label="付款币种"><el-select :disabled="incomingMatched" :model-value="value.fullPaymentCurrency" aria-label="付款币种" @update:model-value="update('fullPaymentCurrency',$event)"><el-option v-for="currency in currencies" :key="currency" :value="currency" /></el-select></el-form-item>
       <slot name="account" />
-      <el-form-item :label="referenceFieldLabel"><div class="full-payment-reference"><ReadonlyField :model-value="reference?`${reference.currency} ${reference.amount}`:'暂无可匹配总价'" source="auto" :aria-label="referenceFieldLabel" /><span v-if="reference&&!fixedCharge&&!summaryLabel" class="full-payment-tax-mode">{{referenceTaxLabel}}</span><div v-if="$slots.match" class="payment-match-actions"><slot name="match" /></div></div><p v-if="fixedCharge" class="full-payment-hint full-payment-reference-hint">请在上面计费口径调整含税/不含税固定收费。</p></el-form-item>
+      <el-form-item :label="referenceFieldLabel"><div class="full-payment-reference"><ReadonlyField :model-value="reference?`${reference.currency} ${paymentAmount(reference.amount)}`:'暂无可匹配总价'" source="auto" :aria-label="referenceFieldLabel" /><span v-if="reference&&!fixedCharge&&!summaryLabel" class="full-payment-tax-mode">{{referenceTaxLabel}}</span><div v-if="$slots.match" class="payment-match-actions"><slot name="match" /></div></div><p v-if="fixedCharge" class="full-payment-hint full-payment-reference-hint">请在上面计费口径调整含税/不含税固定收费。</p></el-form-item>
     </div>
     <div class="full-payment-result-row">
-    <p v-if="!hideResult" class="full-payment-result"><el-tag :type="status==='matched'?'success':status==='mismatch'?'danger':'info'">{{status==='matched'?'已匹配':status==='mismatch'?'不匹配':'待核对'}}</el-tag><span v-if="reference">{{fixedCharge?referenceFieldLabel:reference.label}}：{{reference.currency}} {{reference.amount}}</span><span v-else>项目暂无可匹配总价</span></p>
+    <p v-if="!hideResult" class="full-payment-result"><el-tag :type="status==='matched'?'success':status==='mismatch'?'danger':'info'">{{status==='matched'?'已匹配':status==='mismatch'?'不匹配':'待核对'}}</el-tag><span v-if="reference">{{fixedCharge?referenceFieldLabel:reference.label}}：{{reference.currency}} {{paymentAmount(reference.amount)}}</span><span v-else>项目暂无可匹配总价</span></p>
+    <span v-if="paymentGap" class="full-payment-error">实收－应收 {{value.fullPaymentCurrency}} {{paymentGap}}</span>
     <el-form-item v-if="status==='mismatch'" ref="reasonField" class="full-payment-reason" label-position="left" label="不匹配原因" :prop="`${prefix}.mismatchReason`" :rules="incomingMatched?[]:[{required:true,whitespace:true,message:'请说明全款金额不匹配的原因',trigger:'blur'}]"><el-input :disabled="incomingMatched" :model-value="value.mismatchReason" type="textarea" :autosize="{minRows:1,maxRows:3}" maxlength="2000" show-word-limit aria-label="不匹配原因" @update:model-value="update('mismatchReason',$event)" /></el-form-item>
     </div>
     <p v-if="legacy" class="full-payment-hint">历史全款确认未登记金额，补充金额后可核对项目总价。</p>
@@ -16,13 +17,17 @@
 </template>
 
 <script setup>
+import FinanceNumberInput from '@/components/common/FinanceNumberInput.vue'
+import {formatFinanceAmount} from '@/utils/financeAmountDisplay'
+import {formatFinanceGap} from '@/utils/financeGap'
+const paymentAmount=value=>formatFinanceAmount(value,props.module,2,'未填写','total',props.clientId)
 import {computed,onBeforeUnmount,ref,watch} from 'vue'
 import api from '@/api'
 import ReadonlyField from './ReadonlyField.vue'
 import {paymentConfirmationForm,paymentChangeEvent} from '@/utils/paymentConfirmation'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 import {focusFormTarget,scrollFormTarget} from '@/utils/formNavigation'
-const props=defineProps({modelValue:Object,projectId:String,prefix:String,fromDetails:Boolean,pricingMode:String,billingTaxMode:String,draftTotals:{type:Array,default:null},summaryLabel:String,hideResult:Boolean,incomingMatched:Boolean})
+const props=defineProps({module:{type:String,default:'translation'},clientId:[String,Number],modelValue:Object,projectId:String,prefix:String,fromDetails:Boolean,pricingMode:String,billingTaxMode:String,draftTotals:{type:Array,default:null},summaryLabel:String,hideResult:Boolean,incomingMatched:Boolean})
 const emit=defineEmits(['update:modelValue','reference-change','match-state'])
 const value=computed(()=>paymentConfirmationForm(props.modelValue))
 const savedTotals=ref([]),loading=ref(false),error=ref('')
@@ -37,6 +42,12 @@ const referenceTaxLabel=computed(()=>({incl_tax:'含税',excl_tax:'不含税',mi
 const fixedCharge=computed(()=>!value.value.matchedOrderIds.length&&!props.summaryLabel&&props.pricingMode==='fixed')
 const referenceFieldLabel=computed(()=>value.value.matchedOrderIds.length&&!props.fromDetails?'所选订单计费合计':props.summaryLabel?`对应${props.summaryLabel}总价`:fixedCharge.value?`${({incl_tax:'（含税）',excl_tax:'（不含税）'})[reference.value?.taxMode||props.billingTaxMode]||'（含税/不含税）'}固定收费`:'对应项目总价')
 const status=computed(()=>loading.value||value.value.fullPaymentAmount==null||(props.summaryLabel&&!totals.value.length)?'pending':reference.value&&reference.value.currency===value.value.fullPaymentCurrency&&sameAmount(reference.value.amount,value.value.fullPaymentAmount)?'matched':'mismatch')
+const paymentGap=computed(()=>{
+  const due=reference.value,paid=value.value
+  if(status.value!=='mismatch'||due?.amount==null||due.currency!==paid.fullPaymentCurrency)return ''
+  const cents=Math.round(Number(paid.fullPaymentAmount)*100)-Math.round(Number(due.amount)*100)
+  return Number.isFinite(cents)?formatFinanceGap((cents/100).toFixed(2),props.module,props.clientId):''
+})
 watch([status,reference],()=>emit('match-state',{status:status.value,reference:reference.value}),{immediate:true,deep:true})
 const legacy=computed(()=>value.value.fullMatchStatus==='unverified'&&value.value.fullPaymentAmount==null)
 function update(key,data){if(!props.incomingMatched)emit('update:modelValue',{...value.value,[key]:data})}

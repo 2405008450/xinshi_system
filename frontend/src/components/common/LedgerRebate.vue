@@ -12,7 +12,7 @@
         <el-form-item label="返点金额（应收金额 × 返点比例）"><ReadonlyField :model-value="money(amounts)" source="auto" /></el-form-item>
         <el-form-item label="客户付款状态"><ReadonlyField :model-value="row.ledgerPaymentLabel||'未付款'" source="auto" /></el-form-item>
         <el-form-item label="返点付款状态" prop="paymentStatus"><el-select v-model="form.paymentStatus" :disabled="!canWrite"><el-option label="未支付" value="unpaid" /><el-option label="已部分支付" value="partial" /><el-option label="全部支付" value="full" /></el-select></el-form-item>
-        <el-form-item v-if="form.paymentStatus==='partial'" label="已支付返点金额" prop="paidAmounts"><div v-for="(_,currency) in row.ledgerAmounts" :key="currency">{{currency}} <el-input-number v-model="form.paidAmounts[currency]" :min="0" :precision="2" :disabled="!canWrite" /></div></el-form-item>
+        <el-form-item v-if="form.paymentStatus==='partial'" label="已支付返点金额" prop="paidAmounts"><div v-for="(_,currency) in row.ledgerAmounts" :key="currency">{{currency}} <FinanceNumberInput module="translation" :client-id="row.clientId||row.client_id" v-model="form.paidAmounts[currency]" :min="0" :precision="2" :disabled="!canWrite" /></div></el-form-item>
         <el-form-item label="未支付返点金额（返点金额－已支付）"><ReadonlyField :model-value="money(balance.remaining)" source="auto" /></el-form-item>
         <el-form-item label="说明"><el-input v-model="form.note" type="textarea" :rows="3" maxlength="5000" :disabled="!canWrite" /></el-form-item>
       </AppForm>
@@ -23,6 +23,8 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import FinanceNumberInput from './FinanceNumberInput.vue'
+import {formatFinanceMoney} from '@/utils/financeAmountDisplay'
 import {computed,onBeforeUnmount,reactive,ref} from 'vue'
 import {rebatePaymentBalance} from '@/utils/rebatePayment'
 import api from '@/api'
@@ -45,7 +47,7 @@ async function loadContacts(){contactsController?.abort();const request=contacts
 onBeforeUnmount(()=>contactsController?.abort())
 const amounts=computed(()=>Object.fromEntries(Object.entries(props.row.ledgerAmounts||{}).map(([currency,value])=>[currency,(Math.round((Number(value)*Number(form.rate||0)/100+Number.EPSILON)*100)/100).toFixed(2)])))
 const balance=computed(()=>rebatePaymentBalance(amounts.value,form.paymentStatus,form.paidAmounts))
-const money=value=>Object.entries(value||{}).map(([currency,amount])=>`${currency} ${amount}`).join(' / ')||'待补'
+const money=value=>formatFinanceMoney(value,'translation','待补',props.row)
 const rules={recipient:[{required:true,whitespace:true,message:'请填写返点人',trigger:'blur'}],rate:[{required:true,message:'请填写返点比例',trigger:'change'}],paidAmounts:[{validator:(_,value,done)=>{if(form.paymentStatus!=='partial')return done();const entries=Object.entries(amounts.value);const values=entries.map(([currency])=>Number(value[currency]||0));done(values.some(v=>v>0)&&entries.every(([currency,total])=>Number(value[currency]||0)<=Number(total))&&entries.some(([currency,total])=>Number(value[currency]||0)<Number(total))?undefined:new Error('请填写大于零、未付清且不超过返点金额的已付金额'))},trigger:'change'}]}
 function open(){const saved=props.row.ledgerRebate||{};Object.assign(form,{recipient:saved.recipient||'',recipientContactId:saved.recipientContactId||saved.recipient_contact_id||null,rate:Number(saved.rate||0),paymentStatus:saved.paymentStatus||'unpaid',paidAmounts:{...(saved.paidAmounts||{})},note:saved.note||'',revision:saved.revision||0});error.value='';clearFieldSearch();visible.value=true;void loadContacts()}
 async function save(){if(!await formRef.value.validate().catch(()=>false))return;saving.value=true;error.value='';try{const result=await api.put(`/translation-statement-workspaces/${props.row.clientId}/ledger-rebate`,{unit_id:props.row.id,revision:form.revision,recipient:form.recipient,recipient_contact_id:form.recipientContactId,rate:form.rate,payment_status:form.paymentStatus,paid_amounts:form.paidAmounts,note:form.note});emit('saved',{...result,recipientContactId:result.recipient_contact_id,paymentStatus:result.payment_status,paidAmounts:result.paid_amounts,actorName:result.actor_name,updatedAt:result.updated_at});visible.value=false}catch(e){error.value=getLocalizedErrorMessage(e,'返点保存失败')}finally{saving.value=false}}

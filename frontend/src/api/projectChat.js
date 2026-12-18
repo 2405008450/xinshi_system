@@ -57,8 +57,8 @@ const messageBasePath = (projectId, projectType = 'translation') => (
     : `/project-chat/${projectId}`
 )
 
-export const getProjectChatMessages = (projectId, params = {}, projectType = 'translation') => {
-  return api.get(`${messageBasePath(projectId, projectType)}/messages`, { params }).then(res => convertKeys(res, toCamelCase))
+export const getProjectChatMessages = (projectId, params = {}, projectType = 'translation', signal) => {
+  return api.get(`${messageBasePath(projectId, projectType)}/messages`, { params, signal }).then(res => convertKeys(res, toCamelCase))
 }
 
 export const searchProjectChatHistory = (projectId, params = {}, projectType = 'translation', signal) => {

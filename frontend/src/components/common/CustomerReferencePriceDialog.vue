@@ -20,6 +20,7 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import {formatFinanceUnitPrice} from '@/utils/financeAmountDisplay'
 import {computed,ref,onBeforeUnmount} from 'vue'
 import {getCustomerTranslationRates} from '@/api/translationCustomerFinance'
 import {priceMatch,pricingUnit,expectedOrderPrices} from '@/utils/customerRateMatching'
@@ -35,7 +36,8 @@ const expectedPrices=ref(null),activeSubClientId=ref()
 const canWrite=hasPermission('clients:write')
 let resolver,sequence=0
 const unitLabel=row=>{const unit=pricingUnit(row.metric,null,true);return unit?metricName(unit):'未明确单位'}
-const priceText=row=>taxPriceSummary(row.taxPrices,row.currency,Number(row.unitSize)+'单位',false)||(row.amount??'—')
+const unitPrice=value=>formatFinanceUnitPrice(value,'translation','—',props.clientId)
+const priceText=row=>taxPriceSummary(row.taxPrices,row.currency,Number(row.unitSize)+'单位',false,unitPrice)||unitPrice(row.amount)
 const rows=computed(()=>{
   const expected=expectedOrderPrices(expectedPrices.value??props.prices,props.languagePair,props.matrix)
   return (library.value?.items||[]).map(row=>{

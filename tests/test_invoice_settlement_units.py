@@ -1,4 +1,6 @@
 from copy import deepcopy
+import pytest
+from fastapi import HTTPException
 from tests.test_chat_participant_access import environment
 from tests.test_customer_statements import context
 from tests.test_customer_statement_workspace import setup, imported
@@ -123,6 +125,11 @@ def test_statement_request_upload_writes_the_same_invoice_unit(setup,monkeypatch
     assert saved['invoice_status']=='issued'
     actual=service.present(db,'translation',service.ledger(db,actor,'translation'))[0]
     assert actual['unit_invoice']['proofs']=='测试单据发票'
+    removed=workflow.save_request_invoice(uid,anchor,InvoiceWrite(version=saved['version'],invoice_status='issued',proofs=''),db,actor)
+    assert removed['invoice_status']=='issued' and not removed['proofs']
+    event=removed['history'][-1]
+    assert event['before']['proofs']=='测试单据发票' and not event['after']['proofs']
+    assert event['actor_name']==(actor.full_name or actor.username) and event['at'].endswith('+08:00')
 
 
 def test_oral_monthly_request_upload_keeps_both_members(environment,monkeypatch):
@@ -158,4 +165,12 @@ def test_oral_monthly_request_upload_keeps_both_members(environment,monkeypatch)
         requests.update(uid,requests.Action(revision=2,action='upload',project_id=UUID(sent['snapshot']['projects'][0]['id']),proofs='演示口译合并发票'),db,receiver)
         actual=units.present(db,'interpretation',units.ledger(db,actor,'interpretation'))[0]
         assert actual['unit_invoice']['proofs']=='演示口译合并发票' and len(actual['unit_invoice']['project_ids'])==2
+        units.save_unit(db,actor,'interpretation',client.id,units.UnitWrite(
+            unit_id=unit['id'],version=actual['invoice_version'],invoice_status='issued',proofs=''))
+        updated=requests.read(uid,db,receiver)
+        assert updated['proof_deletions'][0]['proofs']=='演示口译合并发票'
+        assert not updated['invoices'][sent['snapshot']['projects'][0]['id']]['proofs']
+        with pytest.raises(HTTPException) as error:
+            requests.update(uid,requests.Action(revision=updated['revision'],action='complete'),db,receiver)
+        assert error.value.status_code==422
     finally:source.MODULE.reset(token)

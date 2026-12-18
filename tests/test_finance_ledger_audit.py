@@ -15,6 +15,7 @@ def test_ledger_filters_and_client_totals_use_same_scope(context):
     data=response.json()
     assert data['total']==1 and data['items'][0]['id']==str(metric.id)
     assert data['ledger_summary']['project_count']==1 and data['ledger_summary']['client_count']==1
+    assert data['ledger_summary']['clients'][0]['client_id']==str(clients[0].id)
     response=http.get('/translation-customer-finance/page',params={**params,'unit_price_state':'filled','pricing_mode':'fixed'})
     assert response.status_code==200,response.text
     assert response.json()['total']==1

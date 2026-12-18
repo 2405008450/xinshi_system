@@ -1,15 +1,16 @@
 <template>
-  <section ref="editor" class="entry-editor" aria-label="编辑进账流水">
-    <strong>编辑进账流水 · 第 {{ row.line }} 行</strong>
-    <AppForm :model="form" label-position="top" data-auto-draft="off" :saved-sync-enabled="false" @submit.prevent>
+  <div ref="editor" class="entry-editor" role="group" aria-label="编辑进账流水">
+    <AppForm :model="form" size="small" label-position="top" data-auto-draft="off" :saved-sync-enabled="false" @submit.prevent>
       <el-form-item v-for="item in fields" :key="item.key" :label="item.label">
         <el-input v-model="form[item.key]" :disabled="saving" :maxlength="item.limit" data-screenshot-editor="own"
           :type="item.limit===2000?'textarea':'text'" :autosize="{minRows:1,maxRows:4}"/>
       </el-form-item>
     </AppForm>
-    <el-button :disabled="saving" @click="emit('close')">取消</el-button>
-    <el-button type="primary" :loading="saving" @click="save">保存修改</el-button>
-  </section>
+    <div class="entry-actions">
+      <el-button size="small" :disabled="saving" @click="emit('close')">取消</el-button>
+      <el-button size="small" type="primary" :loading="saving" @click="save">保存修改</el-button>
+    </div>
+  </div>
 </template>
 
 <script setup>
@@ -24,8 +25,8 @@ const editor=ref(null),saving=ref(false)
 const row=props.row
 const fields=[
   {key:'payer',label:'对方户名',limit:250},
-  {key:'counterparty',label:'对方账号',limit:250},
   {key:'amount',label:'收入（'+(row.currency||'CNY')+'）',limit:32},
+  {key:'counterparty',label:'对方账号',limit:250},
 ].map(field=>({...field,value:String(row[field.key]??''),core:true}))
 const same=(a,b)=>a&&String(a).replace(/\s/g,'')===String(b||'').replace(/\s/g,'')
 const groups=['transaction_fields','transaction_remark_items']
@@ -38,7 +39,7 @@ for(const group of groups){
   }
 }
 const form=reactive(Object.fromEntries(fields.map(field=>[field.key,field.value])))
-onMounted(()=>editor.value?.scrollIntoView({block:'nearest'}))
+onMounted(()=>editor.value?.querySelector('input')?.focus({preventScroll:true}))
 async function save(){
   if(saving.value)return
   const changes=fields.filter(field=>form[field.key].trim()!==field.value)
@@ -69,7 +70,10 @@ async function save(){
 </script>
 
 <style scoped>
-.entry-editor { margin:12px 0; border:1px solid var(--el-border-color); border-radius:8px; padding:14px; }
-.entry-editor :deep(.el-form) { margin-top:10px; display:grid; gap:0 14px; grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr)); }
-.entry-editor :deep(.el-form-item) { min-width:0; margin-bottom:12px; }
+.entry-editor { width:100%; text-align:left; }
+.entry-editor :deep(.el-form) { max-height:min(270px,42vh); overflow-y:auto; padding:2px 4px 2px 1px; }
+.entry-editor :deep(.el-form-item) { margin-bottom:8px; }
+.entry-editor :deep(.el-form-item__label) { margin-bottom:2px; }
+.entry-actions { display:flex; flex-wrap:wrap; gap:6px; padding:6px 0; }
+.entry-actions :deep(.el-button) { margin-left:0; }
 </style>

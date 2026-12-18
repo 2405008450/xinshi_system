@@ -109,7 +109,7 @@ def _reset_match(row, account):
     """核心信息变化后，旧候选不能再一键确认，只能用订正后的信息人工匹配。"""
     for key in ('match_name', 'matched_client', 'suggestions', 'similar', 'no_projects',
                 'duplicate_detected_at', 'amount_only', 'match_note', 'mask_priority',
-                'possible_duplicates', 'recheck_conflict'):
+                'possible_duplicates', 'recheck_conflict', 'sub_client_review', 'possible_income', 'unverified_amount', 'amount_review', 'payer_review'):
         row.pop(key, None)
     row.update(reason='已人工订正，请人工匹配', options=[], manual_input=True)
     payer = incoming.clean(row.get('payer'))

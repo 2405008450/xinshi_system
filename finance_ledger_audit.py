@@ -29,7 +29,7 @@ def summary(rows):
         for currency,value in amounts.items():target[currency]=target.get(currency,Decimal(0))+Decimal(str(value))
     for row in rows:
         key=row.get('client_id') or 'unlinked:'+row['id']
-        group=clients.setdefault(key,dict(name=row.get('client_short_name') or row.get('client_name') or '未关联客户',project_count=0,invoice_totals={}))
+        group=clients.setdefault(key,dict(client_id=row.get('client_id'),name=row.get('client_short_name') or row.get('client_name') or '未关联客户',project_count=0,invoice_totals={}))
         group['project_count']+=1
         if invoice_required(row) is True:
             amounts=selected_incl_totals(row)

@@ -106,7 +106,7 @@ def test_uploaded_pdf_to_split_and_statement(case):
     app.dependency_overrides[get_db] = lambda: db
     app.dependency_overrides[get_current_user] = lambda: user
     with TestClient(app) as http, pymupdf.open() as pdf:
-        for text in ('成　绩·单', '居民 身份证', '公 民身 份号码', '学 位－证 书'):
+        for text in ('成　绩·单', '居民 身份证', '出生 公 民身 份号码', '学 位－证 书'):
             pdf.new_page().insert_text((40, 50), text, fontname='china-s')
         upload = http.post('/document-word-count/upload', files={'files': ('附件.pdf', pdf.tobytes())},
                            data={'certificate': 'true'})
@@ -119,11 +119,13 @@ def test_uploaded_pdf_to_split_and_statement(case):
         assert result.status_code == 200, result.text
         preview = result.json()['items']
         assert [item['prices'][0]['amount'] for item in preview] == ['65.00', '18.00', '11.00']
+        assert preview[1]['certificate'] == dict(category='身份证', documents=1, review=False)
         body['certificates'] = [item['certificate'] for item in preview]
         saved = http.post(path, json=body)
         assert saved.status_code == 200, saved.text
         assert [item['order_certificate']['category'] for item in saved.json()['pages']] == [
             '成绩单', '身份证', '身份证', '毕业证/学位证']
+        assert [item['page'] for item in saved.json()['pages'] if item.get('paired_identity_back')] == [2]
         assert build_statement(db, root.id, None, '2026-12', 'project')['totals'] == {'CNY': '94.00'}
 
 

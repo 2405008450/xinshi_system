@@ -321,7 +321,7 @@ def _prepare_word_pages(path, result):
 
 def _add_page_certificates(result, name, texts, household_counts=None):
     """逐页正文仅在统计进程使用。结果及后续任意选页组合共用同一套规则。"""
-    from translation_certificates import classify_pages, identity_groups, page_features
+    from translation_certificates import classify_pages, identity_groups, page_features, paired_identity_back_pages
     rows = result.get('page_counts')
     if not rows or len(rows) != len(texts):
         return
@@ -335,8 +335,11 @@ def _add_page_certificates(result, name, texts, household_counts=None):
     groups = identity_groups(name, rows, mark=True)
     if groups:
         result['identity_groups'] = groups
+    backs = paired_identity_back_pages(rows, {page: i for i, group in enumerate(groups) for page in group})
     for row in rows:
         row['certificate'] = classify_pages(name, [row])
+        if row['page'] in backs:
+            row['paired_identity_back'] = True
 
 
 def count_file(path, include_hidden=False, include_extra=False, allow_ocr=True, extraction_mode='full', image_mode='detect', certificate_name=None):

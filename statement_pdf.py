@@ -36,12 +36,13 @@ def chinese_font():
     return 'STSong-Light'
 
 
-def paginated_tables(cells, widths, shared_spans, date_column, first_height, page_height,trailing_columns=2,shared_columns=None,single_footer=False,column_spans=None):
+def paginated_tables(cells, widths, shared_spans, date_column, first_height, page_height,trailing_columns=2,shared_columns=None,single_footer=False,column_spans=None,*,price_rows=None,amount_column=0):
     """先按完整数据行分组，再为各页单独建立表头及页内合并单元格。"""
     from reportlab.lib import colors
     from reportlab.platypus import LongTable, TableStyle
 
     rows = cells[1:-1]
+    price_rows = price_rows or {}
     columns = shared_columns if shared_columns is not None else (date_column, date_column + 1, date_column + 3)
     ranges = {column:shared_spans for column in columns}
     ranges.update(column_spans or {})
@@ -65,6 +66,11 @@ def paginated_tables(cells, widths, shared_spans, date_column, first_height, pag
                 page_cells[left - start + 1][column] = rows[first][column]
                 if right > left:
                     commands.append(('SPAN', (column, left - start + 1), (column, right - start + 1)))
+        if price_rows and amount_column>1:
+            for index in range(start,end):
+                if index in price_rows:
+                    page_row=index-start+1
+                    commands.append(('SPAN',(0,page_row),(amount_column-1,page_row)))
         if include_total:
             page_cells.append(list(cells[-1]))
             if single_footer:
@@ -87,22 +93,36 @@ def paginated_tables(cells, widths, shared_spans, date_column, first_height, pag
         return
     while start < len(rows):
         chosen = None
+        discount_break = None
         end = start
         for candidate_end in range(start + 1, len(rows) + 1):
             candidate = build(start, candidate_end)
-            if candidate.wrap(sum(widths), available)[1] > available:
+            height = candidate.wrap(sum(widths), available)[1]
+            if height > available and (chosen or not discount_break or height > page_height):
+                break
+            # 价格汇总与上方最后一条明细放在同一页。大量子单各有折扣时保留备用分页点。
+            if candidate_end in price_rows:
+                if height<=available and price_rows[candidate_end]==price_rows.get(candidate_end-1)=='discount':
+                    discount_break = candidate,candidate_end
+                continue
+            if height>available:
+                # 当前页不够，但下一整页能容纳所有折扣，优先保持整组。
+                discount_break=None
                 break
             chosen, end = candidate, candidate_end
         if chosen is None:
-            if available < page_height:
+            if available < page_height and not discount_break:
                 # 第一页抬头占用较多空间时，将表格完整移到下一页。
                 yield None
                 available = page_height
                 continue
-            # 单行超过整页时由 ReportLab 拆分内容，普通订单始终整行分页。
-            chosen = build(start, start + 1)
-            chosen.splitInRow = 1
-            end = start + 1
+            if discount_break:
+                chosen,end=discount_break
+            else:
+                # 单行超过整页时由 ReportLab 拆分内容，普通订单始终整行分页。
+                chosen = build(start, start + 1)
+                chosen.splitInRow = 1
+                end = start + 1
         yield chosen
         start = end
         available = page_height
@@ -122,6 +142,7 @@ def pdf_bytes(statements):
         is_fixed_statement_row, statement_amount, statement_has_unit_column, statement_shared_cell_spans,
         statement_customer_label, statement_title, statement_unit_amount, statement_money, tax_label,
     )
+    from statement_columns import export_data,hidden_columns,table_keys
     output=BytesIO();font=chinese_font()
     bold_font='StatementChineseBold' if font=='StatementChinese' and 'StatementChineseBold' in pdfmetrics.getRegisteredFontNames() else font
     class StatementCanvas(Canvas):
@@ -149,6 +170,7 @@ def pdf_bytes(statements):
         # 云端没有独立中文粗体时，用填充加描边保留字重和可检索文本。
         styles[key].statement_bold_fallback=bold_font==font
     styles['footer'].textColor=colors.HexColor('#64748b')
+    styles['price']=ParagraphStyle('price',parent=styles['cell'],alignment=TA_RIGHT)
     styles['pending'].textColor=colors.HexColor('#a54a21')
     def paragraph(value,style='cell'):
         return StatementParagraph(escape(str(value if value is not None else '')).replace('\n','<br/>'),styles[style])
@@ -158,6 +180,7 @@ def pdf_bytes(statements):
             self.canv.drawImage(ImageReader(self.image),document.width*.44,-8,width=34*mm,height=34*mm,mask='auto')
     story=[]
     for index,data in enumerate(statements):
+        data=export_data(data)
         if index:story.append(PageBreak())
         intro_start = len(story)
         heading=paragraph(data['company'],'company')
@@ -198,11 +221,18 @@ def pdf_bytes(statements):
             headings[project_column:project_column+1]=['学生姓名','项目名称','文件类型']
             weights[project_column:project_column+1]=[16,35.7,22]
         cells=[[paragraph(label,'heading') for label in headings]]
-        for row_number,row in enumerate(data['rows'],1):
+        row_number=0
+        price_rows={}
+        for position,row in enumerate(data['rows']):
+            if row.get('price_summary'):
+                price_rows[position]=row['price_summary']
+                cells.append(['']*len(headings))
+                continue
+            row_number+=1
             basis=re.sub(r'[（(]每1(?:\.0+)?计价[）)]','',row.get('basis') or '')
             unit=statement_unit_amount(row,mixed_tax,unit_decimals,student=student)
             fixed = is_fixed_statement_row(row)
-            remark=('汇总参考，不重复计入合计。' if row.get('counted_in_total') is False and not row.get('direction_parent_summary') else '')+(row.get('remarks') or '')
+            remark=('汇总参考，不重复计入合计。' if row.get('counted_in_total') is False and not row.get('direction_parent_summary') and not row.get('price_detail') else '')+(row.get('remarks') or '')
             values=([row.get('origin_client_name') or data['client_name']] if origin else [])+([row.get('customer_order_no') or ''] if customer_order else [])+[row_number,received_date_text(row),project_name_text(row),row['language_pair'],workload_text(row,data)]
             if student:
                 values[project_column:project_column+1]=[row.get('student_name',''),project_name_text(row),row.get('file_type_secondary','')]
@@ -210,7 +240,6 @@ def pdf_bytes(statements):
                 values.append('' if fixed or row.get('direction_parent_summary') else unit)
             values.extend([statement_amount(row,mixed_tax,subtotal_decimals,student=student)]+([row.get('sub_client_name') or ''] if show_sub else [])+[remark])
             cells.append([paragraph(value,'date' if column==int(origin)+int(customer_order)+1 else 'cell') for column,value in enumerate(values)])
-        from statement_columns import hidden_columns,table_keys
         hidden=set(hidden_columns(data.get('hidden_columns')))&set(table_keys(data,show_unit,origin,customer_order))
         keys=table_keys(data,show_unit,origin,customer_order)
         if student:
@@ -229,6 +258,8 @@ def pdf_bytes(statements):
                 column=keys.index('language_pair')
                 available=document.width*weights[column]/sum(weights)-12
                 for row, cells_row in zip(data['rows'],cells[1:]):
+                    if row.get('price_summary'):
+                        continue
                     direction=' '.join((row.get('language_pair') or '').splitlines())
                     size=9
                     while True:
@@ -238,6 +269,16 @@ def pdf_bytes(statements):
                             break
                         size *= .9
                     cells_row[column]=line
+        amount_column=keys.index('subtotal') if price_rows else 0
+        for position in price_rows:
+            row=data['rows'][position]
+            amount=statement_amount(row,decimals=subtotal_decimals,student=student)
+            label=row['price_label']
+            if amount_column:
+                cells[position+1][0]=paragraph(label,'price')
+            else:
+                amount=f'{label}　{amount}'
+            cells[position+1][amount_column]=paragraph(amount,'price')
         label_width=document.width*sum(weights[:-trailing_columns])/sum(weights)-12 if not hidden else document.width*.7
         issue_label=('账单日期：'+(data.get('issue_date') or '—')) if field_visible(data,'issue_date') else ''
         summary=LongTable([[paragraph(issue_label,'footer'),paragraph('合计（已登记金额）' if data['pending'] else '合计','total_label')]],colWidths=[label_width*.6,label_width*.4])
@@ -257,6 +298,7 @@ def pdf_bytes(statements):
             list(statement_shared_cell_spans(data['rows'])), date_column,
             page_height - intro_height, page_height,trailing_columns,
             shared_columns=[keys.index(key) for key in ('received_date','student_name','project_name','file_type_secondary','workload') if key in keys] if hidden or student else None,single_footer=bool(hidden),column_spans=column_spans,
+            price_rows=price_rows,amount_column=amount_column,
         ) if headings else [summary]
         table_page_started = False
         for table in pages:

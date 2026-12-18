@@ -6,13 +6,20 @@
       <template v-if="selected">
         <el-button v-if="inline" @click="selected=null">返回版本列表</el-button>
         <p>第 {{selected.revision}} 版 · {{formatBusinessDateTime(selected.created_at)}}</p>
+        <p v-if="picking&&selected.documents.length>1">此版本有 {{selected.documents.length}} 份对账单，请选择要展示的一份。</p>
+        <el-empty v-if="!selected.documents.length" description="当前结算范围没有可展示的对账单" />
         <section v-for="board in selected.documents" :key="board.id" class="generation-version-paper">
-          <h4>{{board.name}}
-            <el-tag v-if="inline" :type="board.status==='active'?'success':'danger'">{{board.status==='active'?'有效':'废除'}}</el-tag>
+          <h4 class="generation-version-heading">{{board.name}}
+            <span v-if="!inline&&board.statement.statement_number">{{board.statement.statement_number}}</span>
+            <el-tag v-if="inline||picking" :type="board.status==='active'?'success':'danger'">{{board.status==='active'?'有效':'废除'}}</el-tag>
             <el-select v-else :model-value="board.status||'void'" :aria-label="`历史账单状态：${board.name}`" :disabled="!canWrite||loading" style="width:100px" @change="status=>changeStatus(board,status)"><el-option value="active" label="有效" /><el-option value="void" label="废除" /></el-select>
+            <template v-if="!inline">
+              <span v-if="boardDisplayed(selectedId,board)" class="history-displayed">正在主展示区展示</span>
+              <el-button v-else link type="primary" :disabled="loading" @click="showBoard(selected,board.id)">在主展示区展示</el-button>
+            </template>
           </h4>
-          <el-button v-if="!inline && board.status==='active'" type="primary" @click="returnCurrent(board.id)">返回当前对账单</el-button>
-          <CustomerStatementPaper :statement="present(board.statement)" />
+          <el-button v-if="!inline&&!picking&&board.status==='active'" type="primary" @click="returnCurrent(board.id)">返回当前对账单</el-button>
+          <CustomerStatementPaper v-if="!picking" :client-id="clientId" :statement="present(board.statement)" />
         </section>
       </template>
       <template v-else>
@@ -35,7 +42,12 @@
             <template #default="{row}"><el-button link type="primary" @click="openVersion(row.id)">查看</el-button></template>
           </el-table-column>
           <el-table-column v-else label="操作" width="420" fixed="right">
-            <template #default="{row}"><el-button link type="primary" @click="openVersion(row.id)">查看 / 调整</el-button><el-button v-if="row.status==='active'&&row.active_board_ids?.length" link type="primary" @click="returnCurrent(row.active_board_ids)">返回当前对账单</el-button><span v-if="isDisplayed(row)" class="history-displayed">正在主展示区展示</span><el-button v-else link type="primary" :disabled="loading" @click="showInMain(row.id)">在主展示区展示</el-button></template>
+            <template #default="{row}">
+              <el-button link type="primary" @click="openVersion(row.id)">查看 / 调整</el-button>
+              <el-button v-if="row.status==='active'&&row.active_board_ids?.length" link type="primary" @click="returnCurrent(row.active_board_ids)">返回当前对账单</el-button>
+              <span v-if="isDisplayed(row)" class="history-displayed">正在主展示区展示</span>
+              <el-button v-else link type="primary" :disabled="loading" @click="openVersion(row.id,true)">在主展示区展示</el-button>
+            </template>
           </el-table-column>
         </el-table>
         <el-pagination v-model:current-page="page" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" :total="total" layout="sizes, total, prev, pager, next" @current-change="load"  @size-change="page=1;load()"/>
@@ -56,29 +68,40 @@ import DraggableFormDialog from './DraggableFormDialog.vue'
 import CustomerStatementPaper from './CustomerStatementPaper.vue'
 import {getStatementHistoricalVersions,getStatementHistoricalVersion,previewStatementVersionStatus,changeStatementWorkspace} from '@/api/customerStatements'
 import {ElMessageBox,ElMessage} from 'element-plus'
-import {statementReturnIds} from '@/utils/statementReturnSelection'
+import {statementReturnIds,historicalStatementDisplayed,selectHistoricalStatement} from '@/utils/statementReturnSelection'
 import {formatBusinessDateTime} from '@/utils/dateTime'
 import {statementPresentation} from '@/utils/statementPresentation'
-import {statementPrecisionParams} from '@/utils/financeAmountDisplay'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 
-const props=defineProps({inline:Boolean,displayOptions:Object,modelValue:Boolean,clientId:String,settlementScope:String,revision:Number,mode:String,canWrite:Boolean,displayedVersionIds:{type:Array,default:()=>[]},displayedBoardIds:{type:Array,default:()=>[]}})
+const props=defineProps({inline:Boolean,displayOptions:Object,modelValue:Boolean,clientId:String,settlementScope:String,revision:Number,mode:String,canWrite:Boolean,displayedHistoryKeys:{type:Array,default:()=>[]},displayedBoardIds:{type:Array,default:()=>[]}})
 const dialogProps=computed(()=>({modelValue:props.modelValue,title:'对账单历史版本',appendToBody:true,
   width:'min(1140px, calc(100vw - 32px))',top:'5vh',class:'statement-generation-versions'}))
 function present(statement){
   const options=props.displayOptions
   if(!options)return statement
   return {...statementPresentation(statement,options.clientNameMode,options.subClientDisplay),
-    hidden_columns:options.hiddenColumns,...statementPrecisionParams('translation',options)}
+    hidden_columns:options.hiddenColumns}
 }
 const emit=defineEmits(['update:modelValue','changed','return-current','show-history'])
 const items=ref([]),page=ref(1),total=ref(0),selected=ref(null),loading=ref(false),error=ref('')
 const returnTable=ref(),returnRows=ref([])
 const returnIds=computed(()=>statementReturnIds(returnRows.value,true))
-const selectedId=ref('')
+const selectedId=ref(''),picking=ref(false),versionBoardIds=ref(new Map())
 function returnCurrent(ids){emit('return-current',Array.isArray(ids)?ids:[ids])}
-function isDisplayed(row){return props.displayedVersionIds.includes(row.id)||(row.status==='active'&&(row.active_board_ids||[]).some(id=>props.displayedBoardIds.includes(id)))}
-function showInMain(id){return request(config=>getStatementHistoricalVersion(props.clientId,id,props.settlementScope,config),data=>emit('show-history',{...data,id}))}
+function boardDisplayed(versionId,board){
+  return historicalStatementDisplayed(versionId,board,props.displayedHistoryKeys,props.displayedBoardIds)
+}
+function isDisplayed(row){
+  // 列表只含有效单据的 ID，不能据此屏蔽同一版本中已归档的其他对账单。
+  const ids=versionBoardIds.value.get(row.id)
+  return ids?.length&&ids.every(id=>boardDisplayed(row.id,{id,status:row.active_board_ids?.includes(id)?'active':'void'}))
+}
+function showBoard(version,boardId){
+  const single=selectHistoricalStatement(version,boardId)
+  if(!single||boardDisplayed(selectedId.value,single.documents[0]))return false
+  emit('show-history',{...single,id:selectedId.value})
+  return true
+}
 async function changeStatus(board,status){
   if(!props.canWrite||loading.value)return
   loading.value=true;error.value=''
@@ -116,11 +139,17 @@ function load(){
     settlement_scope:props.settlementScope,skip:(page.value-1)*listPageSize.value,limit:listPageSize.value,
   },config),data=>{items.value=data.items;total.value=data.total})
 }
-function openVersion(id){
+function openVersion(id,choose=false){
   selectedId.value=id
-  return request(config=>getStatementHistoricalVersion(props.clientId,id,props.settlementScope,config),data=>{selected.value=data})
+  return request(config=>getStatementHistoricalVersion(props.clientId,id,props.settlementScope,config),data=>{
+    versionBoardIds.value.set(id,data.documents.map(board=>board.id))
+    if(choose&&showBoard(data))return
+    picking.value=choose
+    selected.value=data
+  })
 }
-watch(()=>[props.modelValue,props.clientId],([visible,clientId])=>{
+watch(()=>[props.clientId,props.settlementScope],()=>versionBoardIds.value.clear())
+watch(()=>[props.modelValue,props.clientId,props.settlementScope],([visible,clientId])=>{
   controller?.abort()
   if(!visible||!clientId)return
   returnTable.value?.clearSelection();returnRows.value=[]
@@ -135,6 +164,7 @@ onBeforeUnmount(()=>controller?.abort())
 
 <style scoped>
 .generation-version-paper{overflow-x:auto}
+.generation-version-heading{display:flex;align-items:center;flex-wrap:wrap;gap:12px}
 .history-displayed{color:var(--el-color-primary);margin-left:12px}
 .el-pagination{margin-top:12px}
 :global(.statement-generation-versions){display:flex;flex-direction:column;max-height:90vh;overflow:hidden}

@@ -206,7 +206,7 @@
           <div class="form-section unified-form-section"><h3>服务费用与扩展信息</h3>
             <el-row :gutter="16">
               <el-col :xs="24" :md="8"><el-form-item label="结算方式"><el-select v-model="form.serviceFeeType" clearable placeholder="选择结算方式" style="width:100%"><el-option label="固定金额" value="fixed" /><el-option label="年薪比例" value="annual_salary_rate" /><el-option label="月薪倍数" value="monthly_salary_multiple" /><el-option label="其他" value="other" /></el-select></el-form-item></el-col>
-              <el-col :xs="24"><TaxPriceFields v-model="form.taxPrices" prefix="taxPrices" @change="value=>form.serviceFeeAmount=value.totalExclTax??value.totalInclTax??taxUnitAmount(value,form.serviceFeeAmount)" /></el-col>
+              <el-col :xs="24"><TaxPriceFields module="recruitment" :client-id="form.clientId" v-model="form.taxPrices" prefix="taxPrices" @change="value=>form.serviceFeeAmount=value.totalExclTax??value.totalInclTax??taxUnitAmount(value,form.serviceFeeAmount)" /></el-col>
               <el-col v-if="form.serviceFeeType==='annual_salary_rate'" :xs="24" :md="16"><el-form-item label="年薪比例" prop="serviceFeeRate"><el-input-number v-model="form.serviceFeeRate" :min="0" :max="100" :precision="2" :controls="false" placeholder="请输入比例" /><span class="suffix">%</span></el-form-item></el-col>
               <el-col v-if="form.serviceFeeType==='monthly_salary_multiple'" :xs="24" :md="16"><el-form-item label="月薪倍数" prop="serviceFeeMultiplier"><el-input-number v-model="form.serviceFeeMultiplier" :min="0" :precision="2" :controls="false" placeholder="请输入倍数" /><span class="suffix">倍</span></el-form-item></el-col>
             </el-row>

@@ -66,14 +66,15 @@ def test_same_file_directions_group_by_unit_price_and_keep_original_tasks(setup)
         params={'revision':workspace['revision'],'board_ids':workspace['documents'][0]['id']})
     assert excel.status_code==200,excel.text
     sheet=load_workbook(BytesIO(excel.content)).active
-    assert all(cells in sheet.merged_cells for cells in ('A6:A8','B6:B8','D6:D8'))
-    assert all(sheet[cell].alignment.vertical=='center' for cell in ('A6','B6','D6'))
-    assert sheet['B6'].value==root.source_file_name
-    assert sheet['D6'].value=='1234\n客户统计 · 字数'
-    assert sheet['F6'].value=='CNY 900.00（不计入合计）'
-    assert sheet['B7'].value in (None,'') and sheet['D7'].value in (None,'')
-    assert '每1000计价' in sheet['E7'].value
-    assert sheet['F7'].value=='CNY 300.00（2 个方向合计）'
+    assert sheet['A5'].value=='序号'
+    assert all(cells in sheet.merged_cells for cells in ('B6:B8','C6:C8','E6:E8'))
+    assert all(sheet[cell].alignment.vertical=='center' for cell in ('B6','C6','E6'))
+    assert sheet['C6'].value==root.source_file_name
+    assert sheet['E6'].value=='1234\n客户统计 · 字数'
+    assert sheet['G6'].value=='CNY 900.00（不计入合计）'
+    assert sheet['C7'].value in (None,'') and sheet['E7'].value in (None,'')
+    assert '每1000计价' in sheet['F7'].value
+    assert sheet['G7'].value=='CNY 300.00（2 个方向合计）'
     pdf=http.get(f"/translation-statement-workspaces/{workspace['client_id']}/pdf",
         params={'revision':workspace['revision'],'board_ids':workspace['documents'][0]['id']})
     assert pdf.status_code==200 and pdf.content.startswith(b'%PDF'),pdf.status_code

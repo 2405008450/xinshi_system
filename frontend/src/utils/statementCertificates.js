@@ -13,4 +13,5 @@ export function syncStatementCertificates(statement, change) {
     row.direction_members?.forEach(update)
   }
   statement.rows?.forEach(update)
+  statement.edit_rows?.forEach(update)
 }

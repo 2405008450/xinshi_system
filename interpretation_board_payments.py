@@ -22,9 +22,22 @@ def board_context(db,target,board_id,mode,lock=False):
     return client,storage,payload,ws,group,board
 
 
+def _linked(db, board, ws):
+    from incoming_payments import board_entry
+    if board.get('mode') != 'special':
+        return board_entry(db, board['id'])
+    from incoming_special_units import linked_payment
+    roots = {line['root_id'] for line in board['statement']['rows']}
+    # 同一个根项目已拆分到多份单时，未出单时的付款不能重复带入。
+    if any(item['id'] != board['id'] and item['group'] == board['group'] and item['status'] == 'active'
+           and any(line['root_id'] in roots for line in item['statement']['rows']) for item in ws['boards']):
+        return board_entry(db, board['id'])
+    return linked_payment(db, board['group'].split(':', 1)[0], board['id'], roots)
+
+
 def initial(db,board,ws):
-    from incoming_payments import board_entry,registration as auto_registration
-    linked=board_entry(db,board['id'])
+    from incoming_payments import registration as auto_registration
+    linked=_linked(db,board,ws)
     base=original_registration(db,board,ws)
     return auto_registration(linked,base) if linked else base
 
@@ -69,8 +82,7 @@ class Write(BaseModel):
 def save(target:UUID,board_id:str,data:Write,mode:workspace.Mode='monthly',db=Depends(get_db),user=Depends(get_current_user)):
     finance.permission(db,user,'project',True)
     client,storage,payload,ws,group,board=board_context(db,target,board_id,mode,True)
-    from incoming_payments import board_entry
-    if board_entry(db,board_id):raise HTTPException(409,'请从进账核对调整已核对付款')
+    if _linked(db,board,ws):raise HTTPException(409,'请从进账核对调整已核对付款')
     if ws['revision']!=data.revision:raise HTTPException(409,'对账单或付款已修改，请重新读取后保存')
     before=deepcopy(ws)
     value={'settlement':{},'payment_registration':data.registration.model_dump(mode='json')}
@@ -89,8 +101,7 @@ def confirm(target:UUID,board_id:str,data:PaymentConfirm,mode:workspace.Mode='mo
     if not can_manage_hr(db,user):raise HTTPException(403,'仅行政部人员可确认付款')
     client,storage,payload,ws,group,board=board_context(db,target,board_id,mode,True)
     if ws['revision']!=data.revision:raise HTTPException(409,'付款或对账单已修改，请重新读取')
-    from incoming_payments import board_entry
-    if board_entry(db,board_id):raise HTTPException(409,'请在进账核对中确认该笔流水')
+    if _linked(db,board,ws):raise HTTPException(409,'请在进账核对中确认该笔流水')
     before=deepcopy(ws);value=initial(db,board,ws)
     mark_confirmed(value,user,data.payment_id);board['payment_registration']=value
     workspace.store(db,user,client,storage,payload,ws,group,'确认对账单付款',before)
@@ -138,7 +149,8 @@ def ledger_units(db,items,module='interpretation',*,include_individual=False):
                 for payment in state['payments']:
                     if payment.get('actual_amount') is not None:
                         code=payment.get('currency','CNY');received[code]=received.get(code,Decimal(0))+Decimal(str(payment['actual_amount']))
-            full=confirmation.get('is_paid') and (confirmation.get('payment_option')=='full' or any(row.get('stage_type')=='final' for row in state['payments']))
+            full=confirmation.get('is_paid') and (confirmation.get('payment_option')=='full' or any(
+                row.get('stage_type')=='final' and row.get('actual_amount') is not None for row in state['payments']))
             payment_status='full' if full else 'mid' if any(payment.get('stage_type')=='mid' and payment.get('actual_amount') is not None for payment in state['payments']) else 'deposit' if confirmation.get('is_paid') or any(amount>0 for amount in received.values()) else 'unpaid'
             difference={key:format(received.get(key,Decimal(0))-Decimal(str(billing.get(key,0))),'.2f') for key in billing.keys()|received.keys()}
             units.append(dict(id=board['id'],client_id=str(saved.client_id),client_name=selected[0].get('client_name'),name=board['number']+' · '+board['name'],mode=board['mode'],months=board['months'],project_ids=sorted(roots),billing_totals=billing,received_totals={key:format(value,'.2f') for key,value in received.items()},payment_difference=difference,paid_full=bool(full),payment_status=payment_status,partial_scope=len(selected)!=len(roots)))

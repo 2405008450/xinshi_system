@@ -106,7 +106,9 @@ def test_board_payment_references_by_project_type(environment, monkeypatch, modu
         board = state['documents'][0]
         data = boards.Write(revision=state['revision'], registration={
             'confirmation': {'is_paid': True, 'payment_option': 'deposit'},
-            'payments': [{'stage_type': 'deposit', 'planned_amount': '7.50', 'actual_amount': '5.00'}]})
+            'payments': [{'stage_type': 'deposit', 'planned_amount': '7.50', 'actual_amount': '5.00'},
+                         {'stage_type': 'mid', 'planned_amount': '0.01'},
+                         {'stage_type': 'mid', 'planned_amount': '0.01'}]})
         boards.save(order.id, board['id'], data, mode, db, actor)
     finally:
         sources.MODULE.reset(token)
@@ -116,3 +118,20 @@ def test_board_payment_references_by_project_type(environment, monkeypatch, modu
     references = {ref['label']: ref['amount'] for ref in current['references']}
     assert references['定金 · 预定付款金额'] == '7.50'
     assert references['定金 · 实际付款金额'] == '5.00'
+    image = uuid4()
+    receipt = receipts.Receipt(account='gz_gf', created_by=actor.id, content='test', results={str(image): {}})
+    db.add(receipt)
+    db.commit()
+    args = dict(payer=client.client_name, at='2026-12-18', amount='0.01')
+    choices = incoming.review(db, actor, receipt, image, 2, None, '', 'options', **args)
+    option = next(o for o in choices if o['key'] == current['key'])
+    assert [p['mid_no'] for p in option['mid_options']] == [1, 2, 3]
+    incoming.review(db, actor, receipt, image, 2, current['key'], '', 'manual', stage='mid', mid_no=2,
+                    signature=option['signature'], match_note='第二期到账', **args)
+    db.commit()
+    current = next(o for o in incoming.candidates(db, actor, client.id, details=True, summary=True)
+                   if o['board'] == board['id'])
+    assert current['received'] == '5.01'
+    references = {ref['label']: ref['amount'] for ref in current['references']}
+    assert references['第2次进度款 · 实际付款金额'] == '0.01'
+    assert '第1次进度款 · 实际付款金额' not in references

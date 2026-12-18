@@ -3,7 +3,7 @@
     <div><strong>费用汇总</strong><small>原项目计费金额合计</small>{{amounts(summary.original)}}</div>
     <div><strong>实际结算金额</strong>{{amounts(summary.actual)}}<small v-if="summary.pending">金额待核对</small></div>
     <div :class="{'has-difference':hasDifference}">
-      <strong>结算差额</strong>{{summary.pending?'待核对':amounts(summary.difference)}}
+      <strong>结算差额</strong>{{summary.pending?'待核对':formatFinanceGapMoney(summary.difference,module,'—',clientId)}}
       <small v-if="hasDifference">差额原因：{{summary.reason||'待填写'}}</small>
       <el-button v-if="hasDifference&&editable" link type="danger" @click="emit('reason')">{{summary.reason?'修改':'填写'}}差额原因</el-button>
     </div>
@@ -11,11 +11,13 @@
 </template>
 <script setup>
 import {computed} from 'vue'
-const props=defineProps({summary:Object,editable:Boolean})
+import {formatFinanceAmount} from '@/utils/financeAmountDisplay'
+import {formatFinanceGapMoney} from '@/utils/financeGap'
+const props=defineProps({summary:Object,editable:Boolean,module:{type:String,default:'translation'},clientId:String})
 const emit=defineEmits(['reason'])
 const hasDifference=computed(()=>Object.values(props.summary?.difference||{}).some(value=>Number(value)!==0))
 function amounts(values){
-  return Object.entries(values||{}).map(([code,value])=>code+' '+value).join(' · ')||'—'
+  return Object.entries(values||{}).map(([code,value])=>code+' '+formatFinanceAmount(value,props.module,null,'—','total',props.clientId)).join(' · ')||'—'
 }
 </script>
 <style scoped>

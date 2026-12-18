@@ -32,6 +32,7 @@
   </div>
 </template>
 <script setup>
+import {formatFinanceUnitPrice} from '@/utils/financeAmountDisplay'
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import {computed,ref,watch,onBeforeUnmount} from 'vue'
@@ -62,7 +63,7 @@ let statusSequence=0
 watch(()=>[props.projectId,props.orderId],async()=>{const current=++statusSequence;syncCount.value=0;if(!props.projectId||!props.orderId)return;try{const data=await getSameMonthPriceSyncStatus(props.projectId,props.orderId);if(current===statusSequence)syncCount.value=data.syncCount||0}catch{}},{immediate:true})
 onBeforeUnmount(()=>{statusSequence++})
 let request
-const text=price=>`${price.languagePair} · ${price.currency} ${price.amount} / ${price.unitSize} · ${basisLabel(price.metric)}`
+const text=price=>`${price.languagePair} · ${price.currency} ${formatFinanceUnitPrice(price.amount,'translation','—',props.clientId)} / ${price.unitSize} · ${basisLabel(price.metric)}`
 async function open(nextScope){
   if(props.disabled||loading.value||saving.value)return
   loading.value=true

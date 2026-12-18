@@ -2,14 +2,14 @@
   <section class="finance-region total-notes-region" data-dialog-field-search-group data-dialog-field-search-group-title="总价与说明">
     <div class="total-notes-heading"><h3>{{fixed?'固定收费与说明':'总价与说明'}}</h3><div class="billing-mode"><span>计费口径</span><el-radio-group v-model="model.settlement.tax_basis" size="small"><el-radio-button value="excl_tax">不含税</el-radio-button><el-radio-button value="incl_tax">含税</el-radio-button><el-radio-button v-if="model.settlement.tax_basis==='legacy'" value="legacy">税口径未确认</el-radio-button></el-radio-group><small>用于本订单计费及新生成的对账单</small></div></div>
     <div class="total-notes-body">
-      <FinanceAmountCell tabs project-follows-basis :billing-basis="model.settlement.tax_basis" :reset-key="model" :excl="interpretationFinanceTotals(model,'excl_tax')" :incl="interpretationFinanceTotals(model,'incl_tax')" :project="interpretationFinanceTotals(model)"><template #default="{basis:shownBasis}"><div class="tax-totals">
+      <FinanceAmountCell module="interpretation" :client-id="clientId" tabs project-follows-basis :billing-basis="model.settlement.tax_basis" :reset-key="model" :excl="interpretationFinanceTotals(model,'excl_tax')" :incl="interpretationFinanceTotals(model,'incl_tax')" :project="interpretationFinanceTotals(model)"><template #default="{basis:shownBasis}"><div class="tax-totals">
         <div v-for="currency in currencies" :key="currency" class="currency-totals">
           <div v-for="basis in bases.filter(item=>item.key===shownBasis||item.key==='legacy')" :key="basis.key" class="tax-total">
             <h4 v-if="currencies.length>1" :class="{'total-filled':hasAmount(currency,basis)}">{{basis.label}}{{fixed?'固定收费':'总价'}} <small>{{currency}}</small></h4>
             <div class="amount-inputs">
               <el-form-item v-if="!fixed" label="自动计算" :data-dialog-field-search-aliases="basis.label+'总价'"><ReadonlyField :model-value="baseTotal(currency,basis.value)" source="auto" /></el-form-item>
-              <el-form-item v-if="!fixed" label="折扣" :data-dialog-field-search-label="basis.label+'折扣'"><OrderDiscountField :preview="discountPreview(interpretationFinanceTotals(model,basis.value,false,false)[currency],adjustment(currency)[basis.key+'_discount'],currency)" :model-value="adjustment(currency)[basis.key+'_discount']" :label="currency+' '+basis.label+'折扣'" @update:model-value="set(currency,basis.key+'_discount',$event)" /></el-form-item>
-              <el-form-item :label="fixed?'固定收费':'调整后金额'" :data-dialog-field-search-label="basis.label+(fixed?'固定收费':'调整后金额')" :data-dialog-field-search-aliases="basis.label+'调整后价格'"><el-input-number :model-value="manualAmount(currency,basis)" :aria-label="currency+' '+basis.label+(fixed?'固定收费':'调整后金额')" :min="0" :precision="2" :controls="false" placeholder="选填" @update:model-value="setAmount(currency,basis,$event)" /></el-form-item>
+              <el-form-item v-if="!fixed" label="折扣" :data-dialog-field-search-label="basis.label+'折扣'"><OrderDiscountField :preview="discountPreview(interpretationFinanceTotals(model,basis.value,false,false)[currency],adjustment(currency)[basis.key+'_discount'],currency,'interpretation',clientId)" :model-value="adjustment(currency)[basis.key+'_discount']" :label="currency+' '+basis.label+'折扣'" @update:model-value="set(currency,basis.key+'_discount',$event)" /></el-form-item>
+              <el-form-item :label="fixed?'固定收费':'调整后金额'" :data-dialog-field-search-label="basis.label+(fixed?'固定收费':'调整后金额')" :data-dialog-field-search-aliases="basis.label+'调整后价格'"><FinanceNumberInput module="interpretation" :client-id="clientId" :model-value="manualAmount(currency,basis)" :aria-label="currency+' '+basis.label+(fixed?'固定收费':'调整后金额')" :min="0" :precision="2" :controls="false" placeholder="选填" @update:model-value="setAmount(currency,basis,$event)" /></el-form-item>
             </div>
           </div>
         </div>
@@ -20,6 +20,7 @@
   </section>
 </template>
 <script setup>
+import FinanceNumberInput from '@/components/common/FinanceNumberInput.vue'
 import {discountPreview} from '@/utils/discountPreview'
 import FinanceAmountCell from '@/components/common/FinanceAmountCell.vue'
 import {formatFinanceAmount} from '@/utils/financeAmountDisplay'
@@ -29,12 +30,13 @@ import ReadonlyField from './ReadonlyField.vue'
 import OrderDiscountField from './OrderDiscountField.vue'
 import {interpretationFinanceTotals} from '@/utils/interpretationCustomerFinance'
 import {taxPriceForm} from '@/utils/taxPrices'
+const props=defineProps({clientId:[String,Number]})
 const model=defineModel({type:Object,required:true})
 const fixed=computed(()=>model.value.settlement.pricing_mode==='fixed')
 const bases=computed(()=>[{key:'excl',value:'excl_tax',field:'totalExclTax',label:'不含税'},{key:'incl',value:'incl_tax',field:'totalInclTax',label:'含税'},...(model.value.settlement.tax_basis==='legacy'?[{key:'legacy',value:'legacy',label:'税口径未确认'}]:[])])
 const currencies=computed(()=>{const keys=new Set([...(model.value.settlement_adjustments||[]),...(model.value.fixed_totals||[]),...(model.value.adjusted_totals||[])].map(row=>row.currency));for(const basis of bases.value)Object.keys(interpretationFinanceTotals(model.value,basis.value,false,false)).forEach(key=>keys.add(key));return keys.size?[...keys].sort():['CNY']})
 const adjustment=currency=>(model.value.settlement_adjustments||[]).find(row=>row.currency===currency)||{}
-const baseTotal=(currency,basis)=>formatFinanceAmount(interpretationFinanceTotals(model.value,basis,false,false)[currency],'interpretation',2,'待计算')
+const baseTotal=(currency,basis)=>formatFinanceAmount(interpretationFinanceTotals(model.value,basis,false,false)[currency],'interpretation',2,'待计算','total',props.clientId)
 const fixedRow=currency=>model.value.fixed_totals.find(row=>row.currency===currency)
 const manualAmount=(currency,basis)=>fixed.value?(basis.value==='legacy'?fixedRow(currency)?.amount:fixedRow(currency)?.taxPrices?.[basis.field]):adjustment(currency)[basis.key+'_amount']
 const hasAmount=(currency,basis)=>manualAmount(currency,basis)!=null||interpretationFinanceTotals(model.value,basis.value,false,false)[currency]!=null

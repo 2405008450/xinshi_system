@@ -6,22 +6,24 @@
    <el-form-item label="当前订单份数"><el-input-number :model-value="workloadCounts?.documents" :min="0" :precision="4" :controls="false" :disabled="readonly" aria-label="当前订单份数" @update:model-value="updateCount('documents',$event)" @change="emit('change')"/></el-form-item>
   </div>
   <div v-for="kind in serviceFeeKinds" :key="kind.key" class="service-fee-row" :data-dialog-field-search-label="kind.label">
-   <el-form-item :label="kind.label+'（不含税）'"><el-input-number :model-value="priceValue(kind.key,'excl_tax')" :min="0" :precision="6" :controls="false" :disabled="readonly" :aria-label="kind.label+'不含税金额'" placeholder="未填写不计费" @update:model-value="updatePrice(kind.key,'excl_tax',$event)" @change="emit('change')"/></el-form-item>
-   <el-form-item label="含税金额"><el-input-number :model-value="priceValue(kind.key,'incl_tax')" :min="0" :precision="6" :controls="false" :disabled="readonly" :aria-label="kind.label+'含税金额'" @update:model-value="updatePrice(kind.key,'incl_tax',$event)" @change="emit('change')"/></el-form-item><el-form-item label="单位"><el-select :teleported="false" :model-value="fees[kind.key].unit" :disabled="readonly" :aria-label="kind.label+'单位'" @update:model-value="update(kind.key,'unit',$event);emit('change')"><el-option label="份" value="documents"/><el-option label="页" value="pages"/></el-select></el-form-item>
+   <el-form-item :label="kind.label+'（不含税）'"><FinanceNumberInput :module="module" :client-id="clientId" kind="unit_price" :model-value="priceValue(kind.key,'excl_tax')" :min="0" :precision="6" :controls="false" :disabled="readonly" :aria-label="kind.label+'不含税金额'" placeholder="未填写不计费" @update:model-value="updatePrice(kind.key,'excl_tax',$event)" @change="emit('change')"/></el-form-item>
+   <el-form-item label="含税金额"><FinanceNumberInput :module="module" :client-id="clientId" kind="unit_price" :model-value="priceValue(kind.key,'incl_tax')" :min="0" :precision="6" :controls="false" :disabled="readonly" :aria-label="kind.label+'含税金额'" @update:model-value="updatePrice(kind.key,'incl_tax',$event)" @change="emit('change')"/></el-form-item><el-form-item label="单位"><el-select :teleported="false" :model-value="fees[kind.key].unit" :disabled="readonly" :aria-label="kind.label+'单位'" @update:model-value="update(kind.key,'unit',$event);emit('change')"><el-option label="份" value="documents"/><el-option label="页" value="pages"/></el-select></el-form-item>
    <el-form-item label="货币"><el-select :teleported="false" :model-value="fees[kind.key].currency" :disabled="readonly" :aria-label="kind.label+'货币'" filterable @update:model-value="update(kind.key,'currency',$event);emit('change')"><el-option v-for="code in currencies" :key="code" :value="code"/></el-select></el-form-item>
    <el-form-item label="取量方式"><el-select :teleported="false" :model-value="fees[kind.key].quantity_mode" :disabled="readonly" :aria-label="kind.label+'取量方式'" @update:model-value="updateQuantityMode(kind.key,$event)"><el-option label="自动取量" value="auto"/><el-option label="人工调整" value="manual"/></el-select></el-form-item>
    <el-form-item v-if="fees[kind.key].quantity_mode==='manual'" label="计费数量（人工）"><el-input-number :model-value="fees[kind.key].quantity_override" :min="0" :precision="4" :controls="false" :disabled="readonly" :aria-label="kind.label+'人工数量'" placeholder="请填写计费数量" @update:model-value="update(kind.key,'quantity_override',$event);emit('change')"/></el-form-item>
    <el-form-item :label="fees[kind.key].quantity_mode==='manual'?'自动取量参考':'自动取量'"><ReadonlyField :model-value="quantityText(kind.key)" source="auto"/></el-form-item>
-   <div class="service-fee-total">小计：{{line(kind.key)?.total==null?(fees[kind.key].amount==null?'未填写': '数量待补'):fees[kind.key].currency+' '+line(kind.key).total}}</div>
+   <div class="service-fee-total">小计：{{line(kind.key)?.total==null?(fees[kind.key].amount==null?'未填写': '数量待补'):fees[kind.key].currency+' '+formatFinanceSubtotal(line(kind.key).total,module,'-',clientId)}}</div>
   </div>
   <small>默认按当前订单页数／份数自动取量；可分别选择人工调整，仅改变该项计费数量，不修改订单工作量。切回自动取量后跟随最新工作量。费用按当前计费税口径计入总价，不换算币种。</small>
  </section>
 </template>
 <script setup>
+import FinanceNumberInput from '@/components/common/FinanceNumberInput.vue'
+import {formatFinanceSubtotal} from '@/utils/financeAmountDisplay'
 import {computed} from 'vue'
 import {serviceFeeKinds,serviceFeesForm,serviceFeeQuantity,additionalFeeLines} from '@/utils/additionalServiceFees'
 import ReadonlyField from './ReadonlyField.vue'
-const props=defineProps({modelValue:Object,workloadCounts:Object,matrix:Object,rates:Array,module:{type:String,default:'translation'},taxBasis:{type:String,default:'excl_tax'},readonly:Boolean})
+const props=defineProps({clientId:[String,Number],modelValue:Object,workloadCounts:Object,matrix:Object,rates:Array,module:{type:String,default:'translation'},taxBasis:{type:String,default:'excl_tax'},readonly:Boolean})
 const emit=defineEmits(['update:modelValue','update:workloadCounts','change'])
 const currencies=['CNY','USD','EUR','HKD','GBP','JPY','KRW','AUD','CAD','SGD']
 const fees=computed(()=>serviceFeesForm(props.modelValue)),context=computed(()=>({matrix:props.matrix,counts:props.workloadCounts,rates:props.rates}))

@@ -16,9 +16,9 @@ test('跨端提示按 HTTP 确认的游标补拉，即使已先收到一条更�
     ({ sync, cursor: () => syncedSequence })
   `, {
     props: { projectId: 'room', active: true }, initialized: true, disposed: false, generation: 0,
-    messageScroller: {isLocating: () => false}, loading: { value: false }, viewingHistory: { value: false }, atBottom: () => true,
+    autoScroll: { follow: async () => true }, loading: { value: false }, viewingHistory: { value: false },
     messageFreshness: { begin: () => () => {} }, canRefresh: () => true, resumeQueue: () => { resumed++ },
-    error: { value: '' }, messages, pendingNew: { value: 0 }, bottom: async () => {},
+    error: { value: '' }, messages, pendingNew: { value: 0 },
     merge: incoming => {
       const byId = new Map([...messages.value, ...incoming].map(item => [item.id, item]))
       messages.value = [...byId.values()].sort((a, b) => a.sequenceNo - b.sequenceNo)

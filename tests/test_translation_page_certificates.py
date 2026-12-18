@@ -62,7 +62,7 @@ def test_page_selection_keeps_page_boundaries_and_honors_content_before_shared_n
     ('成\t绩_单.pdf', ['材料'], '成绩单', 1, False),
     ('附件.pdf', ['\U0002f8b2\n绩\u200b单'], '成绩单', 1, False),
     ('附件.pdf', ['居 民\u2f9d份证', '公民\u2f9d份\u00a0号码'], '身份证', 1, True),
-    ('附件.pdf', ['公民\u2f9d份\u200b号码'] * 2, '身份证', 2, False),
+    ('附件.pdf', ['出　生 公民\u2f9d份\u200b号码'] * 2, '身份证', 2, False),
     ('附件.pdf', ['毕 业－证 书／ 学位·证 书'], '毕业证/学位证', 2, False),
     ('附件.pdf', ['成Ａ１２３绩单'], '其余各类证明文件', 1, True),
 ])
@@ -77,9 +77,9 @@ def test_word_id_page_detection_uses_the_same_normalization(tmp_path):
 
     path = tmp_path / '附件.docx'
     doc = Document()
-    doc.add_paragraph('公民\u2f9d份\u200b号码')
+    doc.add_paragraph('出 生 公民\u2f9d份\u200b号码')
     doc.add_page_break()
-    doc.add_paragraph('公民\u2f9d份\u200b号码')
+    doc.add_paragraph('公民\u2f9d份\u200b号码 ' + '１' * 17 + 'Ｘ')
     doc.save(path)
     result = count_file(path, certificate_name=path.name)
     assert result['certificate']['category'] == '身份证' and result['documents'] == 2
@@ -126,24 +126,126 @@ def test_anonymous_page_features_have_a_fixed_vocabulary():
         classify_pages('附件.pdf', [{'page': 1}])
 
 
-def test_identity_counts_use_labels_on_each_page_and_original_page_numbers():
+@pytest.mark.parametrize('text,category,review', [
+    ('身份证', '其余各类证明文件', True),
+    ('居民身份证', '其余各类证明文件', True),
+    ('居民身份证 出生', '其余各类证明文件', True),
+    ('居民身份证 ' + '1' * 18, '其余各类证明文件', True),
+    ('公民身份号码', '身份证', True),
+    ('居民身份证 公民身份号码', '身份证', True),
+    ('出 生 公 民 身份 号码', '身份证', False),
+    ('公民身份号码 ' + '1' * 18, '身份证', False),
+    ('公民身份号码 ' + '１' * 17 + 'ｘ', '身份证', False),
+    ('公民身份号码 ' + '1' * 17, '身份证', True),
+    ('公民身份号码 ' + '1' * 19, '身份证', True),
+    ('出生 公民身份号码 户主或与户主关系 户主', '户口簿', False),
+])
+def test_identity_requires_number_label_and_support_on_the_front(text, category, review):
+    result = classify('材料.pdf', [text], 1)
+    assert result == classify_pages('材料.pdf', pages(text))
+    assert result['category'] == category and result['review'] is review and result['documents'] == 1
+
+
+def test_identity_support_is_anonymous_and_old_features_cannot_bypass_review():
+    number = '1' * 17 + 'X'
+    data = page_features('出生 公民身份号码 ' + number)
+    assert data == dict(keywords=['公民身份号码'], id_number_count=1, id_supported_count=1)
+    assert clean_page_features(data) == data
+    for bad in (True, -1, 2, number):
+        assert clean_page_features(dict(data, id_supported_count=bad)) is None
+    legacy = dict(page=2, certificate_features=dict(keywords=['居民身份证', '身份证']))
+    assert classify_pages('材料.pdf', [legacy])['category'] == '其余各类证明文件'
+    mixed = pages('出生 公民身份号码 ' + number, '公民身份号码')
+    result = classify_pages('材料.pdf', mixed)
+    assert result['documents'] == 1 and '第 2 页' in result['review_reasons'][0]
+    assert number not in str((mixed, result))
+    partial = classify('材料.pdf', ['出生 公民身份号码 ' + number + ' 公民身份号码'], 1)
+    assert partial['documents'] == 1 and partial['review']
+
+
+@pytest.mark.parametrize('texts,documents,review', [
+    (['出生 公民身份号码 公民身份号码 ' + '1' * 18], 2, False),
+    (['公民身份号码 ' + '1' * 17 + 'X 出生 公民身份号码'], 2, False),
+    (['出生 公民身份号码 ' + '1' * 18 + ' 公民身份号码'], 1, True),
+    (['公民身份号码 出生 公民身份号码 ' + '1' * 18], 1, True),
+    (['出生 公民身份号码 出生 公民身份号码 公民身份号码'], 2, True),
+    (['公民身份号码', '公民身份号码', '公民身份号码'], 1, True),
+    (['出生 公民身份号码', '公民身份号码', '公民身份号码 ' + '1' * 18], 2, True),
+    (['出生 公民身份号码 ' + '1' * 18, '公民身份号码 公民身份号码'], 1, True),
+])
+def test_identity_charges_only_supported_labels_once_per_group(texts, documents, review):
+    result = classify('材料.pdf', texts, len(texts))
+    assert result == classify_pages('材料.pdf', pages(*texts))
+    assert result['documents'] == documents and result['review'] is review
+    if review:
+        reason = ' '.join(result['review_reasons'])
+        assert '暂按 1 份' in reason if texts == ['公民身份号码'] * 3 else '未计入' in reason
+
+
+@pytest.mark.parametrize('front', ['出生 公民身份号码', '公民身份号码 ' + '1' * 17 + 'X'])
+@pytest.mark.parametrize('back_first', [False, True])
+def test_paired_identity_has_one_fee_and_does_not_use_another_documents_birth(front, back_first):
+    texts = [front, '居民身份证']
+    if back_first:
+        texts.reverse()
+    expected = dict(category='身份证', documents=1, review=False)
+    assert classify('材料.pdf', texts, 2) == classify_pages('材料.pdf', pages(*texts)) == expected
+    assert not identity_groups('材料.pdf', pages(*texts))
+    assert classify('材料.pdf', texts, 2, uncertain=True)['review']
+    assert classify('材料.pdf', [*texts, '居民身份证'], 3)['review']
+    mixed = pages('成绩单', *texts)
+    assert identity_groups('成绩单.pdf', mixed, mark=True) == [[2, 3]]
+    assert classify_pages('成绩单.pdf', mixed[1:]) == expected
+    assert classify('附件.pdf', ['公民身份号码', '出生医学证明'], 2)['review']
+
+
+def test_identity_back_display_follows_only_its_current_group():
+    from document_word_count_worker import _add_page_certificates
+    from translation_certificates import paired_identity_back_pages
+
+    texts = ['居民身份证', '成绩单', '出生 公民身份号码']
+    result = dict(page_counts=pages(*texts))
+    _add_page_certificates(result, '附件.pdf', texts)
+    rows = result['page_counts']
+    assert [row['page'] for row in rows if row.get('paired_identity_back')] == [1]
+    assert classify_pages('附件.pdf', [rows[0]])['category'] == '其余各类证明文件'
+    assert paired_identity_back_pages(rows, {1: '子单', 2: '成绩单'}) == set()
+    assert paired_identity_back_pages(rows, {1: '子单', 3: '子单'}) == {1}
+    rows[0]['certificate_features']['image_error'] = True
+    assert paired_identity_back_pages(rows, {1: '子单', 3: '子单'}) == set()
+
+
+def test_identity_unsupported_labels_use_one_fallback_and_original_page_numbers():
     rows = pages('成绩单', '居民身份证', '公民 身份号码 1234、公民身 份－号码 5678', '居民 身份证')
     result = classify_pages('身份证.pdf', rows[1:])
-    assert result['category'] == '身份证' and result['documents'] == 2
+    assert result['category'] == '身份证' and result['documents'] == 1
     assert result['review'] and '第 2、4 页' in result['review_reasons'][0]
-    assert not classify_pages('身份证.pdf', rows[1:3])['review']
+    assert '第 3 页' in classify_pages('身份证.pdf', rows[1:3])['review_reasons'][0]
     assert '1234' not in str(rows) and '5678' not in str(rows)
     assert '暂按 1 份' in classify_pages('身份证.pdf', [rows[1]])['review_reasons'][0]
     legacy = dict(page=2, certificate_features=dict(keywords=['公民身份号码']))
-    assert classify_pages('身份证.pdf', [legacy])['documents'] == 1
+    legacy_result = classify_pages('身份证.pdf', [legacy])
+    assert legacy_result['documents'] == 1 and legacy_result['review']
     # 客户端凭据可用于定位文件，不能写入订单或核实记录。
     certificate = Certificate(category='身份证', identity_split=dict(job_id='mine', file_index=1, groups=[[2]]))
     assert certificate.identity_split.file_index == 1
     assert certificate.model_dump() == dict(category='身份证', review=False)
 
 
-def test_identity_filename_only_never_overrides_the_document():
-    for text, category in [('附件', '其余各类证明文件'), ('毕业证', '毕业证/学位证'), ('银行流水', '银行流水')]:
+@pytest.mark.parametrize('texts', [['附件'], [''], ['姓名 性别', '签发机关 有效期限'], ['奖学金']])
+def test_identity_filename_fallback_counts_once_and_keeps_review(texts):
+    name = '张三身 份证.pdf'
+    rows = pages(*texts)
+    assert not identity_groups(name, rows)
+    for result in (classify(name, texts, len(texts)), classify_pages(name, rows)):
+        assert result['category'] == '身份证' and result['documents'] == 1 and result['review']
+        assert any('文件名含“身份证”' in reason and '暂按 1 份' in reason for reason in result['review_reasons'])
+        assert not any('已按正文分类' in reason for reason in result['review_reasons'])
+
+
+def test_identity_filename_only_never_overrides_explicit_document_type():
+    for text, category in [('常住人口登记卡', '户口簿'), ('毕业证', '毕业证/学位证'), ('银行流水', '银行流水'),
+                           ('荣誉证书', '获奖证书')]:
         rows = pages(text)
         assert not identity_groups('身 份证.pdf', rows)
         result = classify_pages('身 份证.pdf', rows)
@@ -273,7 +375,7 @@ def test_name_selects_source_for_transcript_diploma_and_preserves_id_priority():
     for name, texts, source, groups, count in (
         ('本科毕业证.pdf', original, '毕业证/学位证', [[1, 3], [4], [5]], 3),
         ('成绩表.pdf', original, '成绩单', [[2], [4], [5]], 2),
-        ('附件.pdf', [*original, '公民身份号码'], '身份证', [[1, 3], [2], [4], [5]], 1),
+        ('附件.pdf', [*original, '出生 公民身份号码'], '身份证', [[1, 3], [2], [4], [5]], 1),
         ('本科毕业证.pdf', [*original, '公民身份号码'], '毕业证/学位证', [[1, 3], [4], [5], [6]], 3),
         ('成绩表.pdf', [*original, '公民身份号码'], '成绩单', [[2], [4], [5], [6]], 2),
     ):
@@ -306,7 +408,7 @@ def test_identity_upload_shared_cache_and_forced_recount(count_client, tmp_path)
     import pymupdf
     path = tmp_path / '身份证.pdf'
     with pymupdf.open() as pdf:
-        for text in ('公民身份号码 1234，公民身 份号码 5678', '成绩表', '成 绩 单', '证明材料'):
+        for text in ('出生 公民身份号码 1234，出生 公民身 份号码 5678', '成绩表', '成 绩 单', '证明材料'):
             pdf.new_page().insert_text((20, 40), text, fontname='china-s')
         pdf.save(path)
     upload = count_client.post('/document-word-count/upload', files={'files': (path.name, path.read_bytes())},
@@ -350,7 +452,7 @@ def test_pdf_whole_page_ocr_counts_labels_and_keeps_actual_missing_pages(tmp_pat
     monkeypatch.setattr('document_local_ocr.extract', extract)
     result = count_file(path, certificate_name=path.name)
     assert result['identity_groups'] == [[2]]
-    assert result['documents'] == 2 and result['review_required']
+    assert result['documents'] == 1 and result['review_required']
     assert '第 1、4 页' in result['certificate']['review_reasons'][0]
     assert result['certificate'] == classify_pages(path.name, [result['page_counts'][i] for i in (0, 2, 3)])
     assert result['page_counts'][1]['certificate'] == dict(category='成绩单', documents=1, review=False)
@@ -358,7 +460,7 @@ def test_pdf_whole_page_ocr_counts_labels_and_keeps_actual_missing_pages(tmp_pat
 
 @pytest.mark.parametrize('suffix', ['.pdf', '.docx', '.pptx', '.tiff'])
 def test_mixed_identity_file_uses_only_id_pages_and_groups_attachments(tmp_path, monkeypatch, suffix):
-    texts = ['成绩单', '公民身份号码 公民身份号码', '学位证书', '成 绩 表', '申请材料', '毕业证书', '其他材料']
+    texts = ['成绩单', '出生 公民身份号码 出生 公民身份号码', '学位证书', '成 绩 表', '申请材料', '毕业证书', '其他材料']
     name = '身份证与成绩单' + suffix
     path = tmp_path / name
     if suffix == '.pdf':
@@ -465,6 +567,39 @@ def test_each_transcript_page_must_have_its_own_heading(tmp_path):
     assert '第 3 页未找到' in classify_pages(path.name, chosen)['review_reasons'][0]
     assert classify('成绩表.pdf', ['成绩表', '成绩单'], 2, uncertain=True)['review_reasons'] == ['内嵌图片检测或识别未完成']
     assert classify('成绩表.docx', ['成绩表', '成绩单'], 2, page_boundaries=False)['review']
+
+
+@pytest.mark.parametrize('name,texts,category', [
+    ('英语四级成绩单.pdf', ['学生成绩表'], '其余各类证明文件'),
+    ('英语六级成绩报告单.pdf', ['材料'], '其余各类证明文件'),
+    ('英语 四·级.pdf', ['成绩单'], '其余各类证明文件'),
+    ('大学成绩表.pdf', ['英语六 级考试'], '其余各类证明文件'),
+    ('附件.pdf', ['大学英语四级成绩表'], '其余各类证明文件'),
+    ('成绩单.pdf', ['英语六级', '考试成绩单'], '其余各类证明文件'),
+    ('六级成绩单.pdf', ['成绩表', '成绩单'], '其余各类证明文件'),
+    (r'D:\四级\学生成绩单.pdf', ['大学成绩单'], '成绩单'),
+    ('附件.pdf', ['英语六级 荣誉证书'], '获奖证书'),
+    ('附件.pdf', ['大学英语四级 学位证书'], '毕业证/学位证'),
+])
+def test_exam_transcript_exception_applies_to_filename_text_and_page_features(name, texts, category):
+    rows = pages(*texts)
+    assert identity_groups(name, rows) == []
+    assert classify(name, texts, len(texts)) == classify_pages(name, rows) == dict(
+        category=category, documents=1, review=False)
+    assert classify(name, texts, len(texts), uncertain=True)['review']
+
+
+def test_exam_transcript_as_attachment_keeps_other_document_types():
+    from document_word_count_worker import _add_page_certificates
+    name = '英语六级成绩单.pdf'
+    texts = ['成绩单', '毕业证']
+    result = dict(page_counts=pages(*texts))
+    _add_page_certificates(result, name, texts)
+    assert result['identity_groups'] == [[1]]
+    exam, diploma = result['page_counts']
+    assert classify_pages(name, [exam]) == dict(category='其余各类证明文件', documents=1, review=False)
+    assert classify(name, texts, 2) == classify_pages(name, [diploma]) == dict(
+        category='毕业证/学位证', documents=1, review=False)
 
 
 def test_pdf_page_rules_upload_local_path_and_cache(count_client, tmp_path):

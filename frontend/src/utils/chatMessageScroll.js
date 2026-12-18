@@ -70,16 +70,36 @@ export function createChatMessageScroller({
     const target = typeof getTarget === 'function' ? getTarget() : getTarget
     if (!container || !target) return false
 
-    const align = () => {
+    // 稳定期由定位器补偿图片高度变化，避免浏览器的滚动锚定被误判为手动滚动。
+    if (container.style && 'overflowAnchor' in container.style) {
+      const previousAnchor = container.style.overflowAnchor
+      container.style.overflowAnchor = 'none'
+      cleanupFns.push(() => { container.style.overflowAnchor = previousAnchor })
+    }
+    let alignedTop = container.scrollTop
+    const checkPosition = () => {
       if (currentRun !== runId) return false
+      if (container.scrollTop === alignedTop) return true
+      // 内容缩短或窗口变大时，浏览器会自动将 scrollTop 限制在新的上界内。
+      const maxTop = Math.max(0, container.scrollHeight - container.clientHeight)
+      alignedTop = Math.min(alignedTop, maxTop)
+      if (Math.abs(container.scrollTop - alignedTop) <= 1) return true
+      stop()
+      return false
+    }
+    const align = () => {
+      // 拖动滚动条或键盘翻页后，图片 load / 尺寸通知可能早于 scroll 事件。
+      if (!checkPosition()) return false
       const c = typeof getContainer === 'function' ? getContainer() : container
       const t = typeof getTarget === 'function' ? getTarget() : target
-      if (!c || !t || (t.isConnected === false)) return false
+      if (c !== container || !t || t.isConnected === false) return false
       const nextTop = computeCenteredScrollTop(c, t, { topPadding: padding })
       if (nextTop === null) return false
       if (Math.abs((c.scrollTop || 0) - nextTop) > tolerance || !active) {
+        alignedTop = nextTop
         c.scrollTop = nextTop
       }
+      alignedTop = c.scrollTop
       return true
     }
 
@@ -91,6 +111,7 @@ export function createChatMessageScroller({
       const id1 = requestAnimationFrame(() => {
         if (currentRun !== runId) return
         align()
+        if (currentRun !== runId) return
         const id2 = requestAnimationFrame(() => {
           if (currentRun !== runId) return
           align()
@@ -117,6 +138,18 @@ export function createChatMessageScroller({
       }
       container.addEventListener('keydown', onKeyInterrupt)
       cleanupFns.push(() => container.removeEventListener('keydown', onKeyInterrupt))
+      container.addEventListener('scroll', checkPosition, { passive: true })
+      cleanupFns.push(() => container.removeEventListener('scroll', checkPosition))
+
+      // Element Plus 的滚动条与滚动容器是兄弟节点，拖动滑块时事件不会经过容器。
+      const parent = container.parentElement
+      if (parent?.classList?.contains('el-scrollbar')) {
+        const onBarPointer = event => {
+          if (event.target?.closest?.('.el-scrollbar__bar')?.parentElement === parent) onUserInterrupt()
+        }
+        parent.addEventListener('pointerdown', onBarPointer, true)
+        cleanupFns.push(() => parent.removeEventListener('pointerdown', onBarPointer, true))
+      }
 
       const onMediaLoad = () => {
         if (currentRun === runId) align()

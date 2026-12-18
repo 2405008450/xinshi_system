@@ -14,12 +14,12 @@
         <section v-for="workspace in workspaces" :key="workspace.owner_client_id" class="cross-client"><h3>{{workspace.client_name}}</h3><el-empty v-if="!workspace.documents.length" description="暂无历史对账单，可作为归属客户" />
           <article v-for="board in workspace.documents" :key="board.id" class="cross-board" :class="{'is-drop':dropKey===`${workspace.owner_client_id}:${board.id}`}" :data-cross-client="workspace.owner_client_id" :data-cross-board="board.id" @dragover.prevent @drop.prevent="drop($event,workspace,board)">
             <header><el-checkbox :model-value="boards.some(item=>item.client_id===workspace.owner_client_id&&item.board_id===board.id)" @change="toggleBoard(workspace,board,$event)">{{board.name}}</el-checkbox><el-button link :disabled="!workspace.capabilities?.edit_content||!canWrite" @click="openEdit(workspace,board)">编辑内容</el-button></header>
-            <div class="cross-paper"><CustomerStatementPaper :statement="board.statement" interactive :can-write="canWrite" :selected="tasks" @select="toggleTasks" @task-pointer="startPointer" /></div>
+            <div class="cross-paper"><CustomerStatementPaper :client-id="workspace.owner_client_id" :statement="board.statement" interactive :can-write="canWrite" :selected="tasks" @select="toggleTasks" @task-pointer="startPointer" /></div>
           </article>
         </section>
       </div>
     </div>
-    <CustomerStatementInlineEditor v-model="editing" :board="editingBoard" :can-write="!!editingWorkspace?.capabilities?.edit_content&&canWrite" :saving="saving" :error="error" @save="saveContent" />
+    <CustomerStatementInlineEditor :client-id="editingWorkspace?.owner_client_id" v-model="editing" :board="editingBoard" :can-write="!!editingWorkspace?.capabilities?.edit_content&&canWrite" :saving="saving" :error="error" @save="saveContent" />
     <template #footer><el-button :disabled="saving" @click="emit('update:modelValue',false)">关闭</el-button></template>
   </DraggableFormDialog>
 </template>

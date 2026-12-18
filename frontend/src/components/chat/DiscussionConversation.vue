@@ -105,6 +105,8 @@ import { createOptimisticMessage, isOptimisticMessage, mergeWithOptimistic } fro
 import { networkRetryUntil, loadOutboxMessages, markOutboxInFlight, removeOutboxMessage, sendWithAutoRetry, unmarkOutboxInFlight, upsertOutboxMessage } from '@/utils/chatOutbox'
 import { trimMessageWindow } from '@/utils/chatMessageWindow'
 import { createChatMessageScroller } from '@/utils/chatMessageScroll'
+import { watchLocateInterrupt } from '@/utils/chatLocateInterrupt'
+import { captureChatHistoryAnchor } from '@/utils/chatHistoryAnchor'
 const props = defineProps({ projectId: { type: String, required: true }, roomTitle: { type: String, default: '' }, active: Boolean, accessPending: Boolean, catalogVisible: Boolean, targetMessageId: { type: String, default: '' }, targetMessageSeq: { type: Number, default: 0 } })
 const emit = defineEmits(['timeline-ready', 'access-confirmed'])
 const TechnicalTaskDialog = defineAsyncComponent(() => import('@/views/technology/TechnicalDevelopment.vue'))
@@ -255,6 +257,7 @@ async function markRead() {
 const autoScroll = useChatAutoScroll(() => list.value, () => props.active)
 const messageScroller = createChatMessageScroller({ onLockChange: locked => autoScroll.setLocateLock(locked) })
 let locatedTarget = ''
+let pendingLocate
 function pruneMessageWindow() {
   if (keyword.value || favoritesOnly.value || editingMessageId.value) return
   const result = trimMessageWindow(messages.value)
@@ -262,7 +265,16 @@ function pruneMessageWindow() {
   messages.value = result.messages
   hasEarlier.value = true
 }
-async function goBottom() { messageScroller.stop(); await autoScroll.bottom(); pendingNew.value = false; pruneMessageWindow(); void markRead() }
+async function goBottom() { cancelLocate(); messageScroller.stop(); await autoScroll.bottom(); pendingNew.value = false; pruneMessageWindow(); void markRead() }
+async function followNewMessages() {
+  if (!await autoScroll.follow()) {
+    pendingNew.value = true
+    return
+  }
+  pendingNew.value = false
+  pruneMessageWindow()
+  void markRead()
+}
 function onScroll() { if (atBottom()) { pendingNew.value = false; markRead() } }
 async function refresh(reset = false, liveId, openUnread = false) {
   if (!props.active || disposed || (!reset && searchTimer) || ((loading.value || loadingEarlier.value) && !reset)) return
@@ -277,10 +289,10 @@ async function refresh(reset = false, liveId, openUnread = false) {
     loading.value = false
     requestController.abort()
   }, 20000)
-  if (reset) { pendingFilterReset = false; messageFreshness.invalidate() }
+  if (reset) { cancelLocate(); messageScroller.stop(); pendingFilterReset = false; messageFreshness.invalidate() }
   const markFresh = messageFreshness.begin()
   const hasPendingLocate = Boolean(props.targetMessageId && locatedTarget !== `${props.targetMessageId}:${props.targetMessageSeq}`)
-  const follow = !messageScroller.isLocating() && ((reset && !hasPendingLocate) || (!reset && atBottom())), previousLast = [...messages.value].reverse().find(row => !row?.optimisticStatus)?.id
+  const previousLast = lastRealMessageId()
   if (reset) { earlierController?.abort(); loadingEarlier.value = false; loading.value = true; messages.value = []; replyTo.value = null; pendingNew.value = false }
   try {
     const opening = openUnread && !hasPendingLocate && !searchFiltering.value
@@ -313,8 +325,9 @@ async function refresh(reset = false, liveId, openUnread = false) {
       }
     }
     if (openUnread) unreadBoundary.value = data.firstUnreadId || null
-    if (data.firstUnreadId) autoScroll.pause()
+    if (opening && data.firstUnreadId) autoScroll.pause()
     storageReady.value = true; emit('access-confirmed'); error.value = ''; if (reset || !messages.value.length) hasEarlier.value = data.hasMore
+    const lastBeforeMerge = lastRealMessageId()
     if (!reset && !after && !searchFiltering.value) {
       // Only reconcile the interval covered by this response. Keep concurrent pushes.
       const returned = new Set(data.items.map(row => String(row.id)))
@@ -325,14 +338,14 @@ async function refresh(reset = false, liveId, openUnread = false) {
     merge([...missed, ...data.items])
     markFresh()
     void resumeQueue()
-    if (data.firstUnreadId) {
+    if (opening && data.firstUnreadId) {
       await nextTick()
       if (disposed || version !== requestVersion) return
       messageScroller.scrollTo(() => list.value, () => list.value?.querySelector('.chat-unread-divider'))
       if (data.hasNewer) void scheduleMessageRefresh()
       else if (atBottom()) void markRead()
-    } else if (follow) await goBottom()
-    else if (previousLast !== [...messages.value].reverse().find(row => !row?.optimisticStatus)?.id) pendingNew.value = true
+    } else if (reset && !hasPendingLocate && !messageScroller.isLocating()) await goBottom()
+    else if (!reset && BigInt(lastRealMessageId() || 0) > BigInt(lastBeforeMerge || 0)) await followNewMessages()
   } catch (e) {
     if (disposed || version !== requestVersion || e.code === 'ERR_CANCELED') return
     error.value = e.message || '加载讨论消息失败'; if ([503, 403, 404].includes(e.status || e.response?.status)) storageReady.value = false
@@ -345,12 +358,15 @@ async function loadEarlier() {
   earlierController?.abort()
   const request = new AbortController()
   earlierController = request
-  loadingEarlier.value = true; const version = requestVersion, height = list.value?.scrollHeight || 0
+  loadingEarlier.value = true; const version = requestVersion
   try {
     const params = searchParams(), signature = JSON.stringify(params)
     const data = await chatRequest(`${base}/messages`, { params: { ...params, before: firstId }, signal: request.signal })
     if (disposed || version !== requestVersion || signature !== JSON.stringify(searchParams())) return
-    merge(data.items); hasEarlier.value = data.hasMore; await nextTick(); if (list.value) list.value.scrollTop += list.value.scrollHeight - height
+    const restore = captureChatHistoryAnchor(list.value)
+    merge(data.items); hasEarlier.value = data.hasMore
+    await nextTick()
+    if (!disposed && version === requestVersion && props.active) restore()
   } catch (e) { if (!disposed && version === requestVersion && !request.signal.aborted) error.value = e.message } finally { if(version===requestVersion)loadingEarlier.value = false }
 }
 function newClientId() {
@@ -387,9 +403,8 @@ async function deliverOptimisticMessage(tempMessage) {
       keyword.value = ''
       await refresh(true)
     } else {
-      const follow = atBottom()
       merge([row], { replaceTempId: tempMessage.id })
-      if (follow) await goBottom()
+      await autoScroll.follow()
     }
   } catch (e) {
     const until = Math.min(tempMessage.networkRetryUntil || Infinity, networkRetryUntil(e))
@@ -493,6 +508,9 @@ const menuHandlers=computed(()=>({
 }))
 const discussionFilterKey = () => JSON.stringify([favoritesOnly.value, searchKind.value, searchSender.value, searchFormats.value, searchDates.value])
 watch([keyword, discussionFilterKey], ([value, filters], [, previousFilters]) => {
+  // 定位本身会清空筛选条件，只有新筛选才应中断这次定位。
+  if (searchFiltering.value) cancelLocate()
+  messageScroller.stop()
   pendingFilterReset = true
   clearTimeout(searchTimer); controller?.abort(); earlierController?.abort(); ++requestVersion
   loading.value = false; loadingEarlier.value = false
@@ -562,7 +580,12 @@ watch(() => props.active, active => {
     pollTimer = setInterval(() => {
       if (navigator.onLine && (++pollCount % 3 === 0 || !chatSocketHealthy())) void scheduleMessageRefresh()
     }, 15000 + Math.floor(Math.random() * 5000))
-  } else { messageScroller.stop(); controller?.abort(); ++requestVersion; loading.value = false; pruneMessageWindow() }
+  } else {
+    if (pendingLocate && !storageReady.value) locatedTarget = ''
+    cancelLocate()
+    messageScroller.stop(); controller?.abort(); earlierController?.abort()
+    ++requestVersion; loading.value = false; loadingEarlier.value = false; pruneMessageWindow()
+  }
 }, { immediate: true })
 async function refreshChangedMessage(id) {
   const version = requestVersion
@@ -587,12 +610,10 @@ const cleanup = [
     }
     const pushed = event.kind === 'message' && event.message ? normalizeLiveDiscussionMessage(event.message) : null
     if (pushed && props.active && storageReady.value && !loading.value && !searchFiltering.value) {
-      const follow = !messageScroller.isLocating() && atBottom()
       const previousLast = lastRealMessageId()
       const alreadyExists = messages.value.some(row => !isOptimisticMessage(row) && row.id === pushed.id)
       merge([pushed])
-      if (follow) void goBottom()
-      else if (!alreadyExists && previousLast !== lastRealMessageId()) pendingNew.value = true
+      if (!alreadyExists && previousLast !== lastRealMessageId()) void followNewMessages()
       return
     }
     messageFreshness.invalidate()
@@ -601,7 +622,7 @@ const cleanup = [
   }),
   ...['connected', 'chat_realtime_recovered'].map(event => subscribe(event, () => {
     messageFreshness.invalidate(); memberFreshness.invalidate()
-    if (!storageReady.value) return refresh(true, undefined, true)
+    if (!storageReady.value && !pendingLocate) return refresh(true, undefined, true)
     return scheduleMessageRefresh()
   })),
   subscribe('foreground', () => {
@@ -611,44 +632,82 @@ const cleanup = [
 ]
 watch(() => [props.active, props.targetMessageId, props.targetMessageSeq, loading.value, storageReady.value], ([active, id, seq, busy, ready]) => {
   const key = id ? `${id}:${seq}` : ''
-  if (active && id && !busy && ready && locatedTarget !== key) { locatedTarget = key; locate(id) }
+  if (active && id && (pendingLocate || (!busy && ready)) && locatedTarget !== key) { locatedTarget = key; void locate(id) }
 }, { flush: 'post' })
 const draft=useChatDraft(computed(()=>['discussion',props.projectId]),()=>({content:content.value,contentJson:contentJson.value,mentionSelection:mentionSelection.value,replyTo:replyTo.value,automaticQuoteMention:automaticQuoteMention.value,retryPayload:retryPayload.value}),data=>{content.value=data.content;contentJson.value=data.contentJson||null;mentionSelection.value=data.mentionSelection||{mentionedUserIds:[],mentionAll:false};replyTo.value=data.replyTo||null;automaticQuoteMention.value=data.automaticQuoteMention||null;retryPayload.value=data.retryPayload||null})
 onBeforeUnmount(() => {
+  cancelLocate()
   messageScroller.stop()
   disposed = true; controller?.abort(); earlierController?.abort(); optionsController?.abort(); clearInterval(pollTimer); clearTimeout(searchTimer)
   messageRefresh.stop(); cleanup.forEach(unsubscribe => unsubscribe())
 })
+function finishLocate(request) {
+  if (pendingLocate !== request) return
+  pendingLocate = undefined
+  if (request.loading) loading.value = false
+  // 已开始居中时由滚动器在布局稳定后解除锁定。
+  if (!messageScroller.isLocating()) autoScroll.setLocateLock(false)
+}
+function cancelLocate() {
+  const request = pendingLocate
+  if (!request) return
+  request.controller.abort()
+  finishLocate(request)
+}
 async function locate(id) {
+  if (!id || disposed || !props.active) return
+  cancelLocate()
+  messageScroller.stop()
   autoScroll.pause()
   autoScroll.setLocateLock(true)
-  messageScroller.stop()
-  const hadMessages = messages.value.length > 0
+  const request = { controller: new AbortController(), loading: false }
+  pendingLocate = request
+  const current = () => pendingLocate === request && props.active && !disposed
+  const { signal } = request.controller
+  const stopWatching = watchLocateInterrupt(list.value, cancelLocate, signal)
   try {
-    const target=String(id)
-    if(searchFiltering.value){closeSearch();await nextTick();clearTimeout(searchTimer);searchTimer=undefined;messages.value=[];hasEarlier.value=false}
-    if(!messages.value.some(row=>row.id===target)){
-      if (!hadMessages) loading.value = true
+    const target = String(id)
+    if (searchFiltering.value || pendingFilterReset) {
+      // 同一帧内切换目标时，下一次定位也要等筛选列表清空。
+      pendingFilterReset = true
+      closeSearch()
+      await nextTick()
+      if (!current()) return
+      clearTimeout(searchTimer)
+      searchTimer = undefined
+      pendingFilterReset = false
+      messages.value = []
+      hasEarlier.value = false
+    }
+    if (!messages.value.some(row => row.id === target)) {
+      request.loading = !messages.value.length
+      if (request.loading) loading.value = true
       const markFresh = messageFreshness.begin()
-      const data = await chatRequest(`${base}/messages`, { params: { around: target, limit: 50 } })
+      const data = await chatRequest(`${base}/messages`, { params: { around: target, limit: 50 }, signal })
+      if (!current()) return
       storageReady.value = true
       emit('access-confirmed')
       error.value = ''
       merge(data.items || [])
-      if (!hadMessages) hasEarlier.value = Boolean(data.hasMore)
+      if (request.loading) hasEarlier.value = Boolean(data.hasMore)
       markFresh()
     }
     await nextTick()
+    if (!current()) return
     const findTarget = () => list.value?.querySelector(`[data-message-id="${target}"]`)
     const element = findTarget()
     if (element) {
       messageScroller.scrollTo(() => list.value, findTarget)
       element.animate?.([{background:'#fef3c7'},{background:'transparent'}],{duration:2200})
-    } else {
-      autoScroll.setLocateLock(false)
     }
-  }catch(e){autoScroll.setLocateLock(false);error.value=e.detail||e.message||'定位消息失败';if([503,403,404].includes(e.status||e.response?.status))storageReady.value=false}
-  finally{if(!hadMessages)loading.value=false}
+  } catch (e) {
+    if (!current()) return
+    error.value = e.detail || e.message || '定位消息失败'
+    if ([503, 403, 404].includes(e.status || e.response?.status)) storageReady.value = false
+  } finally {
+    stopWatching()
+    finishLocate(request)
+  }
 }
 defineExpose({ openSearch: () => { searchOpen.value = true }, locate, addFiles:files=>{if(props.active&&storageReady.value&&!sending.value&&!retryPayload.value)return input.value?.addFiles(files)} })
 const resumeQueue = useNetworkReplay(props, outboxScope, deliverOptimisticMessage,
@@ -658,7 +717,7 @@ const localPreview = useChatLocal(props, () => "discussion", messages, storageRe
 <style scoped>.discussion-chat{position:relative}</style>
 <style scoped>
 .discussion-chat__message-main{display:flex;align-items:center;gap:6px}.discussion-chat__message.is-own .discussion-chat__message-main{flex-direction:row-reverse}.discussion-chat__message-main .discussion-chat__bubble{margin-left:0;max-width:min(680px,calc(100% - 34px))}.discussion-chat__message:hover .chat-message-more,.discussion-chat__message:focus-within .chat-message-more{opacity:1}.discussion-mention-highlight{background:#fef3c7;color:#92400e;border-radius:4px;padding:0 3px;font-weight:500}.discussion-chat__meta{flex-wrap:wrap}.discussion-chat__meta time{overflow-wrap:anywhere}
-.discussion-chat{display:flex;flex-direction:column;height:100%;min-height:0;background:var(--chat-stage-bg,#f4f6f9);color:var(--chat-text,#1e293b);font-size:13.5px}.discussion-chat__search{display:flex;gap:8px;padding:8px 12px;background:#fff;border-bottom:1px solid var(--chat-border,#e2e8f0)}.discussion-chat__timeline{flex:1;min-height:0;overflow-y:auto;padding:16px 20px;overflow-anchor:none}.discussion-chat__date{display:flex;justify-content:center;margin:18px 0}.discussion-chat__date>span{padding:2px 10px;border-radius:10px;background:#e8edf4;color:#64748b;font-size:11px;line-height:1.5}.discussion-chat__message{position:relative;padding-left:42px;margin:14px 0}.discussion-chat__message.is-own{padding-left:0}.discussion-chat__message.is-grouped{margin-top:-6px}.discussion-chat__avatar{position:absolute;left:0;top:1px;display:grid;place-items:center;width:32px;height:32px;border-radius:50%;background:#e3ebf5;color:#3b526b;font-size:12.5px;font-weight:600;border:1px solid #d5e0ee}.discussion-chat__meta{display:flex;align-items:center;gap:8px;margin-bottom:4px;color:#64748b;font-size:12px}.discussion-chat__meta strong{font-weight:600;color:#334155}.discussion-chat__meta time{font-size:11px;color:#94a3b8;font-variant-numeric:tabular-nums}.discussion-chat__bubble{width:fit-content;max-width:min(680px,84%);padding:10px 13px;border:1px solid var(--chat-bubble-border,#e5eaf0);border-radius:4px 12px 12px 12px;background:var(--chat-bubble-bg,#fff);box-shadow:var(--chat-bubble-shadow,0 1px 2px rgba(15,23,42,.04));overflow-wrap:anywhere}.discussion-chat__bubble p{white-space:pre-wrap;line-height:1.65;margin:0;user-select:text;color:#1e293b}.discussion-chat__message.is-own .discussion-chat__meta,.discussion-chat__message.is-own .discussion-chat__message-actions{justify-content:flex-end}.discussion-chat__message.is-own .discussion-chat__bubble{margin-left:auto;border-radius:12px 4px 12px 12px;background:var(--chat-bubble-own-bg,#e3ecf6);border-color:var(--chat-bubble-own-border,#ccd9e8)}.discussion-chat__message.is-mentioned .discussion-chat__bubble{background:var(--chat-bubble-mention-bg,#fef9ec);border-color:#f3d99b;border-left:3px solid var(--chat-bubble-mention-accent,#d97706)}.chat-urgent-badge{display:inline-flex;align-items:center;justify-content:center;margin-right:5px;padding:0 5px;height:18px;border-radius:4px;background:#fee2e2;color:#dc2626;font-size:11px;font-weight:600;line-height:18px;vertical-align:1px}.discussion-chat__message-actions{display:flex;gap:8px;opacity:0}.discussion-chat__message:hover .discussion-chat__message-actions,.discussion-chat__message:focus-within .discussion-chat__message-actions{opacity:1}.discussion-chat__message-actions .el-button{font-size:10px;color:#94a3b8}.discussion-chat__recalled,.discussion-chat__hint{text-align:center;color:#94a3b8;font-size:12px}.discussion-chat__composer{flex:none;margin:10px 14px 14px;padding:8px 12px 10px;border:1px solid #dce4ee;border-radius:12px;background:#fff;box-shadow:0 2px 8px rgba(15,23,42,.03);transition:border-color .14s ease,box-shadow .14s ease}.discussion-chat__composer:focus-within{border-color:var(--color-primary,#334155);box-shadow:0 0 0 3px rgba(51,65,85,.08)}.discussion-chat__composer :deep(.el-textarea__inner){box-shadow:none;background:#fff;padding:4px 2px;line-height:1.6;color:#1e293b}.discussion-chat__footer{display:flex;align-items:center;justify-content:flex-end;gap:8px;margin-top:6px}.discussion-chat__shortcut{margin-right:auto;font-size:11px;color:#94a3b8}.discussion-chat__reply{display:flex;align-items:center;justify-content:space-between;max-height:65px;overflow:auto;padding:6px 8px;background:#f1f5f9;font-size:12px;overflow-wrap:anywhere}.discussion-chat__error{color:#b91c1c;font-size:12px;margin:5px 0}.discussion-chat__new{align-self:center}@media(max-width:600px){.discussion-chat__shortcut{display:none}.discussion-chat__bubble{max-width:94%}.discussion-chat__timeline{padding:12px 10px}}
+.discussion-chat{display:flex;flex-direction:column;height:100%;min-height:0;background:var(--chat-stage-bg,#f4f6f9);color:var(--chat-text,#1e293b);font-size:13.5px}.discussion-chat__search{display:flex;gap:8px;padding:8px 12px;background:#fff;border-bottom:1px solid var(--chat-border,#e2e8f0)}.discussion-chat__timeline{flex:1;min-height:0;overflow-y:auto;padding:16px 20px}.discussion-chat__date{display:flex;justify-content:center;margin:18px 0}.discussion-chat__date>span{padding:2px 10px;border-radius:10px;background:#e8edf4;color:#64748b;font-size:11px;line-height:1.5}.discussion-chat__message{position:relative;padding-left:42px;margin:14px 0}.discussion-chat__message.is-own{padding-left:0}.discussion-chat__message.is-grouped{margin-top:-6px}.discussion-chat__avatar{position:absolute;left:0;top:1px;display:grid;place-items:center;width:32px;height:32px;border-radius:50%;background:#e3ebf5;color:#3b526b;font-size:12.5px;font-weight:600;border:1px solid #d5e0ee}.discussion-chat__meta{display:flex;align-items:center;gap:8px;margin-bottom:4px;color:#64748b;font-size:12px}.discussion-chat__meta strong{font-weight:600;color:#334155}.discussion-chat__meta time{font-size:11px;color:#94a3b8;font-variant-numeric:tabular-nums}.discussion-chat__bubble{width:fit-content;max-width:min(680px,84%);padding:10px 13px;border:1px solid var(--chat-bubble-border,#e5eaf0);border-radius:4px 12px 12px 12px;background:var(--chat-bubble-bg,#fff);box-shadow:var(--chat-bubble-shadow,0 1px 2px rgba(15,23,42,.04));overflow-wrap:anywhere}.discussion-chat__bubble p{white-space:pre-wrap;line-height:1.65;margin:0;user-select:text;color:#1e293b}.discussion-chat__message.is-own .discussion-chat__meta,.discussion-chat__message.is-own .discussion-chat__message-actions{justify-content:flex-end}.discussion-chat__message.is-own .discussion-chat__bubble{margin-left:auto;border-radius:12px 4px 12px 12px;background:var(--chat-bubble-own-bg,#e3ecf6);border-color:var(--chat-bubble-own-border,#ccd9e8)}.discussion-chat__message.is-mentioned .discussion-chat__bubble{background:var(--chat-bubble-mention-bg,#fef9ec);border-color:#f3d99b;border-left:3px solid var(--chat-bubble-mention-accent,#d97706)}.chat-urgent-badge{display:inline-flex;align-items:center;justify-content:center;margin-right:5px;padding:0 5px;height:18px;border-radius:4px;background:#fee2e2;color:#dc2626;font-size:11px;font-weight:600;line-height:18px;vertical-align:1px}.discussion-chat__message-actions{display:flex;gap:8px;opacity:0}.discussion-chat__message:hover .discussion-chat__message-actions,.discussion-chat__message:focus-within .discussion-chat__message-actions{opacity:1}.discussion-chat__message-actions .el-button{font-size:10px;color:#94a3b8}.discussion-chat__recalled,.discussion-chat__hint{text-align:center;color:#94a3b8;font-size:12px}.discussion-chat__composer{flex:none;margin:10px 14px 14px;padding:8px 12px 10px;border:1px solid #dce4ee;border-radius:12px;background:#fff;box-shadow:0 2px 8px rgba(15,23,42,.03);transition:border-color .14s ease,box-shadow .14s ease}.discussion-chat__composer:focus-within{border-color:var(--color-primary,#334155);box-shadow:0 0 0 3px rgba(51,65,85,.08)}.discussion-chat__composer :deep(.el-textarea__inner){box-shadow:none;background:#fff;padding:4px 2px;line-height:1.6;color:#1e293b}.discussion-chat__footer{display:flex;align-items:center;justify-content:flex-end;gap:8px;margin-top:6px}.discussion-chat__shortcut{margin-right:auto;font-size:11px;color:#94a3b8}.discussion-chat__reply{display:flex;align-items:center;justify-content:space-between;max-height:65px;overflow:auto;padding:6px 8px;background:#f1f5f9;font-size:12px;overflow-wrap:anywhere}.discussion-chat__error{color:#b91c1c;font-size:12px;margin:5px 0}.discussion-chat__new{align-self:center}@media(max-width:600px){.discussion-chat__shortcut{display:none}.discussion-chat__bubble{max-width:94%}.discussion-chat__timeline{padding:12px 10px}}
 </style>
 
 <style scoped src="./chatQuotes.css" />

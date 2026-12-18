@@ -25,6 +25,23 @@ export function sumAuditMoney(values){
   }
   return Object.fromEntries(Object.entries(result).map(([currency,value])=>[currency,quotationMoney(value)]))
 }
+// 查账与追账共用同一份分币种小计。展示位数只应用于汇总结果，不能先舍入每条流水。
+export function auditMoneyRows(rows){
+  return [
+    {label:'应收金额',kind:'subtotal',amounts:sumAuditMoney(rows.map(row=>row.amounts))},
+    {label:'实收金额',kind:'subtotal',amounts:sumAuditMoney(rows.map(row=>row.received))},
+    {label:'付款差额',kind:'subtotal',gap:true,amounts:sumAuditMoney(rows.map(row=>row.difference))},
+  ]
+}
+export function auditOutstanding(row){
+  const balances={}
+  for(const [currency,amount] of Object.entries(row.amounts||{})){
+    const due=quotationLineCents({quantity:1,unit_price:amount},6)
+    const received=quotationLineCents({quantity:1,unit_price:row.received?.[currency]??0},6)
+    if(due!=null&&received!=null)balances[currency]=quotationMoney(due>received?due-received:0n)
+  }
+  return balances
+}
 function project(row){
   return {id:String(row.id),rootId:String(get(row,'rootId')||row.id),orderNo:get(row,'orderNo')||'',
     projectName:get(row,'projectName')||'-',clientId:get(row,'clientId'),clientShortName:get(row,'clientShortName')||'—',

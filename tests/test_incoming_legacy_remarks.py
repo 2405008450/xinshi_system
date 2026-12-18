@@ -1,5 +1,6 @@
 """旧进账只读补显备注。全部数据来自隔离的 SQLite 内存库。"""
 from copy import deepcopy
+from datetime import datetime
 from uuid import uuid4
 
 from sqlalchemy import event
@@ -100,6 +101,82 @@ def test_mismatched_extraction_or_image_never_inherits_another_note(environment)
     assert [r['transaction_remark'] for r in data]==['','']
 
 
+def test_missing_amount_reads_only_the_same_extraction_row_without_posting(environment, monkeypatch):
+    db,(actor,*_) = environment
+    monkeypatch.setattr(payments,'now',lambda:datetime(2026,12,18,tzinfo=payments.ZONE))
+    image = str(uuid4())
+    original = table('旧提取')
+    original['rows'][1][1]['text'] = '358.000'
+    current = table(*['新提取']*8,stamp=LATEST)
+    current['rows'][1][1]['text'] = '+1,358.00'
+    current['rows'][2][1]['text'] = ''
+    current['rows'][3][1]['text'] = '-100'
+    base = dict(image=image,payer='测试付款人',at='2026-12-15T10:20:00+08:00',
+                transaction_fields=[],transaction_remark_items=[],reason='请核实收支列及金额')
+    entries = [dict(base,line=-1,source_event=0,source_line=2),dict(base,line=2),dict(base,line=3),
+               dict(base,line=4),dict(base,line=5,payer='另一户名'),dict(base,line=6,manual_edit=True),
+               dict(base,line=7,at='2026-12-15T10:20:01+08:00'),dict(base,line=8,counterparty='123'),
+               dict(base,line=9,extracted_at=FIRST)]
+    receipt = save(db,actor,{image:current,'_incoming':entries,
+                             '_events':[dict(action='提取',image=image,at=FIRST,table=original)]})
+    db.commit()
+    saved = deepcopy(receipt.results)
+    cached = deepcopy(payments.records(db))
+    rows = api.incoming(db,actor)
+    assert {r['line']:r['possible_income'] for r in rows if 'possible_income' in r}=={-1:'358.00',2:'1358.00'}
+    assert all(not any(r.get(k) for k in ('amount','target','fingerprint','unverified_amount')) for r in rows)
+    assert payments.records(db)==cached and not db.dirty
+    db.expire(receipt)
+    assert receipt.results==saved
+
+
+def test_merged_income_and_expense_display_only_single_amount_from_its_own_cell(environment, monkeypatch):
+    db,(actor,*_) = environment
+    monkeypatch.setattr(payments,'now',lambda:datetime(2026,12,18,tzinfo=payments.ZONE))
+    image = str(uuid4())
+    header = ['交易时间↑','币种','收入 φ 支出','对方账号','对方户名','余额']
+    values = ['358.0000','＋￥1,358.00','35 8.00','358.00 20.00','','-358.00','358.00','358.00']
+    body = [['2026-12-15 10:20:00','人民币',v,'001','测试付款人','99,999.00'] for v in values]
+    body[-2][1] = '美元'
+    source = dict(rows=[[dict(text=text) for text in row] for row in [header,*body]],read_at=FIRST)
+    source['rows'][-1][2]['colspan'] = 2
+    entries = [dict(image=image,line=i,payer='测试付款人',counterparty='001',
+                    at='2026-12-15T10:20:00+08:00',transaction_fields=[],transaction_remark_items=[],
+                    reason='请核实收支列及金额') for i in range(2,len(body)+2)]
+    receipt = save(db,actor,{image:source,'_incoming':entries},account='sh_gf')
+    db.commit()
+    saved = deepcopy(receipt.results)
+    rows = api.incoming(db,actor)
+    assert {r['line']:r['unverified_amount'] for r in rows if 'unverified_amount' in r}=={2:'358.00'}
+    assert {r['line']:r['possible_income'] for r in rows if 'possible_income' in r}=={3:'1358.00'}
+    assert all(not any(r.get(k) for k in ('amount','target','fingerprint','duplicate_payment')) for r in rows)
+    assert not db.dirty and receipt.results==saved and not payments.index(db)
+
+
+def test_payer_candidates_are_read_only_and_belong_to_same_extraction(environment):
+    db,(actor,*_) = environment
+    image = str(uuid4())
+    old, latest = table('旧'), table('新','已订正','错行',stamp=LATEST)
+    old['rows'][1][2]['ocr_candidates'] = ['测试原付款人']
+    for cells in latest['rows'][1:]:
+        cells[2]['ocr_candidates'] = ['测试新付款人']
+    base = dict(image=image,payer='测试付款人',payer_review=True,transaction_fields=[],
+                transaction_remark_items=[],extracted_at=LATEST)
+    entries = [dict(base,line=2),dict(base,line=3,manual_edit=True),dict(base,line=4,payer='其他付款人'),
+               dict(base,line=-1,source_event=0,source_line=2,extracted_at=FIRST),
+               dict(base,line=-2,source_event=0,source_line=2)]
+    receipt = save(db,actor,{image:latest,'_incoming':entries,
+        '_events':[dict(action='原存档',image=image,table=old,at=FIRST)]})
+    db.commit()
+    saved = deepcopy(receipt.results)
+    rows = api.incoming(db,actor)
+    assert {r['line']:r['payer_candidates'] for r in rows if 'payer_candidates' in r} == {
+        2:['测试新付款人'],-1:['测试原付款人']}
+    assert all(r.get('payer')=='测试付款人' for r in rows if r['line'] in (2,-1))
+    assert not any(r.get('fingerprint') or r.get('target') for r in rows)
+    assert not db.dirty and receipt.results==saved
+
+
 def test_legacy_lookup_is_batched_and_skips_different_days_and_existing_keys(environment):
     db,(actor,*_) = environment
     for n in range(105):
@@ -125,3 +202,28 @@ def test_legacy_lookup_is_batched_and_skips_different_days_and_existing_keys(env
         assert len(queries)==2
     finally:
         event.remove(engine,'before_cursor_execute',collect)
+
+
+def test_old_conflicting_expense_is_history_evidence_only(environment,monkeypatch):
+    db,(actor,*_) = environment
+    monkeypatch.setattr(payments, 'now', lambda:datetime(2026,12,18,tzinfo=payments.ZONE))
+    image = str(uuid4())
+    cells = [['交易时间','币种','收入','支出','对方账号','对方户名','余额','摘要','备注'],
+             ['2026-12-15 10:20:00','人民币','358.00','1','001','测试付款人','900','测试','']]
+    source = dict(layout='bank_columns',uncertain=[],read_at=FIRST,
+                  rows=[[dict(text=value) for value in row] for row in cells])
+    entry = dict(image=image, line=2, extracted_at=FIRST, at='2026-12-15T10:20:00+08:00',
+                 counterparty='001', payer='测试付款人', reason='请核实收支列及金额',
+                 transaction_fields=[],transaction_remark_items=[])
+    receipt = save(db,actor,{image:source,'_incoming':[entry]})
+    db.commit()
+    saved = deepcopy(receipt.results)
+    for filters in ({},{'include_overwritten':True},{'extraction_day':FIRST[:10]}):
+        row, = api.incoming(db,actor,**filters)
+        assert row['match_status']=='识别异常，待核实'
+        assert row['ocr_income']=='358.00'
+        assert '收入 358.00 元、支出 1.00 元' in row['recognition_issue']
+        assert not any(row.get(k) for k in ('amount','fingerprint','target','duplicate_payment','possible_income'))
+    assert not db.dirty and not payments.index(db)
+    assert not payments.records(db)[0].get('ocr_income')
+    assert receipt.results==saved

@@ -7,19 +7,47 @@ import {paymentConfirmationForm,fixFirstDepositStage,clearPaymentSelection,switc
 import {paymentDetailsForm,paymentDetailsPayload,paymentDetailsSignature} from '../src/utils/paymentDetails.js'
 import {businessPaymentForm,businessPaymentPayload} from '../src/utils/businessFinancePayment.js'
 import {clearFinanceForm} from '../src/utils/clearFinanceForm.js'
+import {formatFinanceAmount,saveClientAmountSettings} from '../src/utils/financeAmountDisplay.js'
 
-function editor(t){
+test('进账核对分期使用进度款编号回显，表单不将核对期次写回付款计划',()=>{
+  for(const source of [{incoming_matched:true,mid_no:2},{incomingMatched:true,midNo:2}]){
+    const draft=paymentDetailsForm([{stage_type:'mid',...source}])
+    assert.equal(draft[0].incoming_matched,true)
+    assert.equal(draft[0].mid_no,2)
+    assert.equal(draft[0].stage_no,1)
+    assert.equal('mid_no' in paymentDetailsPayload(draft)[0],false)
+  }
+})
+
+function editor(t,props={matchOrders:[],canConfirm:true}){
   const scope=effectScope();t.after(()=>scope.stop())
   const form=ref({paymentConfirmation:paymentConfirmationForm({isPaid:true,paymentOption:'deposit'}),paymentDraft:[]})
   const emitted=[]
-  const ctx={form,computed,ref,watch,paymentConfirmationForm,fixFirstDepositStage,clearPaymentSelection,emitted,
-    defineProps:()=>({matchOrders:[],canConfirm:true}),defineEmits:()=>(...args)=>emitted.push(args)}
+  const ctx={form,computed,ref,watch,paymentConfirmationForm,fixFirstDepositStage,clearPaymentSelection,emitted,formatFinanceAmount,
+    defineProps:()=>props,defineEmits:()=>(...args)=>emitted.push(args)}
   vm.createContext(ctx)
   const source=readFileSync(new URL('../src/components/common/PaymentRegistrationFields.vue',import.meta.url),'utf8')
   const script=source.split('<script setup>')[1].split('</script>')[0].replace(/^import .*$/gm,'').replace(/^const form=defineModel.*$/gm,'')
   scope.run(()=>vm.runInContext(script,ctx))
   return ctx
 }
+
+test('客户付款金额按各自小数位显示，保留分币种实收原值',t=>{
+  const store=new Map([['user_id','payment-display']])
+  const original=Object.getOwnPropertyDescriptor(globalThis,'localStorage')
+  Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{getItem:key=>store.get(key),setItem:(key,value)=>store.set(key,value)}})
+  t.after(()=>{if(original)Object.defineProperty(globalThis,'localStorage',original);else delete globalThis.localStorage})
+  saveClientAmountSettings('client-A',{total:0})
+  saveClientAmountSettings('client-B',{total:4})
+  const props={clientId:'client-A',module:'translation',currencyOptions:['CNY','USD'],matchOrders:[],canConfirm:true}
+  const ctx=editor(t,props)
+  const payments=[{currency:'CNY',actual_amount:1.55},{currency:'USD',actual_amount:3.25}]
+  ctx.form.value.paymentDraft=payments
+  assert.equal(ctx.total('actual_amount'),'CNY 2 / USD 3')
+  props.clientId='client-B'
+  assert.equal(ctx.total('actual_amount'),'CNY 1.5500 / USD 3.2500')
+  assert.deepEqual(payments.map(row=>row.actual_amount),[1.55,3.25])
+})
 
 test('进账核对全款不可重新确认或清除，普通全款仅有金额匹配仍可确认',async t=>{
   const ctx=editor(t)

@@ -43,6 +43,7 @@
             <template #header><strong>客户结算设置</strong></template>
             <InterpretationCustomerPreferences module="all" :client-id="clientId" :can-write="canWrite" />
           </el-card>
+          <ClientAmountSettings class="finance-extra" :client-id="clientId" />
           <details class="finance-extra" @toggle="termsOpen=$event.target.open">
             <summary><strong>客户付款账期</strong></summary>
             <div v-if="termsOpen" class="terms-row">
@@ -89,6 +90,7 @@ import {hasPermission} from '@/utils/permission'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 import CustomerInvoiceManagement from './CustomerInvoiceManagement.vue'
 import ClientFinanceRates from './ClientFinanceRates.vue'
+import ClientAmountSettings from './ClientAmountSettings.vue'
 import ClientFinanceProjects from './ClientFinanceProjects.vue'
 import CustomerStatementTaxPreference from './CustomerStatementTaxPreference.vue'
 import SubClientFinancePreferences from './SubClientFinancePreferences.vue'

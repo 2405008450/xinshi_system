@@ -70,7 +70,8 @@ def run():
   dialog.screenshot(path=str(OUT/'statement-history-return.png'),animations='disabled')
   dialog.get_by_role('button',name='返回所选对账单（2）',exact=True).click();expect(dialog).not_to_be_visible();assert set(page.evaluate('window.demo.returned.value'))=={'board-current','board-second'}
   page.evaluate("window.demo.show('display')")
-  page.get_by_role('button',name='显示设置',exact=True).click();expect(page.get_by_text('单价小数位数',exact=True)).to_be_visible()
+  page.get_by_role('button',name='显示设置',exact=True).click();expect(page.get_by_text('显示栏目',exact=True)).to_be_visible()
+  expect(page.get_by_text('单价小数位数',exact=True)).to_have_count(0)
   page.screenshot(animations='disabled',path=str(OUT/'statement-display-settings.png'))
   page.mouse.click(30,30)
   page.evaluate("window.demo.set('translation');window.demo.show('workspace')")

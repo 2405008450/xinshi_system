@@ -1,0 +1,153 @@
+"""按结算单元比较进账。单项金额只用来定位，收款仍挂在原结算单元上。"""
+from collections import defaultdict
+from datetime import datetime
+from decimal import Decimal
+
+
+def pricing(unit, members, code, bases, projects):
+    """仅在本次查询中缓存金额，避免把整份价格资料写入截图历史。"""
+    statement = bool(unit.get('statement_totals'))
+    items = []
+    for member in members:
+        uid = str(member['id'])
+        totals = member.get('billing_totals') or {}
+        if set(totals) != {code} or totals[code] is None:
+            continue
+        child = getattr(projects.get(uid), 'sub_client_id', None)
+        items.append((uid, member.get('order_no') or '', str(child or ''), Decimal(str(totals[code]))))
+    complete = len(items) == len(unit['ledger_root_ids']) and bool(items)
+    return dict(statement=statement, items=items, bases=bases,
+                total=sum(item[-1] for item in items) if complete else None)
+
+
+def restrict_payer(option, directory, uid):
+    """合并单有多个子客户时，不能拿另一个子客户的单项自动入账。"""
+    key = str(uid)
+    if key not in getattr(directory, 'roots', {}) or '_pricing' not in option:
+        return option
+    prices = option['_pricing']
+    items = [item for item in prices['items'] if item[2] == key or directory.parents.get(item[2]) == key]
+    return dict(option, _pricing=dict(prices, items=items))
+
+
+def _hit(prices, due, received, amount, occupied):
+    """返回层级、依据、单项标识、订单号。必须先跨全部结算单元比层级，再处理同层重名。"""
+    statement = prices.get('statement')
+    if due == amount:
+        return (1, '有效对账单最终金额', '', '') if statement else (4, '结算单元应收合计', '', '')
+    total = prices.get('total')
+    if amount == total:
+        return (2 if statement else 4, '项目计费金额合计', '', '')
+    used = {r['target'].get('matched_root') for r in occupied}
+    matched = [item for item in prices.get('items', ()) if item[-1] == amount]
+    if matched:
+        for root, number, _, _ in matched:
+            if root not in used:
+                return (3 if statement else 5, '项目计费金额', root, number)
+        return (3 if statement else 5, '该项目已有收款', '', '')
+    if received > 0:
+        if amount + received == due:
+            return (6, '应收金额－实收金额', '', '')
+        for label, base in prices.get('bases', ()):
+            if amount + received == base:
+                return (6, label+'－实收金额', '', '')
+    return None
+
+
+def _current(option, occupied, code):
+    # 本张图内的前几笔还没有写入数据库，不能重复叠加历史进账或只关联的手工实付。
+    new = [r for r in occupied if r.get('_batch_credit') and not r.get('registered_link')
+           and r['target']['key'] == option['key'] and (r.get('currency') or 'CNY') == code]
+    if not new:
+        return option
+    received = Decimal(option['received']) + sum(Decimal(r['amount']) for r in new)
+    return dict(option, paid=True, received=format(received,'.2f'),
+                remaining=format(max(0, Decimal(option['amount'])-received),'.2f'),
+                full=option['full'] or any(r.get('stage','full') in ('full','final') for r in new),
+                has_progress=True, deposit_currency=code,
+                prior_at=max([option.get('prior_at') or '', *[r['at'] for r in new]]))
+
+
+def ranked_matches(row, options, previous, *, require_unique=False):
+    """按层挑选可登记的款项。差额只用同币种的实收，预定付款不冲减应收。"""
+    from incoming_payments import prior_match, PROGRESS_REVIEW
+    amount = Decimal(row['amount'])
+    code = row.get('currency') or 'CNY'
+    at = datetime.fromisoformat(row['at'])
+    by_root = defaultdict(list)
+    for payment in previous:
+        if payment.get('target') and not payment.get('excluded'):
+            for root in payment['target']['roots']:
+                by_root[root].append(payment)
+    choices, skipped = defaultdict(list), []
+    for original in options:
+        if (original['date'] > row['at'][:10] or row.get('date_only') and original['date'] == row['at'][:10]
+                or original['created'] and datetime.fromisoformat(original['created']) > at):
+            continue
+        occupied = list({id(p):p for root in original['roots'] for p in by_root.get(root, ())}.values())
+        option = _current(original, occupied, code)
+        due = Decimal(option['amount'])
+        received = Decimal(option.get('received') or '0')
+        if due <= 0 or amount <= 0:
+            continue
+        hit = _hit(option.get('_pricing', {}), due, received, amount, occupied)
+        if not hit:
+            continue
+        level, basis, root, number = hit
+        target = {k:v for k,v in option.items() if k != '_pricing'}
+        remaining = due-received
+        active = [p for p in occupied if not p.get('registered_link')]
+        if (option.get('full') or remaining <= 0 or received < 0
+                or any(p['target']['key'] != option['key'] or (p.get('currency') or 'CNY') != code
+                       or p.get('stage', 'full') in ('full','final') for p in active)):
+            skipped.append((level,target))
+            continue
+        prior = prior_match(row, option, occupied)
+        review = ''
+        if prior == 'progress':
+            review = PROGRESS_REVIEW
+        elif prior == 'deposit':
+            target['possible_deposit_refund'] = True
+        elif (not received and (option['paid'] or occupied)) or basis == '该项目已有收款':
+            skipped.append((level,target))
+            continue
+        elif received and (option.get('deposit_currency', code) != code
+                or not root and option.get('prior_at') and datetime.fromisoformat(option['prior_at']) > at):
+            review = '已收款的币种或交易先后顺序需人工核实'
+        elif amount != remaining and (not root or amount > remaining):
+            review = f'{basis}命中 {code} {amount:.2f}，与有效待收 {code} {remaining:.2f} 不一致，请人工核实'
+        if prior == 'deposit' or not received and amount == due:
+            stage = 'full'
+        elif amount == remaining:
+            # 撤销过的前序项目款重新入账时，原尾款会随之恢复，不能再生成第二笔尾款。
+            restores_tail = any(p.get('stage') == 'mid' and p['target'].get('prior_incoming')
+                                and p['at'] > row['at'] for p in active)
+            stage = 'mid' if restores_tail else 'final'
+        else:
+            stage = 'mid'
+        if option.get('missing_projects'):
+            # 已填小计不代表最终应收；同金额有完整匹配时优先完整单元。
+            stage = 'mid'
+            if basis == '结算单元应收合计':
+                basis = '已填项目小计'
+        if '_pricing' in option:
+            target.update(match_level=level, match_basis=basis, matched_stage=stage,
+                          remaining_after=format(max(0,remaining-amount),'.2f'))
+            if root:
+                target.update(matched_root=root, matched_order=number)
+            if stage == 'final':
+                # 以后撤销前一笔时，尾款不能独自维持整单已付状态。
+                target['prior_incoming'] = format(sum((Decimal(p['amount']) for p in active), Decimal(0)), '.2f')
+        choices[level + (6 if option.get('missing_projects') else 0)].append((target,review))
+    if not choices:
+        return [], [o for _,o in skipped], ''
+    level = min(choices)
+    hits = choices[level]
+    available = [o for o,reason in hits if not reason]
+    possible = [o for o,_ in hits] + [o for rank,o in skipped if rank == level]
+    if require_unique and available:
+        keys = {o['key'] for o in possible}
+        if len(keys) > 1:
+            return [], possible, f'同名母子客户有 {len(keys)} 个同额结算单元，请人工选择'
+        available = available[:1]
+    return available, possible, '' if available else hits[0][1]

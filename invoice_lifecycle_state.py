@@ -19,7 +19,7 @@ def actor_value(actor,at):
 
 
 def add_event(invoice,kind,actor,at,**details):
-    event={'id':str(uuid4()),'kind':kind,**actor_value(actor,at),**details}
+    event={**actor_value(actor,at),'id':str(uuid4()),'actor_id':str(actor.id),'kind':kind,**details}
     invoice.setdefault('events',[]).append(event)
     return event
 
@@ -33,13 +33,25 @@ def ensure_cycles(invoice):
     return invoice['cycles']
 
 
+def delete_cycle_proofs(invoice,cycle,actor,at):
+    """Remove the editable contents, retaining the round and the complete evidence in its audit log."""
+    from fastapi import HTTPException
+    proofs='\n'.join(item for item in (cycle.get('proofs'),cycle.get('red_proofs')) if item)
+    if not proofs:
+        raise HTTPException(409,'该轮发票存储框已清空，请重新加载')
+    add_event(invoice,'invoice_proofs_deleted',actor,at,cycle=cycle['number'],proofs=proofs,status=cycle.get('invoice_status'),
+              request_number=cycle.get('request_number'),adjustment_number=cycle.get('adjustment_number'))
+    cycle.update(proofs='',red_proofs='',deleted_by=actor_value(actor,at))
+    if cycle is invoice['cycles'][-1]:
+        invoice['proofs']=''
+
+
 def write_invoice(previous,data,actor,at):
     result=deepcopy(previous or {})
     old_status=result.get('invoice_status','unissued');old_proofs=result.get('proofs','')
     cycles=ensure_cycles(result)
     incoming=data.get('invoice_status',old_status)
     refs=lambda value:set(re.findall(r'screenshot://([0-9a-fA-F-]{36})#[0-9a-fA-F]{64}',value or ''))
-    files_changed=refs(data.get('proofs',old_proofs))!=refs(old_proofs)
     from fastapi import HTTPException
     if status_base(incoming) in ('voided','red_credited','closed_mixed') and incoming!=old_status:
         raise HTTPException(409,'作废和红冲必须通过需求、回执及执行流程处理')
@@ -47,7 +59,7 @@ def write_invoice(previous,data,actor,at):
         raise HTTPException(409,'重开状态由发票流程自动生成')
     if status_base(old_status) in ('voided','red_credited'):
         # A new invoice belongs to a new storage box; never erase the original invoice.
-        if is_issued(incoming) or data.get('proofs')!=old_proofs:
+        if is_issued(incoming) or data.get('proofs',old_proofs)!=old_proofs:
             if not is_issued(incoming):raise HTTPException(409,'重开发票请上传新票并登记开票状态')
             if not result.get('pending_issue_request'):
                 from fastapi import HTTPException
@@ -55,16 +67,36 @@ def write_invoice(previous,data,actor,at):
             cycles.append({'number':len(cycles)+1,'proofs':'','red_proofs':'',
                 'origin':'void' if old_status=='voided' else 'red',
                 'request_number':result['pending_issue_request'],'invoice_status':'unissued'})
+        elif incoming==old_status:
+            result.update(data)
+            return result
     current=cycles[-1]
+    # Compare against this round only. A reissue starts an empty round.
+    original=current.get('proofs') or ''
+    proofs=data.get('proofs',original)
+    removed=refs(original)-refs(proofs)
+    uploaded=refs(proofs)-refs(original)
+    if proofs!=original and status_base(incoming) not in ('voided','red_credited'):
+        if not proofs.strip() and original:
+            delete_cycle_proofs(result,current,actor,at)
+            proofs=''
+        else:
+            if removed:
+                add_event(result,'invoice_attachments_deleted',actor,at,cycle=current['number'],proofs=original)
+            current.pop('deleted_by',None)
+            add_event(result,'invoice_uploaded' if uploaded else 'invoice_notes_updated',actor,at,
+                      cycle=current['number'],proofs=proofs)
+    if result.get('multi_request_id') and status_base(incoming) not in ('voided','red_credited'):
+        current['multi_request_id']=result['multi_request_id']
+        current['request_number']=result.get('request_number')
+    elif not current.get('request_number') and result.get('request_number'):
+        current['request_number']=result['request_number']
     if is_issued(incoming) and current.get('origin'):
         count=current['number']-1
         incoming=('reissued_void' if current['origin']=='void' else 'reissued_red')+(f':{count}' if count>1 else '')
     result.update(data,invoice_status=incoming)
-    current.update(proofs=data.get('proofs',current.get('proofs','')),invoice_status=incoming)
-    if data.get('proofs')!=old_proofs:
-        add_event(result,'invoice_uploaded' if files_changed else 'invoice_notes_updated',actor,at,cycle=current['number'],proofs=data.get('proofs',''))
-        if files_changed and is_issued(incoming):current['issued_by']=actor_value(actor,at)
-    if is_issued(incoming) and (incoming!=old_status or files_changed):
+    current.update(proofs=proofs,invoice_status=incoming)
+    if is_issued(incoming) and (incoming!=old_status or uploaded):
         current.setdefault('issued_at',None)
         if not current['issued_at']:current['issued_at']=at.isoformat()
         current['issued_by']=actor_value(actor,at)

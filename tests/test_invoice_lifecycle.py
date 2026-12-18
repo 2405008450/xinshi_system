@@ -62,3 +62,26 @@ def test_note_only_edit_keeps_actual_issuer_and_unknown_legacy_issue_date():
     assert edited['events'][-1]['kind']=='invoice_notes_updated'
     legacy=write_invoice({'invoice_status':'issued','proofs':'旧说明'},dict(invoice_status='issued',proofs='新说明'),other,at)
     assert legacy['issued_at'] is None and legacy['issued_by'] is None
+
+
+def test_deletion_preserves_issuer_status_and_original_files_and_does_not_relabel_reissues():
+    issuer=actor();editor=actor('操作员');at=datetime(2026,12,18,20,tzinfo=TZ)
+    first='screenshot://'+str(uuid4())+'#'+'1'*64
+    second='screenshot://'+str(uuid4())+'#'+'2'*64
+    proofs='原备注\n'+first+'\n'+second
+    initial=write_invoice({'multi_request_id':'joint'},dict(invoice_status='issued',proofs=proofs),issuer,at)
+    changed=write_invoice(initial,dict(invoice_status='issued',proofs=first),editor,at)
+    assert changed['issued_by']==initial['issued_by']
+    assert next(e for e in changed['events'] if e['kind']=='invoice_attachments_deleted')['proofs']==proofs
+    cleared=write_invoice(changed,dict(invoice_status='issued',proofs=''),editor,at)
+    assert cleared['issued_by']==initial['issued_by'] and cleared['invoice_status']=='issued'
+    assert cleared['events'][-1]['kind']=='invoice_proofs_deleted' and cleared['events'][-1]['proofs']==first
+    assert cleared['cycles'][0]['deleted_by']['name']=='操作员'
+    assert write_invoice(cleared,dict(invoice_status='issued',proofs=''),editor,at)==cleared
+    again=write_invoice(cleared,dict(invoice_status='issued',proofs=second),issuer,at)
+    assert 'deleted_by' not in again['cycles'][0]
+    closed=finish_adjustment(again,'void','',editor,at,'IV-261218-001')
+    closed.update(pending_issue_request='IR-261218-002',multi_request_id='replacement')
+    reissued=write_invoice(closed,dict(invoice_status='issued',proofs=first),issuer,at)
+    assert [c['multi_request_id'] for c in reissued['cycles']]==['joint','replacement']
+    assert sum(e['kind']=='invoice_proofs_deleted' for e in reissued['events'])==1

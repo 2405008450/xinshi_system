@@ -132,7 +132,7 @@
         <el-button v-if="unreadMentions.length" class="chat-mention-jump" size="small" type="warning" @click="nextUnreadMention">{{ unreadMentions.length }} 条消息@了你</el-button>
         <el-scrollbar ref="chatListRef" v-loading="messagesLoading" class="chat-list chat-list--conversation" :data-chat-first-screen="timelineReady && !messagesLoading ? '' : null" @scroll="handleConversationScroll">
           <div v-if="messages.length" class="chat-conversation">
-            <div v-if="loadingEarlier" class="chat-conversation__notice">正在加载更早的消息…</div>
+            <div v-if="loadingEarlier" class="chat-conversation__notice chat-conversation__loading">正在加载更早的消息…</div>
             <div v-else-if="!hasEarlierMessages && messages.length > conversationPageSize" class="chat-conversation__notice">已经到最早的消息了</div>
             <template v-for="item in conversationItems" :key="item.key">
               <ChatUnreadDivider v-if="item.message && item.message.id === unreadBoundary && !item.message.recalledAt" />
@@ -676,6 +676,8 @@ import RichTextComposer from '@/components/RichTextComposer.vue'
 import RichTextContent from '@/components/RichTextContent.vue'
 import { richTextHasImages } from '@/utils/richTextImages'
 import { createChatMessageScroller } from '@/utils/chatMessageScroll'
+import { captureChatHistoryAnchor } from '@/utils/chatHistoryAnchor'
+import { watchLocateInterrupt } from '@/utils/chatLocateInterrupt'
 
 const props = defineProps({
   targetMessageId: { type: String, default: '' },
@@ -1131,9 +1133,21 @@ const positionUnread = () => messageScroller.scrollTo(getScrollWrap, () => getSc
 watch(() => props.accessPending, pending => {
   if (!pending && props.active && !props.targetMessageId && unreadBoundary.value) positionUnread()
 }, { flush: 'post' })
-const scrollConversationToBottom = () => { messageScroller.stop(); return autoScroll.bottom() }
+let locateController
+const cancelLocate = () => {
+  messageScroller.stop()
+  if (!locateController) return
+  ++conversationLoadVersion
+  locateController.abort()
+  locateController = null
+  messagesLoading.value = false
+  autoScroll.setLocateLock(false)
+}
+const scrollConversationToBottom = () => { cancelLocate(); return autoScroll.bottom() }
 
 const conversationLoadLatest = async ({ scrollToEnd = true, openUnread = false } = {}) => {
+  cancelLocate()
+  loadingEarlier.value = false
   if (!props.projectId) {
     messages.value = []
     pagination.total = 0
@@ -1162,7 +1176,7 @@ const conversationLoadLatest = async ({ scrollToEnd = true, openUnread = false }
     historyHasOlder.value = !!res?.hasOlder
     pendingNewCount.value = 0
     markFresh()
-    await ensureAttachmentUrls(messages.value)
+    void ensureAttachmentUrls(messages.value)
     if (scrollToEnd) {
       await nextTick()
       if (version !== conversationLoadVersion) return
@@ -1189,66 +1203,36 @@ const historySenders = computed(() => userOptions.value.map(user => ({
 })))
 
 // 滚动到顶部加载更早消息，并保持原滚动锚点不跳动。
-const loadMessagesBeforeAnchor = async () => {
-  const oldest = messages.value[0]
-  if (!oldest?.createdAt || !oldest?.id) return
-  loadingEarlier.value = true
-  const wrap = getScrollWrap()
-  autoScroll.pause()
-  const prevHeight = wrap?.scrollHeight || 0
-  const prevTop = wrap?.scrollTop || 0
-  try {
-    const res = await getProjectChatMessages(props.projectId, {
-      before_created_at: oldest.createdAt,
-      before_id: oldest.id,
-      limit: conversationPageSize,
-    }, props.projectType)
-    const existingIds = new Set(messages.value.map(item => String(item.id)))
-    const older = (Array.isArray(res?.items) ? res.items : []).filter(item => !existingIds.has(String(item.id)))
-    if (older.length) {
-      messages.value = [...older, ...messages.value]
-      await ensureAttachmentUrls(older)
-    }
-    historyHasOlder.value = !!res?.hasOlder
-    await nextTick()
-    if (wrap) wrap.scrollTop = wrap.scrollHeight - prevHeight + prevTop
-  } catch (error) {
-    ElMessage.error(getLocalizedErrorMessage(error, '加载更早的消息失败'))
-  } finally {
-    loadingEarlier.value = false
-  }
-}
-
 const loadEarlierMessages = async () => {
   if (!props.conversationMode || !hasEarlierMessages.value || loadingEarlier.value || messagesLoading.value) return
-  if (viewingHistory.value) return loadMessagesBeforeAnchor()
+  const history = viewingHistory.value, oldest = messages.value[0]
+  if (history && (!oldest?.createdAt || !oldest.id)) return
+  const version = conversationLoadVersion, wrap = getScrollWrap()
   loadingEarlier.value = true
-  const wrap = getScrollWrap()
   autoScroll.pause()
-  const prevHeight = wrap?.scrollHeight || 0
-  const prevTop = wrap?.scrollTop || 0
   try {
-    const res = await getProjectChatMessages(
-      props.projectId,
-      buildMessageParams(messages.value.length, conversationPageSize),
-      props.projectType
-    )
+    const params = history
+      ? { before_created_at: oldest.createdAt, before_id: oldest.id, limit: conversationPageSize }
+      : buildMessageParams(messages.value.length, conversationPageSize)
+    const res = await getProjectChatMessages(props.projectId, params, props.projectType)
+    if (version !== conversationLoadVersion || !props.active || wrap !== getScrollWrap()) return
     const existingIds = new Set(messages.value.map(item => String(item.id)))
-    const older = (Array.isArray(res?.items) ? res.items : [])
-      .slice()
-      .reverse()
-      .filter(item => !existingIds.has(String(item.id)))
+    const page = Array.isArray(res?.items) ? res.items : []
+    const older = (history ? page : page.slice().reverse()).filter(item => !existingIds.has(String(item.id)))
+    const restore = captureChatHistoryAnchor(wrap)
     if (older.length) {
       messages.value = [...older, ...messages.value]
-      await ensureAttachmentUrls(older)
+      void ensureAttachmentUrls(older)
     }
-    pagination.total = Number(res?.total || pagination.total)
-    await nextTick()
-    if (wrap) wrap.scrollTop = wrap.scrollHeight - prevHeight + prevTop
-  } catch (error) {
-    ElMessage.error(getLocalizedErrorMessage(error, '加载更早的消息失败'))
-  } finally {
+    if (history) historyHasOlder.value = !!res?.hasOlder
+    else pagination.total = Number(res?.total || pagination.total)
     loadingEarlier.value = false
+    await nextTick()
+    if (version === conversationLoadVersion && props.active && wrap === getScrollWrap()) restore()
+  } catch (error) {
+    if (version === conversationLoadVersion && props.active) ElMessage.error(getLocalizedErrorMessage(error, '加载更早的消息失败'))
+  } finally {
+    if (version === conversationLoadVersion) loadingEarlier.value = false
   }
 }
 
@@ -1307,14 +1291,12 @@ const mergeLatestConversationMessages = async () => {
     markFresh()
     retryProjectSend()
     if (!fresh.length && !replacePage) return
-    const wasAtBottom = isConversationAtBottom()
     const incoming = replacePage ? latestItems.slice().reverse() : fresh
     messages.value = replacePage ? incoming : [...messages.value, ...incoming]
-    await ensureAttachmentUrls(incoming)
-    await nextTick()
+    void ensureAttachmentUrls(incoming)
+    const followed = await autoScroll.follow()
     if (version !== conversationLoadVersion || !props.active) return
-    if (wasAtBottom && !messageScroller.isLocating()) scrollConversationToBottom()
-    else pendingNewCount.value += fresh.length
+    if (!followed) pendingNewCount.value += fresh.length
   } catch (error) {
     console.error('刷新沟通消息失败', error)
   } finally { refreshingLatest = false }
@@ -1392,17 +1374,20 @@ const openSearch = async () => {
 }
 
 const locateMessage = async (messageId) => {
-  moreUnread.value = false
-  unreadBoundary.value = null
-  autoScroll.pause()
+  cancelLocate()
+  if (!messageId || !props.projectId) return
+  loadingEarlier.value = false
   autoScroll.setLocateLock(true)
-  messageScroller.stop()
-  if (!messageId || !props.projectId) { autoScroll.setLocateLock(false); return }
   const version = ++conversationLoadVersion
+  const controller = new AbortController()
+  locateController = controller
+  const stopWatching = watchLocateInterrupt(getScrollWrap(), cancelLocate, controller.signal)
   messagesLoading.value = true
   try {
-    const res = await getProjectChatMessages(props.projectId, { around: messageId, limit: 40 }, props.projectType)
+    const res = await getProjectChatMessages(props.projectId, { around: messageId, limit: 40 }, props.projectType, controller.signal)
     if (version !== conversationLoadVersion) return
+    moreUnread.value = false
+    unreadBoundary.value = null
     if (typeof res?.enabled === 'boolean') settings.enabled = res.enabled
     if (typeof res?.canManage === 'boolean') settings.canManage = res.canManage
     messages.value = Array.isArray(res?.items) ? res.items : []
@@ -1411,7 +1396,7 @@ const locateMessage = async (messageId) => {
     viewingHistory.value = true
     historyHasOlder.value = !!res?.hasOlder
     pendingNewCount.value = 0
-    await ensureAttachmentUrls(messages.value)
+    void ensureAttachmentUrls(messages.value)
     await nextTick()
     if (version !== conversationLoadVersion) return
     const findTarget = () => getScrollWrap()?.querySelector(`[data-message-id="${messageId}"]`)
@@ -1429,6 +1414,8 @@ const locateMessage = async (messageId) => {
     autoScroll.setLocateLock(false)
     ElMessage.error(getLocalizedErrorMessage(error, '定位消息失败'))
   } finally {
+    stopWatching()
+    if (locateController === controller) locateController = null
     if (version === conversationLoadVersion) { messagesLoading.value = false; scheduleRead() }
   }
 }
@@ -1542,6 +1529,7 @@ const { inputStyle: composerInputStyle, start: startComposerResize, resizeByKeyb
 defineExpose({ toggleFilters, openSearch, locateMessage, locate: locateMessage, addFiles:files=>{if(props.active&&settings.enabled)addComposerImages(files)} })
 
 const resetChatState = () => {
+  cancelLocate()
   moreUnread.value = false
   unreadBoundary.value = null
   ++conversationLoadVersion
@@ -1768,8 +1756,10 @@ const handleSend = async (automatic = false) => {
     draft.persistNow()
     const { projectId, projectType } = props
     const request = { ...payload, clientMessageId: sendRequestId }
+    const version = conversationLoadVersion
+    let sent
     try {
-      await sendWithAutoRetry(() => createProjectChatMessage(projectId, request, projectType))
+      sent = await sendWithAutoRetry(() => createProjectChatMessage(projectId, request, projectType))
     } catch (error) {
       if (generation === composerGeneration) {
         retryDeadline = Math.min(previousDeadline || Infinity, networkRetryUntil(error))
@@ -1791,7 +1781,13 @@ const handleSend = async (automatic = false) => {
     clearComposerImages()
     closeMentionPopover()
     pagination.page = 1
-    await loadMessages()
+    // 发送回执可能晚于上翻、重新定位或实时推送。普通会话只追加一次，保留已加载的历史。
+    if (!props.conversationMode) await loadMessages()
+    else if (version === conversationLoadVersion && props.active) {
+      if (!viewingHistory.value && !activeFilterCount.value && sent?.id) {
+        await handleRealtimeChatMessage({ projectId, projectType, message: sent })
+      } else if (autoScroll.canFollow()) await loadMessages()
+    }
     ElMessage.success('消息已发送')
   } catch (error) {
     ElMessage.error(getLocalizedErrorMessage(error, '发送消息失败'))
@@ -1898,6 +1894,8 @@ const handleRealtimeChatMessage = async (payload) => {
   if (messages.value.some(item => String(item.id) === String(payload.message.id))) return
   if (topics.ready) {
     try { Object.assign(payload.message, messageTopicPatch(await topicApi.message(payload.message.id))) } catch { /* 下次刷新补偿分类更新。 */ }
+    if (String(payload.projectId) !== String(props.projectId) || payload.projectType !== props.projectType ||
+        messages.value.some(item => String(item.id) === String(payload.message.id))) return
   }
   if (props.conversationMode) {
     if (!props.active) emit('unread')
@@ -1905,14 +1903,12 @@ const handleRealtimeChatMessage = async (payload) => {
       if (viewingHistory.value && props.active) pendingNewCount.value += 1
       return
     }
-    const wasAtBottom = isConversationAtBottom()
+    const version = conversationLoadVersion
     messages.value = [...messages.value, payload.message]
     pagination.total += 1
-    await ensureAttachmentUrls([payload.message])
-    await nextTick()
-    if (!props.active) return
-    if (wasAtBottom) scrollConversationToBottom()
-    else pendingNewCount.value += 1
+    void ensureAttachmentUrls([payload.message])
+    const followed = await autoScroll.follow()
+    if (!followed && version === conversationLoadVersion && props.active) pendingNewCount.value += 1
     return
   }
   if (pagination.page > 1) {
@@ -2028,7 +2024,7 @@ watch(() => [props.projectId, props.projectType], async () => {
 watch(() => props.active, () => {
   if(!props.active)fileDrop.reset()
   if (!props.active) {
-    messageScroller.stop()
+    cancelLocate()
     // 浮窗最小化保留草稿；真正关闭时由卸载清理。
     if (!props.conversationMode) clearComposerImages()
     clearProgressSelection(true)
@@ -2079,7 +2075,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
-  messageScroller.stop()
+  cancelLocate()
   ++userOptionsVersion
   ++conversationLoadVersion
   window.removeEventListener('chat-topic-message-changed', localTopicChanged)
@@ -2658,6 +2654,12 @@ const localPreview = useChatLocal(props, () => props.projectType, messages, time
   color: var(--el-text-color-secondary);
   font-size: 12px;
   text-align: center;
+}
+
+.chat-conversation__loading {
+  position: absolute;
+  inset: 0 0 auto;
+  pointer-events: none;
 }
 
 .chat-date-divider {

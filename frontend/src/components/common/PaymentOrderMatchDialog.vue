@@ -10,14 +10,14 @@
       <el-table-column label="单价" min-width="175">
         <template #default="{row}">
           <div v-for="(price,index) in row.prices" :key="price.id||index">
-            {{price.languagePair}} {{taxPriceSummary(price.taxPrices,price.currency,`${price.unitSize || 1} ${basisLabel(price.metric)}`,false) ||
-              (price.amount==null?'待填写':`${price.currency} ${price.amount} / ${price.unitSize || 1} ${basisLabel(price.metric)}`)}}
+            {{price.languagePair}} {{taxPriceSummary(price.taxPrices,price.currency,`${price.unitSize || 1} ${basisLabel(price.metric)}`,false,value=>formatFinanceUnitPrice(value,module,'-',clientId)) ||
+              (price.amount==null?'待填写':`${price.currency} ${formatFinanceUnitPrice(price.amount,module,'-',clientId)} / ${price.unitSize || 1} ${basisLabel(price.metric)}`)}}
           </div>
           <span v-if="!row.prices?.length">—</span>
         </template>
       </el-table-column>
       <el-table-column label="计费金额" min-width="125">
-        <template #default="{row}"><span class="match-amount">{{formatMatchTotals(pricingAmounts(row).billingTotals)}}</span></template>
+        <template #default="{row}"><span class="match-amount">{{formatMatchTotals(pricingAmounts(row).billingTotals,module,clientId)}}</span></template>
       </el-table-column>
       <el-table-column label="匹配" width="74" fixed="right">
         <template #default="{row}">
@@ -26,7 +26,7 @@
         </template>
       </el-table-column>
     </el-table>
-    <p>已选 {{selected.size}} 笔 · 计费合计 {{formatMatchTotals(totals)}}</p>
+    <p>已选 {{selected.size}} 笔 · 计费合计 {{formatMatchTotals(totals,module,clientId)}}</p>
     <template #footer>
       <el-button @click="$emit('close')">取消</el-button>
       <el-button type="primary" @click="$emit('apply',[...selected])">确定</el-button>
@@ -35,6 +35,7 @@
 </template>
 
 <script setup>
+import {formatFinanceUnitPrice} from '@/utils/financeAmountDisplay'
 import {computed,ref} from 'vue'
 import {taxPriceSummary} from '@/utils/taxPrices'
 import {basisLabel} from '@/utils/translationQuantityBasis'
@@ -42,7 +43,7 @@ import {collectMatchTotals,formatMatchTotals,isMatchableOrder} from '@/utils/pay
 import {isSplitSource,pricingAmounts} from '@/utils/financePageSplit'
 import FinancePageSplitHint from './FinancePageSplitHint.vue'
 
-const props=defineProps({title:String,orders:Array,orderIds:Array,currency:String})
+const props=defineProps({module:{type:String,default:'translation'},clientId:[String,Number],title:String,orders:Array,orderIds:Array,currency:String})
 defineEmits(['close','apply'])
 const expanded=ref([])
 const nodes=new Map()

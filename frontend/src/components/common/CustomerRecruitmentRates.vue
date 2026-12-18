@@ -11,8 +11,8 @@
           <el-form-item label="计价方式"><el-select v-model="price.salary_pricing"><el-option label="固定金额" :value="false"/><el-option label="薪资倍数" :value="true"/></el-select></el-form-item>
           <template v-if="price.salary_pricing"><el-form-item label="薪资类型"><el-select v-model="price.salary_period"><el-option label="月薪" value="monthly"/><el-option label="年薪" value="annual"/></el-select></el-form-item><el-form-item label="倍数"><el-input-number v-model="price.salary_multiplier" :min="0" :precision="6" :controls="false" /></el-form-item></template>
         </div>
-        <TaxPriceFields v-if="!price.salary_pricing" v-model="price.taxPrices" :show-totals="false" :prefix="`items.${index}.taxPrices`" @change="value=>price.amount=taxUnitAmount(value,price.amount)" />
-        <el-form-item v-if="!price.salary_pricing" label="原单价（税口径未确认）"><el-input-number v-model="price.amount" :min="0" :precision="6" :controls="false" /></el-form-item>
+        <TaxPriceFields module="recruitment" :client-id="clientId" v-if="!price.salary_pricing" v-model="price.taxPrices" :show-totals="false" :prefix="`items.${index}.taxPrices`" @change="value=>price.amount=taxUnitAmount(value,price.amount)" />
+        <el-form-item v-if="!price.salary_pricing" label="原单价（税口径未确认）"><FinanceNumberInput module="recruitment" :client-id="clientId" kind="unit_price" v-model="price.amount" :min="0" :precision="6" :controls="false" /></el-form-item>
         <el-button v-if="canWrite" link type="danger" @click="draft.items.splice(index,1)">移除参考价</el-button>
       </section>
       <el-button v-if="canWrite" :disabled="draft.items.length>=100" @click="add">新增客户参考价</el-button>
@@ -21,6 +21,7 @@
   </section>
 </template>
 <script setup>
+import FinanceNumberInput from './FinanceNumberInput.vue'
 import {reactive,ref,watch,onBeforeUnmount} from 'vue'
 import {ElMessage} from 'element-plus'
 import api from '@/api'

@@ -24,3 +24,14 @@ test('12月18日操作图均有帮助入口，API 导入、拆页和路径选择
   assert.match(pageSplitHelp.steps.join(''),/明确单价.*剩余 0\/N 页/)
   assert.match(countOptionsHelp.steps.join(''),/同步路径并回填.*仅回填统计/)
 })
+
+test('跨日帮助覆盖进账核对、对账单、聊天截图和 AI 汇总',()=>{
+  const sections=['/finance-management/translation','/technology-management/ai-usage','/chat'].flatMap(path=>buildModuleHelp(path,''))
+  const images=sections.flatMap(section=>section.images||[]).filter(image=>image.src.startsWith('/help/20261219/'))
+  for(const name of ['review-state','review-choice','source-find','boards','chat-retry','ai-report','ai-fx','ai-sync']){
+    const image=images.find(item=>item.src.endsWith('/'+name+'.png'))
+    assert.ok(image?.alt&&image.caption,name)
+    assert.equal(readFileSync(new URL('../public'+image.src,import.meta.url)).toString('hex',0,8),'89504e470d0a1a0a')
+  }
+  assert.match(sections.find(s=>s.id==='dec17-chat-cats-mentions').paragraphs.join(''),/90 天.*重新加载/)
+})

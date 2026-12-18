@@ -21,6 +21,7 @@
             :aria-label="'勾选结算单元 '+row.label" :disabled="!row.projects.length" @change="setChecked(row.projects,$event)"/>
           <el-button link type="primary" @click="emit('statement',row)">{{row.label}}</el-button>
           <div>{{row.period}} · {{row.full?'已付全款':row.paid?'已登记付款':'未登记付款'}}</div>
+          <IncomingMissingProjects :projects="row.missing_projects"/>
         </template>
       </el-table-column>
       <el-table-column label="订单号 / 项目名称" min-width="235">
@@ -34,10 +35,10 @@
       <el-table-column label="金额" min-width="232">
         <template #default="{row}">
           <template v-if="row.matchedAmounts.length">
-            <div>{{format(row.matchedAmounts[0])}}</div>
+            <div>{{format(row,row.matchedAmounts[0])}}</div>
             <details v-if="row.matchedAmounts.length>1">
               <summary>其他金额（{{row.matchedAmounts.length-1}}）</summary>
-              <div v-for="(item,i) in row.matchedAmounts.slice(1)" :key="i">{{format(item)}}</div>
+              <div v-for="(item,i) in row.matchedAmounts.slice(1)" :key="i">{{format(row,item)}}</div>
             </details>
           </template>
         </template>
@@ -53,13 +54,18 @@
 </template>
 
 <script setup>
+import IncomingMissingProjects from './IncomingMissingProjects.vue'
+import {formatFinanceAmount} from '@/utils/financeAmountDisplay'
+import {formatFinanceGap} from '@/utils/financeGap'
 import { computed, ref, watch } from 'vue'
 const props=defineProps({units:{type:Array,required:true},modules:Object,allowMatch:Boolean})
 const emit=defineEmits(['price','statement','match'])
 const ids=ref([]), current=ref(''), page=ref(1),pageSize=ref(20)
 const visible=computed(()=>props.units.slice((page.value-1)*pageSize.value,page.value*pageSize.value))
 const keyOf=p=>p.module+':'+p.id
-const format=item=>[item.label,item.currency,item.value].join(' ')
+const format=(row,item)=>[item.label,item.currency,
+  /差额|差价|[－−]/.test(item.label) ? formatFinanceGap(item.value,row.module,row)
+    : formatFinanceAmount(item.value,row.module,2,'-','total',row)].join(' ')
 const projects=computed(()=>new Map(props.units.flatMap(u=>u.projects.map(p=>[keyOf(p),p]))))
 const checked=computed(()=>ids.value.map(id=>projects.value.get(id)).filter(Boolean))
 const selected=computed(()=>checked.value.find(p=>keyOf(p)===current.value)||checked.value[0])

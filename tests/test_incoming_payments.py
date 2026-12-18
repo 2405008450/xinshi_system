@@ -94,6 +94,8 @@ def test_auto_and_review(context,monkeypatch):
     assert tp.read(db,fresh.id)['is_paid']
     notices=f.paid_notices(db,actor)
     assert [n['key'] for n in notices[row['payer']]]==[row['target']['key']]
+    assert notices[row['payer']][0]['clientId']==str(clients[0].id)
+    assert notices[row['payer']][0]['module']=='translation'
     lookup=m.options_for(db,actor,row,[],include_paid=True)
     assert lookup['paid']==notices[row['payer']]
     assert [o['roots'] for o in lookup['options']]==[[str(older.id)]]
@@ -374,7 +376,7 @@ def test_overwrite_retries_unmatched_and_warns_about_same_amount(context,monkeyp
     order=project(db,clients[0],'3','2026-11',True)
     independent(db,actor,order)
     target,=m.candidates(db,actor,clients[0].id)
-    monkeypatch.setattr(m,'candidates',lambda *_:[dict(target,paid=True)])
+    monkeypatch.setattr(m,'candidates',lambda *_,**kw:[dict(target,paid=True)])
     first,second=uuid4(),uuid4()
     table=sample(target['amount'])
     row=f.Receipt(account='gz_gf',created_by=actor.id,content='test',results={str(first):table})
@@ -384,7 +386,7 @@ def test_overwrite_retries_unmatched_and_warns_about_same_amount(context,monkeyp
     m.process(db,actor,row,first,table,audit=audit)
     assert audit['possible_duplicates'][0]['period']==target['period'] and not audit['duplicate_payments']
     db.commit()
-    monkeypatch.setattr(m,'candidates',lambda *_:[target])
+    monkeypatch.setattr(m,'candidates',lambda *_,**kw:[target])
     later=sample(target['amount'])
     row.results={**row.results,str(second):later}
     counts=m.process(db,actor,row,second,later,audit=audit)

@@ -22,7 +22,7 @@ from translation_duration_metrics import TranslationDurationMetric
 from translation_order_inheritance import TranslationOrderInheritance
 import translation_page_certificates as certificates
 from translation_page_certificates import SplitCertificate
-from translation_certificates import classify_pages, clean_page_features
+from translation_certificates import classify_pages, clean_page_features, paired_identity_back_pages
 from translation_page_split import (TranslationPageSplit, attach_page_splits, children_of,
                                     number_of, page_label, project_id_of, ready)
 from word_count_models import WordCountMetric
@@ -152,12 +152,15 @@ def describe(root, orders, owner, record, child):
         if enabled and record.batches[-1].get('remaining_certificate'):
             saved[None] = dict(record.batches[-1]['remaining_certificate'],
                                documents=owner.word_count_matrix['company']['documents'])
+        backs = paired_identity_back_pages(record.page_counts, assigned) if enabled else set()
         for item in record.page_counts:
             page = {key: item[key] for key in ('page', *TEXT_KEYS)}
             page['child_no'] = assigned.get(item['page'])
             if enabled:
                 page.update(certificate=classify_pages(record.file_name, [item]),
                             order_certificate=saved.get(page['child_no']))
+                if item['page'] in backs and (page['order_certificate'] or {}).get('category') == '身份证':
+                    page['paired_identity_back'] = True
             pages.append(page)
     reason = '请在原文件订单操作' if child else blocked(owner, orders, record)
     company = owner.word_count_matrix['company']

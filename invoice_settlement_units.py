@@ -5,7 +5,7 @@ import hashlib
 import inspect
 import json
 from typing import Literal
-from uuid import UUID
+from uuid import NAMESPACE_URL, UUID, uuid5
 from fastapi import Depends, HTTPException, Query
 from fastapi.params import Param
 from pydantic import BaseModel, Field
@@ -16,15 +16,19 @@ from annotation_progress_time import business_now, business_datetime
 Module=Literal['translation','interpretation','annotation','recruitment']
 
 
-def ledger(db,user,module,manager_ids=None,only_mine=False,manager_basis='customer',client_id=None,excluded_customers=''):
+def ledger(db,user,module,manager_ids=None,only_mine=False,manager_basis='customer',client_id=None,excluded_customers='',*,incoming=False):
     from invoice_special_units import units as special_units
-    standard=standard_ledger(db,user,module,manager_ids,only_mine,manager_basis,client_id,excluded_customers)
+    standard=standard_ledger(db,user,module,manager_ids,only_mine,manager_basis,client_id,excluded_customers,
+                             settlement_scope=None if incoming else 'standard')
     special=special_units(db,user,module,client_id,manager_ids,only_mine,manager_basis,standard,excluded_customers)
+    if incoming:
+        from incoming_special_units import with_special_units
+        return with_special_units(standard, special)
     boards={unit['ledger_board_id'] for unit in special}
     return [unit for unit in standard if unit.get('ledger_board_id') not in boards and unit.get('mode')!='special' and unit.get('payment_method')!='special' and unit.get('settlement_mode')!='special']+special
 
 
-def standard_ledger(db,user,module,manager_ids=None,only_mine=False,manager_basis='customer',client_id=None,excluded_customers=''):
+def standard_ledger(db,user,module,manager_ids=None,only_mine=False,manager_basis='customer',client_id=None,excluded_customers='',*,settlement_scope='standard'):
     if module!='translation':
         from business_finance import ledger as read
         return read(module,client_id=client_id,only_mine=only_mine,manager_ids=manager_ids,manager_basis=manager_basis,excluded_customers=excluded_customers,db=db,user=user)['audit_units']
@@ -34,7 +38,7 @@ def standard_ledger(db,user,module,manager_ids=None,only_mine=False,manager_basi
               for key,value in inspect.signature(page).parameters.items()}
     defaults.update(db=db,user=user,ledger_view=True,include_invoice_status=True,include_payment_status=True,
                     manager_ids=manager_ids,only_mine=only_mine,manager_basis=manager_basis,excluded_customers=excluded_customers,client_id=client_id,
-                    skip=0,limit=100000,settlement_scope='standard',audit_customer_groups=True)
+                    skip=0,limit=100000,settlement_scope=settlement_scope,audit_customer_groups=True)
     return page(**defaults)['items']
 
 
@@ -42,7 +46,21 @@ def storage_key(module,unit):
     return module+':'+hashlib.sha256(str(unit['id']).encode()).hexdigest()
 
 
+def _ordered_events(events):
+    # 旧记录将操作人 ID 当作了事件 ID，同一人多次操作不能只保留最后一项。
+    values={}
+    for event in events:
+        if 'actor_id' not in event and event.get('name'):
+            key=uuid5(NAMESPACE_URL,'invoice-event:'+json.dumps(event,sort_keys=True,default=str))
+            event={**event,'actor_id':event['id'],'id':str(key)}
+        values[event['id']]=event
+    return sorted(values.values(),key=lambda event:(event.get('at',''),event['id']))
+
+
 def version(unit,invoice):
+    # 同次保存的附件与状态事件时间相同。与 present 的事件排序一致，避免随机 UUID 令版本漂移。
+    if invoice.get('events'):
+        invoice={**invoice,'events':_ordered_events(invoice['events'])}
     data={'id':unit['id'],'roots':sorted(unit.get('ledger_root_ids',[])),
           'amounts':unit.get('ledger_amounts',{}),'invoice':invoice}
     return hashlib.sha256(json.dumps(data,sort_keys=True,default=str).encode()).hexdigest()
@@ -50,11 +68,20 @@ def version(unit,invoice):
 
 def present(db,module,units,owners=None):
     from customer_statement_workspace import StatementWorkspace
-    ids={UUID(str(row['client_id'])) for row in units if row.get('client_id')}
-    owners=({str(row.client_id):row for row in db.query(StatementWorkspace).filter(StatementWorkspace.client_id.in_(ids))} if ids else {}) if owners is None else {str(key):value for key,value in owners.items()}
+    if owners is None:
+        ids={UUID(str(row['client_id'])) for row in units if row.get('client_id')}
+        # 发票窗口只用这两项。避免每类项目重复传输整个对账单及所有历史编辑内容。
+        payload=StatementWorkspace.payload
+        query=db.query(StatementWorkspace.client_id, payload['_financial_invoice_units'],
+                       payload['_invoice_project_events']).filter(StatementWorkspace.client_id.in_(ids)) if ids else ()
+        invoices={str(uid):(saved or {},events or {}) for uid,saved,events in query}
+    else:
+        invoices={str(uid):((owner.payload or {}).get('_financial_invoice_units') or {},
+                            (owner.payload or {}).get('_invoice_project_events') or {})
+                  for uid,owner in owners.items() if owner}
     for unit in units:
-        owner=owners.get(str(unit.get('client_id')))
-        saved=((owner.payload or {}).get('_financial_invoice_units',{}) if owner else {}).get(storage_key(module,unit),{})
+        documents,history=invoices.get(str(unit.get('client_id')),({},{}))
+        saved=documents.get(storage_key(module,unit),{})
         members=unit.get('audit_projects') or unit.get('items') or [unit]
         needed=[row.get('invoice_required', (row.get('payload') or {}).get('settlement',{}).get('invoice_required')) for row in members]
         unit['invoice_required']=True if True in needed else None if None in needed else False
@@ -70,9 +97,9 @@ def present(db,module,units,owners=None):
         if saved or unit.get('invoice_scope')=='special':
             effective=unit['unit_invoice']
             unit.update(invoice_status=effective.get('invoice_status','unissued'),invoice_proofs=effective.get('proofs',''),invoice_customer_sent=bool(effective.get('customer_sent')))
-        project_events=[event for uid in ([] if unit.get('invoice_scope')=='special' else unit.get('ledger_root_ids',[])) for event in ((owner.payload or {}).get('_invoice_project_events',{}).get(module+':'+str(uid),[]) if owner else [])]
-        events={event['id']:event for event in [*unit['unit_invoice'].get('events',[]),*project_events]}
-        if events:unit['unit_invoice']['events']=sorted(events.values(),key=lambda event:(event.get('at',''),event['id']))
+        project_events=[event for uid in ([] if unit.get('invoice_scope')=='special' else unit.get('ledger_root_ids',[])) for event in history.get(module+':'+str(uid),[])]
+        events=_ordered_events([*unit['unit_invoice'].get('events',[]),*project_events])
+        if events:unit['unit_invoice']['events']=events
         unit['invoice_version']=version(unit,unit['unit_invoice'])
         unit['unit_invoice_key']=storage_key(module,unit)
     return units
@@ -84,6 +111,12 @@ class UnitWrite(BaseModel):
     invoice_status:InvoiceStatus='issued'
     proofs:str=Field(default='',max_length=20000)
     customer_sent:bool=False
+
+
+class ProofRemoval(BaseModel):
+    unit_id:str=Field(min_length=1,max_length=1000)
+    version:str=Field(min_length=64,max_length=64)
+    cycle:int=Field(ge=1)
 
 
 def install(router):
@@ -99,6 +132,11 @@ def install(router):
     def save(module:Module,client_id:UUID,data:UnitWrite,db=Depends(get_db),user=Depends(require_any_permission('projects:write','finance:write'))):
         return save_unit(db,user,module,client_id,data)
 
+    @router.post('/settlement-units/{module}/{client_id}/delete-proofs')
+    def remove_proofs(module:Module,client_id:UUID,data:ProofRemoval,db=Depends(get_db),user=Depends(require_any_permission('projects:write','finance:write'))):
+        from invoice_proof_deletions import remove_cycle
+        return remove_cycle(db,user,module,client_id,data)
+
 
 def save_unit(db,user,module,client_id,data,*,commit=True):
     from models import Client
@@ -110,6 +148,10 @@ def save_unit(db,user,module,client_id,data,*,commit=True):
     unit=next((row for row in units if str(row['id'])==data.unit_id),None)
     if not unit or str(unit.get('client_id'))!=str(client_id):raise HTTPException(409,'结算范围已变化，请重新加载')
     if unit['invoice_version']!=data.version:raise HTTPException(409,'单据、金额或发票已变化，请重新加载')
+    if unit['unit_invoice'].get('multi_request_id'):
+        from multi_invoice_requests import save_combined
+        result=save_combined(db,user,unit['unit_invoice']['multi_request_id'],data,module=module,commit=commit)
+        return next(row for row in result['items'] if row['module']==module and str(row['id'])==data.unit_id)
     owner=db.query(StatementWorkspace).filter_by(client_id=client_id).with_for_update().first()
     if not owner:owner=StatementWorkspace(client_id=client_id,payload=empty_payload(),revision=0);db.add(owner);db.flush()
     before=deepcopy(owner.payload);after=deepcopy(before)
@@ -125,6 +167,10 @@ def save_unit(db,user,module,client_id,data,*,commit=True):
     db.add(StatementWorkspaceHistory(client_id=client_id,revision=owner.revision,actor_id=user.id,
            actor_name=user.full_name or user.username,action='save_settlement_invoice',changes={'module':module,'unit_id':data.unit_id},before=before,after=after))
     sync_project_statuses(db,module,unit,after,user)
+    if commit and unit['unit_invoice'].get('proofs') and not invoice.get('proofs'):
+        from invoice_proof_deletions import clear_open_request
+        db.flush()
+        clear_open_request(db,user,module,unit)
     if commit:db.commit()
     else:db.flush()
     return next(row for row in present(db,module,ledger(db,user,module,client_id=client_id)) if row['id']==unit['id'])
@@ -150,11 +196,12 @@ def request_scope(unit,module):
 
 def match_request_history(module,units,requests):
     """Match explicit settlement identities before falling back to legacy project scopes."""
+    ordered=sorted(requests,key=lambda item:str(item['created_at']),reverse=True)
     for unit in units:
         roots=set(map(str,unit.get('ledger_root_ids',[])))
         unit.setdefault('unit_invoice',{})
         records={}
-        for request in sorted(requests,key=lambda item:str(item['created_at']),reverse=True):
+        for request in ordered:
             snapshot=request['snapshot'] or {}
             projects=snapshot.get('projects') or [{'project_id':request.get('project_id')}]
             scopes=[row['settlement_unit'] for row in projects if row.get('settlement_unit')]
@@ -168,8 +215,10 @@ def match_request_history(module,units,requests):
             if matches:
                 records[str(request['id'])]={'id':str(request['id']),'sender':snapshot.get('sender') or '未记录',
                     'created_at':request['created_at'],'request_number':snapshot.get('request_number')}
+                if request.get('module')=='multi':records[str(request['id'])]['module']='multi'
                 if not unit['unit_invoice'].get('issuer_snapshot'):
-                    selected=next((row for row in projects if row.get('settlement_unit',{}).get('unit_id')==str(unit['id']) or str(row.get('anchor_id') or row.get('project_id') or row.get('id')) in roots),{})
+                    selected=next((row for row in projects if row.get('settlement_unit',{}).get('module',module)==module
+                                   and (row.get('settlement_unit',{}).get('unit_id')==str(unit['id']) or str(row.get('anchor_id') or row.get('project_id') or row.get('id')) in roots)),{})
                     unit['unit_invoice']['issuer_snapshot']={**{key:deepcopy(snapshot.get(key)) for key in ('subject','invoice_type','tax_rate','note','sender')},
                         'project':deepcopy(selected),'issuer':deepcopy(selected.get('issuer') or {}),'recipients':request.get('recipients') or snapshot.get('recipient_ids',[])}
         unit['invoice_request_records']=sorted(records.values(),key=lambda row:row['created_at'],reverse=True)
@@ -177,7 +226,7 @@ def match_request_history(module,units,requests):
 
 def attach_request_history(db,module,units):
     if not units:return
-    from sqlalchemy import inspect as db_inspect, String, cast
+    from sqlalchemy import inspect as db_inspect
     requests=[]
     if module=='translation':
         from invoice_workflow import InvoiceRequest
@@ -185,11 +234,16 @@ def attach_request_history(db,module,units):
             requests=[{'id':row.id,'project_id':row.project_id,'snapshot':row.snapshot,'recipients':row.recipients,
                        'created_at':business_datetime(row.created_at).isoformat()}
                       for row in db.query(InvoiceRequest).order_by(InvoiceRequest.created_at.desc(),InvoiceRequest.id.desc())]
-    else:
-        from interpretation_customer_finance import InterpretationCustomerFinance
-        for row in db.query(InterpretationCustomerFinance).filter(cast(InterpretationCustomerFinance.payload,String).contains('_oral_invoice_requests')):
-            requests.extend(request for request in (row.payload or {}).get('_oral_invoice_requests',{}).values()
-                            if request.get('module','interpretation')==module)
+    from interpretation_customer_finance import InterpretationCustomerFinance
+    if db_inspect(db.connection()).has_table(InterpretationCustomerFinance.__tablename__):
+        # 口译的旧需求可挂在项目上，其他类型或跨类需求可挂在客户上。
+        # 直接提取需求，避免将每份财务资料转成文本再做模糊查找。
+        query=db.query(InterpretationCustomerFinance.payload['_oral_invoice_requests'])
+        if module=='translation':
+            query=query.filter(InterpretationCustomerFinance.client_id.in_({UUID(str(unit['client_id'])) for unit in units if unit.get('client_id')}))
+        for (history,) in query:
+            requests.extend(request for request in (history or {}).values()
+                            if request.get('module','interpretation') in (module,'multi'))
     match_request_history(module,units,requests)
 
 
@@ -258,23 +312,57 @@ def store_lifecycle(db,user,module,unit,invoice,*,request=None):
     db.flush()
 
 
-def record_issue_request(db,user,projects,snapshot,request_id,module):
+def check_project_requests(db,module,projects):
+    """老项目入口不带结算单元时，也不能拆开发送已合开的项目。"""
+    from customer_statement_workspace import StatementWorkspace
+    clients={}
+    for project in projects:
+        if project.get('settlement_unit') or not project.get('client_id'):continue
+        uid=project.get('anchor_id') or project.get('project_id') or project.get('id')
+        if uid:
+            clients.setdefault(UUID(str(project['client_id'])),set()).add(str(uid))
+    if not clients:return
+    for row in db.query(StatementWorkspace).filter(StatementWorkspace.client_id.in_(clients)):
+        for key,invoice in row.payload.get('_financial_invoice_units',{}).items():
+            if not key.startswith(module+':') or not invoice.get('multi_request_id'):continue
+            if invoice.get('invoice_status') in ('voided','red_credited') and not invoice.get('pending_issue_request'):continue
+            if clients[row.client_id].intersection(invoice.get('project_ids',[])):
+                raise HTTPException(409,'该项目已参与合开发票，请在多类项目中按原合开范围发送')
+
+
+def record_issue_request(db,user,projects,snapshot,request_id,module,*,resolved=None):
     from invoice_lifecycle_state import add_event,ensure_cycles
-    from uuid import UUID
     seen=set()
+    versions={}
+    multi_units=[{key:project['settlement_unit'][key] for key in ('module','unit_id','client_id')}
+                 for project in projects] if module=='multi' else []
+    selection={(ref['module'],ref['unit_id']) for ref in multi_units}
     for project in projects:
         scope=project.get('settlement_unit')
-        if not scope or scope['unit_id'] in seen:continue
-        seen.add(scope['unit_id'])
-        unit=current_request_unit(db,None,scope)
+        if not scope:continue
+        key=(scope['module'],scope['unit_id'])
+        if key in seen:continue
+        seen.add(key)
+        unit=resolved[key] if resolved is not None else current_request_unit(db,None,scope)
         invoice=deepcopy(unit['unit_invoice']);ensure_cycles(invoice)
         if invoice.get('pending_adjustment'):raise HTTPException(409,'该发票的作废或红冲需求尚未处理完成')
+        if invoice.get('multi_request_id') and (invoice.get('pending_issue_request') or invoice.get('invoice_status') not in ('voided','red_credited')):
+            if {(ref['module'],ref['unit_id']) for ref in invoice['multi_units']}!=selection:
+                raise HTTPException(409,'该单元已参与合开发票，请先处理原合开需求，不能拆分发送')
+        if multi_units:
+            invoice.update(multi_request_id=str(request_id),multi_unit_count=len(multi_units),multi_units=multi_units)
+        else:
+            for field in ('multi_request_id','multi_unit_count','multi_units'):invoice.pop(field,None)
         invoice['request_number']=snapshot['request_number'];invoice['pending_issue_request']=snapshot['request_number']
         invoice['issue_request_id']=str(request_id)
         invoice['issuer_snapshot']={**{key:deepcopy(snapshot.get(key)) for key in ('subject','invoice_type','tax_rate','note','sender','recipient_names')},
             'project':deepcopy(project),'issuer':deepcopy(project.get('issuer') or {}),'recipients':deepcopy(snapshot.get('recipient_ids',[]))}
-        add_event(invoice,'issue_requested',user,business_now(),request_number=snapshot['request_number'],request_id=str(request_id))
-        store_lifecycle(db,user,module,unit,invoice)
+        add_event(invoice,'issue_requested',user,business_now(),request_number=snapshot['request_number'],request_id=str(request_id),module=module)
+        store_lifecycle(db,user,scope['module'],unit,invoice)
+        if multi_units:
+            if unit.get('invoice_scope')=='special':invoice['status']=invoice['invoice_status']
+            versions[project['id']]=version(unit,invoice)
+    return versions
 
 
 def record_project_invoice_write(db,user,module,project_id,client_id,before,data):
@@ -282,6 +370,8 @@ def record_project_invoice_write(db,user,module,project_id,client_id,before,data
     if not client_id:return
     matches=[unit for unit in present(db,module,ledger(db,None,module,client_id=client_id)) if unit.get('invoice_scope')!='special' and str(project_id) in unit.get('ledger_root_ids',[])]
     if not matches:return
+    if any(unit['unit_invoice'].get('multi_request_id') for unit in matches):
+        raise HTTPException(409,'该项目已合开发票，请从财务管理的发票窗口同步维护全部结算单元')
     if len(matches)>1 or len(matches[0].get('ledger_root_ids',[]))>1:
         if any(unit['unit_invoice'].get('cycles') for unit in matches):raise HTTPException(409,'该项目涉及整份结算单元发票，请从对应结算单元的发票流程维护')
         from customer_statement_workspace import StatementWorkspace,StatementWorkspaceHistory,empty_payload
@@ -301,6 +391,9 @@ def record_project_invoice_write(db,user,module,project_id,client_id,before,data
     previous=unit['unit_invoice'] if unit['unit_invoice'].get('cycles') else {key:deepcopy(before.get(key)) for key in ('invoice_status','proofs','issued_by','issued_at')}
     invoice=write_invoice(previous,data,user,business_now())
     store_lifecycle(db,user,module,unit,invoice)
+    if previous.get('proofs') and not invoice.get('proofs'):
+        from invoice_proof_deletions import clear_open_request
+        clear_open_request(db,user,module,unit)
 
 
 def current_request_unit(db,user,scope):

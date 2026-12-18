@@ -14,9 +14,7 @@ export function revenueChange(change) {
   const value=Number(change.rate)
   return `${value>0?'+':''}${value.toFixed(2)}%`
 }
-export function revenueAmount(value) {
-  return value == null ? '—' : Number(value).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2})
-}
+export {statisticsMoneyText as revenueAmount} from './statisticsMoney.js'
 export function normalizedRange(min,max) {
   const lower=min==null||min===''?undefined:Number(min)
   const upper=max==null||max===''?undefined:Number(max)

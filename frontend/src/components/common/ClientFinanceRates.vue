@@ -39,7 +39,7 @@
               <el-table-column prop="unit" label="单位" min-width="80" />
               <el-table-column prop="currency" label="币种" min-width="80" />
               <el-table-column v-for="[key,label] in priceColumns" :key="key" :label="label" min-width="116">
-                <template #default="{row}">{{formatFinanceUnitPrice(row[key],module)}}</template>
+                <template #default="{row}">{{formatFinanceUnitPrice(row[key],module,'-',clientId)}}</template>
               </el-table-column>
               <el-table-column v-if="module==='recruitment'" prop="pricing" label="计价方式" min-width="130" />
             </el-table>

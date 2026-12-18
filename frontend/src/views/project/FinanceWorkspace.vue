@@ -3,11 +3,13 @@
     <RouteSectionNavigation :items="sections" label="财务管理分类">
       <template #actions>
         <el-button link type="primary" @click="helpVisible=true">帮助</el-button>
-        <el-button class="revenue-entry" size="small" @click="ledgerVisible=true">查账追账</el-button>
+        <el-button class="revenue-entry" size="small" @click="multiVisible=true">多类项目</el-button>
+        <el-button size="small" @click="ledgerVisible=true">查账追账</el-button>
         <el-button size="small" @click="revenueVisible=true">营收统计</el-button>
       </template>
     </RouteSectionNavigation>
     <FinanceWorkflowHelp v-model="helpVisible" />
+    <FinanceInvoiceWorkspace v-if="multiVisible" v-model="multiVisible" module="multi" @saved="mainTable?.reloadProjects?.()" />
     <BusinessFinanceLedgerDialog v-if="ledgerVisible" v-model="ledgerVisible" @saved="mainTable?.reloadProjects?.()" />
     <RevenueStatisticsDialog v-model="revenueVisible" />
     <ProjectNotices v-if="activeModule === 'notices'" module="finance" module-label="财务" route-section=""
@@ -36,6 +38,8 @@ import FinanceWorkflowHelp from '@/components/common/FinanceWorkflowHelp.vue'
 import RevenueStatisticsDialog from '@/components/common/RevenueStatisticsDialog.vue'
 
 const BusinessFinanceLedgerDialog=defineAsyncComponent(()=>import('@/components/common/BusinessFinanceLedgerDialog.vue'))
+const FinanceInvoiceWorkspace=defineAsyncComponent(()=>import('@/components/common/FinanceInvoiceWorkspace.vue'))
+const multiVisible=ref(false)
 const ProjectNotices = defineAsyncComponent(() => import('./ProjectNotices.vue'))
 const ledgerVisible=ref(false),mainTable=ref()
 const route = useRoute()

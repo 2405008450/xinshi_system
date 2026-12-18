@@ -12,17 +12,17 @@
             <div v-if="canMergeDealStatuses" class="statistics-status-options"><el-switch v-model="mergeDealStatuses" aria-label="合并已成交的四个状态" active-text="合并已成交的四个状态" @change="query" /><span>已成交待执行、进行中、已结束、已结款</span></div>
             <div class="statistics-chart-scope"><label>饼图范围</label><el-select v-model="chartPeriod" aria-label="饼图范围" style="width:300px;max-width:100%"><el-option label="全部查询结果" value="all"/><el-option v-for="row in data.periods" :key="row.period_start" :value="row.period_start" :label="period(row)"/></el-select></div>
             <ProjectStatusPie :columns="data.status_columns||[]" :counts="chartCounts" :deals="chartDeals" @select="openStatusCustomers"/>
-            <StatisticsTable :rows="data.periods" :columns="statusColumns" class="statistics-statuses" @filtered="filteredStatusPeriods=$event"><template #cell="{row,column,value}"><el-popover title="合并口径" v-if="column.statusKey==='deal_merged'" trigger="click" placement="left" :width="360"><template #reference><el-button link type="primary">{{value}} · 查看详情</el-button></template><strong>四个已成交状态 · {{period(row)}}</strong><el-table :data="Object.values(row.deal_status_counts||{})" size="small"><el-table-column prop="label" label="状态"/><el-table-column prop="count" label="数量" width="65"/><el-table-column label="占本周期"><template #default="{row:detail}">{{percent(detail.share)}}</template></el-table-column></el-table></el-popover><StatisticsOrderDetails v-else-if="column.key==='order_count'" :orders="row.orders||[]" :tax-basis="taxBasis" :label="value"/><span v-else>{{value}}</span></template></StatisticsTable>
+            <StatisticsTable :rows="data.periods" :columns="statusColumns" class="statistics-statuses" @filtered="filteredStatusPeriods=$event"><template #cell="{row,column,value}"><el-popover title="合并口径" v-if="column.statusKey==='deal_merged'" trigger="click" placement="left" :width="360"><template #reference><el-button link type="primary">{{value}} · 查看详情</el-button></template><strong>四个已成交状态 · {{period(row)}}</strong><el-table :data="Object.values(row.deal_status_counts||{})" size="small"><el-table-column prop="label" label="状态"/><el-table-column prop="count" label="数量" width="65"/><el-table-column label="占本周期"><template #default="{row:detail}">{{percent(detail.share)}}</template></el-table-column></el-table></el-popover><StatisticsOrderDetails :module="module" :client-id="row.client_id" v-else-if="column.key==='order_count'" :orders="row.orders||[]" :tax-basis="taxBasis" :label="value"/><span v-else>{{value}}</span></template></StatisticsTable>
           </el-tab-pane>
           <el-tab-pane label="周期概览" name="overview">
-            <StatisticsTable :rows="data.periods" :columns="overviewColumns" class="statistics-overview" @filtered="filteredOverviewPeriods=$event"><template #cell="{row,column,value}"><StatisticsOrderDetails v-if="column.key==='order_count'||column.key.startsWith('amounts_')" :orders="row.orders||[]" :tax-basis="taxBasis" :label="value"/><span v-else>{{value}}</span></template></StatisticsTable>
-            <StatisticsCustomerCharts :rows="overviewCustomers" :tax-basis="taxBasis" :selected-currency="tableCurrency" :exchange-rates="data.exchange_rates?.rates"/>
+            <StatisticsTable :rows="data.periods" :columns="overviewColumns" class="statistics-overview" @filtered="filteredOverviewPeriods=$event"><template #cell="{row,column,value}"><StatisticsOrderDetails :module="module" :client-id="row.client_id" v-if="column.key==='order_count'||column.key.startsWith('amounts_')" :orders="row.orders||[]" :tax-basis="taxBasis" :label="value"/><span v-else>{{value}}</span></template></StatisticsTable>
+            <StatisticsCustomerCharts :module="module" :rows="overviewCustomers" :tax-basis="taxBasis" :selected-currency="tableCurrency" :exchange-rates="data.exchange_rates?.rates"/>
           </el-tab-pane>
           <el-tab-pane :label="`客户明细（${data.customers.length}）`" name="customers">
-            <StatisticsTable :rows="data.customers" :columns="customerColumns" class="statistics-customers" @filtered="filteredCustomers=$event"><template #cell="{row,column,value}"><StatisticsOrderDetails v-if="column.key==='order_count'||column.key.startsWith('amounts_')" :orders="row.orders||[]" :tax-basis="taxBasis" :label="value"/><el-tag v-else-if="column.key==='cohort'" :type="row.cohort==='new'?'success':'info'">{{value}}</el-tag><span v-else>{{value}}</span></template></StatisticsTable>
-            <details :key="'chart-'+chartResetKey" class="statistics-chart-collapse"><summary>客户分布饼图（展开查看）</summary><StatisticsCustomerCharts :rows="filteredCustomers" :tax-basis="taxBasis" :selected-currency="tableCurrency" :exchange-rates="data.exchange_rates?.rates"/></details>
+            <StatisticsTable :rows="data.customers" :columns="customerColumns" class="statistics-customers" @filtered="filteredCustomers=$event"><template #cell="{row,column,value}"><StatisticsOrderDetails :module="module" :client-id="row.client_id" v-if="column.key==='order_count'||column.key.startsWith('amounts_')" :orders="row.orders||[]" :tax-basis="taxBasis" :label="value"/><el-tag v-else-if="column.key==='cohort'" :type="row.cohort==='new'?'success':'info'">{{value}}</el-tag><span v-else>{{value}}</span></template></StatisticsTable>
+            <details :key="'chart-'+chartResetKey" class="statistics-chart-collapse"><summary>客户分布饼图（展开查看）</summary><StatisticsCustomerCharts :module="module" :rows="filteredCustomers" :tax-basis="taxBasis" :selected-currency="tableCurrency" :exchange-rates="data.exchange_rates?.rates"/></details>
           </el-tab-pane>
-          <el-tab-pane label="含税/不含税" name="tax"><StatisticsTaxOverview :key="chartResetKey" :periods="data.periods" :summaries="data.tax_summaries||{}" :selected-currency="tableCurrency" :exchange-rates="data.exchange_rates?.rates"/></el-tab-pane>
+          <el-tab-pane label="含税/不含税" name="tax"><StatisticsTaxOverview :module="module" :key="chartResetKey" :periods="data.periods" :summaries="data.tax_summaries||{}" :selected-currency="tableCurrency" :exchange-rates="data.exchange_rates?.rates"/></el-tab-pane>
           <el-tab-pane v-if="showReasons" :label="`查看未成交原因（${data.unconverted_projects?.length||0}）`" name="unconverted">
             <CollapsibleHint><p class="statistics-reason-hint">列出{{module==='recruitment'?'已取消':'已取消、已部分取消'}}的项目；原因取状态变更时填写的“进度/说明”，未登记的显示“未填写”。</p></CollapsibleHint>
             <StatisticsTable :rows="data.unconverted_projects||[]" :columns="reasonColumns" @filtered="filteredReasons=$event"><template #cell="{row,column,value}"><el-button v-if="column.key==='classification_paths'&&module==='interpretation'&&row.classification_id&&canReview" link type="primary" @click="reviewReason(row)">{{value}} · 调整原因</el-button><ScreenshotText v-else-if="column.key==='reason'" :text="value"/><span v-else>{{value}}</span></template></StatisticsTable><details :key="'chart-'+chartResetKey" class="statistics-chart-collapse"><summary>未成交原因饼图（展开查看）</summary><CancellationReasonCharts :rows="filteredReasons"/></details>
@@ -30,13 +30,13 @@
         </el-tabs></div>
       </template><el-empty v-else-if="!loading && !failure" description="请选择日期进行统计" />
     </div>
-    <StatisticsCustomersDialog ref="statusCustomers"/><PartialCancellationReasonDialog ref="reasonEditor"/>
+    <StatisticsCustomersDialog :module="module" ref="statusCustomers"/><PartialCancellationReasonDialog ref="reasonEditor"/>
     <template #footer><el-button @click="$emit('update:modelValue',false)">关闭</el-button></template>
   </DraggableFormDialog>
 </template>
 <script setup>
 import StatisticsExchangeRates from './StatisticsExchangeRates.vue'
-import {statisticsTaxBases,statisticsTaxLabel,statisticsAmounts,statisticsAmountCount} from '@/utils/statisticsMoney'
+import {statisticsMoneyText,statisticsTaxBases,statisticsTaxLabel,statisticsAmounts,statisticsAmountCount} from '@/utils/statisticsMoney'
 import { useFilterSession } from '@/composables/useFilterSession'
 
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
@@ -88,7 +88,7 @@ const chartDeals=computed(()=>aggregate(chartRows.value,'deal_status_counts'))
 const unconvertedPage=computed(()=>(data.value?.unconverted_projects||[]).slice((reasonPage.value-1)*20,reasonPage.value*20))
 const shortcuts=[{key:'week',label:'本周'},{key:'lastWeek',label:'上周'},{key:'month',label:'本月'},{key:'lastMonth',label:'上月'}]
 const percent=value=>Number(value||0).toFixed(2)+'%'
-const money=value=>value===null||value===undefined?'—':Number(value).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2})
+const money=(value,row)=>statisticsMoneyText(value,row.client_id||row.orders,props.module)
 const period=row=>data.value?.granularity==='all'?'合计（'+row.period_start+' 至 '+row.period_end+'）':row.period_start===row.period_end?row.period_start:row.period_start+' 至 '+row.period_end
 const statusCustomers=ref(),reasonEditor=ref(),filteredReasons=ref([])
 const canReview=hasPermission('projects:write')
@@ -99,7 +99,7 @@ const visibleTaxBases=computed(()=>statisticsTaxBases(taxBasis.value))
 const statisticsCurrencies=computed(()=>[...new Set((data.value?.periods||[]).flatMap(row=>(row.orders||[]).flatMap(order=>['incl_tax','excl_tax'].flatMap(basis=>Object.keys(order['amounts_'+basis]||{})))))])
 const tableCurrencies=computed(()=>[...new Set(['CNY',...Object.keys(data.value?.exchange_rates?.rates||{}),...(data.value?.customers||[]).flatMap(row=>visibleTaxBases.value.flatMap(basis=>statisticsAmounts(row,basis).map(item=>item.currency)))])].sort())
 const converted=(row,basis)=>convertedStatisticsMoney(row,basis,tableCurrency.value,data.value?.exchange_rates?.rates)
-const amountText=(row,basis,field='total_amount')=>{const item=converted(row,basis);return item.missing.length?'缺少汇率：'+item.missing.join('、'):item[field]==null?'未登记':item.currency+' '+money(item[field])}
+const amountText=(row,basis,field='total_amount')=>{const item=converted(row,basis);return item.missing.length?'缺少汇率：'+item.missing.join('、'):item[field]==null?'未登记':item.currency+' '+money(item[field],row)}
 const amountSort=(row,basis,field='total_amount')=>converted(row,basis)[field]??-1
 const periodColumn={key:'period_start',label:'周期',width:200,format:period}
 const countColumn={key:'order_count',label:'订单数',width:100}

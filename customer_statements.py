@@ -27,6 +27,7 @@ from customer_translation_rates import CustomerTranslationRateHistory
 from database import get_db
 import statement_branding
 import statement_certificates
+import statement_price_breakdown as price_breakdown
 from routers.auth import require_permission, require_any_permission
 from annotation_progress_time import business_now, business_datetime
 import crud
@@ -609,6 +610,7 @@ def statement_display_rows(node, rows, mode):
                            'subtotal':money(sum(amounts)) if amounts else None,
                            'task_ids':list(dict.fromkeys(row['task_id'] for row in group)),
                            'remarks':item.get('customer_explanation') or '', 'counted_in_total':counted})
+            price_breakdown.parent_price(result[-1], group)
             if 'file_type_secondary' in group[0]:
                 statement_certificates.merge(result[-1], group)
                 result[-1].pop('workload_unit', None)
@@ -636,8 +638,10 @@ def statement_display_rows(node, rows, mode):
     return render(node)
 
 
-def direction_statement_rows(rows, *, include_members=False):
+def direction_statement_rows(rows, *, include_members=False, with_prices=True):
     """Consolidate direction rows after task selection, without changing ledger identities."""
+    if with_prices:
+        rows = price_breakdown.present(rows)
     rendered = []
     groups = {}
     workloads = {}
@@ -713,10 +717,11 @@ def direction_parent_subtotals(rows,workloads):
     for row in rows:
         if row.get('direction_detail'):
             details.setdefault(key(row,row['direction_parent_no']), []).append(row)
-    existing = {key(row,row['order_no']) for row in rows if row.get('counted_in_total') is False}
+    existing = {key(row,row['order_no']) for row in rows if row.get('counted_in_total') is False
+                and not row.get('price_summary') and not row.get('direction_detail')}
     result = []
     for row in rows:
-        if row.get('counted_in_total') is False and key(row,row['order_no']) in details:
+        if not row.get('price_summary') and row.get('counted_in_total') is False and key(row,row['order_no']) in details:
             result.append({**row,**workload(row,row['order_no']),'direction_parent_summary':True})
             continue
         if row.get('direction_detail'):
@@ -731,7 +736,7 @@ def direction_parent_subtotals(rows,workloads):
                 result.append({**row,**workload(row,parent),'line_id':row_id,'_row_id':row_id,'order_no':parent,'task_ids':task_ids,
                                'project_name':row.get('direction_parent_name') or parent,
                                'language_pair':'','unit_price':None,'unit_label':'','remarks':'',
-                               'subtotal':money(sum(amounts)) if amounts else None,'counted_in_total':False,
+                               'subtotal':money(sum(amounts)) if amounts and not row.get('price_detail') else None,'counted_in_total':False,
                                'direction_detail':False,'direction_count':None,'direction_members':None,
                                'direction_parent_summary':True})
                 statement_certificates.merge(result[-1], members)
@@ -876,6 +881,7 @@ def build_statement(db,project_id,order_id,month,scope,order_display='children',
                     for currency,value in amounts.items():
                         append(item,None,None,value,currency,item.get('explanation',''),basis,None if value is not None else f'未填写{label}固定收费')
                         rows[-1].update(pricing_mode='fixed', fixed_workload=workload)
+                        price_breakdown.record_price([rows[-1]],item,kind,fixed=True)
                 return
             children=[] if item.get('direct_pricing') else item['children'];start=len(rows)
             if children:
@@ -913,13 +919,15 @@ def build_statement(db,project_id,order_id,month,scope,order_display='children',
                 for row in matching:
                     if row['subtotal'] is None:
                         row['counted_in_total']=False
-                difference=Decimal(manual[kind])-sum(Decimal(row['subtotal']) for row in matching if row['subtotal'] is not None)
+                # 含整理、排版费用时，最终收费已经包含各项分别取分的折后金额。
+                charged=item.get('totals_'+kind,{}).get(currency,manual[kind])
+                difference=Decimal(charged)-sum(Decimal(row['subtotal']) for row in matching if row['subtotal'] is not None)
                 if difference or not any(row['subtotal'] is not None for row in matching):
                     side=kind.replace('_tax','_discount')
                     adjustment=item.get('total_adjustment') or {}
                     reason='总价调整'
                     if kind not in adjustment and adjustment.get(side) is not None and item.get('adjusted_total_incl_tax' if kind=='incl_tax' else 'adjusted_total') is None:
-                        reason=f"总价调整（{adjustment[side]:02d}折）"
+                        reason='总价调整（'+price_breakdown.discount_label(adjustment[side])+'）'
                     append(item,None,None,difference,currency,item.get('explanation',''),reason)
             override=item.get('adjusted_total_incl_tax' if kind=='incl_tax' else 'adjusted_total')
             if kind not in manual and override is not None and current_month==month and len(rows)>start:
@@ -927,6 +935,8 @@ def build_statement(db,project_id,order_id,month,scope,order_display='children',
                 if matching and all(row['subtotal'] is not None for row in matching):
                     difference=Decimal(override)-sum(Decimal(row['subtotal']) for row in matching)
                     if difference:append(item,None,None,difference,item['currency'],item.get('explanation',''),'总价调整')
+            if current_month==month and item.get('total_adjustment'):
+                price_breakdown.record_price(rows[start:],item,kind)
         start=len(rows)
         visit(*selected)
         rows[start:]=statement_display_rows(selected[0],rows[start:],order_display)
@@ -976,7 +986,7 @@ def statement_title(data):
 
 
 def statement_has_unit_column(rows):
-    return not rows or any(not is_fixed_statement_row(row) for row in rows)
+    return not rows or any(not row.get('price_summary') and not is_fixed_statement_row(row) for row in rows)
 
 
 def statement_currency(row, student):
@@ -985,9 +995,15 @@ def statement_currency(row, student):
 
 def statement_amount(row, mixed_tax=False,decimals=None,*,student=False):
     if row.get('ordinary_parent_reference'):return '—'
+    if row.get('price_detail') and row.get('direction_parent_summary'):return ''
     if row.get('subtotal') is None:
         return '待补（不计入合计）' if row.get('direction_parent_summary') else '待补'
-    amount = f"{statement_currency(row,student)}{statement_money(row['subtotal'],decimals) if decimals is not None else row['subtotal']}"
+    value = statement_money(row['subtotal'],decimals) if decimals is not None else row['subtotal']
+    if row.get('price_summary'):
+        number=Decimal(value)
+        sign='+' if row['price_summary']=='adjustment' and number>0 else ''
+        return f'{statement_currency(row,student)}{sign}{number:,f}'
+    amount = f"{statement_currency(row,student)}{value}"
     if mixed_tax and is_fixed_statement_row(row) and row.get('unit_label'):
         amount += f"（{row['unit_label']}）"
     if row.get('direction_count'):
@@ -1021,6 +1037,8 @@ def write_excel_sheet(sheet,data):
     from openpyxl.drawing.image import Image as ExcelImage
     from openpyxl.utils import get_column_letter
     from project_export_excel import _safe_text
+    from statement_columns import project_excel,table_keys,export_data,format_price_summaries
+    data=export_data(data)
     has_customer_order=any(str(row.get('customer_order_no') or '').strip() for row in data['rows'])
     has_origin=any(row.get('origin_client_id') or row.get('origin_client_name') for row in data['rows'])
     decimals=data.get('total_decimals',data.get('amount_decimals',2))
@@ -1063,7 +1081,15 @@ def write_excel_sheet(sheet,data):
     else:
         sheet.append([])
     sheet.append((['原客户'] if has_origin else [])+(['客户单号'] if has_customer_order else [])+headings+(['子客户名称'] if show_sub else [])+['备注'])
-    for row_number,row in enumerate(data['rows'],1):
+    row_number=0
+    for row in data['rows']:
+        if row.get('price_summary'):
+            amount=statement_amount(row,decimals=subtotal_decimals,student=student)
+            # 无币种前缀时仅有系统格式化的数字，保留正负号。
+            sheet.append([None]*(amount_column-1)+[_safe_text(amount) if statement_currency(row,student) else amount])
+            sheet.row_dimensions[sheet.max_row].height=30
+            continue
+        row_number+=1
         workload=workload_text(row,data)
         unit=statement_unit_amount(row,mixed_tax,unit_decimals,student=student)
         fixed = is_fixed_statement_row(row)
@@ -1074,7 +1100,7 @@ def write_excel_sheet(sheet,data):
             values.append(None if fixed or row.get('direction_parent_summary') else unit)
         values.append(statement_amount(row,mixed_tax,subtotal_decimals,student=student))
         if show_sub:values.append(row.get('sub_client_name') or '')
-        values.extend([ ('汇总参考，不重复计入合计。' if row.get('counted_in_total') is False and not row.get('direction_parent_summary') else '')+(row['remarks'] or '')])
+        values.extend([ ('汇总参考，不重复计入合计。' if row.get('counted_in_total') is False and not row.get('direction_parent_summary') and not row.get('price_detail') else '')+(row['remarks'] or '')])
         sheet.append(['-' if value=='-' else _safe_text(value) for value in values])
         date_lines=received_date_text(row).count('\n')+len(row.get('received_date_reason',''))//12
         sheet.row_dimensions[sheet.max_row].height = max(46,16*(date_lines+1),16*(workload.count('\n')+1+len(workload)//24))
@@ -1094,7 +1120,6 @@ def write_excel_sheet(sheet,data):
             cell.alignment=Alignment(horizontal='center',vertical='center',wrap_text=True)
             if cell.row==3:cell.font=Font(name='微软雅黑',size=10)
             if cell.row>=5:cell.border=border;cell.font=Font(name='微软雅黑',size=10,bold=cell.row in (5,total_row))
-    from statement_columns import project_excel,table_keys
     from statement_row_presentation import student_spans, student_widths
     keys = table_keys(data,show_unit,has_origin,has_customer_order)
     shared = list(statement_shared_cell_spans(data['rows']))
@@ -1155,7 +1180,9 @@ def write_excel_sheet(sheet,data):
     sheet.page_setup.fitToWidth=1;sheet.page_setup.fitToHeight=0;sheet.print_title_rows='1:5';sheet.print_options.horizontalCentered=True
     project_excel(sheet,data,keys,total_row)
     from statement_excel_layout import align_header
-    align_header(sheet.parent[sheet.title])
+    exported=sheet.parent[sheet.title]
+    format_price_summaries(exported,data,keys)
+    align_header(exported)
 
 
 def excel_bytes(data):

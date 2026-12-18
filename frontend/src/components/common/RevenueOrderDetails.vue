@@ -3,14 +3,14 @@
     :title="`${row.client_name} · ${periodLabel}订单明细`" @show="show" @hide="hide">
     <template #reference>
       <el-button link type="primary" class="revenue-order-amount"
-        :aria-label="`查看 ${row.client_name} 本期订单明细，营收 ${revenueAmount(row.amount)}`">
-        {{ revenueAmount(row.amount) }}
+        :aria-label="`查看 ${row.client_name} 本期订单明细，营收 ${statisticsMoneyText(row.amount,row,query.project_type)}`">
+        {{ statisticsMoneyText(row.amount,row,query.project_type) }}
       </el-button>
     </template>
     <el-alert v-if="error" type="error" :closable="false" :title="error">
       <el-button link @click="load">重试</el-button>
     </el-alert>
-    <RevenueOrderTree :key="openSequence" v-else v-loading="loading" :orders="orders||[]" height="min(540px, calc(100vh - 140px))" :empty-text="loading?'正在加载订单…':'该客户本期没有订单'"/>
+    <RevenueOrderTree :client-id="row.client_id" :module="query.project_type" :key="openSequence" v-else v-loading="loading" :orders="orders||[]" height="min(540px, calc(100vh - 140px))" :empty-text="loading?'正在加载订单…':'该客户本期没有订单'"/>
 
   </el-popover>
 </template>
@@ -20,7 +20,7 @@ import RevenueOrderTree from './RevenueOrderTree.vue'
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { getTranslationRevenue } from '@/api/translationRevenue'
 import { getLocalizedErrorMessage } from '@/utils/errorMessages'
-import { revenueAmount } from '@/utils/revenueStatistics'
+import {statisticsMoneyText} from '@/utils/statisticsMoney'
 
 const props = defineProps({
   row: { type: Object, required: true },

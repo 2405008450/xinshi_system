@@ -1,12 +1,19 @@
+from collections import deque
 from uuid import uuid4
 import pytest
 from fastapi import HTTPException
 from test_chat_participant_access import environment
 import finance_payment_screenshots as f
+import payment_screenshot_progress as progress
 from tools.apply_finance_payment_screenshot_migration import apply_migration
 
 
-def test_receipt(environment,monkeypatch):
+@pytest.fixture
+def empty_samples(monkeypatch):
+    monkeypatch.setattr(progress,'_samples',deque(maxlen=progress._samples.maxlen))
+
+
+def test_receipt(environment,monkeypatch,empty_samples):
     db,(actor,other,_) = environment
     f.Receipt.__table__.drop(db.connection(),checkfirst=True)
     apply_migration(db.connection())
@@ -27,9 +34,16 @@ def test_receipt(environment,monkeypatch):
     rid=UUID(saved['id'])
     table={'layout':'aligned','columns':1,'rows':[[{'text':'CNY 123','colspan':1,'rowspan':1}]]}
     monkeypatch.setattr(f,'get_user_permission_codes',lambda db,uid:['finance:write'])
-    monkeypatch.setattr(f,'recognize',lambda content,on_phase:table)
+    results=iter([table,dict(rows=[[dict(text='新结果')]])])
+    def recognize(content,on_phase):
+        on_phase('recognizing')
+        on_phase('restoring')
+        return next(results)
+    monkeypatch.setattr(f,'recognize',recognize)
     assert f.ocr('shop',rid,uid,1,db,actor)[str(uid)]==table
     assert table['elapsed_seconds']>0
+    assert f.ocr('shop',rid,uid,1,db,actor)[str(uid)]==table
+    assert len(progress._samples)==1  # 打开缓存原表不产生新样本。
     old=db.get(f.Receipt,rid)
     assert old.draft_key is None and old.confirmed_by is None
     assert old.results['_archived_at'].endswith('+08:00')
@@ -37,8 +51,8 @@ def test_receipt(environment,monkeypatch):
     assert f.save('shop',data,db,actor)['id']!=saved['id']
     assert f.history('shop',0,db,actor)[0]['results'][str(uid)]==table
     assert not f.history('lulu',0,db,actor)
-    monkeypatch.setattr(f,'recognize',lambda *_:dict(rows=[[dict(text='新结果')]]))
     assert f.ocr('shop',rid,uid,1,db,actor,force=True)[str(uid)]['rows'][0][0]['text']=='新结果'
+    assert len(progress._samples)==2
     assert old.results['_events'][0]['table']['rows'][0][0]['text']=='CNY 123'
     assert len(old.results['_incoming'])==1
     with pytest.raises(HTTPException):
@@ -117,16 +131,14 @@ def test_borderless_position_order():
     assert [[c['text'] for c in r] for r in result['rows']]==[['日期','付款人','金额'],['12月','','58.00']]
 
 
-def test_progress_queue_and_estimates(monkeypatch):
-    import payment_screenshot_progress as progress
-    from collections import deque
+def test_progress_queue_and_estimates(empty_samples):
     from concurrent.futures import ThreadPoolExecutor
     from time import sleep
-    monkeypatch.setattr(progress,'_samples',deque(maxlen=60))
     def second():
         with progress.queued('b',200000) as job:
             assert progress.status('b')['ahead']==0
             assert job.phase=='loading'
+            assert job.estimates==progress.estimate(200000)
     with ThreadPoolExecutor(1) as pool:
         with progress.queued('a',200000) as job:
             future=pool.submit(second)
@@ -147,3 +159,33 @@ def test_progress_queue_and_estimates(monkeypatch):
         with progress.queued('broken',200000):
             raise RuntimeError()
     assert progress.status('broken')['phase']=='pending'
+
+
+def test_progress_uses_last_ten_completed_reads_including_repeated_images(monkeypatch,empty_samples):
+    clock=int(progress.monotonic())+1
+    monkeypatch.setattr(progress,'monotonic',lambda:clock)
+    assert progress.estimate(500000)==dict(loading=10,recognizing=3,restoring=.8)
+    for i,duration in enumerate([999,1,2,3,4,5,6,7,8,9,25]):
+        with progress.queued('same-image',500000+i) as job:
+            if i==1:
+                assert job.estimates==dict(loading=999,recognizing=1998,restoring=2997)
+            clock+=duration
+            job.advance('recognizing')
+            clock+=2*duration
+            job.advance('restoring')
+            clock+=3*duration
+    with pytest.raises(RuntimeError):
+        with progress.queued('failed',500000) as job:
+            clock+=100
+            job.advance('recognizing')
+            clock+=100
+            job.advance('restoring')
+            raise RuntimeError()
+    # 首次同尺寸的极慢样本已滚出窗口，剩余十次耗时均值为 7，区别于中位数 5.5。
+    with progress.queued('next',500000) as job:
+        assert job.estimates==dict(loading=7,recognizing=14,restoring=21)
+        assert progress.status('next')['estimate']==42
+        clock+=4
+        job.advance('recognizing')
+        clock+=3
+        assert progress.status('next')['remaining']==32

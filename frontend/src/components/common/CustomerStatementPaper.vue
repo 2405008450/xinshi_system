@@ -21,12 +21,19 @@
       <colgroup><col v-if="interactive" style="width:48px" /><col v-if="hasOrigin" :style="{width:columnWidth(24)}" /><col v-if="hasCustomerOrder" :style="{width:columnWidth(24)}" /><col v-for="(weight,key) in visibleColumnWeights" :key="key" :style="{width:columnWidth(weight)}" /></colgroup>
       <thead><tr><th v-if="interactive" class="statement-ui">选择</th><th v-if="hasOrigin">原客户</th><th v-if="hasCustomerOrder">客户单号</th><th v-show="columnVisible('sequence')">序号</th><th v-show="columnVisible('received_date')" class="statement-date">{{dateHeading}}</th><th v-if="statement.student_statement">学生姓名</th><th v-show="columnVisible('project_name')">{{statement.module==='recruitment'?'职位名称':'项目名称'}}</th><th v-if="statement.student_statement">文件类型</th><th v-show="columnVisible('language_pair')">{{{interpretation:'口译方向',annotation:'收费类型',recruitment:'职位／服务费类型'}[statement.module]||'翻译方向'}}</th><th v-show="columnVisible('workload')">{{workloadHeading}}</th><th v-if="showUnitPrice" v-show="columnVisible('unit_price')">单价</th><th v-show="columnVisible('subtotal')">{{showUnitPrice?'小计':'固定价格'}}</th><th v-if="showSubClient">子客户名称</th><th v-show="columnVisible('remarks')">备注</th></tr></thead>
       <tbody>
-        <tr v-for="(row,index) in statement.rows" :key="row._row_id||row.line_id" :draggable="interactive&&canWrite" :class="{'statement-reference':row.counted_in_total===false}" @dragstart="startTaskDrag($event,row)" @dblclick="interactive&&canEdit&&emit('edit',row)">
+        <template v-for="(row,index) in displayRows" :key="row._row_id||row.line_id">
+        <tr v-if="row.price_summary" class="statement-price-summary" @click.stop @dblclick.stop>
+          <td v-if="interactive" class="statement-ui"></td>
+          <td v-if="summaryColumns.before" class="statement-price-label" :colspan="summaryColumns.before">{{row.price_label}}</td>
+          <td class="statement-price-value"><span v-if="!summaryColumns.before">{{row.price_label}}　</span>{{summaryAmount(row)}}</td>
+          <td v-if="summaryColumns.after" :colspan="summaryColumns.after"></td>
+        </tr>
+        <tr v-else :draggable="interactive&&canWrite" :class="{'statement-reference':row.counted_in_total===false&&!row.price_detail}" @dragstart="startTaskDrag($event,row)" @dblclick="interactive&&canEdit&&emit('edit',row)">
           <td v-if="interactive" class="statement-ui"><button v-if="canWrite" type="button" class="statement-task-handle" :aria-label="`拖动项目 ${row.order_no}`" title="拖到另一份对账单" @pointerdown.prevent.stop="emit('task-pointer',$event,row.task_ids)">⠿</button><el-checkbox :model-value="row.task_ids.every(id=>selected.includes(id))" :disabled="!canWrite" :aria-label="`选择项目 ${row.order_no}`" @change="emit('select',row.task_ids,$event)" /></td>
           <td v-if="hasOrigin">{{row.origin_client_name||statement.client_name}}</td>
           <template v-if="editable&&!row.direction_parent_summary&&!row.ordinary_parent_reference">
             <td v-if="hasCustomerOrder"><StatementEditableCell v-model="row.customer_order_no" :label="`${row.order_no} 客户单号`" /></td>
-            <td v-show="columnVisible('sequence')" class="statement-row-number">{{index+1}}</td>
+            <td v-show="columnVisible('sequence')" class="statement-row-number">{{rowNumbers[index]}}</td>
             <td v-show="columnVisible('received_date')" v-if="sharedCellSpans[index]" :rowspan="sharedCellSpans[index]"><StatementEditableCell v-model="row.received_date" :label="`${row.order_no} ${dateHeading}`" type="date" /><el-form-item :prop="`rows.${index}.received_date_reason`" :label="dateHeading+'调整事由'" label-position="top" class="statement-date-adjustment" :rules="dateReasonRules(row)"><PlainInput v-model="row.received_date_reason" type="textarea" :aria-label="`${row.order_no} ${dateHeading}调整事由`" :rows="2" maxlength="500" placeholder="调整日期时必填，并显示在对账单中" /></el-form-item></td>
             <td v-if="statement.student_statement && studentSpans[index]" :rowspan="studentSpans[index]">{{row.student_name}}</td>
             <td v-show="columnVisible('project_name')" v-if="sharedCellSpans[index]" :rowspan="sharedCellSpans[index]">
@@ -40,13 +47,13 @@
                 <option v-for="unit in ['页','份','字数']" :key="unit">{{unit}}</option>
               </select>
               <StatementEditableCell v-if="showBasis" v-model="row.basis" :label="`${row.order_no} ${statement.module==='recruitment'?'人数':'工作量'}及计价方式`" multiline /></template></td>
-            <td v-if="showUnitPrice" v-show="columnVisible('unit_price')"><template v-if="!isFixedStatementRow(row)"><StatementEditableCell v-model="row.currency" :label="`${row.order_no} 货币`" /><StatementEditableCell v-model="row.unit_price" :label="`${row.order_no} 单价`" /><span class="statement-unit-size">每 <StatementEditableCell v-model="row.unit_size" :label="`${row.order_no} 计价数量`" /> 计价</span><StatementEditableCell v-if="columnVisible('tax_label')" v-model="row.unit_label" :label="`${row.order_no} 单价口径文案`" /></template></td>
-            <td v-show="columnVisible('subtotal')"><template v-if="isFixedStatementRow(row)"><StatementEditableCell v-model="row.currency" :label="`${row.order_no} 货币`" /><StatementEditableCell v-if="mixedTax" v-model="row.unit_label" :label="`${row.order_no} 金额口径`" /></template><StatementEditableCell v-model="row.subtotal" :label="`${row.order_no} ${isFixedStatementRow(row)?'固定价格':'小计'}`" /></td>
-            <td v-if="showSubClient">{{row.sub_client_name||''}}</td><td v-show="columnVisible('remarks')"><span v-if="row.counted_in_total===false">汇总参考，不重复计入合计。</span><StatementEditableCell v-model="row.remarks" :label="`${row.order_no} 备注`" multiline /></td>
+            <td v-if="showUnitPrice" v-show="columnVisible('unit_price')"><template v-if="!isFixedStatementRow(row)"><StatementEditableCell v-model="row.currency" :label="`${row.order_no} 货币`" /><StatementEditableCell v-model="row.unit_price" :digits="displayDigits('unit_price',statement.module||'translation')" :label="`${row.order_no} 单价`" /><span class="statement-unit-size">每 <StatementEditableCell v-model="row.unit_size" :label="`${row.order_no} 计价数量`" /> 计价</span><StatementEditableCell v-if="columnVisible('tax_label')" v-model="row.unit_label" :label="`${row.order_no} 单价口径文案`" /></template></td>
+            <td v-show="columnVisible('subtotal')"><template v-if="isFixedStatementRow(row)"><StatementEditableCell v-model="row.currency" :label="`${row.order_no} 货币`" /><StatementEditableCell v-if="mixedTax" v-model="row.unit_label" :label="`${row.order_no} 金额口径`" /></template><StatementEditableCell v-model="row.subtotal" :digits="displayDigits('subtotal',statement.module||'translation')" :label="`${row.order_no} ${isFixedStatementRow(row)?'固定价格':'小计'}`" /></td>
+            <td v-if="showSubClient">{{row.sub_client_name||''}}</td><td v-show="columnVisible('remarks')"><span v-if="row.counted_in_total===false&&!row.price_detail">汇总参考，不重复计入合计。</span><StatementEditableCell v-model="row.remarks" :label="`${row.order_no} 备注`" multiline /></td>
           </template>
           <template v-else>
             <td v-if="hasCustomerOrder">{{row.customer_order_no||''}}</td>
-            <td v-show="columnVisible('sequence')" class="statement-row-number">{{index+1}}</td>
+            <td v-show="columnVisible('sequence')" class="statement-row-number">{{rowNumbers[index]}}</td>
             <td v-show="columnVisible('received_date')" v-if="dateSpans[index]" :rowspan="dateSpans[index]" class="statement-date">{{row.received_date||'-'}}<small v-if="row.received_date_reason" class="statement-date-reason">调整事由：{{row.received_date_reason}}</small></td>
             <td v-if="statement.student_statement && studentSpans[index]" :rowspan="studentSpans[index]">{{row.student_name}}</td>
             <td v-show="columnVisible('project_name')" v-if="sharedCellSpans[index]" :rowspan="sharedCellSpans[index]">
@@ -67,14 +74,17 @@
               </template>
             </td>
             <td v-show="columnVisible('subtotal')">
-              {{row.ordinary_parent_reference?'—':row.subtotal==null?'待补':`${currencyPrefix(row)}${formatFinanceSubtotal(row.subtotal,statement.module||'translation')}`}}
-              <small v-if="mixedTax && isFixedStatementRow(row) && row.unit_label && row.subtotal!=null">（{{row.unit_label}}）</small>
-              <div v-if="row.direction_count">{{row.direction_count}} 个方向合计</div>
-              <div v-if="row.direction_parent_summary">不计入合计</div>
+              <template v-if="!row.direction_parent_summary||!row.price_detail">
+                {{row.ordinary_parent_reference?'—':row.subtotal==null?'待补':`${currencyPrefix(row)}${formatFinanceSubtotal(row.subtotal,statement.module||'translation')}`}}
+                <small v-if="mixedTax && isFixedStatementRow(row) && row.unit_label && row.subtotal!=null">（{{row.unit_label}}）</small>
+                <div v-if="row.direction_count">{{row.direction_count}} 个方向合计</div>
+                <div v-if="row.direction_parent_summary">不计入合计</div>
+              </template>
             </td>
-            <td v-if="showSubClient">{{row.sub_client_name||''}}</td><td v-show="columnVisible('remarks')"><span v-if="row.counted_in_total===false&&!row.direction_parent_summary">汇总参考，不重复计入合计。</span><el-input v-if="canEditNotes&&interactive" type="textarea" :model-value="noteDrafts[row._row_id]??row.remarks??''" :aria-label="`${row.order_no} 客户说明`" :rows="2" maxlength="5000" @pointerdown.stop @dragstart.prevent.stop @update:model-value="value=>noteDrafts[row._row_id]=value" @change="value=>{if(value!==(row.remarks||''))emit('customer-note',row,value)}" /><template v-else>{{row.remarks}}</template></td>
+            <td v-if="showSubClient">{{row.sub_client_name||''}}</td><td v-show="columnVisible('remarks')"><span v-if="row.counted_in_total===false&&!row.price_detail&&!row.direction_parent_summary">汇总参考，不重复计入合计。</span><el-input v-if="canEditNotes&&interactive" type="textarea" :model-value="noteDrafts[row._row_id]??row.remarks??''" :aria-label="`${row.order_no} 客户说明`" :rows="2" maxlength="5000" @pointerdown.stop @dragstart.prevent.stop @update:model-value="value=>noteDrafts[row._row_id]=value" @change="value=>{if(value!==(row.remarks||''))emit('customer-note',row,value)}" /><template v-else>{{row.remarks}}</template></td>
           </template>
         </tr>
+        </template>
         <tr v-if="!statement.rows.length"><td :colspan="Math.max(1,Object.keys(visibleColumnWeights).length+Number(interactive)+Number(hasOrigin)+Number(hasCustomerOrder))">暂无项目，可从另一份对账单拖入</td></tr>
       </tbody>
       <tfoot><tr><td class="statement-total-footer" :colspan="Math.max(1,Object.keys(visibleColumnWeights).length+Number(interactive)+Number(hasOrigin)+Number(hasCustomerOrder))"><div class="statement-footer-grid"><div class="statement-total-label"><div class="statement-total-summary"><span v-if="columnVisible('issue_date')" class="statement-issue-date">账单日期：<StatementEditableCell v-if="editable" v-model="statement.issue_date" label="账单日期" type="date" /><template v-else>{{statement.issue_date||'—'}}</template></span><span>{{statement.pending.length?'合计（已登记金额）':'合计'}}</span></div></div><div class="statement-grand-total"><div v-for="(amount,currency) in displayTotals" :key="currency">{{currency}} {{formatFinanceAmount(amount,statement.module||'translation')}}</div></div></div></td></tr></tfoot>
@@ -91,7 +101,9 @@ import {ElInput as PlainInput} from 'element-plus'
 import {changeStatementWorkloadUnit,statementMonthLabel,statementColumnWeights,statementBasis,statementTitle,statementTaxLabel,isFixedStatementRow} from '@/utils/statementFormatting'
 import StatementEditableCell from './StatementEditableCell.vue'
 import StatementCollectionAccount from './StatementCollectionAccount.vue'
-const displayDigits=(kind,module)=>props.statement[kind+'_decimals']??financeAmountDigits(module,kind)
+function displayDigits(kind,module){
+  return financeAmountDigits(module,kind,props.clientId||props.statement.client_id)
+}
 const formatFinanceAmount=(value,module)=>formatAmountDecimals(value,displayDigits('total',module))
 const formatFinanceUnitPrice=(value,module)=>formatAmountDecimals(value,displayDigits('unit_price',module))
 const formatFinanceSubtotal=(value,module)=>formatAmountDecimals(value,displayDigits('subtotal',module))
@@ -103,10 +115,26 @@ const workloadHeading=computed(()=>props.statement.module==='recruitment'?'入�
 const dateReasonRules=row=>[{required:Boolean((row.received_date||'')!==(row._original_received_date??row.received_date??'')||row._original_received_date_reason),validator:(_rule,value,callback)=>callback(((row.received_date||'')!==(row._original_received_date??row.received_date??'')||row._original_received_date_reason)&&!String(value||'').trim()?new Error('请填写'+dateHeading.value+'调整事由'):undefined),trigger:'blur'}]
 const hasCustomerOrder=computed(()=>props.statement.rows.some(row=>String(row.customer_order_no||'').trim()))
 const hasOrigin=computed(()=>props.statement.rows.some(row=>row.origin_client_id||row.origin_client_name))
-const showUnitPrice=computed(()=>!props.statement.rows.length||props.statement.rows.some(row=>!isFixedStatementRow(row)))
+const showUnitPrice=computed(()=>!props.statement.rows.length||props.statement.rows.some(row=>!row.price_summary&&!isFixedStatementRow(row)))
 const columnVisible=key=>!(props.statement.hidden_columns||[]).includes(key)
+const displayRows=computed(()=>{
+  const showBreakdown=columnVisible('subtotal')
+  // 项目最终收费只用于计算表尾合计。
+  return props.statement.rows.filter(row=>!row.price_summary||(showBreakdown&&row.price_summary!=='final'))
+})
 const mixedTax=computed(()=>columnVisible('tax_label')&&statementTaxLabel(props.statement).includes('按项目'))
 const currencyPrefix=row=>props.statement.student_statement && row.currency==='CNY' ? '' : row.currency+' '
+function summaryAmount(row){
+  if(row.subtotal==null)return '待补'
+  const amount=formatFinanceSubtotal(row.subtotal,props.statement.module||'translation')
+  const sign=row.price_summary==='adjustment'&&Number(amount)>0?'+':''
+  const [integer,fraction]=amount.split('.')
+  return currencyPrefix(row)+sign+integer.replace(/\B(?=(\d{3})+(?!\d))/g,',')+(fraction?'.'+fraction:'')
+}
+const rowNumbers=computed(()=>{
+  let sequence=0
+  return displayRows.value.map(row=>row.price_summary?null:++sequence)
+})
 const directionText=value=>String(value||'').replace(/[\r\n]+/g,' ')
 const directionStyle=value=>({
   fontSize:'min(12px, '+(90/Math.max(1,Math.ceil([...directionText(value)].length/2)))+'cqi)'
@@ -124,15 +152,22 @@ const visibleColumnWeights=computed(()=>Object.fromEntries(Object.entries({seque
     key==='language_pair' ? directionWeight.value :
     ['unit_price','subtotal','remarks'].includes(key) ? width*2/3 : width])))
 const columnWidth=weight=>`${weight/(Object.values(visibleColumnWeights.value).reduce((a,b)=>a+b,0)+(hasOrigin.value?24:0)+(hasCustomerOrder.value?24:0))*100}%`
-const props=defineProps({statement:{type:Object,required:true},interactive:Boolean,canChoosePaymentAccount:Boolean,materialsEditable:{type:Boolean,default:true},canOpenOrder:{type:Boolean,default:true},editable:Boolean,canWrite:Boolean,canEdit:Boolean,canEditNotes:Boolean,selected:{type:Array,default:()=>[]}})
+const summaryColumns=computed(()=>{
+  const columns=Object.keys(visibleColumnWeights.value)
+  const index=columns.indexOf('subtotal')
+  return {before:index+Number(hasOrigin.value)+Number(hasCustomerOrder.value),after:columns.length-index-1}
+})
+const props=defineProps({clientId:String,statement:{type:Object,required:true},interactive:Boolean,canChoosePaymentAccount:Boolean,materialsEditable:{type:Boolean,default:true},canOpenOrder:{type:Boolean,default:true},editable:Boolean,canWrite:Boolean,canEdit:Boolean,canEditNotes:Boolean,selected:{type:Array,default:()=>[]}})
 const noteDrafts=reactive({})
 watch(()=>props.statement,()=>{for(const key of Object.keys(noteDrafts))delete noteDrafts[key]})
 const sharedCellSpans=computed(()=>{
-  const spans=props.statement.rows.map(()=>1)
+  const rows=displayRows.value
+  const spans=rows.map(()=>1)
   let start=-1
-  props.statement.rows.forEach((row,index)=>{
-    if(row.direction_parent_summary&&(!props.statement.rows[start]||row.root_id!==props.statement.rows[start].root_id||row.order_no!==props.statement.rows[start].order_no)){start=index;return}
-    const parent=props.statement.rows[start]
+  rows.forEach((row,index)=>{
+    if(row.price_summary){start=-1;return}
+    const parent=rows[start]
+    if(row.direction_parent_summary&&(!parent||row.root_id!==parent.root_id||row.order_no!==parent.order_no)){start=index;return}
     const parentNo=row.direction_parent_summary?row.order_no:row.direction_parent_no
     if(parent&&(row.direction_detail||row.direction_parent_summary)&&row.root_id===parent.root_id&&parentNo===parent.order_no){
       spans[start]++
@@ -144,10 +179,10 @@ const sharedCellSpans=computed(()=>{
 function repeatedSpans(key){
   const spans=[]
   let start=0
-  props.statement.rows.forEach((row,index)=>{
+  displayRows.value.forEach((row,index)=>{
     const value=row[key]?.trim()
-    const previous=props.statement.rows[start]
-    if(index && value && value===previous[key]?.trim() &&
+    const previous=displayRows.value[start]
+    if(index && !row.price_summary && !previous.price_summary && value && value===previous[key]?.trim() &&
        (key!=='received_date'||(row.received_date_reason||'')===(previous.received_date_reason||''))){
       spans[start]++
       spans.push(0)
@@ -183,6 +218,11 @@ function startTaskDrag(event,row){if(!props.interactive||!props.canWrite){event.
 .statement-meta-customer{display:grid;gap:5px;min-width:0;overflow-wrap:anywhere}.statement-meta--editable .statement-meta-customer{flex:1}.statement-meta--editable .statement-meta-customer>span{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.statement-meta--editable :deep(.statement-editable-cell){flex:1;min-width:100px}.statement-unit-size{display:flex;align-items:center;gap:3px;white-space:nowrap}.statement-unit-size :deep(.statement-editable-cell){flex:1;min-width:0}.statement-account :deep(.statement-editable-cell){max-width:600px}.statement-meta--editable select{background:white;border:1px solid #cbd5e1;padding:4px}
 .statement-order-link{border:0;padding:0;background:transparent;font:inherit;color:var(--el-color-primary);cursor:pointer;text-align:inherit}.statement-order-link:hover{text-decoration:underline}
 .statement-meta{align-items:flex-end}.statement-meta-billing{display:grid;justify-items:end;gap:5px;text-align:right}.statement-meta--editable .statement-meta-billing>span{display:flex;align-items:center;gap:6px}.statement-table td[rowspan]{vertical-align:middle}
+.statement-table .statement-price-summary td{padding-block:6px;border-block-color:#d9dfe6;border-inline-color:transparent}
+.statement-table .statement-price-summary td:first-child{border-left-color:#888}
+.statement-table .statement-price-summary td:last-child{border-right-color:#888}
+.statement-table .statement-price-label{text-align:right;padding-right:22px}
+.statement-table .statement-price-value{text-align:right;font-variant-numeric:tabular-nums}
 .statement-logo{position:absolute;top:20px;right:20px;max-width:128px;width:auto;max-height:54px;object-fit:contain}.statement-paper:has(.statement-logo) h2{padding-inline:140px;overflow-wrap:anywhere}
 .student-direction>div{container-type:inline-size}
 .student-direction span{display:block;word-break:break-all;line-break:anywhere;white-space:normal}

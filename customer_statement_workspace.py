@@ -221,7 +221,7 @@ def restore_direction_metadata(root, rows):
             line['direction_parent_name'] = names.get(line['direction_parent_no'])
 
 
-def display_rows(payload,board,mode='children',*,group_directions=True):
+def display_rows(payload,board,mode='children',*,group_directions=True,restore_directions=False):
     tasks=[task for task in payload['tasks'].values() if task['board_id']==board['id']]
     ledger=[]
     for task in tasks:
@@ -233,7 +233,7 @@ def display_rows(payload,board,mode='children',*,group_directions=True):
     for root_id,root in payload['roots'].items():
         rows=[line for line in ledger if line['root_id']==root_id]
         if not rows:continue
-        if group_directions and any('direction_parent_no' not in line or
+        if (group_directions or restore_directions) and any('direction_parent_no' not in line or
                                     line['direction_parent_no'] and not line.get('direction_parent_name') for line in rows):
             restore_direction_metadata(root, rows)
         for line in source.statement_display_rows(root,rows,mode):
@@ -248,12 +248,16 @@ def display_rows(payload,board,mode='children',*,group_directions=True):
             displayed={**line,**board.get('overrides',{}).get(line['_row_id'],{})}
             if displayed.get('ordinary_parent_reference'):displayed.update(unit_price=None,subtotal=None,quantity=None,counted_in_total=False)
             rendered.append(displayed)
-    return tasks,source.direction_statement_rows(rendered,include_members=True) if group_directions else rendered
+    return tasks,source.direction_statement_rows(rendered,include_members=True,with_prices=False) if group_directions else rendered
 
 
 def display_data(payload,board,mode='children',issue_date='',*,group_directions=True,db=None,include_private=None):
     from statement_presentation import display
-    tasks,rendered=display_rows(payload,board,mode,group_directions=group_directions)
+    tasks,ledger=display_rows(payload,board,mode,group_directions=False,restore_directions=group_directions)
+    rendered=source.direction_statement_rows(ledger,include_members=True) if group_directions else ledger
+    edit_fields={}
+    if any(line.get('price_summary') for line in rendered):
+        edit_fields['edit_rows']=source.direction_statement_rows(ledger,include_members=True,with_prices=False)
     totals={};pending=[]
     for line in rendered:
         if line.get('counted_in_total',True):
@@ -283,7 +287,7 @@ def display_data(payload,board,mode='children',issue_date='',*,group_directions=
     return display(dict(company=company,settlement_mode_notices=board_notices(db,board,rendered),collection_company_choices=board.get('settlement_scope')=='special',title='对账单' if fields['title']=='特殊结算单' else fields['title'],client_name=fields['client_name'],client_code=fields['client_code'],
                 hidden_columns=fields.get('hidden_columns',[]),collection_account_choice=fields.get('collection_account_choice'),personal_collection_account=copy.deepcopy(fields.get('personal_collection_account')),subject_key=subject_key,logo_image=fields.get('logo_image'),workload_display=fields.get('workload_display','all'),
                 amount_decimals=fields.get('amount_decimals',2),unit_price_decimals=fields.get('unit_price_decimals',4),subtotal_decimals=fields.get('subtotal_decimals',fields.get('amount_decimals',2)),total_decimals=fields.get('total_decimals',fields.get('amount_decimals',2)),client_name_mode=fields.get('client_name_mode','full'),sub_client_display=fields.get('sub_client_display','header'),client_short_name=fields.get('client_short_name',''),billing_periods=board.get('billing_periods',[]),periods_merged=board.get('periods_merged',False),sub_client_name=board.get('sub_client_name'),sub_client_code=board.get('sub_client_code'),
-                month=fields.get('billing_label') or period_label or '、'.join(months),issue_date=fields.get('issue_date') or issue_date,months=months,rows=rendered,totals={key:source.money(value) for key,value in totals.items()},pending=pending,
+                month=fields.get('billing_label') or period_label or '、'.join(months),issue_date=fields.get('issue_date') or issue_date,months=months,rows=rendered,**edit_fields,totals={key:source.money(value) for key,value in totals.items()},pending=pending,
                 private_settings_available=private_settings,company_materials_verified=board.get('company_materials_verified',False),
                 settings=resolved_settings if private_settings else {},
                 stamp_image=(resolved_stamp or source.default_stamp(company if company in source.COMPANIES else source.COMPANY)) if private_settings else None,tax_included=board['tax_included']))
@@ -980,14 +984,25 @@ def read_billing_period(project_id: UUID, month: str = Query(pattern=source.MONT
 
 
 @router.get('/special-invoice-documents')
-def special_invoice_documents(months:list[str]|None=Query(None),client_id:UUID|None=None,manager_ids:list[UUID]|None=Query(None),only_mine:bool=False,client_manager:str|None=None,excluded_customers:str='',manager_basis:Literal['customer','project','either']='customer',db=Depends(get_db),user=Depends(read_access)):
+def special_invoice_documents(months:list[str]|None=Query(None),client_id:UUID|None=None,manager_ids:list[UUID]|None=Query(None),only_mine:bool=False,client_manager:str|None=None,excluded_customers:str='',manager_basis:Literal['customer','project','either']='customer',db=Depends(get_db),user=Depends(read_access),compact:bool=False):
     from statement_invoice_documents import StatementInvoiceRef,read_documents
     from statement_customer_groups import project_query
     from finance_manager_scope import manager_fields
     from translation_special_settlement import apply_settings,settings_by_project,order_nodes
-    query=db.query(StatementWorkspace)
-    if client_id:query=query.filter_by(client_id=client_id)
-    allowed={str(uid) for uid, in project_query(db,None,manager_fields(db,user,manager_ids,only_mine,client_manager,manager_basis,excluded_customers=excluded_customers)).with_entities(TranslationProject.id).all()}
+    from invoice_special_units import invoice_project_scope
+    scope=manager_fields(db,user,manager_ids,only_mine,client_manager,manager_basis,excluded_customers=excluded_customers)
+    allowed,clients=invoice_project_scope(project_query(db,None,scope),TranslationProject,client_id)
+    if not clients:
+        return dict(items=[],total=0)
+    if compact:
+        from finance_settlement_ledger import ledger_workspaces
+        query=ledger_workspaces(db,clients,special_only=True)
+    else:
+        query=db.query(StatementWorkspace).filter(StatementWorkspace.client_id.in_(clients))
+        if db.get_bind().dialect.name=='postgresql':
+            from sqlalchemy import cast
+            from sqlalchemy.dialects.postgresql import JSONB
+            query=query.filter(cast(StatementWorkspace.payload['boards'],JSONB).contains([{'settlement_scope':'special'}]))
     eligible=[];rows={};root_ids=set();board_lines={}
     for row in query:
         rows[row.client_id]=row
@@ -1007,7 +1022,7 @@ def special_invoice_documents(months:list[str]|None=Query(None),client_id:UUID|N
         node=source.finance.tree(project,include_version=False)['item']
         apply_settings(node,settings.get(project.id,{}))
         nodes[str(project.id)]={item['id']:item.get('invoice_required') for item in order_nodes(node)}
-    items=read_documents(db,eligible,workspace_rows=rows)
+    items=read_documents(db,eligible,workspace_rows=rows,compact=compact)
     for entry in items:
         requirements=[nodes.get(line['root_id'],{}).get(line['task_id']) for line in board_lines[entry['board_id']]]
         if entry['invoice_required'] is None:entry['invoice_required']=True if True in requirements else None if None in requirements else False

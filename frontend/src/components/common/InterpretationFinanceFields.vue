@@ -1,34 +1,34 @@
 <template>
   <div>
     <section v-if="referenceOnly||!fixed" class="combination-pricing-region" data-dialog-field-search-group data-dialog-field-search-group-title="组合单价">
-      <InterpretationCombinationRates v-model="model.rates" :directions="directions" :project-types="projectTypes" bind-project-subtype :reference-only="referenceOnly">
+      <InterpretationCombinationRates module="interpretation" :client-id="clientId" v-model="model.rates" :directions="directions" :project-types="projectTypes" bind-project-subtype :reference-only="referenceOnly">
         <template #hint><p v-if="referenceOnly">同一口译方向可添加多行，分别登记月、周、天、半天、小时的客户参考单价。</p><p v-else>同一口译方向可添加多行，组合月、周、天、半天、小时；金额按单价 × 数量累计，币种分别统计。</p></template>
       </InterpretationCombinationRates>
       <p v-if="!referenceOnly&&!directions.length">请先在项目表单选择完整的口译方向。</p>
     </section>
     <template v-if="!referenceOnly&&!fixed">
-      <section class="overtime-region"><h3>加班费</h3><el-checkbox v-model="model.has_overtime">有加班费</el-checkbox><InterpretationOvertimeFields v-if="model.has_overtime" v-model="model.overtime" :rates="model.rates" :directions="directions"/></section>
+      <section class="overtime-region"><h3>加班费</h3><el-checkbox v-model="model.has_overtime">有加班费</el-checkbox><InterpretationOvertimeFields module="interpretation" :client-id="clientId" v-if="model.has_overtime" v-model="model.overtime" :rates="model.rates" :directions="directions"/></section>
     </template>
     <template v-if="!referenceOnly&&!hideTotals">
       <section class="settlement-totals" :class="{'settlement-totals--compact':compact}" data-dialog-field-search-group :data-dialog-field-search-group-title="fixed?'固定收费':'总价与说明'">
         <div class="settlement-totals-heading"><h3>{{fixed?'固定收费':'总价与说明'}}</h3><el-button v-if="compact&&!fixed" size="small" :disabled="amountRows.length>=20" @click="addAmount">添加总价调整</el-button></div>
-        <FinanceAmountCell tabs project-follows-basis :billing-basis="model.settlement.tax_basis" :reset-key="model" :excl="interpretationFinanceTotals(model,'excl_tax')" :incl="interpretationFinanceTotals(model,'incl_tax')" :project="interpretationFinanceTotals(model)"><template #default="{basis:shownBasis}">
+        <FinanceAmountCell module="interpretation" :client-id="clientId" tabs project-follows-basis :billing-basis="model.settlement.tax_basis" :reset-key="model" :excl="interpretationFinanceTotals(model,'excl_tax')" :incl="interpretationFinanceTotals(model,'incl_tax')" :project="interpretationFinanceTotals(model)"><template #default="{basis:shownBasis}">
         <template v-if="!fixed">
           <CollapsibleHint><p>各行小计四舍五入到分，再按币种合计并加上加班费。需要改价时，可单独填写调整后总价。</p></CollapsibleHint>
           <div class="line-totals">
             <el-form-item v-for="basis in taxBases.filter(item=>item.value===shownBasis+'_tax')" :key="basis.value" :label="basis.label+'总价（自动计算）'">
-              <ReadonlyField type="textarea" autosize :model-value="formatFinanceAmounts(interpretationFinanceTotals(model,basis.value,true))" source="auto" />
+              <ReadonlyField type="textarea" autosize :model-value="formatFinanceAmounts(interpretationFinanceTotals(model,basis.value,true),'interpretation',clientId)" source="auto" />
             </el-form-item>
           </div>
         </template>
         <div v-for="(row,index) in amountRows" :key="index" class="money-row">
           <el-form-item v-for="basis in taxBases.filter(item=>item.value===shownBasis+'_tax')" :key="basis.value"
             :label="basis.label+(fixed?'固定收费':'调整后总价')">
-            <el-input-number v-model="row.taxPrices[basis.field]" :min="0" :precision="2" :controls="false"
+            <FinanceNumberInput module="interpretation" :client-id="clientId" v-model="row.taxPrices[basis.field]" :min="0" :precision="2" :controls="false"
               @update:model-value="row.amount=row.taxPrices.totalExclTax??row.taxPrices.totalInclTax??row.amount" />
           </el-form-item>
           <el-form-item v-if="row.taxPrices?.totalExclTax==null&&row.taxPrices?.totalInclTax==null" :label="fixed?'固定收费（税口径未确认）':'调整后总价（税口径未确认）'" :prop="`${amountKey}.${index}.amount`" :rules="[{required:true,message:'请填写金额'}]">
-            <el-input-number v-model="row.amount" :min="0" :precision="2" :controls="false" />
+            <FinanceNumberInput module="interpretation" :client-id="clientId" v-model="row.amount" :min="0" :precision="2" :controls="false" />
           </el-form-item>
           <el-form-item label="货币" :prop="`${amountKey}.${index}.currency`" :rules="[{required:true,pattern:/^[A-Z]{3}$/,message:'填写三位大写货币代码'}]"><el-select v-model="row.currency" filterable allow-create><el-option v-for="code in currencies" :key="code" :value="code" /></el-select></el-form-item>
           <el-button link type="danger" @click="amountRows.splice(index,1)">移除</el-button>
@@ -45,6 +45,7 @@
   </div>
 </template>
 <script setup>
+import FinanceNumberInput from '@/components/common/FinanceNumberInput.vue'
 import FinanceAmountCell from './FinanceAmountCell.vue'
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
@@ -59,7 +60,7 @@ import TaxPriceFields from './TaxPriceFields.vue'
 import {taxPriceForm,taxUnitAmount} from '@/utils/taxPrices'
 import LanguagePairSelect from '@/components/LanguagePairSelect.vue'
 const model=defineModel({type:Object,required:true})
-const props=defineProps({directions:{type:Array,default:()=>[]},projectTypes:{type:Array,default:()=>[]},referenceOnly:Boolean,compact:Boolean,hideTotals:Boolean})
+const props=defineProps({clientId:[String,Number],directions:{type:Array,default:()=>[]},projectTypes:{type:Array,default:()=>[]},referenceOnly:Boolean,compact:Boolean,hideTotals:Boolean})
 const fixed=computed(()=>!props.referenceOnly&&model.value.settlement.pricing_mode==='fixed')
 const amountKey=computed(()=>fixed.value?'fixed_totals':'adjusted_totals')
 const amountRows=computed(()=>model.value[amountKey.value])

@@ -17,7 +17,10 @@
       <el-table-column v-if="byClient" label="未结清单元" prop="count"/>
       <template v-else>
         <el-table-column label="账期" prop="period"/>
-        <el-table-column label="结算单元 / 对账单" min-width="220"><template #default="{row}"><el-button link type="primary" @click="emit('statement',row)">{{row.label}}</el-button></template></el-table-column>
+        <el-table-column label="结算单元 / 对账单" min-width="220"><template #default="{row}">
+          <el-button link type="primary" @click="emit('statement',row)">{{row.label}}</el-button>
+          <IncomingMissingProjects :projects="row.missing_projects"/>
+        </template></el-table-column>
         <el-table-column label="应收金额" prop="amountText"/><el-table-column label="实收金额" prop="receivedText"/>
       </template>
       <el-table-column label="待收金额" prop="remainingText"/>
@@ -26,9 +29,12 @@
   </section>
 </template>
 <script setup>
+import {formatFinanceAmount,financeClientId,financeSummaryModule} from '@/utils/financeAmountDisplay'
+import {formatFinanceGap} from '@/utils/financeGap'
 import {computed,ref,watch,onBeforeUnmount} from 'vue'
 import api from '@/api'
 import {matchesSearchFields} from '@/utils/searchMatching'
+import IncomingMissingProjects from './IncomingMissingProjects.vue'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 const props=defineProps({revision:Number}),emit=defineEmits(['statement'])
 const modules={translation:'笔译',interpretation:'口译',annotation:'标注',recruitment:'招聘'}
@@ -59,7 +65,11 @@ function totals(items,key){
    if(b[key]==null){missing=true;continue}
    sums.set(b.currency,(sums.get(b.currency)||0)+Math.round(Number(b[key])*100))
  }
- const result=[...sums].map(([code,value])=>code+' '+(value/100).toFixed(2))
+ const clientId=financeClientId(items)
+ const type=financeSummaryModule(items)
+ const result=[...sums].map(([code,value])=>code+' '+(key==='remaining'
+   ?formatFinanceGap((value/100).toFixed(2),type,clientId,'total','实际待收')
+   :formatFinanceAmount(value/100,type,2,'-','total',clientId)))
  if(missing)result.push('待补')
  return result.join(' / ')||'—'
 }

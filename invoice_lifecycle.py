@@ -10,7 +10,7 @@ from database import get_db
 from models import AppNotification,AppUser
 from routers.auth import get_current_user,require_any_permission
 from annotation_progress_time import business_now,business_datetime
-from invoice_settlement_units import Module,UnitRef,resolve_ref,current_request_unit,request_scope,store_lifecycle
+from invoice_settlement_units import Module,UnitRef,current_request_unit,request_scope,store_lifecycle
 from invoice_lifecycle_state import is_issued,ensure_cycles,add_event,finish_adjustment,status_base
 from invoice_request_numbers import consume
 
@@ -18,9 +18,13 @@ router=APIRouter(prefix='/invoice-lifecycle',tags=['发票作废红冲流程'])
 write=require_any_permission('projects:write','finance:write')
 
 
-class Selection(BaseModel):
+class TypedRef(UnitRef):
     module:Module
-    refs:list[UnitRef]=Field(min_length=1,max_length=100)
+
+
+class Selection(BaseModel):
+    module:Module|Literal['multi']
+    refs:list[TypedRef|UnitRef]=Field(min_length=1,max_length=100)
     kind:Literal['void','red']='void'
 
 
@@ -37,14 +41,68 @@ class Action(BaseModel):
     proofs:dict[str,Annotated[str,Field(max_length=20000)]]=Field(default_factory=dict,max_length=100)
 
 
+def _adjustment_units(db, user, data):
+    # 同一张合开发票不可只作废其中一行。从原业务窗口进入时也要展示所有关联单元。
+    from invoice_settlement_units import ledger, present
+    cache = {}
+    selected = {}
+    def lookup(module, client, unit_id):
+        key = (module, client)
+        if key not in cache:
+            rows = present(db, module, ledger(db, user, module, client_id=client))
+            cache[key] = {str(row['id']): row for row in rows if str(row.get('client_id')) == str(client)}
+        unit = cache[key].get(unit_id)
+        if not unit:
+            raise HTTPException(409, '发票关联的结算范围已变化，请重新加载')
+        return unit
+
+    for ref in data.refs:
+        module = getattr(ref, 'module', data.module)
+        if module == 'multi' or data.module not in (module, 'multi'):
+            raise HTTPException(422, '请选择正确的项目类型')
+        key = (module, ref.client_id, ref.unit_id)
+        if key in selected:
+            raise HTTPException(422, '结算单元不能重复选择')
+        unit = lookup(*key)
+        if ref.version != unit['invoice_version']:
+            raise HTTPException(409, '结算单据、范围或发票已变化，请重新加载')
+        selected[key] = unit
+
+    for (module, client, unit_id), unit in list(selected.items()):
+        invoice = unit['unit_invoice']
+        request_id = invoice.get('multi_request_id')
+        if not request_id:
+            continue
+        group = invoice.get('multi_units') or []
+        if not group or len(group) != invoice.get('multi_unit_count'):
+            raise HTTPException(409, '合开发票关联单元不完整，请核实原开票需求')
+        for member in group:
+            if str(member['client_id']) != str(client):
+                raise HTTPException(409, '合开发票的所属客户已变化')
+            key = (member['module'], client, member['unit_id'])
+            linked = lookup(*key)
+            if linked['unit_invoice'].get('multi_request_id') != request_id:
+                raise HTTPException(409, '关联单元已进入其他开票需求，请核对原合开发票')
+            selected[key] = linked
+    if len(selected) > 100:
+        raise HTTPException(422, '含合开发票在内每次最多处理 100 个结算单元')
+    return [(module, unit) for (module, _, _), unit in selected.items()]
+
+
+def _key(item):
+    return item.get('adjustment_key') or item['scope']['unit_id']
+
+
 def preview_value(db,user,data):
     from invoice_workflow import batch_settings
     units=[];recipients={};now=business_now()
-    for ref in data.refs:
-        unit=resolve_ref(db,user,data.module,ref)
+    selected = _adjustment_units(db,user,data)
+    mixed = data.module == 'multi' or any(module != data.module for module,_ in selected)
+    shared = {}
+    for module,unit in selected:
         if not unit['unit_invoice'].get('issuer_snapshot'):
             from invoice_settlement_units import attach_request_history
-            attach_request_history(db,data.module,[unit])
+            attach_request_history(db,module,[unit])
         invoice=deepcopy(unit['unit_invoice'])
         if not is_issued(invoice.get('invoice_status')):raise HTTPException(422,'仅已开票或部分开票的结算单元可发送作废、红冲需求')
         if invoice.get('pending_adjustment'):raise HTTPException(409,'该发票已有待处理的作废或红冲需求')
@@ -61,11 +119,19 @@ def preview_value(db,user,data):
         if not people:raise HTTPException(422,'无法确定开票人，请先核对开票接收人设置')
         local=[{'id':str(person.id),'name':person.full_name or person.username} for person in people]
         recipients.update((person['id'],person) for person in local)
-        units.append({'scope':request_scope(unit,data.module),'cycle':cycle['number'],
+        scope=request_scope(unit,module)
+        key=f"{module}:{scope['client_id']}:{scope['unit_id']}" if mixed else scope['unit_id']
+        proof_key=key
+        if invoice.get('multi_request_id'):
+            # 只接收一份红冲文件，按同一发票的各结算单元同步留存。
+            ids={person['id'] for person in local}
+            proof_key,assigned=shared.setdefault(invoice['multi_request_id'],(key,ids))
+            if assigned!=ids:raise HTTPException(409,'合开发票的开票人不一致，请先核对')
+        units.append({'scope':scope,'adjustment_key':key,'proof_key':proof_key,'cycle':cycle['number'],
             'invoice_status':invoice.get('invoice_status'),'issued_at':issued_at,'confirm_required':needs_confirmation,
             'invoice':invoice,'issuer_snapshot':issuer,'recipients':local,
             'client_name':unit.get('client_short_name') or unit.get('client_name') or unit.get('project_name')})
-    return {'module':data.module,'kind':data.kind,'units':units,'recipients':list(recipients.values()),
+    return {'module':'multi' if mixed else data.module,'kind':data.kind,'units':units,'recipients':list(recipients.values()),
             'confirm_required':data.kind=='void' and any(unit['confirm_required'] for unit in units)}
 
 
@@ -90,16 +156,16 @@ def value(request,user):
     completed=request.get('unit_completions',{})
     if not sender:
         result['snapshot']['units']=deepcopy(own)
-        allowed={unit['scope']['unit_id'] for unit in own}
+        allowed={_key(unit) for unit in own}
         result['result_files']={key:proof for key,proof in request.get('result_files',{}).items() if key in allowed}
         result['unit_completions']={key:who for key,who in completed.items() if key in allowed}
-    for unit in result['snapshot']['units']:unit['processing_result']=completed.get(unit['scope']['unit_id'])
+    for unit in result['snapshot']['units']:unit['processing_result']=completed.get(_key(unit))
     return {**result,'is_sender':sender,'is_recipient':str(user.id) in request['recipients'],
-            'has_completed':bool(own) and all(unit['scope']['unit_id'] in completed for unit in own)}
+            'has_completed':bool(own) and all(_key(unit) in completed for unit in own)}
 
 
 def notification(request,uid,kind,title):
-    label={'translation':'笔译','interpretation':'口译','annotation':'标注','recruitment':'招聘'}[request['snapshot']['module']]
+    label={'translation':'笔译','interpretation':'口译','annotation':'标注','recruitment':'招聘','multi':'多类项目'}[request['snapshot']['module']]
     return AppNotification(id=uuid4(),recipient_user_id=UUID(uid),title=label+' · '+title.replace(request['request_number'],'').rstrip(' · '),
         content=request['sender']+' · 请打开核对对应发票的处理需求',notification_type=kind,
         related_project_type='invoice_lifecycle',related_entity_id=UUID(request['id']),is_read=False,
@@ -129,7 +195,7 @@ def send(data:Send,db=Depends(get_db),user=Depends(write)):
         unit=current_request_unit(db,None,selected['scope']);invoice=deepcopy(unit['unit_invoice'])
         invoice['pending_adjustment']=uid
         add_event(invoice,'void_requested' if data.kind=='void' else 'red_requested',user,business_now(),request_number=number,request_id=uid)
-        store_lifecycle(db,user,data.module,unit,invoice,request=request if index==0 else None)
+        store_lifecycle(db,user,selected['scope']['module'],unit,invoice,request=request if index==0 else None)
     notices=[notification(request,uid,'invoice_adjustment_request',('发票作废需求' if data.kind=='void' else '发票红冲需求')+' · '+number) for uid in request['recipients']]
     db.add_all(notices);commit_notices(db,notices)
     return value(request,user)
@@ -156,8 +222,8 @@ def act(uid:UUID,data:Action,db=Depends(get_db),user=Depends(get_current_user)):
     if request['completed']:return value(request,user)
     assigned=[unit for unit in request['snapshot']['units'] if any(person['id']==str(user.id) for person in unit['recipients'])]
     if not assigned:raise HTTPException(403,'没有分配给当前开票人的结算单元')
-    if set(data.proofs)-{unit['scope']['unit_id'] for unit in assigned}:raise HTTPException(403,'不能处理分配给其他开票人的发票')
-    if data.action=='complete' and all(unit['scope']['unit_id'] in request.get('unit_completions',{}) for unit in assigned):return value(request,user)
+    if set(data.proofs)-{unit.get('proof_key') or _key(unit) for unit in assigned}:raise HTTPException(403,'不能处理分配给其他开票人的发票')
+    if data.action=='complete' and all(_key(unit) in request.get('unit_completions',{}) for unit in assigned):return value(request,user)
     moment=business_now();who={'id':str(user.id),'name':user.full_name or user.username,'at':moment.isoformat()}
     if data.action=='receive':
         if str(user.id) in request['receipts']:return value(request,user)
@@ -171,19 +237,19 @@ def act(uid:UUID,data:Action,db=Depends(get_db),user=Depends(get_current_user)):
         result_files=deepcopy(request.get('result_files',{}))
         completions=request.setdefault('unit_completions',{})
         for selected in assigned:
-            if selected['scope']['unit_id'] in completions:continue
+            if _key(selected) in completions:continue
             unit=current_request_unit(db,None,selected['scope']);invoice=deepcopy(unit['unit_invoice'])
             if invoice.get('pending_adjustment')!=str(uid) or ensure_cycles(invoice)[-1]['number']!=selected['cycle']:raise HTTPException(409,'发票轮次已变化，请重新核对')
-            proof=data.proofs.get(selected['scope']['unit_id'],'')
+            proof=data.proofs.get(selected.get('proof_key') or _key(selected),'')
             if request['kind']=='red':
                 from editor_screenshot_service import references
                 if not references(proof):raise HTTPException(422,'请上传红冲发票文件')
                 validate_invoice_proofs(db,proof)
             invoice=finish_adjustment(invoice,request['kind'],proof,user,moment,request['request_number'])
-            result_files[selected['scope']['unit_id']]=invoice.get('proofs','')
+            result_files[_key(selected)]=invoice.get('proofs','')
             store_lifecycle(db,user,selected['scope']['module'],unit,invoice)
-            completions[selected['scope']['unit_id']]=who
-        request['completed']=who if all(unit['scope']['unit_id'] in completions for unit in request['snapshot']['units']) else None
+            completions[_key(selected)]=who
+        request['completed']=who if all(_key(unit) in completions for unit in request['snapshot']['units']) else None
         request['result_files']=result_files
     request['revision']+=1
     # Refresh the anchor after updating invoice units so neither update overwrites the other.

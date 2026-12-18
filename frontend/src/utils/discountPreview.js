@@ -1,3 +1,4 @@
+import {formatFinanceAmount} from './financeAmountDisplay.js'
 import {additionalFeeLines} from './additionalServiceFees.js'
 import {quotationLineCents,quotationMoney} from './quotation.js'
 
@@ -7,11 +8,11 @@ function reduced(cents,rate){
   return (scaled+(scaled<0n?-50n:50n))/100n
 }
 
-export function discountPreview(base, rate, currency='CNY'){
+export function discountPreview(base, rate, currency='CNY',module='translation',clientId=null,kind='total'){
   if(rate==null||rate==='')return ''
   const cents=typeof base==='bigint'?base:base==null||base===''?null:quotationLineCents({quantity:1,unit_price:base},6)
   if(cents==null||!Number.isInteger(Number(rate))||rate<1||rate>99)return '折后金额待计算'
-  return '折后金额 '+currency+' '+quotationMoney(reduced(cents,rate))
+  return '折后金额 '+currency+' '+formatFinanceAmount(quotationMoney(reduced(cents,rate)),module,2,'-',kind,clientId)
 }
 
 export function orderDiscountPreview(order,kind,totals){
@@ -23,7 +24,7 @@ export function orderDiscountPreview(order,kind,totals){
   const aggregate=order.discountBases?.[incl?'inclTax':'exclTax']
   const base=fixed?(incl?order.adjustedTotalInclTax:order.adjustedTotal):(aggregate||totals)?.[currency]
   const fees=additionalFeeLines(order.additionalFees||{},{matrix:order.wordCountMatrix}).filter(row=>row.currency===currency)
-  if(!fees.length)return discountPreview(base,rate,currency)
+  if(!fees.length)return discountPreview(base,rate,currency,'translation',order)
   // 整理和排版逐项折算、逐项取分，普通工作量的自动计算值已经包含这些费用。
   let sum=0n,discounted=0n
   for(const fee of fees){
@@ -36,5 +37,5 @@ export function orderDiscountPreview(order,kind,totals){
   }
   const original=quotationLineCents({quantity:1,unit_price:base},6)
   if(original==null)return '折后金额待计算'
-  return '折后金额 '+currency+' '+quotationMoney(discounted+reduced(fixed||aggregate?original:original-sum,rate))
+  return '折后金额 '+currency+' '+formatFinanceAmount(quotationMoney(discounted+reduced(fixed||aggregate?original:original-sum,rate)),'translation',2,'-','total',order)
 }

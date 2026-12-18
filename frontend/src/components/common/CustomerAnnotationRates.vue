@@ -10,7 +10,7 @@
     </el-alert>
     <el-table v-if="clientId" :data="items" border size="small" row-key="id" max-height="360" empty-text="暂无客户标注单价">
       <el-table-column label="项目子类型" min-width="150"><template #default="{ row }">{{ label(projectTypes, row.project_type) }}</template></el-table-column>
-      <el-table-column prop="language_display" label="语种／语言方向" min-width="170"/><el-table-column label="不含税单价" min-width="140"><template #default="{row}">{{row.tax_prices?.unit_price_excl_tax ?? '-'}}</template></el-table-column><el-table-column label="含税单价" min-width="140"><template #default="{row}">{{row.tax_prices?.unit_price_incl_tax ?? '-'}}</template></el-table-column>
+      <el-table-column prop="language_display" label="语种／语言方向" min-width="170"/><el-table-column label="不含税单价" min-width="140"><template #default="{row}">{{displayRate(row.tax_prices?.unit_price_excl_tax)}}</template></el-table-column><el-table-column label="含税单价" min-width="140"><template #default="{row}">{{displayRate(row.tax_prices?.unit_price_incl_tax)}}</template></el-table-column>
       <el-table-column label="货币" min-width="130"><template #default="{ row }">{{ label(currencies, row.currency) }}</template></el-table-column>
       <el-table-column label="单位" min-width="110"><template #default="{ row }">{{ label(units, row.unit) }}</template></el-table-column>
       <el-table-column v-if="canWrite" label="操作" width="120" fixed="right">
@@ -37,8 +37,8 @@
           </el-form-item>
           <el-form-item label="语种" prop="source_language_id"><el-select v-model="draft.source_language_id" filterable clearable placeholder="选择语种"><el-option v-for="language in languages" :key="language.id" :value="language.id" :label="language.label"/></el-select></el-form-item>
           <el-form-item label="目标语种（语言方向时填写）"><el-select v-model="draft.target_language_id" filterable clearable placeholder="单语种留空"><el-option v-for="language in languages" :key="language.id" :value="language.id" :label="language.label"/></el-select></el-form-item>
-          <p v-if="draft.amount!=null && !taxPriceSummary(draft.taxPrices)">原单价（税口径未确认）：{{draft.amount}}</p>
-          <TaxPriceFields v-model="draft.taxPrices" prefix="taxPrices" :show-totals="false" @change="value=>draft.amount=taxUnitAmount(value,draft.amount)" />
+          <p v-if="draft.amount!=null && !taxPriceSummary(draft.taxPrices)">原单价（税口径未确认）：{{displayRate(draft.amount)}}</p>
+          <TaxPriceFields module="annotation" :client-id="clientId" v-model="draft.taxPrices" prefix="taxPrices" :show-totals="false" @change="value=>draft.amount=taxUnitAmount(value,draft.amount)" />
           <el-form-item label="货币" prop="currency">
             <el-select v-model="draft.currency" placeholder="请选择货币"><el-option v-for="option in currencies" :key="option.value" v-bind="option" /></el-select>
           </el-form-item>
@@ -56,6 +56,8 @@
 </template>
 
 <script setup>
+import {formatFinanceUnitPrice} from '@/utils/financeAmountDisplay'
+const displayRate=value=>formatFinanceUnitPrice(value,'annotation','-',props.clientId)
 import { nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import AppForm from './AppForm.vue'

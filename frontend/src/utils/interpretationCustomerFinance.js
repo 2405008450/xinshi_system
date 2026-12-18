@@ -80,9 +80,9 @@ export function interpretationFinanceTotals(draft,basis=draft?.settlement.tax_ba
   function addFinal(currency,value){if(value!=null)result[currency]=value}
   return Object.fromEntries(Object.entries(result).map(([code,cents])=>[code,quotationMoney(cents)]))
 }
-export function interpretationUnitPrice(row,module='interpretation'){
-  return taxPriceSummary(row.taxPrices||row.tax_prices,row.currency,row.unit,false,value=>formatFinanceUnitPrice(value,module))
-    || (row.amount!=null ? `原单价（税口径未确认）：${row.currency} ${formatFinanceUnitPrice(row.amount,module)}/${row.unit}` : '待填写单价')
+export function interpretationUnitPrice(row,module='interpretation',clientId=row){
+  return taxPriceSummary(row.taxPrices||row.tax_prices,row.currency,row.unit,false,value=>formatFinanceUnitPrice(value,module,'-',clientId))
+    || (row.amount!=null ? `原单价（税口径未确认）：${row.currency} ${formatFinanceUnitPrice(row.amount,module,'-',clientId)}/${row.unit}` : '待填写单价')
 }
 
 export function interpretationWorkload(row,module='interpretation'){
@@ -92,7 +92,7 @@ export function interpretationWorkload(row,module='interpretation'){
 }
 
 // 金额明细、其他财务窗口和修改记录共用。已调整的总价不能反推折前金额。
-export function discountLines(data,module='interpretation',basis,order){
+export function discountLines(data,module='interpretation',basis,order,clientId=order){
   const adjustments=data?.settlement_adjustments||[]
   const lines=[]
   for(const [key,tax,label] of [['excl','excl_tax','不含税'],['incl','incl_tax','含税'],['legacy','legacy','税口径未确认']]){
@@ -105,7 +105,7 @@ export function discountLines(data,module='interpretation',basis,order){
       const saved=order?.[tax==='legacy'?'adjusted_totals':'totals_'+tax]?.[currency]
       let preview
       if(manual==null&&saved!=null){
-        preview='折后金额 '+currency+' '+saved
+        preview='折后金额 '+currency+' '+formatFinanceAmount(saved,module,null,'-','total',clientId)
       }else{
         if(!bases){
           if(module==='interpretation'){
@@ -121,30 +121,31 @@ export function discountLines(data,module='interpretation',basis,order){
               businessAmounts(model,tax,order?.price_aggregate?order.children:null,false)
           }
         }
-        preview=discountPreview(bases[currency],rate,currency)
+        preview=discountPreview(bases[currency],rate,currency,module,clientId)
       }
-      lines.push(label+'折扣 '+rate+'% · '+preview+(manual==null?'':' · 调整后金额 '+currency+' '+formatFinanceAmount(manual,module)))
+      lines.push(label+'折扣 '+rate+'% · '+preview+(manual==null?'':' · 调整后金额 '+currency+' '+formatFinanceAmount(manual,module,null,'-','total',clientId)))
     }
   }
   return lines
 }
 
-export function financeSummary(data={},module='interpretation'){
-  const priceSummary=(value,currency,unit='',totals=true)=>taxPriceSummary(value,currency,unit,totals,(amount,key)=>formatFinanceTaxPrice(amount,module,key))
+export function financeSummary(data={},module='interpretation',clientId=data){
+  const amountText=value=>formatFinanceAmount(value,module,null,'-','total',clientId)
+  const priceSummary=(value,currency,unit='',totals=true)=>taxPriceSummary(value,currency,unit,totals,(amount,key)=>formatFinanceTaxPrice(amount,module,key,clientId))
   const rates=(data.rates||[]).map(row=>{
     const totals=priceSummary(row.taxPrices||row.tax_prices,row.currency).split('\n').filter(line=>line.includes('总价：'))
-    return [row.direction,interpretationUnitPrice(row,module),`${module==='recruitment'?'人数':'工作量'}：${interpretationWorkload(row,module)}`,...totals].join('\n')
+    return [row.direction,interpretationUnitPrice(row,module,clientId),`${module==='recruitment'?'人数':'工作量'}：${interpretationWorkload(row,module)}`,...totals].join('\n')
   })
   if(data.has_overtime&&data.overtime){
     const overtimeRates=interpretationOvertimeRates(data)
-    if((data.overtime.pricing_mode||'total')==='total')rates.push(priceSummary(data.overtime.taxPrices||data.overtime.tax_prices,data.overtime.currency)||`原加班费（税口径未确认）：${data.overtime.currency} ${formatFinanceAmount(data.overtime.amount,module)}`)
-    else for(const row of overtimeRates)rates.push(`加班费：${row.direction}\n${interpretationUnitPrice(row,module)}\n工作量：${interpretationWorkload(row)}`)
+    if((data.overtime.pricing_mode||'total')==='total')rates.push(priceSummary(data.overtime.taxPrices||data.overtime.tax_prices,data.overtime.currency)||`原加班费（税口径未确认）：${data.overtime.currency} ${amountText(data.overtime.amount)}`)
+    else for(const row of overtimeRates)rates.push(`加班费：${row.direction}\n${interpretationUnitPrice(row,module,clientId)}\n工作量：${interpretationWorkload(row)}`)
   }
-  for(const row of data.adjusted_totals||[])rates.push(priceSummary(row.taxPrices||row.tax_prices,row.currency)||`原调整总价（税口径未确认）：${row.currency} ${formatFinanceAmount(row.amount,module)}`)
-  for(const row of data.fixed_totals||[])rates.push(`固定收费：${priceSummary(row.taxPrices||row.tax_prices,row.currency)||row.currency+' '+formatFinanceAmount(row.amount,module)}`)
-  rates.push(...discountLines(data,module))
+  for(const row of data.adjusted_totals||[])rates.push(priceSummary(row.taxPrices||row.tax_prices,row.currency)||`原调整总价（税口径未确认）：${row.currency} ${amountText(row.amount)}`)
+  for(const row of data.fixed_totals||[])rates.push(`固定收费：${priceSummary(row.taxPrices||row.tax_prices,row.currency)||row.currency+' '+amountText(row.amount)}`)
+  rates.push(...discountLines(data,module,undefined,undefined,clientId))
   for(const row of data.settlement_adjustments||[])for(const [key,label] of [['excl','不含税'],['incl','含税'],['legacy','税口径未确认']]){
-    if(row[key+'_amount']!=null&&row[key+'_discount']==null)rates.push(label+'调整后金额 '+row.currency+' '+formatFinanceAmount(row[key+'_amount'],module))
+    if(row[key+'_amount']!=null&&row[key+'_discount']==null)rates.push(label+'调整后金额 '+row.currency+' '+amountText(row[key+'_amount']))
   }
   if(data.invoice){
     const labels=invoiceStatusLabels
@@ -154,7 +155,7 @@ export function financeSummary(data={},module='interpretation'){
   if(data.explanation)rates.push(`说明：${data.explanation}`)
   return rates.join('\n')||'未设置'
 }
-export const formatFinanceAmounts=(data,module='interpretation')=>formatFinanceMoney(data,module,'待设置')
+export const formatFinanceAmounts=(data,module='interpretation',clientId=null)=>formatFinanceMoney(data,module,'待设置',clientId)
 export function financeDraft(data){
   const defaults=emptyInterpretationFinance()
   const draft=JSON.parse(JSON.stringify({...defaults,...data,settlement:{...defaults.settlement,...data?.settlement}}))

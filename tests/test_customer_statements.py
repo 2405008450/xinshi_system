@@ -88,7 +88,11 @@ def test_hierarchy_not_double_counted_fixed_and_adjustments(environment):
     assert len(data['rows'])==1 and data['rows'][0]['order_no']==third.sub_order_no and data['totals']=={'CNY':'10.00'}
     write(db,users[0],root,third,'0.5',adjusted_total=15,billing_month='2026-11')  # 末级调整，父级累计
     data=statements.build_statement(db,root.id,None,'2026-11','project');assert data['totals']=={'CNY':'15.00'}
-    assert len(data['rows'])==1 and data['rows'][0]['order_no']==third.sub_order_no  # 末级调整直接体现为任务小计，不新增父级调整行
+    assert data['rows'][0]['order_no']==third.sub_order_no
+    assert [(line.get('price_summary'),line['subtotal']) for line in data['rows']]==[
+        (None,'10.00'),('original','10.00'),('adjustment','5.00'),('final','15.00')]
+    raw=statements.build_statement(db,root.id,None,'2026-11','project',group_directions=False)
+    assert len(raw['rows'])==1 and raw['rows'][0]['subtotal']=='15.00'
     import translation_customer_finance as finance
     current=finance.read(db,root.id)
     finance.save(db,users[0],root.id,finance.PriceWrite(version=current['version'],order_id=third.id,pricing_mode='fixed',adjusted_total=30,billing_month='2026-11'))

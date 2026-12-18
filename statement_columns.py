@@ -23,6 +23,36 @@ def table_keys(data,show_unit,origin=False,customer_order=False):
     return (['origin_client'] if origin else [])+(['customer_order_no'] if customer_order else [])+core+(['unit_price'] if show_unit else [])+['subtotal']+(['sub_client'] if data.get('sub_client_display')=='column' else [])+['remarks']
 
 
+def export_data(data):
+    """本项目合计仅用于计费，导出只保留底部合计。隐藏小计时同时隐藏调价说明。"""
+    hide_prices = 'subtotal' in hidden_columns(data.get('hidden_columns'))
+    return {**data, 'rows': [row for row in data['rows']
+                             if not row.get('price_summary') or
+                             (not hide_prices and row['price_summary'] != 'final')]}
+
+
+def format_price_summaries(sheet,data,keys):
+    """在可见列重排后写入汇总标签，固定收费或隐藏单价时仍与小计对齐。"""
+    from openpyxl.styles import Alignment, Font
+    from project_export_excel import _safe_text
+    hidden=set(hidden_columns(data.get('hidden_columns')))
+    if 'subtotal' in hidden:
+        return
+    column=[key for key in keys if key not in hidden].index('subtotal')+1
+    for number,row in enumerate(data['rows'],6):
+        if not row.get('price_summary'):
+            continue
+        amount=sheet.cell(number,column)
+        label=sheet.cell(number,1)
+        text=row['price_label']
+        if column>2:
+            sheet.merge_cells(start_row=number,end_row=number,start_column=1,end_column=column-1)
+        label.value=_safe_text(text if column>1 else f'{text}    {amount.value}')
+        for cell in (label,amount):
+            cell.font=Font(name='微软雅黑',size=10)
+            cell.alignment=Alignment(horizontal='right',vertical='center',indent=1,shrink_to_fit=True)
+
+
 def project_excel(sheet,data,keys,total_row):
     """重建可见列，导出文件中不保留被隐藏的项目明细。"""
     from copy import copy

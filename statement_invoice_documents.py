@@ -10,7 +10,7 @@ class StatementInvoiceRef(BaseModel):
     revision:int=Field(ge=1)
 
 
-def read_documents(db,refs,*,check_revision=True,workspace_rows=None):
+def read_documents(db,refs,*,check_revision=True,workspace_rows=None,compact=False):
     from customer_statement_workspace import workspace,display_data,statement_number,document_status
     from copy import deepcopy
     import statement_certificates
@@ -30,7 +30,9 @@ def read_documents(db,refs,*,check_revision=True,workspace_rows=None):
                 live_payloads[ref.client_id] = deepcopy(payload)
                 statement_certificates.refresh(db, ref.client_id, live_payloads[ref.client_id])
             payload = live_payloads[ref.client_id]
-        statement=display_data(payload,board)
+        statement=display_data(payload,board,include_private=False if compact else None)
+        if compact:
+            statement.pop('logo_image',None)
         if ref.client_id not in number_cache:number_cache[ref.client_id]=statement_number.numbers(db,ref.client_id) if statement_number.ready(db) else {}
         numbers=number_cache[ref.client_id]
         statement['statement_number']=numbers.get(key,'')

@@ -26,9 +26,9 @@
             <span>{{row.invoiceRequired===false?'无需开票':row.invoiceRequired==null?'开票待确认':invoiceStatusLabels[row.invoiceStatus]||'未开票'}}</span>
             <span>{{formatTotals(row.invoiceTotals)}}</span>
           </summary>
-          <OrderPriceDetails :order="row.priceDetails" />
+          <OrderPriceDetails :client-id="invoiceClientId" :order="row.priceDetails" />
           <template v-if="openedMergedOrders.has(row.id)">
-            <InvoiceChildOrderSummary v-if="row.hasChildren" :order="row" expanded />
+            <InvoiceChildOrderSummary :client-id="invoiceClientId" v-if="row.hasChildren" :order="row" expanded />
             <ProjectInvoiceDialog :ref="instance=>setMergedEditor(row.id,instance)" inline compact-order persistent-inline
               :model-value="true" :readonly="readonly" :context="{projectId:row.id,orderId:row.id}" @saved="onMergedOrderSaved" />
           </template>
@@ -37,7 +37,7 @@
       <AppForm v-else-if="invoiceScopeAvailable" ref="formRef" class="invoice-form" :model="form" label-position="top" :disabled="loading||saving||!canWrite">
         <div class="invoice-form-row invoice-form-status">
           <el-form-item label="是否需发票"><ReadonlyField :model-value="display.required==null?'待判断':display.required?'需':'无需'" source="auto" /><small>{{special?'在特殊结算中设置。':'在价格与付款中设置。'}}</small></el-form-item>
-          <el-form-item :label="context.merged?'合并开票金额':'项目计费金额'"><ReadonlyField :model-value="formatTotals(display.totals)" source="auto" /><OrderPriceDetails :order="display.priceDetails" /></el-form-item>
+          <el-form-item :label="context.merged?'合并开票金额':'项目计费金额'"><ReadonlyField :model-value="formatTotals(display.totals)" source="auto" /><OrderPriceDetails :client-id="invoiceClientId" :order="display.priceDetails" /></el-form-item>
           <el-form-item label="发票状态" prop="invoiceStatus" :rules="display.required===false?[]:[{required:true,message:'请选择发票状态',trigger:'change'}]"><el-select v-model="form.invoiceStatus" :disabled="display.required===false" style="width:100%"><el-option v-for="option in invoiceWriteOptions(form.invoiceStatus)" :key="option.value" :label="option.label" :value="option.value" :disabled="option.disabled" /></el-select><small v-if="display.required===false">无需开票，发票状态不可修改。</small></el-form-item>
         </div>
         <div class="invoice-form-row invoice-form-attachments">
@@ -47,7 +47,9 @@
               :disabled="loading || saving || !canWrite || !context.projectId" placeholder="拖入 PDF、OFD 发票或截图，也可填写开票备注"
               @uploading-change="onUploadingChange" @attachment-added="attachmentAdded = true" />
             <el-button v-if="canWrite && screenshotIds(form.proofs).length" link type="danger"
-              :disabled="loading || saving || uploading" @click="removeInvoices">删除发票</el-button>
+              :disabled="loading || saving || uploading" @click="removeInvoices">{{display.required===false?'仅删除附件':'删除发票并重置状态'}}</el-button>
+            <InvoiceProofDelete v-if="canWrite && form.proofs" :multi="!!context.merged"
+              :disabled="loading || saving || uploading" @confirm="removeProofs" />
           </el-form-item>
         </div>
         <p v-if="!context.projectId">保存项目后可保存发票信息。</p>
@@ -84,7 +86,7 @@
           </el-table-column>
         </el-table>
       </details>
-      <InvoiceChildOrderSummary v-if="modelValue && context.order && !requestId && !mergedInvoice && !compactOrder && invoiceScopeAvailable" :key="context.order.id" :order="context.order" :special="special" />
+      <InvoiceChildOrderSummary :client-id="invoiceClientId" v-if="modelValue && context.order && !requestId && !mergedInvoice && !compactOrder && invoiceScopeAvailable" :key="context.order.id" :order="context.order" :special="special" />
       <details v-if="info.clientId && !requestId && !compactOrder" :key="context.orderId" class="invoice-records-disclosure">
         <summary>客户项目开票记录</summary>
         <CustomerInvoiceRecords :client-id="info.clientId" :sub-client-id="info.subClientId" :allow-open="false" hide-heading />
@@ -98,6 +100,7 @@
   </component>
 </template>
 <script setup>
+import {financeFormatter} from '@/utils/financeAmountDisplay'
 import FinancePageSplitHint from './FinancePageSplitHint.vue'
 import {financePageSplit} from '@/utils/financePageSplit'
 import ProjectBillingPeriods from './ProjectBillingPeriods.vue'
@@ -121,6 +124,7 @@ import CustomerInvoiceRecords from './CustomerInvoiceRecords.vue'
 import InvoiceChildOrderSummary from './InvoiceChildOrderSummary.vue'
 import {connectInvoiceParties, invoicePartiesEvent, notifyInvoiceParties} from '@/api/invoiceParties'
 import {screenshotIds,screenshotText} from '@/utils/screenshotReferences'
+import InvoiceProofDelete from './InvoiceProofDelete.vue'
 import {translationSettlementModeLabels} from '@/utils/settlementModes'
 const props=defineProps({modelValue:Boolean,context:{type:Object,default:()=>({})},requestId:String,canDeliver:Boolean,readonly:Boolean,inline:Boolean,persistentInline:Boolean,compactOrder:Boolean,special:Boolean})
 const emit=defineEmits(['update:modelValue','saved','invoice-scope-loaded'])
@@ -164,6 +168,12 @@ async function removeInvoices() {
   if (display.value.required !== false) form.invoiceStatus='unissued'
   await save(false,true)
 }
+async function removeProofs() {
+  const previous=form.proofs
+  form.proofs=''
+  await save(false,true)
+  if(error.value)form.proofs=previous
+}
 const {fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField,clearFieldSearch}=useDialogFieldSearch(body)
 const camel=data=>Object.fromEntries(Object.entries(data).map(([key,value])=>[key.replace(/_([a-z])/g,(_,letter)=>letter.toUpperCase()),value]))
 const financePreview=ref(null)
@@ -192,7 +202,9 @@ watch(()=>[props.modelValue,props.context.projectId,props.requestId,scopeRefresh
     if(!request.signal.aborted)scopeError.value=getLocalizedErrorMessage(error,'合并结款项目加载失败')
   }
 },{immediate:true})
-const formatTotals=totals=>Object.entries(totals||{}).map(([currency,amount])=>`${currency} ${Number(amount).toFixed(2)}`).join('；')||'-'
+const invoiceClientId=computed(()=>display.value.clientId||info.value.clientId||props.context.order?.clientId)
+const {formatFinanceAmount}=financeFormatter(()=>invoiceClientId.value)
+const formatTotals=totals=>Object.entries(totals||{}).map(([currency,amount])=>`${currency} ${formatFinanceAmount(amount)}`).join('；')||'-'
 let original='',version='',sequence=0,controller
 const signature=()=>JSON.stringify(form)
 async function load(){const current=++sequence;controller?.abort();controller=new AbortController();loading.value=true;error.value='';version='';clearFieldSearch();Object.assign(form,{invoiceStatus:'unissued',proofs:''});info.value={};try{if(!props.context.projectId)return;const data=camel(await api.get(invoiceUrl.value,{params:invoiceParams.value,signal:controller.signal,timeout:60000}));if(current!==sequence)return;info.value=data;version=data.version;Object.assign(form,{invoiceStatus:data.invoiceStatus,proofs:data.proofs||''})}catch(e){if(current===sequence&&e.code!=='ERR_CANCELED')error.value=getLocalizedErrorMessage(e,'发票信息加载失败')}finally{if(current===sequence){original=signature();loading.value=false}}}

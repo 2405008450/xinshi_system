@@ -10,6 +10,7 @@ MONEY_FIELDS = ('quantity','basis','unit_size','unit_price','unit_label','curren
 
 def replace_rows(previous, current, remarks=None):
     """只替换原单内订单的收费明细，保留手工日期、名称及账期归属。"""
+    previous = [{k:v for k,v in line.items() if k not in ('price_original','price_discounts')} for line in previous]
     if not current:
         return [{**line,'unit_price':None,'subtotal':None,'quantity':None,
                  **({'remarks':remarks} if remarks is not None else {})} for line in previous]

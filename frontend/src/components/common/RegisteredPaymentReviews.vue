@@ -7,14 +7,14 @@
     <el-alert v-for="item in expanded ? reviews : reviews.slice(0,2)" :key="item.paymentId"
       :type="item.reason ? 'error' : 'success'" :closable="false" show-icon>
       <template #title>
-        {{ item.reason || item.resolution || '系统自动核对' }} · {{ item.stageLabel }} · 登记 {{ item.currency }} {{ item.amount }}
+        {{ item.reason || item.resolution || '系统自动核对' }} · {{ item.stageLabel }} · 登记 {{ item.currency }} {{ paymentAmount(item.amount) }}
       </template>
-      <p>银行进账　{{ item.transactionCurrency }} {{ item.transactionAmount }} · {{ item.account }} · {{ item.dateOnly ? item.at?.slice(0,10) : formatBusinessDateTime(item.at) }}
+      <p>银行进账　{{ item.transactionCurrency }} {{ paymentAmount(item.transactionAmount) }} · {{ item.account }} · {{ item.dateOnly ? item.at?.slice(0,10) : formatBusinessDateTime(item.at) }}
         <span v-if="item.payer"> · 对方户名 {{ item.payer }}</span>
       </p>
       <p v-if="item.conversion">
         原登记折算（仅供核对）　{{ item.conversion.day }} 汇率 1 {{ item.currency }} = {{ item.conversion.rate }} CNY
-        · 折合人民币 {{ item.conversion.converted }} 元 · 与进账差额 {{ item.conversion.gap }} 元
+        · 折合人民币 {{ paymentAmount(item.conversion.converted) }} 元 · 与进账差额 {{ formatFinanceGap(item.conversion.gap,module,clientId) }} 元
       </p>
       <p>关联时的付款登记　{{ item.method }} · {{ item.startDate }}
         <template v-if="item.endDate && item.endDate!==item.startDate"> 至 {{ item.endDate }}</template>
@@ -32,10 +32,13 @@
 </template>
 
 <script setup>
+import {formatFinanceAmount} from '@/utils/financeAmountDisplay'
+import {formatFinanceGap} from '@/utils/financeGap'
+const paymentAmount=value=>formatFinanceAmount(value,props.module,2,'未填写','total',props.clientId)
 import { ref, watch } from 'vue'
 import { formatBusinessDateTime } from '@/utils/dateTime'
 
-const props = defineProps({reviews:{type:Array,required:true}})
+const props = defineProps({module:{type:String,default:'translation'},clientId:[String,Number],reviews:{type:Array,required:true}})
 const expanded = ref(false)
 watch(()=>props.reviews[0]?.paymentId,()=>{expanded.value=false})
 </script>

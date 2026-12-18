@@ -60,7 +60,7 @@
       <details :open="(preview?issuerMode:request?.snapshot.issuer_mode)!=='multiple'" v-for="group in customerGroups" :key="group.group_id || group.client_id" class="invoice-customer-group">
         <summary class="invoice-customer-heading">
           <h3>{{ [group.customer.client_name,group.customer.sub_client_name,group.customer.sub_client_code].filter(Boolean).join(' · ') }}</h3>
-          <span>本次开票金额 <strong>{{ amountText(group.totals) }}</strong></span>
+          <span>本次开票金额 <strong>{{ amountText(group.totals,group.client_id) }}</strong></span>
         </summary>
         <AppForm v-if="preview&&issuerMode==='multiple'&&buyerIssuers[group.group_id||group.client_id]" :model="buyerIssuers[group.group_id||group.client_id]" label-position="top"><InvoiceIssuerFields v-model="buyerIssuers[group.group_id||group.client_id]" :subjects="preview.subjects" :recipients="preview.recipient_settings"/></AppForm><p v-if="request">开票主体：{{group.customer.issuer?.subject?.name||request.snapshot.subject?.name}} · {{group.customer.issuer?.invoice_type_label||request.snapshot.invoice_type}}<span v-if="group.customer.issuer?.note"> · {{group.customer.issuer.note}}</span></p>
         <el-collapse>
@@ -96,7 +96,7 @@
             <template #default="{row}">{{subjectNames[row.invoice_selection?.subject_key]||'主体未设置'}} · {{invoiceTypeLabels[row.invoice_selection?.invoice_type]||'电子普票'}}</template>
           </el-table-column>
           <el-table-column label="项目含税金额" min-width="145">
-            <template #default="{row}">{{ amountText(row.totals) }}<OrderPriceDetails :order="row.price_details" side="incl" /></template>
+            <template #default="{row}">{{ amountText(row.totals,group.client_id) }}<OrderPriceDetails :client-id="group.client_id" :order="row.price_details" side="incl" /></template>
           </el-table-column>
           <el-table-column v-if="request&&!combinedGroup(group)" label="操作" min-width="190">
             <template #default="{row}">
@@ -111,7 +111,7 @@
           </el-table-column>
         </el-table>
       </details>
-      <section v-for="document in invoiceStatements" :key="document.board_id"><el-button v-if="request" link type="primary" @click="statementInvoice=document">开具</el-button><details><summary>{{document.statement.statement_number||document.name}} · {{amountText(document.totals)}} · {{subjectNames[document.subject_key]||'开票主体待选择'}}</summary><div class="invoice-statement-scroll"><CustomerStatementPaper :statement="document.statement" /></div></details></section>
+      <section v-for="document in invoiceStatements" :key="document.board_id"><el-button v-if="request" link type="primary" @click="statementInvoice=document">开具</el-button><details><summary>{{document.statement.statement_number||document.name}} · {{amountText(document.totals,document.client_id||document.statement.client_id)}} · {{subjectNames[document.subject_key]||'开票主体待选择'}}</summary><div class="invoice-statement-scroll"><CustomerStatementPaper :client-id="document.client_id||document.statement.client_id" :statement="document.statement" /></div></details></section>
     </div>
     <template #footer>
       <el-button :disabled="busy" @click="close()">关闭</el-button>
@@ -126,6 +126,7 @@
 </template>
 
 <script setup>
+import {formatFinanceAmount} from '@/utils/financeAmountDisplay'
 import FinancePageSplitHint from './FinancePageSplitHint.vue'
 import InvoiceIssuerFields from './InvoiceIssuerFields.vue'
 import {issuerDraft,issuerPayload,issuersReady} from '@/utils/invoiceIssuerGroups'
@@ -161,7 +162,8 @@ const invoiceStatements=computed(()=>preview.value?.statements||request.value?.s
 const invoiceProject = ref()
 const invoiceGroup = ref()
 const invoiceContext = computed(() => ({projectId:invoiceProject.value?.project_id,
-  merged:!!invoiceGroup.value, preview:{totals:invoiceGroup.value?.totals||invoiceProject.value?.totals, required:true}}))
+  merged:!!invoiceGroup.value, preview:{clientId:invoiceGroup.value?.client_id||invoiceProject.value?.client_id,
+    totals:invoiceGroup.value?.totals||invoiceProject.value?.totals, required:true}}))
 const issuerMode=ref('one'),buyerIssuers=reactive({})
 const form = reactive({type:'electronic_normal', subject:'', rate:null, note:''})
 let previousSubmission, loadedSelection=''
@@ -192,7 +194,7 @@ const customerGroups = computed(() => {
 })
 const received = computed(() => Boolean(request.value?.snapshot.request_receipts?.[localStorage.getItem('user_id')]))
 const receivedNames = computed(() => Object.values(request.value?.snapshot.request_receipts || {}).map(item => item.name).join('、'))
-const amountText = totals => Object.entries(totals || {}).map(([currency, amount]) => `${currency} ${amount}`).join('；') || '—'
+const amountText = (totals,clientId) => Object.entries(totals || {}).map(([currency, amount]) => `${currency} ${formatFinanceAmount(amount,'translation',2,'-','total',clientId)}`).join('；') || '—'
 const delivery = row => request.value?.snapshot.deliveries?.[row.project_id]
 const availableProof = row => delivery(row)?.proofs || request.value?.snapshot.uploaded_invoices?.[row.project_id]?.proofs
 function combinedGroup(group){

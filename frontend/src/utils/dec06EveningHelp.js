@@ -20,7 +20,7 @@ export const oralInvoiceAlignmentHelp={id:'oral-invoice-settlement-modes',group:
 export const statementToolbarAlignmentHelp={id:'statement-generation-toolbar-layout',group:'对账与结算',title:'对账单生成工具栏与显示设置',
  paragraphs:[
   '客户项目上方第一行集中放项目月份、重置、查看历史对账单及合并月份。第二行放账单月份、选择账期、对账单预览、生成／再次生成、查看历史版本和显示设置。',
-  '显示设置已移到生成按钮旁，设置客户名称、子客户、显示栏目与金额小数位数，预览及导出同步使用；下方统一放缩放及导出／打印。重复的“客户名 · 月份 · 结算模式”标题已移除。',
+  '在生成按钮旁的「显示设置」选择客户名称、子客户和显示栏目。小数位数在客户档案的「财务信息 → 客户财务设置」中调整，预览、打印和导出同步使用。重复的“客户名 · 月份 · 结算模式”标题已移除。',
   '口译、标注、招聘使用同一工具栏；口译的方向、组合单价和工作量继续按口译规则填写。普通、特殊结算导出只允许当前结算范围中的有效对账单。',
   '特殊结算窗口不再设独立发票页；点击管理标题旁的发票按钮，以弹窗打开统一发票窗口，默认筛选特殊结算，筛选可清除。关闭前核对未保存的单据、付款和发票修改。',
  ],images:[...['interpretation','annotation','recruitment'].map((module,index)=>image('statement-toolbar-'+module,['口译对账单三行工具栏','标注对账单三行工具栏','招聘对账单三行工具栏'][index])),image('statement-toolbar-settings-interpretation','生成按钮旁打开显示设置')]}

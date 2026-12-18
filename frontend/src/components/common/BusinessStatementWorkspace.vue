@@ -21,7 +21,7 @@
           <el-collapse v-model="expanded">
             <el-collapse-item v-for="group in groups.filter(group=>group.required===required)" :key="group.key" :name="group.key">
               <template #title><div class="statement-client-title" :draggable="canWrite&&!special" @dragstart="startDrag($event,group)"><strong>{{group.name}}</strong><span v-if="group.month">{{group.month}}</span><el-tag size="small" :type="group.progress==='completed'?'success':'info'">{{progressLabel(group.progress)}}</el-tag><el-button v-if="!special||required" size="small" :disabled="!group.clientId" @mousedown.stop @keydown.stop @dragstart.prevent.stop @click.stop="openGroupInvoice(group)">发票</el-button><small>{{group.items.length}} 个项目 · 客户经理：{{group.managers.join('、')||'未分配'}}</small></div></template>
-              <div class="statement-client-actions"><span>项目金额：{{money(group.amounts)}}</span></div>
+              <div class="statement-client-actions"><span>项目金额：{{formatFinanceMoney(group.amounts,module,'待填写',group.clientId)}}</span></div>
               <CustomerStatementSubClientWorkspaces v-if="!special" :client="subClientWorkspace(group)" :month="group.month" :manager-query="effectiveManagerQuery"><template #workspace="{child}"><StatementDetail :model-value="true" embedded :module="module" :project-id="child.scope.id" :projects="child.items" :query="effectiveManagerQuery" initial-mode="sub_client" :initial-months="group.month?[group.month]:filters.months" @saved="saved(group)" @payment-state="value=>{paymentStates[group.key+':'+child.id]=value;emitPaymentState()}"/></template></CustomerStatementSubClientWorkspaces><section v-for="scope in statementScopes(group).filter(item=>special||item.settlement_mode!=='sub_client')" :key="scope.id+':'+scope.settlement_mode" class="statement-inline-scope"><h4 v-if="statementScopes(group).length>1">{{modes[scope.settlement_mode]}}<template v-if="scope.settlement_mode==='individual'"> · {{scope.order_no}}</template></h4><StatementDetail :model-value="true" embedded :module="module" :project-id="scope.id" :projects="group.items" :query="effectiveManagerQuery" :initial-project-statuses="filters.statuses" :initial-mode="special?'special':scope.settlement_mode" :initial-months="group.month?[group.month]:filters.months" @saved="saved(group)" @payment-state="value=>{paymentStates[group.key]=value;emitPaymentState()}"><template #client-actions><el-button v-if="!special&&canWrite" link :disabled="saving" @click="moveClient(group,!required)">{{required?'移至无需对账单':'移至需对账单'}}</el-button></template></StatementDetail></section>
             </el-collapse-item>
           </el-collapse>
@@ -78,7 +78,6 @@ const manager=reactive({mode:props.query.client_manager?'name':props.query.only_
 const filters=reactive({months:[props.query.month||businessDateTimeInputValue().slice(0,7)],kind:'required',layout:'month',progress:'',client:'',statuses:[]}),keyword=ref('')
 const {fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField,clearFieldSearch}=useDialogFieldSearch(body)
 const visibleKinds=computed(()=>filters.kind==='both'?[true,false]:[filters.kind==='required'])
-const money=value=>formatFinanceMoney(value,props.module)
 const progressLabel=value=>({not_started:'未开始',partial:'部分完成',completed:'全部完成',unknown:'待核对'}[value])
 const groups=computed(()=>{
   const result=new Map()

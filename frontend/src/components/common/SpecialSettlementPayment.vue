@@ -1,7 +1,7 @@
 <template>
   <AppForm v-loading="loading" ref="formRef" :model="form" label-position="top" :disabled="!canWrite||saving||loading">
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
-    <PaymentRegistrationFields v-if="ready" v-model="form" :draft-totals="totals"
+    <PaymentRegistrationFields :client-id="clientId" v-if="ready" v-model="form" :draft-totals="totals"
       summary-label="实际结算金额" prefix="paymentConfirmation" />
     <el-button v-if="ready&&canWrite" type="primary" :loading="saving" :disabled="!dirty" @click="save">保存付款情况</el-button>
     <el-button v-if="!ready&&error" @click="load">重新加载</el-button>

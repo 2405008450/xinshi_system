@@ -19,17 +19,17 @@
         <CustomerInvoiceProfile v-if="current?.client_id&&canReadClients&&!compactOrder" :key="current.client_id+':'+(current.sub_client_id||'')"
           :client-id="current.client_id" :sub-client-id="current.sub_client_id" :can-write="canWriteClients" collapsible default-collapsed />
         <section v-if="grouped" class="invoice-merged-summary">
-          <h4>合并开票金额 <strong>{{formatFinanceAmounts(scope.totals)}}</strong></h4>
+          <h4>合并开票金额 <strong>{{formatFinanceAmounts(scope.totals,scope.items)}}</strong></h4>
           <el-alert v-if="scope.items.some(item=>item.required&&(!Object.keys(item.totals||{}).length))" type="warning" :closable="false" title="部分需开票订单缺少含税金额，合计仅包含已填写的金额。"/>
           <details v-for="item in scope.items" :key="item.id" class="invoice-merged-order" @toggle="openMergedOrder(item.id,$event.currentTarget.open)">
-            <summary><strong>{{item.order_no}}</strong><span>{{item.project_name}}</span><span>{{item.required===false?'无需开票':item.required==null?'开票待确认':invoiceStatusLabels[item.invoice_status]||'未开票'}}</span><span>{{formatFinanceAmounts(item.totals)}}</span></summary>
+            <summary><strong>{{item.order_no}}</strong><span>{{item.project_name}}</span><span>{{item.required===false?'无需开票':item.required==null?'开票待确认':invoiceStatusLabels[item.invoice_status]||'未开票'}}</span><span>{{formatFinanceAmounts(item.totals,item)}}</span></summary>
             <InterpretationInvoiceDialog v-if="openedMergedOrders.has(item.id)" :ref="instance=>setMergedEditor(item.id,instance)" inline compact-order :model-value="true" :project-id="item.id" :module="module" :can-write="canWrite" :event-source="invoiceEventSource" @saved="mergedOrderSaved"/>
           </details>
         </section>
         <AppForm v-else-if="current" ref="formRef" class="invoice-form" :model="draft" label-position="top" :disabled="!canWrite||saving" data-auto-draft="off">
           <div class="invoice-form-row invoice-form-status">
             <el-form-item label="是否需发票"><ReadonlyField :model-value="current.required==null?'待判断':current.required?'需':'无需'" source="auto"/><small>在价格与付款中设置。</small></el-form-item>
-            <el-form-item label="项目计费金额"><ReadonlyField :model-value="formatFinanceAmounts(current.totals)" source="auto"/><details class="invoice-price-details"><summary>项目计价明细</summary><pre>{{financeSummary(current.pricing||{},module)}}</pre></details></el-form-item>
+            <el-form-item label="项目计费金额"><ReadonlyField :model-value="formatFinanceAmounts(current.totals,current)" source="auto"/><details class="invoice-price-details"><summary>项目计价明细</summary><pre>{{financeSummary(current.pricing||{},module,current)}}</pre></details></el-form-item>
             <el-form-item label="发票状态" prop="invoice_status" :rules="current.required===false?[]:[{required:true,message:'请选择发票状态',trigger:'change'}]"><el-select v-model="draft.invoice_status" :disabled="current.required===false"><el-option v-for="option in invoiceWriteOptions(draft.invoice_status)" :key="option.value" v-bind="option"/></el-select><small v-if="current.required===false">无需开票，发票状态不可修改。</small></el-form-item>
           </div>
           <details class="invoice-disclosure invoice-selection-options"><summary>开票主体、发票类型及客户抬头</summary><div class="invoice-form-row invoice-form-status">
@@ -41,7 +41,8 @@
             <el-form-item label="发票说明"><ReadonlyField :model-value="current.note||'-'" source="auto"/><small>在价格与付款中填写。</small></el-form-item>
             <el-form-item label="发票截图及备注">
               <ScreenshotInput :key="current.id" v-model="draft.proofs" type="textarea" allow-invoice-files :invoice-order-no="current.order_no" :rows="3" :maxlength="20000" :disabled="!canWrite||saving" placeholder="拖入 PDF、OFD 发票或截图，也可填写开票备注" @uploading-change="onUploadingChange" @attachment-added="attachmentAdded=true"/>
-              <el-button v-if="screenshotIds(draft.proofs).length&&canWrite" link type="danger" :disabled="busy" @click="removeInvoices">删除发票</el-button>
+              <el-button v-if="screenshotIds(draft.proofs).length&&canWrite" link type="danger" :disabled="busy" @click="removeInvoices">删除发票并重置状态</el-button>
+              <InvoiceProofDelete v-if="draft.proofs&&canWrite" :disabled="busy" @confirm="removeProofs"/>
             </el-form-item>
           </div>
         </AppForm>
@@ -63,12 +64,13 @@
 import { createUuid } from '@/utils/uuid'
 import ProjectBillingPeriods from './ProjectBillingPeriods.vue'
 import {formatFinanceMoney} from '@/utils/financeAmountDisplay'
-const formatFinanceAmounts=values=>formatFinanceMoney(values,props.module)
+const formatFinanceAmounts=(values,client)=>formatFinanceMoney(values,props.module,'待填写',client)
 import api from '@/api'
 import BusinessInvoiceWorkspace from './BusinessInvoiceWorkspace.vue'
 import BusinessInvoiceRequestDialog from './BusinessInvoiceRequestDialog.vue'
 import {computed,defineComponent,h,onBeforeUnmount,reactive,ref,watch} from 'vue'
 import DraggableFormDialog from './DraggableFormDialog.vue'
+import InvoiceProofDelete from './InvoiceProofDelete.vue'
 import {screenshotIds,screenshotText} from '@/utils/screenshotReferences'
 import {acknowledgeUnsavedModel} from '@/utils/windowUnsavedState'
 import {ElMessage,ElMessageBox} from 'element-plus'
@@ -119,6 +121,12 @@ function assign(id){
   acknowledgeUnsavedModel(draft)
 }
 async function removeInvoices(){try{await ElMessageBox.confirm('删除当前发票附件并将状态改为未开票？修改记录保留原发票。','删除发票')}catch{return};draft.proofs=screenshotText(draft.proofs);if(current.value.required!==false)draft.invoice_status='unissued';await save()}
+async function removeProofs(){
+  const previous=draft.proofs
+  draft.proofs=''
+  await save()
+  if(error.value)draft.proofs=previous
+}
 watch(()=>[current.value?.client_id,current.value?.sub_client_id],async([clientId,subClientId],_,onCleanup)=>{const request=new AbortController();onCleanup(()=>request.abort());buyerParties.value=[];relatedProjects.value=[];if(!clientId)return;try{const info=await getClientInvoiceProfile(clientId,subClientId);if(!request.signal.aborted)buyerParties.value=info.parties?.length?info.parties:[info.party].filter(Boolean);if(props.module==='interpretation'&&!props.compactOrder){const data=await getInterpretationFinancePage({client_id:clientId,only_mine:false,skip:0,limit:100},request.signal);if(!request.signal.aborted)relatedProjects.value=data.items}}catch{/* 开票主体仍可通过客户开票信息管理。 */}})
 async function canLeave(){
   if(busy.value)return false

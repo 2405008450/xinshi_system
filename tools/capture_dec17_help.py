@@ -26,6 +26,7 @@ def run():
     accounts={k:dict(key=k,name=v) for group in GROUPS.values() for k,v in group.items()}
     target=dict(key='demo-unit',signature='demo-signature',module='translation',clientName='演示客户',label='TP-261217-007',period='2026-12 第1期',date='2026-12-17',amount='1000.00',remaining='1000.00',received='0.00',gap='0.00',paid=False,references=[dict(label='项目计费金额',amount='1000.00',gap='0.00')])
     entries=[dict(account='gz_gf',receipt=RECEIPT,image=IMAGE,line=2,payer='演示客户',amount='1000.00',at='2026-12-17T14:30:00+08:00',counterparty='尾号1234',fingerprint='demo-fingerprint',matched_client=True,target=None,excluded=False,reason='同额多单，需人工核对',reviewed_at='',history=[])]
+    entries[0].update(extracted_at='2026-12-17T14:50:00+08:00')
     errors=[];writes=[];ocr=False;pending_image=False;pending_routes=[]
     original=ROOT/'scratch/dec17-receipt-demo.png'
 
@@ -104,7 +105,15 @@ def run():
         open_demo('ledger',"""import Page from '/src/components/common/BusinessFinanceLedgerDialog.vue';createApp({render:()=>h(Page,{modelValue:true})}).use(router).mount('#app');""")
         expect(page.get_by_role('tab',name='进账核对',exact=True)).to_have_attribute('aria-selected','true');expect(page.get_by_text('（广州总公司）广发网银',exact=True).first).to_be_visible();shot('incoming-ledger-entry',page.locator('.business-finance-ledger:visible'))
         gz=page.locator('details').filter(has=page.locator('summary').filter(has_text='（广州总公司）广发网银')).first
-        gz.locator('summary').first.click();expect(gz.get_by_role('button',name=re.compile('已读取完成')).first).to_be_visible();shot('receipt-account-actions',page.locator('.business-finance-ledger:visible'))
+        gz.locator('summary').first.click()
+        expect(gz.locator('details.receipt-panel:not([open])')).to_have_count(2)
+        expect(page.get_by_role('button',name='查看近似匹配结果',exact=True)).to_be_visible()
+        gz.get_by_text('进账核对',exact=True).click()
+        expect(gz.get_by_role('button',name='查看近似匹配结果',exact=True)).to_be_visible()
+        assert writes.count('options')==1, '进账汇总和银行应共用候选查询'
+        gz.get_by_text('进账核对',exact=True).click()
+        gz.get_by_text('进账截图',exact=True).click()
+        expect(gz.get_by_role('button',name=re.compile('已读取完成')).first).to_be_visible();shot('receipt-account-actions',page.locator('.business-finance-ledger:visible'))
         gz.get_by_role('button',name=re.compile('已读取完成')).first.click()
         dialog=page.get_by_role('dialog',name='进账截图与原表还原',exact=True)
         expect(dialog.get_by_role('table',name='收款截图还原表格')).to_be_visible();shot('receipt-original-table',dialog)
@@ -114,21 +123,41 @@ def run():
         pending_image=True
         open_demo('progress',"""import Page from '/src/components/common/PaymentScreenshotsButton.vue';createApp({render:()=>h('main',[h('h2','进账截图 → 历史截图重新还原'),h(Page)])}).use(router).mount('#app');""")
         gz=page.locator('details').filter(has=page.locator('summary').filter(has_text='（广州总公司）广发网银')).first
-        gz.locator('summary').first.click();gz.get_by_role('button',name='还原原表',exact=True).click()
+        gz.locator('summary').first.click()
+        gz.get_by_text('进账截图',exact=True).click()
+        gz.get_by_role('button',name='还原原表',exact=True).click()
         progress_dialog=page.get_by_role('dialog',name='进账截图与原表还原',exact=True)
         expect(progress_dialog.get_by_text(re.compile('正在还原表格'))).to_be_visible();shot('receipt-ocr-progress',progress_dialog)
         pending_image=False
         for route in pending_routes:route.fulfill(json={IMAGE:TABLE})
         expect(progress_dialog.get_by_role('table',name='收款截图还原表格')).to_be_visible()
 
-        open_demo('review',"""import Page from '/src/components/common/IncomingReview.vue';const rows=ref(ENTRIES);window.refreshDemo=()=>rows.value=JSON.parse(JSON.stringify(ENTRIES));createApp({render:()=>h('main',[h('h2','查账追账 → 进账核对'),h(Page,{entries:rows.value,accounts:ACCOUNTS,keys:['gz_gf'],admin:true,revision:0,onSaved:()=>window.refreshDemo()})])}).use(router).mount('#app');""".replace('ENTRIES',json.dumps(entries,ensure_ascii=False)).replace('ACCOUNTS',json.dumps(accounts,ensure_ascii=False)))
-        page.get_by_role('button',name='人工匹配',exact=True).click()
-        # 匹配面板和流水表都有“查询”。在面板内留空回车，按本笔进账查询可用候选。
-        page.get_by_placeholder(re.compile('订单号、结算单号、金额')).press('Enter')
-        expect(page.get_by_role('button',name='选择',exact=True)).to_be_visible();shot('incoming-match-options',page.locator('main'))
+        entries[0]['reason']='没有交易时间前的同金额结算单元'
+        target.update(mid_options=[dict(mid_no=1),dict(mid_no=2)],amount='2000.00',remaining='2000.00',gap='1000.00',
+                      references=[dict(label='项目计费金额',amount='2000.00',gap='1000.00')])
+        examples=[entries[0],dict(entries[0],line=3,payer='演示客户乙',amount='280.00',fingerprint='demo-2')]
+        open_demo('review',"""import Page from '/src/components/common/IncomingReview.vue';const rows=ref(ENTRIES);window.refreshDemo=()=>rows.value=JSON.parse(JSON.stringify(ENTRIES));createApp({render:()=>h('main',[h('h2','查账追账 → 进账核对'),h(Page,{entries:rows.value,accounts:ACCOUNTS,keys:['gz_gf'],admin:true,revision:0,onSaved:()=>window.refreshDemo()})])}).use(router).mount('#app');""".replace('ENTRIES',json.dumps(examples,ensure_ascii=False)).replace('ACCOUNTS',json.dumps(accounts,ensure_ascii=False)))
+        results=page.get_by_role('button',name='查看近似匹配结果',exact=True)
+        expect(results).to_have_count(2)
+        page.locator('.batch-match .el-checkbox').click()
+        shot('incoming-batch-match',page.locator('main'))
+        page.get_by_role('button',name=re.compile('批量人工匹配')).click()
+        expect(results).to_have_count(2)
+        page.get_by_role('button',name='编辑',exact=True).click()
+        page.get_by_role('button',name='编辑此笔',exact=True).first.click()
+        expect(page.locator('.entry-editor')).to_be_visible()
+        shot('incoming-edit',page.locator('main'))
+        page.get_by_role('button',name='结束编辑',exact=True).click()
+        results.first.click()
+        match_dialog=page.locator('.incoming-match-dialog:visible')
+        expect(page.get_by_role('button',name='选择',exact=True)).to_be_visible();shot('incoming-match-options',match_dialog)
         page.get_by_role('button',name='选择',exact=True).click()
+        match_dialog.locator('.match-form .el-select').click()
+        expect(page.get_by_role('option',name='进度款2',exact=True)).to_be_visible()
+        shot('incoming-stage-numbers',page.locator('.el-select__popper:visible'))
+        page.get_by_role('option',name='进度款2',exact=True).click()
         page.get_by_placeholder('请说明这笔进账与所选结算单元的对应依据',exact=True).fill('演示核对，已确认付款方、账期和金额一致。')
-        expect(page.get_by_role('button',name='确认登记',exact=True)).to_be_visible();shot('incoming-stage-confirm',page.locator('main'))
+        expect(page.get_by_role('button',name='确认登记',exact=True)).to_be_visible();shot('incoming-stage-confirm',match_dialog)
         page.get_by_role('button',name='确认登记',exact=True).click();expect(page.get_by_text('确认核对结果',exact=True)).to_be_visible();shot('incoming-confirm-prompt',page.locator('.el-message-box:visible'))
         page.locator('.el-message-box:visible .el-message-box__btns button').first.click()
 

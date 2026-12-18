@@ -165,6 +165,114 @@ def test_expense_and_uncertain_amount():
         assert '收支' in item['reason'] and 'fingerprint' not in item
 
 
+def gridded_bank(rows, split=True, merged_header=False):
+    """收入列比支出列宽，实际分隔线在表头文字中点的右侧。"""
+    import numpy as np
+    xs=[8,188,252,360,412,552,744,842,923,1000]
+    ys=[8+40*i for i in range(len(rows)+2)]
+    image=np.full((ys[-1]+8,1008,3),255,dtype=np.uint8)
+    for x in xs:
+        if x!=360 or split:
+            image[ys[0]:ys[-1]+1,x]=0
+    for y in ys:
+        image[y,xs[0]:xs[-1]+1]=0
+    money_header=[(280,408,'收入 φ 支出')] if merged_header else [(270,312,'收入'),(367,403,'支出')]
+    header=[(46,125,'交易时间'),(199,243,'币种'),*money_header,(442,516,'对方账号'),
+            (613,686,'对方户名'),(775,807,'余额'),(863,897,'摘要'),(943,977,'备注')]
+    words=[(l,18,r,37,text) for l,r,text in header]
+    for i,values in enumerate(rows):
+        body=[(17,178,'2026-12-15 17:21:28'),(195,243,'人民币'),*values,
+              (419,541,'123456789'),(580,707,'模拟客户'),(757,825,'99,999.00')]
+        words.extend((l,58+40*i,r,77+40*i,text) for l,r,text in body)
+    return words,image
+
+
+@pytest.mark.parametrize('merged_header',[True,False])
+def test_real_grid_resolves_right_aligned_income_and_dash(merged_header):
+    rows=[[(281,355,'6,542.19'),(382,391,'-')],[(292,356,'1,246.40'),(382,391,'-')]]
+    data,image=gridded_bank(rows,merged_header=merged_header)
+    assert bank_transaction_columns(data)['uncertain']==[2,3]
+    table=bank_transaction_columns(data,image=image)
+    assert table['uncertain']==[]
+    entries=list(incoming.parse(table))
+    assert [e['amount'] for e in entries]==['6542.19','1246.40']
+    assert all(e['at']=='2026-12-15T17:21:28+08:00' for e in entries)
+
+
+def test_physical_boundary_does_not_clear_real_ambiguity_or_book_debits():
+    data,image=gridded_bank([[(300,373,'6,542.19')],[(281,355,'99.00'),(366,407,'19.00')],
+                             [(363,408,'88.00')],[(280,316,'9.00'),(352,370,'-')]])
+    table=bank_transaction_columns(data,image=image)
+    assert table['uncertain']==[2,5]
+    entries=list(incoming.parse(table))
+    assert [e['line'] for e in entries]==[2,3,5]
+    assert all('收支' in e['reason'] and 'fingerprint' not in e for e in entries)
+
+
+def test_missing_physical_border_preserves_unresolved_amount():
+    data,image=gridded_bank([[(281,355,'6,542.19'),(382,391,'-')]],split=False)
+    result=bank_transaction_columns(data,image=image)
+    assert result['uncertain']==[2]
+    assert 'fingerprint' not in next(incoming.parse(result))
+
+
+@pytest.mark.parametrize('case',['open','broken','absent','drift','single','cross'])
+def test_guangfa_open_bottom_requires_stable_columns_and_continuous_vertical_lines(case):
+    income=[(281,355,'6,542.19'),(382,391,'-')]
+    last=[(300,373,'122.19')] if case=='cross' else income
+    data,image=gridded_bank([income]*(1 if case=='single' else 2)+[last])
+    top=image.shape[0]-48
+    image[top+40:]=255
+    # 最后一行使用接近网银原图的浅色竖线。
+    for x in (252,360,412):
+        image[top+1:top+40,x]=214
+    if case=='broken':
+        image[top+12:top+26,360]=255
+    if case=='absent':
+        image[top+1:,360]=255
+    if case=='drift':
+        image[49:88,360]=255
+        image[49:88,369]=0
+    result=bank_transaction_columns(data,image=image)
+    last_line=len(result['rows'])
+    entry=list(incoming.parse(result))[-1]
+    if case=='open':
+        assert not result['uncertain']
+        assert entry['amount']=='6542.19' and entry['at']=='2026-12-15T17:21:28+08:00'
+    else:
+        assert last_line in result['uncertain']
+        assert 'fingerprint' not in entry
+
+
+def test_guangfa_real_income_boundary_is_shared_with_payer_reread(monkeypatch):
+    """按九列表的实际列宽模拟两行，排序图标与表头中点均不能代替真实竖线。"""
+    import numpy as np
+    import payment_screenshot_table as module
+    image=np.full((505,1550,3),255,dtype=np.uint8)
+    for x in (8,242,331,455,539,817,1090,1240,1380,1540):
+        image[310:496,x:x+2]=0
+    for y in (310,371,433,494):
+        image[y:y+2,8:1542]=0
+    header=[(64,164,'交易时间'),(248,331,'币种'),(354,415,'收入'),(427,452,'€'),(458,535,'支出'),
+            (635,734,'对方账号'),(887,993,'对方户名'),(1133,1187,'余额'),(1271,1333,'摘要'),(1427,1501,'备注')]
+    data=[(l,326,r,358,text) for l,r,text in header]
+    for y,l,r,text in [(385,351,443,'6,542.19'),(446,353,444,'1,246.40')]:
+        data.extend([(12,y,236,y+31,'2026-12-15 17:21:28'),(245,y-1,327,y+34,'人民币'),
+                     (l,y,r,y+31,text),(522,y+16,528,y+21,'-'),(588,y,769,y+31,'123456789'),
+                     (901,y,1018,y+31,'模拟客户'),(1120,y,1217,y+31,'9,818.99')])
+    assert bank_transaction_columns(data)['uncertain']==[2,3]
+    closed=module._closed_cells
+    calls=[]
+    def detect(source,height):
+        calls.append(height)
+        return closed(source,height)
+    monkeypatch.setattr(module,'_closed_cells',detect)
+    result=bank_transaction_columns(data,image,lambda crops: [dict(rec_text='模拟客户',rec_score=.99) for _ in crops])
+    assert len(calls)==1
+    assert not result['uncertain']
+    assert [r['amount'] for r in incoming.parse(result)]==['6542.19','1246.40']
+
+
 @pytest.mark.parametrize('label',['收入（USD）','累计收入','收入余额'])
 def test_foreign_currency_and_totals_only_prompt_review(label):
     table=bank_table([(221,265,label),(282,331,'支出')],[(213,276,'500.00')])

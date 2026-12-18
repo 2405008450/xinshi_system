@@ -12,6 +12,7 @@ BASE = 'http://localhost:3000'
 ENTRY = BASE + '/test-client-finance-tabs'
 SCREENSHOT = Path('frontend/public/help/20261216/client-finance-tabs.png')
 STATEMENT_SHOT = SCREENSHOT.with_name('client-statements.png')
+PRECISION_SHOT = SCREENSHOT.with_name('client-amount-settings.png')
 ALL = ['translation', 'interpretation', 'annotation', 'recruitment']
 LABELS = ['笔译', '口译', '标注', '招聘']
 FIXED = ['报价单', '对账单', '客户合同', '发票', '客户财务设置']
@@ -214,14 +215,16 @@ def run():
                 return root.locator('.el-select').filter(has=tab.get_by_role('combobox', name=label, exact=True))
 
             if special:
-                for label, expected in [('客户名称显示', '简称'), ('单价小数位数', '0位'), ('小计小数位数', '6位')]:
-                    expect(setting(page, inline, label)).to_contain_text(expected)
+                expect(setting(page, inline, '客户名称显示')).to_contain_text('简称')
                 expect(inline.get_by_role('checkbox', name='备注', exact=True)).not_to_be_checked()
-                page.set_viewport_size(dict(width=1500, height=1580))
+                page.set_viewport_size(dict(width=1500, height=1200))
                 page.mouse.move(1, 1)
                 expect(dialog.locator('.el-loading-mask:visible')).to_have_count(0)
+                dialog.get_by_role('button', name='最大化窗口', exact=True).click()
+                headings.last.scroll_into_view_if_needed()
                 expect(headings.last).to_be_in_viewport()
                 dialog.screenshot(path=STATEMENT_SHOT, animations='disabled')
+                dialog.get_by_role('button', name='还原窗口', exact=True).click()
                 page.set_viewport_size(dict(width=1500, height=950))
                 headings.last.click()
                 expect(areas.last.get_by_role('button', name='打开特殊结算对账单')).to_be_visible()
@@ -251,15 +254,52 @@ def run():
                 setting(tab, root, label).click()
                 tab.get_by_role('option', name=value, exact=True).click()
 
-            choose(page, inline, '单价小数位数', '0位')
-            expect(setting(other, popover, '单价小数位数')).to_contain_text('0位')
+            expect(inline.get_by_text('单价小数位数', exact=True)).to_have_count(0)
+            expect(setting(other, popover, '单价小数位数')).to_have_count(0)
             choose(page, inline, '客户名称显示', '简称')
             expect(setting(other, popover, '客户名称显示')).to_contain_text('简称')
             popover.get_by_text('备注', exact=True).click()
             expect(inline.get_by_role('checkbox', name='备注', exact=True)).not_to_be_checked()
-            choose(other, popover, '小计小数位数', '6位')
-            expect(setting(page, inline, '小计小数位数')).to_contain_text('6位')
+            expect(setting(other, popover, '小计小数位数')).to_have_count(0)
+            expect(setting(page, inline, '小计小数位数')).to_have_count(0)
             other.close()
+
+        def check_amount_settings():
+            section = dialog.locator('.client-amount-settings:visible')
+            section.locator('summary').click()
+            options = section.locator('.el-select')
+            expect(options).to_have_count(3)
+            expect(options.first).to_contain_text('跟随财务通用设置')
+            # 另一个已打开的窗口要即时显示调整后的客户小计，不依赖刷新页面。
+            other = context.new_page()
+            other.on('pageerror', lambda e: errors.append(str(e)))
+            other.set_default_timeout(10000)
+            other.goto(ENTRY + '?editorClientId=demo&editorFinanceModule=translation&editorFinanceSection=projects')
+            first_tab = other.locator('.customer-finance-tabs > .el-tabs__header').get_by_text('笔译', exact=True)
+            first_tab.click()
+            projects = other.locator('.client-finance-projects:visible')
+            projects.locator('.section-toggle-title').filter(has_text='笔译项目').click()
+            projects.locator('.section-toggle-title').filter(has_text='客户金额小计').click()
+            totals = projects.locator('.amount-summary .el-table__body tr').first
+            expect(totals).to_contain_text('CNY120.50132.55')
+            for index, value in enumerate(['0位', '6位', '3位']):
+                options.nth(index).click()
+                page.get_by_role('option', name=value, exact=True).click()
+                expect(options.nth(index)).to_contain_text(value)
+            expect(totals).to_contain_text('CNY120.500000132.550000')
+            other.close()
+            expect(section).to_contain_text('123.457')
+            page.mouse.move(1, 1)
+            expect(dialog.locator('.el-loading-mask:visible')).to_have_count(0)
+            dialog.get_by_role('button', name='最大化窗口', exact=True).click()
+            dialog.locator('.el-dialog__body').first.evaluate('el => el.scrollTop = 0')
+            section.scroll_into_view_if_needed()
+            dialog.screenshot(path=PRECISION_SHOT, animations='disabled')
+            dialog.get_by_role('button', name='还原窗口', exact=True).click()
+            assert page.evaluate("JSON.parse(localStorage.getItem('finance-amount-decimals:demo:client:demo'))") == dict(unit_price=0,subtotal=6,total=3)
+            page.set_viewport_size(dict(width=500, height=800))
+            assert section.evaluate('el => el.scrollWidth <= el.clientWidth + 2')
+            page.set_viewport_size(dict(width=1500, height=950))
 
         def check_project_sections(module, label):
             header.get_by_text(label, exact=True).click()
@@ -421,6 +461,7 @@ def run():
             check_project_sections(module, label)
         header.get_by_text('客户财务设置', exact=True).click()
         check(LABELS, '客户财务设置')
+        check_amount_settings()
         header.get_by_text('对账单', exact=True).click()
         check(LABELS, '对账单')
         check_statements()
@@ -441,6 +482,11 @@ def run():
         check([], '客户财务设置')
         page.goto(ENTRY + '?editorClientId=demo&editorFinanceSection=settings')
         check([], '客户财务设置')
+        section = dialog.locator('.client-amount-settings:visible')
+        section.locator('summary').click()
+        expect(section.locator('.el-select').first).to_contain_text('0位')
+        section.get_by_text('全部跟随财务通用设置', exact=True).click()
+        expect(section.locator('.el-select').first).to_contain_text('跟随财务通用设置')
         assert settings_modules.count('all') == 3, settings_modules
         page.goto(ENTRY + '?editorClientId=demo&editorFinanceSection=invoice')
         check([], '发票')

@@ -88,7 +88,8 @@ def test_id_number_on_registration_card_does_not_merge_it_into_id_pages(tmp_path
         _native_page(pdf, [(150, 40, '户主'), (20, 40, LABEL)])
         pdf.save(path)
     result = count_file(path, certificate_name=path.name)
-    assert result['certificate'] == dict(category='身份证', documents=1, review=False)
+    assert result['certificate']['category'] == '身份证' and result['documents'] == 1
+    assert result['certificate']['review'] and '出生' in result['certificate']['review_reasons'][0]
     assert result['identity_groups'] == [[2, 3, 4]]
     assert classify_pages(path.name, result['page_counts'][1:]) == dict(
         category='户口簿', documents=2, review=False)

@@ -133,6 +133,9 @@ def aggregate_periods(entries, starts, period, currency, modes, *, details_start
         if currency in values:
             group['amount'] += Decimal(str(values[currency]))
             group['projects'] += 1
+            group['client_id'] = entry['client_id']
+            if entry.get('module'):
+                group.setdefault('amount_modules', set()).add(entry['module'])
         missing_orders = entry.get('missing_orders')
         if missing_orders is not None:
             is_missing = bool(missing_orders)
@@ -154,6 +157,17 @@ def aggregate_periods(entries, starts, period, currency, modes, *, details_start
                 group.setdefault('missing_orders', []).extend(details)
                 group.setdefault('missing_order_groups', []).extend(entry.get('missing_order_groups') or [dict(item,id=f"{entry.get('id','order')}:{index}") for index,item in enumerate(details)])
     return result
+
+
+def _amount_scope(group, focus=None):
+    """只记录实际参与该币种金额的来源，便于前端按客户和项目类型显示。"""
+    clients, modules = set(), set()
+    for key, row in (group or {}).items():
+        if row['projects'] and (focus is None or key == focus):
+            clients.add(row['client_id'])
+            modules.update(row.get('amount_modules', ()))
+    return {'client_id': next(iter(clients)) if len(clients) == 1 else None,
+            'amount_modules': sorted(modules)}
 
 
 def amount_in_range(amount, minimum, maximum):
@@ -193,7 +207,7 @@ def tax_breakdown(entries, keys, start, end, currency):
 
 
 def project_type_totals(entries, start, end, currency, modes):
-    summaries = {module: {'clients': set(), 'orders': 0, 'amount': ZERO} for module in PROJECT_TYPES}
+    summaries = {module: {'clients': set(), 'billed_clients': set(), 'orders': 0, 'amount': ZERO} for module in PROJECT_TYPES}
     for entry in entries:
         if not start <= entry['day'] < end:
             continue
@@ -203,8 +217,11 @@ def project_type_totals(entries, start, end, currency, modes):
         if client:
             summary['clients'].add(client)
         field = FIELDS[modes.get(client, 'billing')]
+        if currency in entry[field]:
+            summary['billed_clients'].add(client)
         summary['amount'] += Decimal(str(entry[field].get(currency, ZERO)))
     return [{'module': module, 'customers': len(summary['clients']), 'orders': summary['orders'],
+             **({'client_id': next(iter(summary['billed_clients']))} if len(summary['billed_clients']) == 1 else {}),
              'amount': money(summary['amount'])} for module, summary in summaries.items()]
 
 
@@ -236,6 +253,7 @@ def report(entries, period, anchor, currency='CNY', modes=None, keyword='', rank
         if not metrics.get('visible'):
             continue  # 排名仅包括本期该币种的项目，不把上期或历史客户混入。
         rows.append({'key': key, 'client_id': entry['client_id'], 'client_name': entry['client_name'],
+                     'amount_modules': sorted(metrics.get('amount_modules', ())),
                      'client_short_name': entry['client_short_name'], 'amount': money(current),
                      'projects': metrics.get('projects', 0), 'missing': metrics.get('missing', 0),
                      'basis': modes.get(entry['client_id'], 'billing'),
@@ -266,7 +284,7 @@ def report(entries, period, anchor, currency='CNY', modes=None, keyword='', rank
     for point, previous, last_year in comparisons if include_trend else []:
         current_group = by_period[point]
         current = value(current_group, focus_client)
-        timeline.append({**bounds(point, period), 'amount': money(current),
+        timeline.append({**bounds(point, period), 'amount': money(current), **_amount_scope(current_group, focus_client),
                          'mom': comparison(current, value(by_period.get(previous), focus_client)),
                          'yoy': comparison(current, value(by_period.get(last_year), focus_client)),
                          'missing': sum(row['missing'] for key, row in current_group.items() if focus_client is None or key == focus_client)})
@@ -277,14 +295,17 @@ def report(entries, period, anchor, currency='CNY', modes=None, keyword='', rank
         period_bounds={**period_bounds,'start':min(days).isoformat() if days else anchor.isoformat(),'end':max(days).isoformat() if days else anchor.isoformat()}
         for point in timeline:point.update(period_bounds)
     return {'period': period_bounds, 'previous': bounds(starts[1], period), 'last_year': bounds(starts[2], period),
-            'currency': currency, 'overall': {'amount': money(overall), 'mom': comparison(overall, value(groups[1])),
-            'yoy': comparison(overall, value(groups[2])), 'customers': sum(row['projects'] > 0 for row in groups[0].values()),
+            'currency': currency, 'overall': {'amount': money(overall), **_amount_scope(groups[0]),
+            'mom': {**comparison(overall, value(groups[1])), **_amount_scope(groups[1])},
+            'yoy': {**comparison(overall, value(groups[2])), **_amount_scope(groups[2])},
+            'customers': sum(row['projects'] > 0 for row in groups[0].values()),
             'missing': sum(row['missing'] for row in groups[0].values())},
             'items': page if include_ranking else [], 'distribution_rows':rows if include_ranking or include_customer_charts or include_amount_charts else [], 'total': len(rows), 'ranked_customers': ranked_count,
             'tax_orders':tax_orders if include_tax else [],'tax_summaries':tax_summaries if include_tax else {},
             'ranking_included':include_ranking,'tax_included':include_tax,'customer_charts_included':include_customer_charts,'amount_charts_included':include_amount_charts,
             'amount_shortcuts': amount_shortcuts, 'amount_shortcut_total': len(matching_rows),
             'filtered_amount': money(sum((Decimal(row['amount']) for row in rows), ZERO)),
+            'filtered_amount_scope': _amount_scope({row['key']: row for row in rows}),
             'timeline': timeline, 'trend_included':include_trend, 'focus_client': focus_client,
             'client_options': [{'key': key, 'id': item['client_id'], 'name': item['client_name']} for key, item in sorted(all_clients.items(), key=lambda pair: (pair[1]['client_name'], pair[0]))]}
 

@@ -57,7 +57,7 @@
             <strong v-if="canSplit">已选 {{ selected.length }} 页 · {{ format(sumWords(selected)) }} 字</strong>
           </div>
           <p v-if="certificateClient && canSplit && available.length" class="certificate-tip">
-            <template v-if="preview?.certificate?.category === '身份证'">身份证按“公民身份号码”出现次数计份。</template>
+            <template v-if="preview?.certificate?.category === '身份证'">每处“公民身份号码”配上同页的“出生”或 18 位号码计 1 份，两项都有也只计 1 份。整组都没配上时暂计 1 份，需人工核实。正反面合计 1 份。</template>
             <template v-if="titleRule">按正文中“{{ titleRule.titles.join('”和“') }}”的出现次数合计份数，份数超过页数的两倍时需人工核实。</template>
             <template v-if="retainedCategory === '毕业证/学位证'">“毕业证书”“学位证书”每次各计一份。</template>
             拆分前可修改分类、份数并选择银行流水版本。
@@ -92,10 +92,13 @@
                   <td>{{ item.page }} <span v-if="item.words === 0" class="empty">空白页</span></td>
                   <template v-if="certificateClient">
                     <td class="page-certificate">
-                      {{ item.certificate?.category || '未识别' }}
-                      <CertificateReviewNotice :certificate="item.certificate" />
+                      <template v-if="item.paired_identity_back">身份证背面（随正面计份）</template>
+                      <template v-else>
+                        {{ item.certificate?.category || '未识别' }}
+                        <CertificateReviewNotice :certificate="item.certificate" />
+                      </template>
                     </td>
-                    <td class="numeric">{{ format(item.certificate?.documents) }}</td>
+                    <td class="numeric">{{ item.paired_identity_back ? '—' : format(item.certificate?.documents) }}</td>
                   </template>
                   <td v-for="metric in metrics" :key="metric.key" class="numeric">{{ format(item[metric.key]) }}</td>
                   <td>

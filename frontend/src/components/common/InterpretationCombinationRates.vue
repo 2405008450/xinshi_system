@@ -12,8 +12,8 @@
       <el-select v-else :model-value="group.direction" placeholder="请选择新组合的口译方向" @update:model-value="changeDirection(group,$event)"><el-option v-for="item in directions" :key="item.label" :label="item.label" :value="item.label" :disabled="groups.some(other=>other!==group&&other.direction===item.label&&other.rows[0].rate.project_subtype===group.rows[0].rate.project_subtype)"/></el-select>
      </el-form-item>
      <div v-else class="same-direction">同方向单价 {{lineIndex+1}}</div>
-     <el-form-item label="不含税单价" :prop="`${prefix}.${index}.taxPrices.unitPriceExclTax`" ><el-input-number v-model="rate.taxPrices.unitPriceExclTax" :min="0" :precision="6" :controls="false" placeholder="填写不含税单价" @update:model-value="priceChanged(rate)"/></el-form-item>
-     <el-form-item label="含税单价" :prop="`${prefix}.${index}.taxPrices.unitPriceInclTax`"><el-input-number v-model="rate.taxPrices.unitPriceInclTax" :min="0" :precision="6" :controls="false" placeholder="填写含税单价" @update:model-value="priceChanged(rate)"/></el-form-item>
+     <el-form-item label="不含税单价" :prop="`${prefix}.${index}.taxPrices.unitPriceExclTax`" ><FinanceNumberInput :module="module" :client-id="clientId" kind="unit_price" v-model="rate.taxPrices.unitPriceExclTax" :min="0" :precision="6" :controls="false" placeholder="填写不含税单价" @update:model-value="priceChanged(rate)"/></el-form-item>
+     <el-form-item label="含税单价" :prop="`${prefix}.${index}.taxPrices.unitPriceInclTax`"><FinanceNumberInput :module="module" :client-id="clientId" kind="unit_price" v-model="rate.taxPrices.unitPriceInclTax" :min="0" :precision="6" :controls="false" placeholder="填写含税单价" @update:model-value="priceChanged(rate)"/></el-form-item>
     </div>
     <div class="combination-rate-line">
      <el-form-item label="货币"><el-select v-model="rate.currency"><el-option v-for="code in currencies" :key="code" :value="code"/></el-select></el-form-item>
@@ -23,17 +23,18 @@
      <el-button link type="danger" @click="remove(group,index)">移除</el-button>
     </div>
    </div>
-   <InterpretationRateTotals v-if="!referenceOnly" class="combination-subtotals" :rows="group.rows.map(item=>item.rate)" title="小计" :adjustments="group.rows[0].rate.group_adjustments||[]" :totals="basis=>rateGroupTotals(group.rows.map(item=>item.rate),basis,false)" @update:adjustments="group.rows[0].rate.group_adjustments=$event"/>
+   <InterpretationRateTotals :module="module" :client-id="clientId" v-if="!referenceOnly" class="combination-subtotals" :rows="group.rows.map(item=>item.rate)" title="小计" kind="subtotal" :adjustments="group.rows[0].rate.group_adjustments||[]" :totals="basis=>rateGroupTotals(group.rows.map(item=>item.rate),basis,false)" @update:adjustments="group.rows[0].rate.group_adjustments=$event"/>
    <el-button plain @click="add(group.direction,group.rows[0].rate.project_subtype)">新增不同单位单价</el-button>
   </section>
   <small v-if="!canAddGroup&&groups.length">请先选定新组合的方向；同一方向请使用“新增不同单位单价”。</small>
   <section v-if="!referenceOnly&&hasMultiplePricedRateGroups(rows)" class="combination-grand-total-card" data-dialog-field-search-group data-dialog-field-search-group-title="不同组合单价合计">
    <h3>不同组合单价合计</h3>
-   <InterpretationRateTotals class="combination-grand-totals" :rows="rows" title="合计" :adjustments="rows[0].combined_adjustments||[]" :totals="basis=>combinedRateTotals(rows,basis,false)" @update:adjustments="rows[0].combined_adjustments=$event"/>
+   <InterpretationRateTotals :module="module" :client-id="clientId" class="combination-grand-totals" :rows="rows" title="合计" :adjustments="rows[0].combined_adjustments||[]" :totals="basis=>combinedRateTotals(rows,basis,false)" @update:adjustments="rows[0].combined_adjustments=$event"/>
   </section>
  </div>
 </template>
 <script setup>
+import FinanceNumberInput from '@/components/common/FinanceNumberInput.vue'
 import {computed} from 'vue'
 import {projectTypeOptions as interpretationProjectTypeOptions} from '@/utils/interpretationProjectDetail'
 import LanguagePairSelect from '@/components/LanguagePairSelect.vue'
@@ -41,7 +42,7 @@ import InterpretationRateTotals from './InterpretationRateTotals.vue'
 import {taxPriceForm} from '@/utils/taxPrices'
 import {interpretationUnits as units,interpretationCurrencies as currencies} from '@/utils/interpretationCustomerFinance'
 import {groupRates,rateGroupTotals,combinedRateTotals,hasRateContent,hasMultiplePricedRateGroups} from '@/utils/interpretationRateGroups'
-const props=defineProps({modelValue:{type:Array,default:()=>[]},directions:{type:Array,default:()=>[]},referenceOnly:Boolean,bindProjectSubtype:Boolean,projectTypes:{type:Array,default:()=>[]},prefix:{type:String,default:'rates'},defaultUnit:{type:String,default:'天'}})
+const props=defineProps({module:String,clientId:[String,Number],modelValue:{type:Array,default:()=>[]},directions:{type:Array,default:()=>[]},referenceOnly:Boolean,bindProjectSubtype:Boolean,projectTypes:{type:Array,default:()=>[]},prefix:{type:String,default:'rates'},defaultUnit:{type:String,default:'天'}})
 const emit=defineEmits(['update:modelValue'])
 const rows=computed({get:()=>props.modelValue,set:value=>emit('update:modelValue',value)})
 const subtypeOptions=computed(()=>props.projectTypes.length?interpretationProjectTypeOptions.filter(kind=>props.projectTypes.includes(kind.value)):interpretationProjectTypeOptions)

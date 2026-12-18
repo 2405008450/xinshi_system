@@ -64,11 +64,10 @@ def borderless(words):
     return dict(rows=rows, columns=len(cuts)+1, layout='aligned')
 
 
-def grid(image, words):
+def _closed_cells(image, height):
     import cv2
     import numpy as np
     gray = cv2.cvtColor(image,cv2.COLOR_RGB2GRAY)
-    height = median(w[3]-w[1] for w in words)
     mask = cv2.adaptiveThreshold(gray,255,cv2.ADAPTIVE_THRESH_MEAN_C,cv2.THRESH_BINARY_INV,21,8)
     length = max(18, round(height*1.5))
     def strokes(w,h):
@@ -77,9 +76,14 @@ def grid(image, words):
     rules = cv2.morphologyEx(rules,cv2.MORPH_CLOSE,np.ones((5,5),np.uint8))
     # 只处理由表格线闭合的矩形区域，不把截图中的零散图标当成单元格。
     _,_,stats,_ = cv2.connectedComponentsWithStats(cv2.bitwise_not(rules), connectivity=4)
-    boxes = [(int(x),int(y),int(x+w),int(y+h)) for x,y,w,h,area in stats[1:]
+    return [(int(x),int(y),int(x+w),int(y+h)) for x,y,w,h,area in stats[1:]
              if x>0 and y>0 and x+w<gray.shape[1] and y+h<gray.shape[0]
              and min(w,h)>.65*height and area>.90*w*h]
+
+
+def grid(image, words):
+    height = median(w[3]-w[1] for w in words)
+    boxes = _closed_cells(image, height)
     if len(boxes)<2 or len(boxes)>4000:
         return None
 
@@ -343,7 +347,172 @@ def _pingan_web(group, body):
     return dict(rows=rows,columns=len(labels),layout='pingan_web',uncertain=sorted(uncertain))
 
 
-def bank_transaction_columns(words):
+def _column_cells(boxes, header, groups, column):
+    """只使用完整的单元格。跨行、跨列、断线或一个格内有多行交易均不使用。"""
+    centers = [(left+right)/2 for left,right,_ in header]
+    x = centers[column]
+    midpoints = [median((w[1]+w[3])/2 for w in group) for group in groups]
+    result = {}
+    for left,top,right,bottom in boxes:
+        if not left < x < right or sum(left < c < right for c in centers) != 1:
+            continue
+        first = bisect_right(midpoints, top)
+        if first < len(groups) and bisect_right(midpoints, bottom) == first+1:
+            result[first] = (left,top,right,bottom)
+    return result
+
+
+def _continued_rules(image, top, bottom, positions):
+    """仅认持续延伸的实际竖线，排除文字、阴影或断线。"""
+    import numpy as np
+    if bottom-top<12 or bottom>image.shape[0]:
+        return False
+    for x in positions:
+        if x<6 or x+6>=image.shape[1]:
+            return False
+        stripe = image[top+3:bottom,x-6:x+7].mean(axis=2)
+        background = np.minimum(stripe[:,:4].max(axis=1),stripe[:,-4:].max(axis=1))
+        visible = background[:,None]-stripe[:,5:8] >= 8
+        if visible.mean(axis=0).max()<.90:
+            return False
+    return True
+
+
+def _open_tail_payer(image, groups, boxes):
+    """截图最后一行缺少底边时，仍可由表头所属列、相邻行和两侧实线确认户名格。"""
+    last = len(groups)-1
+    if last in boxes or last-1 not in boxes or last-2 not in boxes:
+        return
+    left,prev_top,right,top = boxes[last-1]
+    height = top-prev_top
+    if (not 0<=prev_top-boxes[last-2][3]<=4
+            or any(abs(l-left)>1 or abs(r-right)>1 or abs(b-t-height)>4 for l,t,r,b in boxes.values())):
+        return
+    bottom = image.shape[0]
+    # 只能容纳一行，且所有文字都在上一格下方。不能把下方的汇总、另一笔或截断的文字并进来。
+    if (bottom-top>height+4 or min(w[1] for w in groups[last])<top+2
+            or max(w[3] for w in groups[last])>=bottom
+            or not _continued_rules(image,top,bottom,(left-1,right))):
+        return
+    boxes[last] = left,top+2,right,bottom
+
+
+def _open_tail_pair(image, groups, pairs):
+    """截图尾行可能缺底边，仅在上方列宽稳定且本行三条竖线都延续时使用相同收支边界。"""
+    last = len(groups)-1
+    if last-1 not in pairs or last-2 not in pairs:
+        return
+    a,b = pairs[last-1]
+    prev = pairs[last-2]
+    if any(not 0<=cell[1]-above[3]<=4 for cell,above in zip((a,b),prev)):
+        return
+    if any(abs(cell[i]-ref[i])>1 for pair in pairs.values()
+           for cell,ref in zip(pair,(a,b)) for i in (0,2)):
+        return
+    top = max(a[3],b[3])
+    bottom = max(word[3] for word in groups[last])
+    if (min(word[1] for word in groups[last]) < top or bottom > top+max(a[3]-a[1],b[3]-b[1])+4
+            or bottom-top<12 or bottom>image.shape[0]):
+        return
+    if not _continued_rules(image,top,bottom,(a[0]-1,(a[2]+b[0])//2,b[2])):
+        return
+    pairs[last] = (a[0],top,a[2],bottom),(b[0],top,b[2],bottom)
+
+
+def _money_cells(image, boxes, header, groups, column):
+    """收支两格各含一个表头中心、同一高度且共享竖线，才可替代表头估算的切分点。"""
+    left = _column_cells(boxes,header,groups,column)
+    right = _column_cells(boxes,header,groups,column+1)
+    pairs = {}
+    for line in left.keys() & right.keys():
+        a,b = left[line],right[line]
+        if 0 <= b[0]-a[2] <= 4 and abs(a[1]-b[1]) <= 2 and abs(a[3]-b[3]) <= 2:
+            pairs[line] = a,b
+    if len(groups)-1 not in left and len(groups)-1 not in right:
+        _open_tail_pair(image,groups,pairs)
+    return pairs
+
+
+def _focused_payer_crops(color, binary):
+    """只在户名格内找全部文字的外框，包含初读框外的首尾笔画。"""
+    import cv2
+
+    x,y,w,h = cv2.boundingRect(cv2.bitwise_not(binary[:,:,0]))
+    if not w or not h:
+        return None
+    # Paddle 按固定高度缩放。去掉大块留白，重新加白边，避免表格线或底色干扰细笔画。
+    pad = max(2,h//9)
+    gray = cv2.cvtColor(color[y:y+h,x:x+w],cv2.COLOR_BGR2GRAY)
+    return [cv2.cvtColor(cv2.copyMakeBorder(
+                patch,pad,pad,2*pad,2*pad,cv2.BORDER_CONSTANT,value=255),cv2.COLOR_GRAY2BGR)
+            for patch in (gray,binary[y:y+h,x:x+w,0])]
+
+
+def _reread_payers(image, cells, recognize):
+    """先读整格原色和黑白图，读数不足或有分歧时再聚焦文字复读。"""
+    import cv2
+    import numpy as np
+    import unicodedata
+
+    def compact(name):
+        return ''.join(unicodedata.normalize('NFKC', name).split())
+
+    def restores_missing(original, candidate):
+        if not 0 < len(candidate)-len(original) <= max(3,len(original)//2):
+            return False
+        # 只允许加回实际读到的字符，不能用相似名称替换、删除或调换原有字。
+        chars = iter(candidate)
+        return all(ch in chars for ch in original)
+
+    if not cells:
+        return
+    crops = []
+    for _,(left,top,right,bottom) in cells:
+        rgb = image[top:bottom,left:right]
+        crops.append(np.ascontiguousarray(rgb[:,:,::-1]))
+        gray = cv2.cvtColor(rgb,cv2.COLOR_RGB2GRAY)
+        binary = cv2.threshold(gray,160,255,cv2.THRESH_BINARY)[1]
+        crops.append(cv2.cvtColor(binary,cv2.COLOR_GRAY2BGR))
+    # 两张图紧邻，按同一批次传给本地文字识别器，不重复加载模型。
+    values = list(recognize(crops))
+    if len(values)!=len(crops):
+        return
+
+    def confident(pair):
+        return [v['rec_text'].strip() for v in pair if v['rec_score']>=.90 and v['rec_text'].strip()]
+
+    def apply_readings(item, readings, earlier=()):
+        original = compact(item['text'])
+        names = {compact(s):s for s in (*earlier,*readings) if restores_missing(original,compact(s))}
+        if not names:
+            return
+        # 两种图像都要独立读全，且不能与先前的高置信读数冲突。候选只供人工核实。
+        if len(readings)==2 and len({compact(s) for s in (*earlier,*readings)})==1:
+            item.setdefault('ocr_original',item['text'])
+            item['text'] = readings[0]
+        else:
+            item['ocr_candidates'] = list(names.values())
+
+    retry, focused = [], []
+    for i,(item,_) in enumerate(cells):
+        readings = confident(values[2*i:2*i+2])
+        if len(readings)==2 and compact(readings[0])==compact(readings[1]):
+            apply_readings(item,readings)
+            continue
+        pair = _focused_payer_crops(*crops[2*i:2*i+2])
+        if pair:
+            retry.append((item,readings))
+            focused.extend(pair)
+        else:
+            apply_readings(item,readings)
+    if retry:
+        values = list(recognize(focused))
+        for i,(item,earlier) in enumerate(retry):
+            readings = confident(values[2*i:2*i+2]) if len(values)==len(focused) else []
+            apply_readings(item,readings,earlier)
+
+
+def bank_transaction_columns(words, image=None, recognize=None):
     """广发的支出列可能整列为空。按表头位置切列，不能按行间空隙把收支合并。"""
     groups = lines(words)
     for i, group in enumerate(groups):
@@ -361,26 +530,69 @@ def bank_transaction_columns(words):
         start,end,_ = header[income]
         ambiguous = (labels.count('收入')!=1 or labels.count('支出')>1
                      or labels.count('币种')>1 or any(unclear_income_label(word[4]) for word in group))
-        limits = []
+        divider = None
+        tolerance = 0
         for j,cut in enumerate(cuts):
             if {labels[j],labels[j+1]}=={'收入','支出'}:
                 tolerance = .10*min(b-a for a,b,_ in header[j:j+2])
-                limits.append((cut,tolerance))
+                divider = j
         rows = [[dict(text=name,colspan=1,rowspan=1) for name in labels]]
         uncertain = []
-        for group in groups[i+1:]:
+        body = groups[i+1:]
+        payer = labels.index('对方户名') if labels.count('对方户名')==1 else None
+        closed = []
+        if image is not None and (divider is not None or payer is not None and recognize is not None):
+            height = median(w[3]-w[1] for row in body for w in row)
+            closed = _closed_cells(image,height)
+        boxes = (_column_cells(closed,header,body,payer)
+                 if closed and payer is not None and recognize is not None else {})
+        if boxes:
+            _open_tail_payer(image,body,boxes)
+        pairs = (_money_cells(image,closed,header,body,divider)
+                 if closed and divider is not None and not ambiguous else {})
+        reread = []
+        for line,group in enumerate(body):
             cols = [[] for _ in labels]
+            box = boxes.get(line)
+            pair = pairs.get(line)
+            line_cuts = cuts
+            if pair:
+                line_cuts = cuts.copy()
+                line_cuts[divider] = (pair[0][2]+pair[1][0])/2
+            previous_payer = []
             for word in group:
                 x,right=word[0],word[2]
                 middle = (x+right)/2
-                index = bisect_right(cuts,middle)
+                index = bisect_right(line_cuts,middle)
+                if index == payer:
+                    previous_payer.append(word)
+                # 拆成单独字框的首尾字可能被表头中点错分到相邻的账号或备注列。
+                if (box and box[0]<middle<box[2] and box[1]<(word[1]+word[3])/2<box[3]
+                        and abs(index-payer)==1 and re.fullmatch(r'[一-鿿]{1,3}',word[4].strip())
+                        and labels[index] in ('对方账号','对方账户','余额','账户余额','备注','摘要','用途','附言')):
+                    index = payer
                 cols[index].append(word)
                 # 收支边界上的金额不能判定方向。若支出表头漏识，只有
                 # 金额中心明确对齐收入表头时才允许进入自动核对。
-                if ambiguous or any(x+tol<cut<right-tol or abs(middle-cut)<=tol for cut,tol in limits) or (
-                        index==income and '支出' not in labels and not start<=middle<=end):
+                if pair and index in (divider,divider+1):
+                    # 有真实边框时必须整框位于一格内，不允许金额或负号越过收支边线。
+                    left,top,end_x,bottom = pair[index-divider]
+                    if not (left<=x<right<=end_x and top<(word[1]+word[3])/2<bottom):
+                        uncertain.append(len(rows)+1)
+                elif (ambiguous or divider is not None and (
+                        x+tolerance<line_cuts[divider]<right-tolerance
+                        or abs(middle-line_cuts[divider])<=tolerance)
+                      or index==income and '支出' not in labels and not start<=middle<=end):
                     uncertain.append(len(rows)+1)
             rows.append([cell(col) for col in cols])
+            if box and cols[payer] and cols[income]:
+                item = rows[-1][payer]
+                if previous_payer and len(previous_payer) != len(cols[payer]):
+                    item['ocr_original'] = cell(previous_payer)['text']
+                if (re.search(r'[一-鿿]\s*[一-鿿]',item['text']) and not re.search(r'[*●•…]|\.\.',item['text'])
+                        and all(box[0] <= (w[0]+w[2])/2 <= box[2] for w in cols[payer])):
+                    reread.append((item,box))
+        _reread_payers(image,reread,recognize)
         return dict(rows=rows,columns=len(labels),layout='bank_columns',uncertain=sorted(set(uncertain)))
     return None
 
@@ -413,7 +625,8 @@ def restore(image, progress=lambda phase: None, *, mobile=False):
     if mobile:
         result=pingan_mobile(pixels,words)
         if result:return result
-    return bank_transaction_columns(words) or grid(pixels,words) or borderless(words)
+    recognizer = getattr(getattr(engine,'paddlex_pipeline',None),'text_rec_model',None)
+    return bank_transaction_columns(words,pixels,recognizer) or grid(pixels,words) or borderless(words)
 
 
 if __name__=='__main__':

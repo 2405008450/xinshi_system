@@ -2,7 +2,7 @@
 from collections import deque
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from statistics import median
+from statistics import fmean
 from threading import Condition
 from time import monotonic
 
@@ -32,13 +32,13 @@ class Job:
 
 _condition = Condition()
 _jobs = {}
-_samples = deque(maxlen=60)
+_samples = deque(maxlen=10)
 
 
 def estimate(pixels):
-    nearby = sorted(_samples, key=lambda sample:abs(sample[0]-pixels))[:12]
-    if nearby:
-        return {phase:median(times[phase] for _,times in nearby)
+    # 首次提取与再次提取共用最近十次成功读取的各阶段平均耗时，排队时间另计。
+    if _samples:
+        return {phase:fmean(times[phase] for _,times in _samples)
                 for phase in ('loading','recognizing','restoring')}
     return {'loading':10, 'recognizing':2+pixels/500_000, 'restoring':0.8}
 
@@ -66,6 +66,8 @@ def queued(key, pixels):
         with _condition:
             if not _condition.wait_for(lambda:next(iter(_jobs))==key,timeout=45):
                 raise HTTPException(503,'识别繁忙，请重试')
+            # 等待期间前面的任务可能已完成，开读时纳入最新样本。
+            job.estimates = estimate(pixels)
             job.advance('loading')
         yield job
         job.advance('complete')

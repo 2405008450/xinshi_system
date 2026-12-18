@@ -89,6 +89,24 @@ def test_receipts_cross_month_and_multiple_reissues_keep_every_file(context,monk
     assert invoice['cycles'][0]['adjustment_number'].startswith('IV-')
     assert invoice['cycles'][1]['adjustment_number'].startswith('RI-')
     assert {row.recipient_user_id for row in db.query(AppNotification).filter_by(notification_type='invoice_adjustment_request')}=={receiver.id}
+    # Deleting an archived box never erases its associated red invoice or changes a reissue.
+    from invoice_proof_deletions import remove_cycle
+    removal=units.ProofRemoval(**ref().model_dump(exclude={'client_id'}),cycle=2)
+    remove_cycle(db,sender,module,entity.client_id,removal)
+    updated=current()['unit_invoice']
+    assert updated['invoice_status']=='reissued_red:2'
+    assert updated['proofs']=='第三轮原发票' and updated['issued_by']==invoice['issued_by']
+    assert updated['cycles'][0]==invoice['cycles'][0] and updated['cycles'][2]==invoice['cycles'][2]
+    assert not updated['cycles'][1]['proofs'] and not updated['cycles'][1]['red_proofs']
+    deletion=next(event for event in updated['events'] if event['kind']=='invoice_proofs_deleted')
+    assert deletion['cycle']==2 and deletion['proofs']=='第二轮原发票\n第二轮红冲发票'
+    assert deletion['name']==(sender.full_name or sender.username) and deletion['at'].endswith('+08:00')
+    with pytest.raises(HTTPException) as stale:
+        remove_cycle(db,sender,module,entity.client_id,removal)
+    assert stale.value.status_code==409
+    with pytest.raises(HTTPException) as empty:
+        remove_cycle(db,sender,module,entity.client_id,removal.model_copy(update={'version':ref().version}))
+    assert empty.value.status_code==409
 
 
 def test_batch_adjustment_receivers_only_see_and_process_their_assigned_units(context,monkeypatch):

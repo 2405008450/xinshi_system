@@ -58,13 +58,15 @@
     <div v-if="!deleteMode&&selected.length" class="selection-toolbar">
       <span>已选 {{selected.length}} 项项目</span><el-button @click="selected=[]">清空选择</el-button><el-button :disabled="!canWrite" @click="splitSelected">分拆至新对账单</el-button><el-button :disabled="!canWrite" @click="openSchedule(selected)">设为待入账</el-button><el-button :disabled="!canEditContent" @click="restoreTasks">恢复项目原始内容</el-button>
     </div>
-    <el-empty v-if="state&&!documents.length" :description="clientHistoryCanvas?'所选月份和账期暂无对账单':focusBoardId?'该对账单已删除或不存在，可返回对账单管理查看记录':focusMonth?'该客户在此月份尚未生成对账单':'暂无对账单，请筛选或勾选下方项目后点击生成对账单'" />
-    <div v-if="documents.length" ref="canvasScroll" class="statement-canvas-scroll">
-      <div class="statement-canvas-space" :style="{width:`${canvasWidth*scale}px`,height:`${canvasHeight*scale}px`}">
-        <div class="statement-canvas" :style="{width:`${canvasWidth}px`,height:`${canvasHeight}px`,transform:`scale(${scale})`}">
-          <section v-for="board in documents" :key="board.id" :data-statement-board="board.id" class="statement-board" :class="{'statement-board--drop':taskDropBoard===board.id}" :style="boardStyle(board)"
+    <el-empty v-if="state&&!documents.length&&!historicalBoards.length" :description="clientHistoryCanvas?'所选月份和账期暂无对账单':focusBoardId?'该对账单已删除或不存在，可返回对账单管理查看记录':focusMonth?'该客户在此月份尚未生成对账单':'暂无对账单，请筛选或勾选下方项目后点击生成对账单'" />
+    <StatementCanvas v-if="documents.length||historicalBoards.length" ref="statementCanvas"
+      :key="[clientId,projectId,subClientId,settlementScope].join(':')" :boards="documents" :history="historicalBoards" :client-id="displayClientId"
+      :scale="scale" :initial-position="initialBoardPosition" :disabled="saving||loading||deleteMode"
+      @drag="suppressBoardClick" @remove="key=>historicalBoards=historicalBoards.filter(board=>board.displayKey!==key)">
+      <template #default="{board}">
+          <section :data-statement-board="board.id" class="statement-board" :class="{'statement-board--drop':taskDropBoard===board.id}"
             @dragover="overTasks($event,board)" @dragleave="leaveTasks($event)" @drop="dropTasks($event,board)"
-            @pointerdown.capture="startBoardDrag($event,board)" @wheel="scrollBoard($event)">
+            @wheel="scrollBoard($event)">
             <div class="statement-board-header">
               <el-checkbox v-if="deleteMode" :model-value="selectedBoardIds.includes(board.id)" :aria-label="`选择对账单：${board.name}`" @update:model-value="value=>selectBoard(board.id,value)">选择</el-checkbox>
               <div class="statement-board-handle">⠿ {{board.name}}</div>
@@ -112,32 +114,30 @@
             <div v-if="!deleteMode" class="statement-board-actions"><StatementFileDrag :client-id="state.client_id" :board-id="board.id" :revision="state.revision" :mode="mode" :settlement-scope="settlementScope" :name="`${board.statement.client_name}-${board.name}`" :stamp-present="Boolean(board.statement.stamp_image)" :display-options="displayOptions" :disabled="saving||!board.statement.rows.length" :print-html="()=>filePrintHtml(board.id)" /></div>
             <details data-statement-system-meta><summary>项目账单月份与账期</summary><div v-for="project in boardProjects(board)" :key="project.root_id"><strong>{{project.order_no}}</strong><ProjectBillingPeriods :value="project" :editable="canWrite&&!saving" @saved="load"/></div></details>
             <div class="statement-system-meta statement-system-meta-row"><span>客户编号：{{board.statement.client_code||'—'}}（仅系统可见）</span><StatementGenerationTime :value="board.generated_at" /></div>
-            <SpecialSettlementSummary v-if="settlementScope==='special'" :summary="board.fee_summary" :editable="canEditContent&&!saving&&board.status!=='void'" @reason="mutate('difference_reason',{board_id:board.id},'',()=>true)" />
+            <SpecialSettlementSummary :client-id="displayClientId" module="translation" v-if="settlementScope==='special'" :summary="board.fee_summary" :editable="canEditContent&&!saving&&board.status!=='void'" @reason="mutate('difference_reason',{board_id:board.id},'',()=>true)" />
             <StatementPendingNotice :statement="board.statement" />
-            <div class="statement-board-content" @click="clickBoard($event,board)"><CustomerStatementPaper :can-open-order="settlementScope!=='special'" :statement="board.statement" :interactive="!deleteMode" :can-write="canWrite&&!saving&&!deleteMode" :can-edit="canEditContent" :can-edit-notes="canEditContent&&!saving&&!deleteMode" :selected="selected" :can-choose-payment-account="canEditContent&&!saving&&!deleteMode" @collection-account="choice=>selectCollectionAccount(board,choice)" @customer-note="(row,value)=>saveCustomerNote(board,row,value)" @task-pointer="startTaskPointer" @task-drag="startNativeTaskDrag" @dragend="stopTaskPointer" @select="selectTasks" @edit="openInline(board)" @open-order="openOrder" /></div>
+            <div class="statement-board-content" @click="clickBoard($event,board)"><CustomerStatementPaper :client-id="displayClientId" :can-open-order="settlementScope!=='special'" :statement="board.statement" :interactive="!deleteMode" :can-write="canWrite&&!saving&&!deleteMode" :can-edit="canEditContent" :can-edit-notes="canEditContent&&!saving&&!deleteMode" :selected="selected" :can-choose-payment-account="canEditContent&&!saving&&!deleteMode" @collection-account="choice=>selectCollectionAccount(board,choice)" @customer-note="(row,value)=>saveCustomerNote(board,row,value)" @task-pointer="startTaskPointer" @task-drag="startNativeTaskDrag" @dragend="stopTaskPointer" @select="selectTasks" @edit="openInline(board)" @open-order="openOrder" /></div>
           </section>
-        </div>
-      </div>
-    </div>
-    <HistoricalStatementDisplay :boards="historicalBoards" @remove="key=>historicalBoards=historicalBoards.filter(board=>board.displayKey!==key)" />
+      </template>
+    </StatementCanvas>
     </component>
     <section v-if="$slots['payment-region']" class="statement-payment-region"><slot name="payment-region" :reload="load" :boards="documents" /></section>
-    <div ref="printSource" class="statement-print-source" aria-hidden="true"><div v-for="board in documents" :key="board.id" :data-statement-print="board.id"><CustomerStatementPaper :statement="board.statement" /></div></div>
+    <div ref="printSource" class="statement-print-source" aria-hidden="true"><div v-for="board in documents" :key="board.id" :data-statement-print="board.id"><CustomerStatementPaper :client-id="displayClientId" :statement="board.statement" /></div></div>
 
     <DraggableFormDialog :model-value="!!maximizedBoard" default-maximized class="statement-maximized-view"
       :title="`对账单 · ${maximizedBoard?.name||''}`" append-to-body destroy-on-close
       width="min(1100px, calc(100vw - 32px))" top="5vh" @update:model-value="value=>{if(!value)maximizedBoardId=''}">
       <StatementPendingNotice v-if="maximizedBoard" :statement="maximizedBoard.statement" />
-      <CustomerStatementPaper :can-open-order="settlementScope!=='special'" v-if="maximizedBoard" :statement="maximizedBoard.statement"
+      <CustomerStatementPaper :client-id="displayClientId" :can-open-order="settlementScope!=='special'" v-if="maximizedBoard" :statement="maximizedBoard.statement"
         :interactive="true" :can-write="false" :can-edit="false" :selected="[]" :can-choose-payment-account="canEditContent&&!saving" @collection-account="choice=>selectCollectionAccount(maximizedBoard,choice)"
         @open-order="openOrder" />
       <template #footer><el-button @click="maximizedBoardId=''">返回画布</el-button></template>
     </DraggableFormDialog>
     <TranslationProjectEditor v-if="orderEditor" :key="`${orderEditor.rootId}:${orderEditor.orderNo}`" editor-only embedded :editor-project-id="orderEditor.rootId" :editor-order-no="orderEditor.orderNo" @editor-closed="orderEditor=null" />
-    <CustomerStatementInlineEditor v-model="inlineVisible" :board="inlineBoard" :can-write="canEditContent" :materials-editable="!!state?.private_settings_available" :saving="saving" :error="error" @save="saveInline" @open-order="openOrder" />
+    <CustomerStatementInlineEditor :client-id="displayClientId" v-model="inlineVisible" :board="inlineBoard" :can-write="canEditContent" :materials-editable="!!state?.private_settings_available" :saving="saving" :error="error" @save="saveInline" @open-order="openOrder" />
     <CustomerStatementGenerationVersions v-if="state?.client_id" v-model="generationVersionsVisible"
       :display-options="displayOptions"
-      :client-id="state.client_id" :revision="state.revision" :mode="mode" :can-write="canEditContent" :settlement-scope="settlementScope" @changed="onHistoricalVersionChanged" @return-current="returnToCurrentBoard" :displayed-version-ids="historicalBoards.map(board=>board.versionId)" :displayed-board-ids="documents.map(board=>board.id)" @show-history="showHistoricalInMain" />
+      :client-id="state.client_id" :revision="state.revision" :mode="mode" :can-write="canEditContent" :settlement-scope="settlementScope" @changed="onHistoricalVersionChanged" @return-current="returnToCurrentBoard" :displayed-history-keys="historicalBoards.map(board=>board.displayKey)" :displayed-board-ids="documents.map(board=>board.id)" @show-history="showHistoricalInMain" />
     <DraggableFormDialog v-model="editVisible" class="statement-edit-dialog" data-auto-draft="off" width="min(880px, calc(100vw - 32px))" top="5vh" append-to-body :close-on-click-modal="false" :before-close="closeEdit">
       <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" :title="editType==='row'?'修改对账单项目':'修改对账单内容'" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch" /></template>
       <div ref="editBody"><AppForm ref="editForm" :model="draft" label-position="top" :disabled="saving">
@@ -239,7 +239,7 @@ import DialogFieldSearchHeader from './DialogFieldSearchHeader.vue'
 import { onOrderCertificateSaved } from '@/utils/orderCertificateSync'
 import { syncStatementCertificates } from '@/utils/statementCertificates'
 import CustomerStatementPaper from './CustomerStatementPaper.vue'
-import HistoricalStatementDisplay from './HistoricalStatementDisplay.vue'
+import StatementCanvas from './StatementCanvas.vue'
 import StatementPendingNotice from './StatementPendingNotice.vue'
 import CustomerStatementInlineEditor from './CustomerStatementInlineEditor.vue'
 import {useDialogFieldSearch} from '@/composables/useDialogFieldSearch'
@@ -302,8 +302,10 @@ watch(()=>JSON.stringify(outputMonths.value),()=>{selectedPeriodNumber.value=und
 watch(()=>JSON.stringify(filters.months),()=>{returnedBoardIds.value=[]})
 const modeStorageKey=`customer-statement-order-display:${localStorage.getItem('user_id')||localStorage.getItem('user_name')||'anonymous'}`
 const savedMode=localStorage.getItem(modeStorageKey)
-const state=ref(null),loading=ref(false),saving=ref(false),error=ref(''),mode=ref(statementOrderDisplayOptions.some(option=>option.value===savedMode)?savedMode:'children'),scale=ref(.75),selected=ref([]),positions=reactive({})
-const displayOptions=useStatementDisplayOptions('translation',()=>props.clientId||state.value?.client_id)
+const state=ref(null),loading=ref(false),saving=ref(false),error=ref(''),mode=ref(statementOrderDisplayOptions.some(option=>option.value===savedMode)?savedMode:'children'),scale=ref(.75),selected=ref([])
+const displayClientId=computed(()=>props.clientId||state.value?.client_id)
+const displayOptions=useStatementDisplayOptions('translation',displayClientId)
+const precision=computed(()=>statementPrecisionParams('translation',displayOptions,displayClientId.value))
 const displayOptionsModel=computed({get:()=>displayOptions,set:value=>Object.assign(displayOptions,value)})
 watch(mode,value=>localStorage.setItem(modeStorageKey,value))
 const deleteMode=ref(false),selectedBoardIds=ref([])
@@ -314,10 +316,17 @@ const visiblePendingTasks=computed(()=>props.clientHistoryCanvas?[]:pendingState
   months:props.lockMonth&&props.billingMonth?[props.billingMonth]:props.focusMonth?[props.focusMonth]:filters.months,
   periodNumber:effectivePeriodNumber.value,subClientId:props.subClientId,settlementScope:props.settlementScope,
 }))
-function boardProjects(board){return [...new Map(board.statement.rows.map(row=>[row.root_id,{...row,...state.value?.project_billing_periods?.[row.root_id],id:row.root_id}])).values()]}
+function boardProjects(board){return [...new Map(board.statement.rows.filter(row=>!row.price_summary).map(row=>[row.root_id,{...row,...state.value?.project_billing_periods?.[row.root_id],id:row.root_id}])).values()]}
 const historicalBoards=ref([])
 watch(()=>[props.clientId,props.projectId,props.subClientId,props.settlementScope],()=>{historicalBoards.value=[]})
-function showHistoricalInMain(version){historicalBoards.value=appendHistoricalStatements(historicalBoards.value,version);generationVersionsVisible.value=false;void nextTick(()=>workspaceElement.value?.querySelector('.historical-statement-display')?.scrollIntoView({behavior:'smooth',block:'start'}))}
+async function showHistoricalInMain(version){
+  const boards=appendHistoricalStatements(historicalBoards.value,version)
+  if(boards===historicalBoards.value)return
+  historicalBoards.value=boards
+  generationVersionsVisible.value=false
+  await nextTick()
+  statementCanvas.value?.revealHistory(boards.at(-1).displayKey)
+}
 const returnedBoardIds=ref([...props.visibleBoardIds])
 const documents=computed(()=>{
   const available=(state.value?.documents||[]).filter(board=>
@@ -332,7 +341,7 @@ const documents=computed(()=>{
     return props.focusBoardId ? board.id===props.focusBoardId : statementBoardMatchesMonths(board,months)
   }).map(board=>({...board,statement:{
     ...statementPresentation(board.statement,displayOptions.clientNameMode,displayOptions.subClientDisplay),
-    hidden_columns:displayOptions.hiddenColumns,...statementPrecisionParams('translation',displayOptions)
+    hidden_columns:displayOptions.hiddenColumns
   }}))
 })
 function syncCategories(data, change) {
@@ -354,19 +363,20 @@ watch(()=>[state.value?.client_id,state.value?.revision,JSON.stringify(filters.m
 watch(()=>documents.value.length,count=>{scale.value=count>=3?.4:count===2?.5:.75})
 const focusMissing=computed(()=>!!(props.focusBoardId||props.focusMonth)&&!!state.value&&!documents.value.length)
 watch(()=>[props.billingMonth,props.periodNumber],([month])=>{if(month)filters.months=[month]})
-const position=board=>{if(positions[board.id])return positions[board.id];if(documents.value.length!==(state.value?.documents||[]).length){const index=documents.value.findIndex(item=>item.id===board.id);return {x:(index%3)*980,y:Math.floor(index/3)*900}}return {x:board.x||0,y:board.y||0}}
-const canvasWidth=computed(()=>Math.max(980,...documents.value.map(board=>position(board).x+980)))
-const canvasHeight=computed(()=>Math.max(740,...documents.value.map(board=>position(board).y+740)))
-const activeBoardId=ref('')
-const boardStyle=board=>({left:`${position(board).x}px`,top:`${position(board).y}px`,zIndex:activeBoardId.value===board.id?1:0})
+function initialBoardPosition(board,index){
+  return documents.value.length===(state.value?.documents||[]).length
+    ? {x:board.x||0,y:board.y||0} : {x:(index%3)*980,y:Math.floor(index/3)*900}
+}
 const tasksFor=boardId=>Object.values(state.value?.payload.tasks||{}).filter(task=>task.board_id===boardId)
-const canvasScroll=ref()
+const statementCanvas=ref()
+const canvasScroll=computed(()=>statementCanvas.value?.viewport)
 const maximizedBoardId=ref('')
 const maximizedBoard=computed(()=>documents.value.find(board=>board.id===maximizedBoardId.value))
-let sequence=0,controller,disposed=false,drag=null,suppressBoardClickUntil=0
+let sequence=0,controller,disposed=false,suppressBoardClickUntil=0
+function suppressBoardClick(){suppressBoardClickUntil=Date.now()+500}
 const frames=new Set()
 const printSource=ref(),downloading=ref(false)
-function apply(data){emit('loaded',data);exitDeleteMode();state.value=data;historicalBoards.value=refreshHistoricalStatementStatuses(historicalBoards.value,data.documents);selected.value=[];for(const key of Object.keys(positions))delete positions[key]}
+function apply(data){emit('loaded',data);exitDeleteMode();state.value=data;historicalBoards.value=refreshHistoricalStatementStatuses(historicalBoards.value,data.documents);selected.value=[]}
 async function returnToCurrentBoard(ids){
   await load()
   if(error.value)return
@@ -420,7 +430,7 @@ let generationTimer,generationRequest
 function generationPayload(orderIds){
   return {
     ...(props.clientId?{client_id:props.clientId}:{project_id:props.projectId}),
-    months:[...outputMonths.value],project_months:[...filters.months],project_period_number:props.periodNumber,assign_output_period:!!filters.billingMonths?.length||selectedPeriodNumber.value!==undefined,unassigned_period:selectedPeriodNumber.value==='unassigned',period_number:typeof effectivePeriodNumber.value==='number'?effectivePeriodNumber.value:undefined,settlement_scope:props.settlementScope,sub_client_id:props.subClientId,client_name_mode:displayOptions.clientNameMode,sub_client_display:displayOptions.subClientDisplay,hidden_columns:displayOptions.hiddenColumns,...statementPrecisionParams('translation',displayOptions),
+    months:[...outputMonths.value],project_months:[...filters.months],project_period_number:props.periodNumber,assign_output_period:!!filters.billingMonths?.length||selectedPeriodNumber.value!==undefined,unassigned_period:selectedPeriodNumber.value==='unassigned',period_number:typeof effectivePeriodNumber.value==='number'?effectivePeriodNumber.value:undefined,settlement_scope:props.settlementScope,sub_client_id:props.subClientId,client_name_mode:displayOptions.clientNameMode,sub_client_display:displayOptions.subClientDisplay,hidden_columns:displayOptions.hiddenColumns,...precision.value,
     order_ids:orderIds,required_only:props.enforceStatementRequirement||(orderIds===undefined&&filters.requiredOnly),
     scope:props.clientId?'customer':filters.scope,revision:state.value.revision,
     append_to_board:Boolean(specialTarget.value),
@@ -585,56 +595,6 @@ async function moveTasksToBoard(ids,board){
   if(months.length!==1){try{month=(await ElMessageBox.prompt('目标对账单含多个月份，请填写项目的目标账单月份（YYYY-MM）。','选择目标账单月份',{inputValue:state.value.payload.tasks[ids[0]].month,inputValidator:value=>/^\d{4}-(0[1-9]|1[0-2])$/.test(value)||'请输入 YYYY-MM 格式的月份'})).value}catch{return}}
   await mutate('move_tasks',{task_ids:ids,board_id:board.id,month},`将 ${ids.length} 项项目移至“${board.name}”（${periodLabel(month,board.period_number,false)}）？保留项目内容并记录调整前后的归属。`)
 }
-function startBoardDrag(event,board) {
-  const explicitHandle=event.target.closest('[data-board-drag-handle]')
-  if(saving.value||loading.value||deleteMode.value||event.button!==0||
-    (!explicitHandle&&event.target.closest('button,input,label,a,select,textarea,[contenteditable],.statement-table-wrap,.statement-board-actions,.statement-ui')))return
-  if(drag)return
-  event.preventDefault()
-  event.stopPropagation()
-  activeBoardId.value=board.id
-  const scroll=canvasScroll.value
-  drag={id:board.id,startX:event.clientX,startY:event.clientY,original:{...position(board)},
-    scrollLeft:scroll?.scrollLeft||0,scrollTop:scroll?.scrollTop||0}
-  window.addEventListener('pointermove',moveBoard)
-  window.addEventListener('pointerup',endBoard,{once:true})
-  window.addEventListener('pointercancel',cancelBoardDrag,{once:true})
-}
-function moveBoard(event) {
-  if(!drag)return
-  const scroll=canvasScroll.value
-  if(scroll) {
-    const bounds=scroll.getBoundingClientRect()
-    const dx=event.clientX>bounds.right-36?24:event.clientX<bounds.left+36?-24:0
-    const dy=event.clientY>bounds.bottom-36?24:event.clientY<bounds.top+36?-24:0
-    scroll.scrollBy(dx,dy)
-  }
-  positions[drag.id]={
-    x:Math.max(0,Math.min(20000,drag.original.x+(event.clientX-drag.startX+(scroll?.scrollLeft||0)-drag.scrollLeft)/scale.value)),
-    y:Math.max(0,Math.min(20000,drag.original.y+(event.clientY-drag.startY+(scroll?.scrollTop||0)-drag.scrollTop)/scale.value)),
-  }
-  suppressBoardClickUntil=Date.now()+500
-}
-function cancelBoardDrag() {
-  window.removeEventListener('pointermove',moveBoard)
-  window.removeEventListener('pointerup',endBoard)
-  window.removeEventListener('pointercancel',cancelBoardDrag)
-  if(drag)positions[drag.id]={...drag.original}
-  drag=null
-}
-function endBoard() {
-  window.removeEventListener('pointermove',moveBoard)
-  window.removeEventListener('pointercancel',cancelBoardDrag)
-  const moved=drag
-  drag=null
-  if(!moved)return
-  const next=positions[moved.id]
-  if(!next||Math.abs(next.x-moved.original.x)+Math.abs(next.y-moved.original.y)<4) {
-    if(next)positions[moved.id]={...moved.original}
-    return
-  }
-}
-
 async function selectCollectionAccount(board,choice){await mutate('select_collection_account',{board_id:board.id,choice},'',async()=>true)}
 const inlineVisible=ref(false),inlineBoard=ref(null)
 let inlineRevision=0
@@ -699,7 +659,7 @@ async function download(ids,format='excel'){
   downloading.value=true;error.value=''
   try{
     const files=[]
-    for(const board of boards){const fetch=format==='pdf'?exportStatementWorkspacePdf:exportStatementWorkspace;const blob=await fetch(clientId,{board_ids:[board.id],revision,mode:displayMode,settlement_scope:props.settlementScope,client_name_mode:displayOptions.clientNameMode,sub_client_display:displayOptions.subClientDisplay,hidden_columns:JSON.stringify(displayOptions.hiddenColumns),...statementPrecisionParams('translation',displayOptions),expected_stamp:Boolean(board.statement.stamp_image)});files.push({blob,name:statementFileName(`${board.statement.client_name}-${board.name}`,format)})}
+    for(const board of boards){const fetch=format==='pdf'?exportStatementWorkspacePdf:exportStatementWorkspace;const blob=await fetch(clientId,{board_ids:[board.id],revision,mode:displayMode,settlement_scope:props.settlementScope,client_name_mode:displayOptions.clientNameMode,sub_client_display:displayOptions.subClientDisplay,hidden_columns:JSON.stringify(displayOptions.hiddenColumns),...statementPrecisionParams('translation',displayOptions,clientId),expected_stamp:Boolean(board.statement.stamp_image)});files.push({blob,name:statementFileName(`${board.statement.client_name}-${board.name}`,format)})}
     for(const file of files){const url=URL.createObjectURL(file.blob),link=document.createElement('a');link.href=url;link.download=file.name;document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),300000)}
   }catch(e){error.value=getLocalizedErrorMessage(e,format==='pdf'?'对账单PDF下载失败':'对账单Excel下载失败')}
   finally{downloading.value=false}
@@ -710,7 +670,7 @@ async function printBoards(ids) {
   downloading.value=true
   try {
     const blob=await exportStatementWorkspacePdf(state.value.client_id,{
-      board_ids:ids,revision:state.value.revision,mode:mode.value,settlement_scope:props.settlementScope,client_name_mode:displayOptions.clientNameMode,sub_client_display:displayOptions.subClientDisplay,hidden_columns:JSON.stringify(displayOptions.hiddenColumns),...statementPrecisionParams('translation',displayOptions),
+      board_ids:ids,revision:state.value.revision,mode:mode.value,settlement_scope:props.settlementScope,client_name_mode:displayOptions.clientNameMode,sub_client_display:displayOptions.subClientDisplay,hidden_columns:JSON.stringify(displayOptions.hiddenColumns),...precision.value,
     })
     if(disposed)return
     const url=URL.createObjectURL(blob)
@@ -743,14 +703,14 @@ async function printBoards(ids) {
   }
 }
 watch(()=>[props.clientId,props.projectId,props.focusBoardId,props.focusMonth,props.periodNumber],()=>{exitDeleteMode();inlineVisible.value=false;selected.value=[];editVisible.value=false;historyVisible.value=false;void load()},{immediate:true})
-onBeforeUnmount(()=>{disposed=true;sequence++;historySequence++;controller?.abort();clearTimeout(generationTimer);generationRequest?.abort();cancelBoardDrag();stopTaskPointer();for(const cleanup of frames)cleanup()})
+onBeforeUnmount(()=>{disposed=true;sequence++;historySequence++;controller?.abort();clearTimeout(generationTimer);generationRequest?.abort();stopTaskPointer();for(const cleanup of frames)cleanup()})
 </script>
 <style scoped>
 .statement-payment-region{border:1px solid var(--el-border-color);border-radius:8px;padding:16px;margin:16px 0;min-width:0}
 
 .statement-project-queues{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin:10px 0}.statement-missing-projects,.statement-pending{min-width:0;border:1px solid var(--el-border-color);border-radius:6px;padding:10px;background:#fff}.statement-missing-projects h4,.statement-pending h4{margin:0 0 8px}.statement-project-queues p{font-size:12px;color:var(--el-text-color-secondary);line-height:1.6}.statement-pending{grid-column:2}.statement-queue-handle{border:0;background:transparent;cursor:grab;touch-action:none;font-size:20px}.statement-queue-handle:active{cursor:grabbing}@media(max-width:850px){.statement-project-queues{grid-template-columns:minmax(0,1fr)}.statement-pending{grid-column:1;grid-row:1}}
 .statement-cross-month-projects{flex:none;margin:4px 10px;border:1px solid var(--el-border-color);border-radius:4px;background:var(--el-color-warning-light-9);max-height:220px;overflow:auto}.statement-cross-month-projects>summary{cursor:pointer;padding:8px;font-size:12px;font-weight:600;user-select:none}
-.statement-board-header{cursor:grab;touch-action:none}
+.statement-board-header{flex-wrap:wrap;cursor:grab;touch-action:none}
 .statement-board-header:active{cursor:grabbing}
 .statement-board-move{display:inline-flex;align-items:center;min-height:38px;padding:6px 14px;border:1px solid var(--el-border-color);border-radius:6px;background:#fff;color:var(--el-text-color-primary);font:inherit;font-weight:600;cursor:grab;touch-action:none;user-select:none}
 .statement-board-move:active{cursor:grabbing;background:var(--el-fill-color-light)}
@@ -758,13 +718,12 @@ onBeforeUnmount(()=>{disposed=true;sequence++;historySequence++;controller?.abor
 :global(.statement-maximized-view){display:flex;flex-direction:column;max-height:90vh;overflow:hidden}
 :global(.statement-maximized-view>.el-dialog__body){flex:1;min-height:0;overflow:auto}
 :global(.statement-maximized-view>.el-dialog__header),:global(.statement-maximized-view>.el-dialog__footer){flex:none}
-.statement-canvas-space{overflow:clip}
 .workspace-generation{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 0 2px}.workspace-generation :deep(.el-form-item){margin:0 0 8px}.workspace-toolbar :deep(.el-button + .el-button){margin-left:0}.workspace-toolbar{padding-top:10px;border-top:1px solid var(--el-border-color-lighter)}.workspace-hint{margin:6px 0 12px}.workspace-toolbar :deep(.el-select){flex-shrink:0}
 
 .customer-projects-scroll{max-height:min(560px,60vh);overflow-y:auto;overflow-x:hidden;scrollbar-gutter:stable;overscroll-behavior:contain}.customer-projects-panel{margin-bottom:12px;border:1px solid var(--el-border-color);border-radius:6px;background:#fff;min-width:0}.customer-projects-panel>summary{cursor:pointer;padding:12px 16px;font-weight:600;user-select:none}.customer-projects-toggle{float:right;font-size:12px;font-weight:400;color:var(--el-text-color-secondary)}.customer-projects-panel :deep(.statement-client-finance > .el-card__header){display:none}.customer-projects-panel :deep(.statement-client-finance){border:0}
 .project-month-toolbar :deep(.customer-statement-actions){margin:0;padding:0;flex-wrap:wrap}
 
-.statement-workspace{min-width:0}.statement-help{font-size:12px;line-height:1.7;color:var(--el-text-color-secondary)}.workspace-toolbar,.selection-toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:12px 0}.statement-canvas-scroll{overflow:auto;max-height:72vh;border:1px solid var(--el-border-color);background:#eef2f6}.statement-canvas-space{position:relative;min-width:100%}.statement-canvas{position:relative;transform-origin:top left}.statement-board{position:absolute;width:960px;height:720px;background:white;border:1px solid #ccd3de;border-radius:8px;display:flex;flex-direction:column;box-shadow:0 2px 10px #0001}.statement-board--drop{outline:3px solid var(--el-color-primary)}.statement-board-header{display:flex;justify-content:space-between;gap:12px;align-items:center;padding:12px;border-bottom:1px solid #ddd;flex:none}.statement-board-handle{flex:1;cursor:grab;touch-action:none;user-select:none;font-weight:600}.statement-board-handle:active{cursor:grabbing}.statement-board-actions{padding:10px;display:flex;gap:8px;flex-wrap:wrap;flex:none}.statement-system-meta{margin:8px 16px;color:var(--el-text-color-secondary);font-size:12px}.statement-board-content{flex:1;min-height:0;overflow-x:auto;overflow-y:scroll;scrollbar-gutter:stable;overscroll-behavior-y:contain;scrollbar-width:auto}.statement-edit-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px}.statement-edit-stamp{display:block;width:130px;height:130px;object-fit:contain}.statement-history-changes{font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto}.statement-print-source{position:fixed;left:-20000px;top:0;width:1050px;pointer-events:none}.statement-workspace .el-pagination{margin-top:12px}.statement-edit-grid .el-date-editor{max-width:100%;width:100%}
+.statement-workspace{min-width:0}.statement-help{font-size:12px;line-height:1.7;color:var(--el-text-color-secondary)}.workspace-toolbar,.selection-toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:12px 0}.statement-board{box-sizing:border-box;width:100%;height:100%;overflow:auto;background:white;border:1px solid #ccd3de;border-radius:8px;display:flex;flex-direction:column;box-shadow:0 2px 10px #0001}.statement-board--drop{outline:3px solid var(--el-color-primary)}.statement-board-header{display:flex;justify-content:space-between;gap:12px;align-items:center;padding:12px;border-bottom:1px solid #ddd;flex:none}.statement-board-handle{flex:1;cursor:grab;touch-action:none;user-select:none;font-weight:600}.statement-board-handle:active{cursor:grabbing}.statement-board-actions{padding:10px;display:flex;gap:8px;flex-wrap:wrap;flex:none}.statement-system-meta{margin:8px 16px;color:var(--el-text-color-secondary);font-size:12px}.statement-board-content{flex:1;min-height:140px;overflow-x:auto;overflow-y:scroll;scrollbar-gutter:stable;overscroll-behavior-y:contain;scrollbar-width:auto}.statement-edit-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px}.statement-edit-stamp{display:block;width:130px;height:130px;object-fit:contain}.statement-history-changes{font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto}.statement-print-source{position:fixed;left:-20000px;top:0;width:1050px;pointer-events:none}.statement-workspace .el-pagination{margin-top:12px}.statement-edit-grid .el-date-editor{max-width:100%;width:100%}
 :global(.statement-edit-dialog){display:flex;flex-direction:column;max-height:90vh;overflow:hidden}:global(.statement-edit-dialog .el-dialog__header),:global(.statement-edit-dialog .el-dialog__footer){flex:none}:global(.statement-edit-dialog .el-dialog__body){flex:1;min-height:0;overflow:auto}:global(.statement-edit-dialog .el-dialog__footer){border-top:1px solid var(--el-border-color);background:var(--el-fill-color-light)}@media(max-width:680px){.statement-edit-grid{grid-template-columns:minmax(0,1fr)}}
 
 .workspace-generation{padding:2px 0;gap:6px}.workspace-generation :deep(.el-form-item){margin:0 0 4px}.workspace-toolbar{margin:4px 0;padding-top:5px;gap:6px}.workspace-hint{font-size:11px;margin:3px 0 6px}.customer-projects-panel{margin-bottom:6px}.customer-projects-panel>summary{padding:8px 12px}.statement-board-header{padding:6px 10px}.statement-board-actions{padding:5px 8px;gap:6px}.statement-board-actions :deep(.el-button + .el-button){margin-left:0}.statement-system-meta{margin:4px 12px}

@@ -1,5 +1,6 @@
 import { mentionAudience } from '../src/utils/mentionAudience.js'
 import { projectMentionOrder } from '../src/utils/projectMentionOrder.js'
+import { translationChatTitle } from '../src/utils/translationChatIdentity.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -53,7 +54,7 @@ function createDockHarness(storage = new Map(), annotationLoader = async () => (
     reactive: value => value,
     nextTick: callback=>Promise.resolve().then(callback),
     CustomEvent: class {constructor(type,options){this.type=type;this.detail=options.detail}},
-    sessionListKey,
+    sessionListKey, translationChatTitle,
     createChatMinimizedTasks,minimizedTaskTitle,
     ElMessage:{warning:message=>warnings.push(message)},
     getProject: async () => ({ projectName: '笔译项目', orderNo: 'T-001' }),
@@ -582,7 +583,7 @@ test('会话模式时间正序、左右气泡、日期分隔与系统消息居�
 
 test('会话模式滚动加载更早消息并保持锚点、底部跟随与新消息提示', () => {
   assert.match(chatPanel, /const loadEarlierMessages = async \(\) =>/)
-  assert.match(chatPanel, /wrap\.scrollTop = wrap\.scrollHeight - prevHeight \+ prevTop/)
+  assert.match(chatPanel, /const restore = captureChatHistoryAnchor\(wrap\)[\s\S]*?await nextTick\(\)[\s\S]*?restore\(\)/)
   assert.match(chatPanel, /const isConversationAtBottom = \(\) =>/)
   assert.match(chatPanel, /const scrollConversationToBottom = \(\) =>/)
   assert.match(chatPanel, /pendingNewCount\.value \+= 1/)

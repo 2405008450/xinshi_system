@@ -23,7 +23,7 @@ from word_count_service import attach_entity_matrices, patch_word_count_matrix
 
 NAME = '身份证.pdf'
 PATH = r'D:\资料\身份证.pdf'
-TEXTS = ('公民身份号码　公民身 份号码', '成 绩单', '学位证书', '成绩单')
+TEXTS = ('出生 公民身份号码　出生 公民身 份号码', '成 绩单', '学位证书', '成绩单')
 
 
 def counted_file(name, texts, index):
@@ -181,6 +181,22 @@ def test_invoices_count_titles_but_charge_per_retained_page(case, project_data, 
     assert read(db, root.id)['item']['billing_totals'] == {'CNY': '115.00'}
 
 
+def test_exam_transcripts_split_from_normal_transcript_and_charge_as_other(case, project_data, counted):
+    db, _, crud = case
+    name = '成绩单.pdf'
+    [file] = counted((name, ('大学成绩表', '英语四 级成绩单', '六级成绩表', '学位证书')))
+    root = crud.create_translation_project(db, TranslationProjectCreate(
+        **project_data, project_name=name, network_file_path=r'D:\资料\成绩单.pdf',
+        identity_certificate=file['certificate'], word_count_matrix={'company': values(file)}),
+        order_no='TP-261218-935')
+    db.expire_all()
+    orders = attach_entity_matrices(db, [root])
+    groups = {row.page_split['certificate']['category']: row.page_split['pages'] for row in orders.values()}
+    assert groups == {'成绩单': [1], '其余各类证明文件': [2, 3], '毕业证/学位证': [4]}
+    # 普通成绩单 65 元，四、六级证明 2 × 25 元，学位证 11 元。
+    assert read(db, root.id)['item']['billing_totals'] == {'CNY': '126.00'}
+
+
 def test_transcript_pages_keep_titles_and_split_appointment_letter_and_other(case, project_data, counted):
     db, _, crud = case
     name = '成绩表.pdf'
@@ -213,7 +229,7 @@ def test_identity_splits_household_by_page_and_counts_only_heads(
         case, project_data, counted, relations, documents, review, total):
     db, _, crud = case
     pages = tuple(f'常住人口登记卡 户主或与户主关系 {relation}' for relation in relations)
-    [file] = counted((NAME, ('公民身份号码', *pages)))
+    [file] = counted((NAME, ('出生 公民身份号码', *pages)))
     root = crud.create_translation_project(db, TranslationProjectCreate(
         **project_data, project_name=NAME, network_file_path=PATH, submission_mode='normal',
         identity_certificate=file['certificate'], word_count_matrix={'company': values(file)}),
@@ -345,6 +361,24 @@ def test_review_locations_remain_original_page_numbers_after_grouping(case, proj
     [other] = [order for order in orders.values() if order is not root]
     assert other.page_split['pages'] == [2, 4]
     assert other.page_split['certificate'] == dict(category='成绩单', review=False)
+
+
+@pytest.mark.parametrize('fronts,expected', [
+    (('公民身份号码 公民身份号码', '公民身份号码'), 1),
+    (('出生 公民身份号码 公民身份号码 ' + '1' * 18, '公民身份号码'), 2),
+])
+def test_only_supported_id_labels_are_billed_after_auto_split(case, project_data, counted, fronts, expected):
+    db, _, crud = case
+    [file] = counted((NAME, (fronts[0], '成绩单', fronts[1])))
+    assert file['certificate']['review'] and file['certificate']['documents'] == expected
+    root = crud.create_translation_project(db, TranslationProjectCreate(
+        **project_data, project_name=NAME, network_file_path=PATH, identity_certificate=file['certificate'],
+        word_count_matrix={'company': values(file)}), order_no='TP-261218-936')
+    db.expire_all()
+    attach_entity_matrices(db, [root])
+    assert root.page_split['pages'] == [1, 3] and root.page_split['certificate']['review']
+    assert root.word_count_matrix['company']['documents'] == expected
+    assert read(db, root.id)['item']['billing_totals'] == {'CNY': f'{65 + expected * 18}.00'}
 
 
 def test_grouping_happens_under_each_direction(case, project_data, counted):

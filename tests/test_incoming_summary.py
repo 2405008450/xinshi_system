@@ -16,6 +16,14 @@ OLD = '2026-12-17T23:59:00+08:00'
 NEW = '2026-12-18T00:02:00+08:00'
 
 
+def test_refund_warning_has_own_system_status_only():
+    row = dict(target=dict(possible_deposit_refund=True), match_origin='system')
+    assert api._summary_status(row) == '系统已成功核对（可能需退定金）'
+    assert api._summary_status(dict(row, match_origin='manual')) == '人工已核对'
+    assert api._summary_status(dict(row, reason='同额多单')) == '需人工核对'
+    assert api._summary_status(dict(row, target=dict(key='单元'))) == '系统已成功核对'
+
+
 def save(db, actor, account, image, *, entries=(), events=(), **results):
     receipt = api.Receipt(id=uuid4(), account=account, created_by=actor.id,
                           content=f'![截图]({api.screenshots.signed_reference(image)})',
@@ -100,7 +108,7 @@ def test_unrecognized_failed_pending_and_old_tables_are_distinct(environment):
          events=[event(image,OLD,matching=dict(unparsed=1)),event(image,NEW,matching=dict(unparsed=1))])
     db.commit()
     rows = api.incoming(db,actor,include_overwritten=True)
-    assert len(rows)==5 and all(r['match_status']=='待录入' and r['line']==0 for r in rows)
+    assert len(rows)==5 and all(r['match_status']=='识别异常，待核实' and r['line']==0 for r in rows)
     active = {r['image']:r for r in rows if not r.get('archived_override')}
     assert active[pending]['extracted_at'] is None
     assert active[failed]['extraction_failed'] and active[failed]['extracted_at']==NEW

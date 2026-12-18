@@ -10,15 +10,16 @@
     <el-form-item label="说明"><ScreenshotInput v-if="!request" v-model="form.note" type="textarea" :rows="3"/><ScreenshotText v-else :text="request.note||'-'"/></el-form-item>
    </AppForm>
    <el-alert v-if="!request&&snapshot?.confirm_required" type="warning" :closable="false" title="所选发票非当月开具，或历史开票日期未记录。发送作废需求前需要确认。"/>
-   <section v-for="unit in snapshot?.units||[]" :key="unit.scope.unit_id" class="adjustment-unit">
-    <strong>{{unit.client_name}} · {{unit.scope.label}}</strong>
+   <section v-for="unit in snapshot?.units||[]" :key="unitKey(unit)" class="adjustment-unit">
+    <strong><template v-if="snapshot.module==='multi'">{{ledgerTypes[unit.scope.module]}} · </template>{{unit.client_name}} · {{unit.scope.label}}</strong>
     <p v-if="unit.processing_result">处理完成：{{unit.processing_result.name}} · {{formatBusinessDateTime(unit.processing_result.at)}}</p>
     <p>开票日期：{{formatBusinessDateTime(unit.issued_at)}} · {{invoiceStatusLabel(unit.invoice_status)}}</p>
     <details><summary>开票主体资料</summary><el-descriptions :column="2" border size="small"><el-descriptions-item label="主体">{{unit.issuer_snapshot?.issuer?.subject?.name||unit.issuer_snapshot?.subject?.name||'-'}}</el-descriptions-item><el-descriptions-item v-for="field in invoicePartyFields" :key="field.key" :label="field.label">{{(unit.issuer_snapshot?.issuer?.subject?.party||unit.issuer_snapshot?.subject?.party||{})[field.key]||'-'}}</el-descriptions-item></el-descriptions></details>
     <details><summary>客户开票信息</summary><el-descriptions :column="2" border size="small"><el-descriptions-item v-for="field in invoicePartyFields" :key="field.key" :label="field.label">{{unit.issuer_snapshot?.project?.buyer?.[field.key]||unit.issuer_snapshot?.project?.client_party?.[field.key]||unit.issuer_snapshot?.project?.party?.[field.key]||'-'}}</el-descriptions-item></el-descriptions></details>
-    <details><summary>结算单元、票种、税率与当时开票说明</summary><el-descriptions :column="2" border size="small"><el-descriptions-item label="结算单元">{{unit.scope.label}}</el-descriptions-item><el-descriptions-item label="金额">{{formatFinanceAmounts(unit.scope.amounts,module)}}</el-descriptions-item><el-descriptions-item label="票种">{{unit.issuer_snapshot?.issuer?.invoice_type_label||unit.issuer_snapshot?.invoice_type||'-'}}</el-descriptions-item><el-descriptions-item label="税率">{{unit.issuer_snapshot?.issuer?.tax_rate??unit.issuer_snapshot?.tax_rate??'-'}}%</el-descriptions-item><el-descriptions-item label="开票说明" :span="2"><ScreenshotText :text="unit.issuer_snapshot?.issuer?.note||unit.issuer_snapshot?.note||'-'"/></el-descriptions-item></el-descriptions></details>
-    <details><summary>查看发票文件{{request?.kind==='red'&&request.completed?'（原票及红冲票）':''}}</summary><ReadonlyField :model-value="request?.result_files?.[unit.scope.unit_id]||unit.invoice?.proofs||'尚未登记发票文件'" type="textarea" source="auto"/><ScreenshotText :text="request?.result_files?.[unit.scope.unit_id]||unit.invoice?.proofs||''"/></details>
-    <AppForm v-if="request?.kind==='red'&&request.is_recipient&&received&&!request.completed&&!request.has_completed" :model="proofs" label-position="top"><el-form-item label="上传红冲发票"><ScreenshotInput v-model="proofs[unit.scope.unit_id]" type="textarea" :rows="3" allow-invoice-files :invoice-request-id="request.id" @uploading-change="uploading=$event"/><ScreenshotText :text="proofs[unit.scope.unit_id]||''"/></el-form-item></AppForm>
+    <details><summary>结算单元、票种、税率与当时开票说明</summary><el-descriptions :column="2" border size="small"><el-descriptions-item label="结算单元">{{unit.scope.label}}</el-descriptions-item><el-descriptions-item label="金额">{{formatFinanceAmounts(unit.scope.amounts,unit.scope.module,unit.scope.client_id||unit.client_id)}}</el-descriptions-item><el-descriptions-item label="票种">{{unit.issuer_snapshot?.issuer?.invoice_type_label||unit.issuer_snapshot?.invoice_type||'-'}}</el-descriptions-item><el-descriptions-item label="税率">{{unit.issuer_snapshot?.issuer?.tax_rate??unit.issuer_snapshot?.tax_rate??'-'}}%</el-descriptions-item><el-descriptions-item label="开票说明" :span="2"><ScreenshotText :text="unit.issuer_snapshot?.issuer?.note||unit.issuer_snapshot?.note||'-'"/></el-descriptions-item></el-descriptions></details>
+    <details><summary>查看发票文件{{request?.kind==='red'&&request.completed?'（原票及红冲票）':''}}</summary><ReadonlyField :model-value="request?.result_files?.[unitKey(unit)]||unit.invoice?.proofs||'尚未登记发票文件'" type="textarea" source="auto"/><ScreenshotText :text="request?.result_files?.[unitKey(unit)]||unit.invoice?.proofs||''"/></details>
+    <p v-if="unit.invoice?.multi_request_id">合开需求 {{unit.invoice.request_number}}，作废或红冲将同步处理整张发票。</p>
+    <AppForm v-if="(!unit.proof_key||unitKey(unit)===unit.proof_key)&&request?.kind==='red'&&request.is_recipient&&received&&!request.completed&&!request.has_completed" :model="proofs" label-position="top"><el-form-item label="上传红冲发票"><ScreenshotInput v-model="proofs[unitKey(unit)]" type="textarea" :rows="3" allow-invoice-files :invoice-request-id="request.id" @uploading-change="uploading=$event"/><ScreenshotText :text="proofs[unitKey(unit)]||''"/></el-form-item></AppForm>
    </section>
    <template v-if="request"><p>发送人：{{request.sender}} · {{formatBusinessDateTime(request.created_at)}}</p><p>需求收到回执：{{Object.values(request.receipts||{}).map(row=>row.name+' · '+formatBusinessDateTime(row.at)).join('；')||'未收到'}}</p><p v-if="request.completed">执行人：{{request.completed.name}} · {{formatBusinessDateTime(request.completed.at)}}</p></template>
   </div>
@@ -39,6 +40,8 @@ import ScreenshotText from './ScreenshotText.vue'
 import {formatBusinessDateTime} from '@/utils/dateTime'
 import {invoiceStatusLabel} from '@/utils/documentRequirements'
 import {formatFinanceAmounts} from '@/utils/interpretationCustomerFinance'
+import {ledgerTypes} from '@/utils/ledgerTypes'
+const unitKey=unit=>unit.adjustment_key||unit.scope.unit_id
 import {invoicePartyFields} from '@/api/invoiceParties'
 import {createUuid} from '@/utils/uuid'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'

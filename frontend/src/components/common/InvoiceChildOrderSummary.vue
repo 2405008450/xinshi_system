@@ -13,7 +13,7 @@
         <el-table-column label="是否需发票" width="110">
           <template #default="{row}">{{ documentRequirementLabel(special?row.specialInvoiceRequired:invoiceRequirement(row)) }}</template>
         </el-table-column>
-        <el-table-column label="总价／项目计费金额" min-width="230"><template #default="{row}"><FinanceAmountCell :excl="row.totalsExclTax" :incl="row.totalsInclTax" :project="row.billingTotals"><template #default="{basis}"><ReadonlyField :model-value="formatTotals(row[basis==='incl'?'totalsInclTax':'totalsExclTax'],row[basis==='incl'?'adjustedTotalsInclTax':'adjustedTotalsExclTax'])" source="auto"/><OrderPriceDetails :order="row" :side="basis"/></template></FinanceAmountCell></template></el-table-column>
+        <el-table-column label="总价／项目计费金额" min-width="230"><template #default="{row}"><FinanceAmountCell :client-id="row.clientId||clientId||order.clientId" :excl="row.totalsExclTax" :incl="row.totalsInclTax" :project="row.billingTotals"><template #default="{basis}"><ReadonlyField :model-value="formatTotals(row,row[basis==='incl'?'totalsInclTax':'totalsExclTax'],row[basis==='incl'?'adjustedTotalsInclTax':'adjustedTotalsExclTax'])" source="auto"/><OrderPriceDetails :client-id="row.clientId||clientId||order.clientId" :order="row" :side="basis"/></template></FinanceAmountCell></template></el-table-column>
         <el-table-column v-if="allowOpen||allowStatement" label="操作" :width="allowStatement?150:100">
           <template #default="{row}">
             <el-button v-if="allowOpen&&!row.fixedPricingFrom" link type="primary" @click="emit('invoice',row)">开具</el-button>
@@ -29,6 +29,7 @@
 </template>
 
 <script setup>
+import {formatFinanceAmount} from '@/utils/financeAmountDisplay'
 import FinancePageSplitHint from './FinancePageSplitHint.vue'
 import FinanceAmountCell from '@/components/common/FinanceAmountCell.vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -37,7 +38,7 @@ import { documentRequirementLabel, invoiceRequirement } from '@/utils/documentRe
 import { getLocalizedErrorMessage } from '@/utils/errorMessages'
 import TranslationOrderDetailPopover from './TranslationOrderDetailPopover.vue'
 
-const props = defineProps({order:{type:Object,required:true},allowOpen:Boolean,expanded:Boolean,allowStatement:Boolean,special:Boolean})
+const props = defineProps({clientId:[String,Number],order:{type:Object,required:true},allowOpen:Boolean,expanded:Boolean,allowStatement:Boolean,special:Boolean})
 const emit = defineEmits(['invoice','statement'])
 const hasChildren = computed(() => Boolean(props.order.hasChildren || props.order.childOrderCount || props.order.children?.length))
 const children = ref([])
@@ -49,9 +50,9 @@ const amountColumns = [
   {label:'不含税总价',kind:'excl',total:'totalsExclTax',adjusted:'adjustedTotalsExclTax'},
   {label:'含税总价',kind:'incl',total:'totalsInclTax',adjusted:'adjustedTotalsInclTax'},
 ]
-function formatTotals(totals, adjusted) {
+function formatTotals(row, totals, adjusted) {
   return Object.entries(totals || {}).map(([currency,amount]) =>
-    `${currency} ${Number(amount).toFixed(2)}${Object.hasOwn(adjusted || {},currency) ? '（调整后）' : ''}`
+    `${currency} ${formatFinanceAmount(amount,'translation',2,'-','total',row.clientId||props.clientId||props.order)}${Object.hasOwn(adjusted || {},currency) ? '（调整后）' : ''}`
   ).join('；') || '未填写'
 }
 function findOrder(node,id) {

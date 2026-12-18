@@ -3,7 +3,9 @@ import re
 import unicodedata
 from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal
+from incoming_layers import pricing, ranked_matches, restrict_payer
+from incoming_installments import numbered_plans, open_installments
 from hashlib import sha256
 from uuid import UUID
 
@@ -51,6 +53,49 @@ def _web_party(text):
     return number, ''.join(parts)
 
 
+def _bank_time(stamp, day, web):
+    """日期单独验证，收支列不明时也能按交易日查找原行。"""
+    digits = re.sub(r'[-./年月日: T]', '', stamp)
+    if not re.fullmatch(r'20\d{6}(?:\d{4}(?:\d\d)?)?',digits) or (web and len(digits)<12):
+        return {}
+    if day and re.sub(r'[-./年月日]', '', day) != digits[:8]:
+        return {}
+    try:
+        when = datetime.strptime(digits.ljust(14,'0'),'%Y%m%d%H%M%S').replace(tzinfo=ZONE)
+    except ValueError:
+        return {}
+    return dict(at=when.isoformat(),date_only=len(digits)==8) if when <= now() else {}
+
+
+def _bank_key(name, at, amount):
+    return sha256(f'{name}|{at}|{amount}'.encode()).hexdigest()
+
+
+_INCOME_COLUMNS = ('贷方发生额', '收入金额', '贷方金额', '收入', '入账金额', '存入金额', '贷方', '收入金额(+)')
+_EXPENSE_COLUMNS = ('借方发生额', '支出金额', '借方金额', '支出')
+_RMB_VALUES = ('CNY', '人民币', '人民币元', 'RMB')
+
+
+def _bank_column_issue(header, row, headers):
+    """异常行展示收入前，确认表头与明细能一一对应。"""
+    if len(header) != len(row):
+        return '明细列数与表头不一致，请核实收入和支出的位置'
+    if any(c.get('colspan', 1) != 1 or c.get('rowspan', 1) != 1 for cells in (header, row) for c in cells):
+        return '表头或明细有合并单元格，请核实收支列'
+    labels = [clean(c.get('text')) for c in header]
+    fields = [bank_fields(label) for label in labels]
+    if any('收入' in group and '支出' in group for group in fields):
+        return '收入和支出被识别成同一列，请核实收支方向'
+    if any(unclear_income_label(label) for label in labels):
+        return '收入表头含合计、余额或外币标记，请核实收入列'
+    for label, aliases in [('收入', _INCOME_COLUMNS), ('支出', _EXPENSE_COLUMNS), ('币种', ('币种', '交易币种'))]:
+        if sum(len(headers.get(key, ())) for key in aliases) > 1 or sum(g.count(label) for g in fields) > 1:
+            return f'{label}列表头重复，请核实原表'
+    if not any(key in headers for key in _INCOME_COLUMNS):
+        return '未识别到独立的收入列，请核实收支方向'
+    return ''
+
+
 def parse(table):
     headers = {}
     merged = False
@@ -61,6 +106,7 @@ def parse(table):
         if (web and n==1) or (not web and (any('对方户名' in cell for cell in fields) or
                 any('交易时间' in cell for cell in fields) and any('收入' in cell for cell in fields))):
             headers = {}
+            header = row
             merged = (_merged_amount_header(fields) or any(unclear_income_label(c) for c in cells)
                       or sum('收入' in cell for cell in fields)>1 or sum('币种' in cell for cell in fields)>1)
             for i, cell in enumerate(cells):
@@ -88,16 +134,47 @@ def parse(table):
             stamp = day
         elif day and not re.match(r'^20\d\d[-/.年]?\d\d[-/.月]?\d\d', stamp):
             stamp = day + stamp
-        if merged or n in table.get('uncertain',[]):
+        timing = _bank_time(stamp, day, web)
+        pending = dict(line=n,payer=name,counterparty=number,**timing)
+        raw = get(*_INCOME_COLUMNS, money=True)
+        expense = get(*_EXPENSE_COLUMNS, money=True)
+        spent = expense and not re.fullmatch(r'[-—–]+',expense) and receipt_amount(expense,allow_zero=True)!='0.00'
+
+        def explain(reason):
+            # ocr_income 只展示原表收入列，不能用于查重、生成交易指纹或登记付款。
+            issue = _bank_column_issue(header, row, headers)
+            currency = get('币种', '交易币种')
+            income = receipt_amount(get(*_INCOME_COLUMNS, money=True))
+            if not issue and income and currency in _RMB_VALUES and n not in table.get('uncertain', []):
+                pending['ocr_income'] = income
+            if not issue:
+                if table.get('layout') == 'pingan_mobile' and n in table.get('uncertain', []):
+                    issue = reason
+                elif currency and currency not in _RMB_VALUES:
+                    issue = '币种列未识别为人民币，请核实币种'
+                elif not income:
+                    issue = '收入列为空或金额格式无效，请核实收入金额'
+                elif spent:
+                    outgoing = receipt_amount(expense)
+                    unit = ' 元' if currency in _RMB_VALUES else ''
+                    issue = (f'收入 {income}{unit}、支出 {outgoing}{unit}同时有值，请核实收支列'
+                             if outgoing else '收入列有值，支出列金额格式异常，请核实收支列')
+                elif not timing:
+                    issue = '交易时间缺失或无效，请核实日期和时间'
+                elif not name:
+                    issue = '未识别到对方户名，请核实户名列'
+                else:
+                    issue = '金额位置或收支方向不明确，请核实收支列'
+            return dict(pending, reason=reason, recognition_issue=issue)
+
+        if merged or n in table.get('uncertain',[]) or (raw and spent and not re.fullmatch(r'[-—–]+|0+(?:\.0+)?',raw)):
+            # 歧义行只保留辅助查重的原文金额，不能据此生成可入账的指纹。
+            if (not merged and not spent and name and timing and not timing['date_only']
+                    and table.get('layout')=='bank_columns' and get('币种','交易币种') in _RMB_VALUES
+                    and (possible:=receipt_amount(raw))):
+                pending['possible_income'] = possible
             reason='请核实平安手机流水的账号、币种和收入金额' if table.get('layout')=='pingan_mobile' else '请核实收支列及金额'
-            yield dict(line=n,payer=name,counterparty=number,reason=reason)
-            continue
-        raw = get('贷方发生额','收入金额','贷方金额','收入','入账金额','存入金额','贷方','收入金额(+)',money=True)
-        expense = get('借方发生额','支出金额','借方金额','支出',money=True)
-        if (raw and expense and not re.fullmatch(r'[-—–]+',expense)
-                and receipt_amount(expense, allow_zero=True)!='0.00'
-                and not re.fullmatch(r'[-—–]+|0+(?:\.0+)?',raw)):
-            yield dict(line=n,payer=name,counterparty=number,reason='请核实收支列及金额')
+            yield explain(reason)
             continue
         direction = get('借贷标志','借贷方向','收支类型','交易方向','收支方向','借贷')
         if direction in ('借','借方','支出','转出','付款','付','D'):
@@ -114,21 +191,15 @@ def parse(table):
             amount = receipt_amount(raw,allow_zero=True)
             if ((not name and not web) or len(cells)!=sum(map(len, headers.values())) or
                     any(c.get('colspan',1)!=1 or c.get('rowspan',1)!=1 for c in row)
-                    or get('币种','交易币种') not in ('','CNY','人民币','人民币元','RMB')
+                    or get('币种','交易币种') not in ('', *_RMB_VALUES)
                     or amount is None):
                 raise ValueError
             if amount == '0.00':
                 continue
-            digits = re.sub(r'[-./年月日: T]', '', stamp)
-            if not re.fullmatch(r'20\d{6}(?:\d{4}(?:\d\d)?)?',digits) or (web and len(digits)<12):
-                raise ValueError
-            if day and re.sub(r'[-./年月日]', '', day) != digits[:8]:
-                raise ValueError
-            when = datetime.strptime(digits.ljust(14,'0'),'%Y%m%d%H%M%S').replace(tzinfo=ZONE)
-            if when > now():
+            if not timing:
                 raise ValueError
         except (ValueError, ArithmeticError):
-            yield dict(line=n, payer=name, counterparty=number, reason='请核对表头、交易时间、币种及收入金额')
+            yield explain('请核对表头、交易时间、币种及收入金额')
             continue
         if web:
             reason = ''
@@ -137,11 +208,20 @@ def parse(table):
             elif len(name)<2 or re.search(r'[*•]|\.{2,}|…', name):
                 reason = '对方户名不完整，请核对原图'
             if reason:
-                yield dict(line=n,payer=name,counterparty=number,reason=reason,at=when.isoformat(),amount=amount)
+                yield dict(pending,reason=reason,amount=amount)
                 continue
         serial = get('交易流水号','流水号','银行流水号','交易序号')
-        fingerprint = sha256(f'{name}|{when.isoformat()}|{amount}'.encode()).hexdigest()
-        yield dict(line=n,payer=name,counterparty=number,date_only=len(digits)==8,at=when.isoformat(),amount=amount,serial=serial,fingerprint=fingerprint)
+        entry = dict(pending,amount=amount,serial=serial,fingerprint=_bank_key(name,timing['at'],amount))
+        if table.get('layout')=='bank_columns' and name:
+            payer_cell = row[headers['对方户名'][0]]
+            original = clean(payer_cell.get('ocr_original'))
+            if original and original != name:
+                # 补字前已入账的流水仍须命中原始指纹，防止再次导入时重复登记。
+                entry['ocr_fingerprint'] = _bank_key(original,timing['at'],amount)
+            if payer_cell.get('ocr_candidates'):
+                entry.setdefault('ocr_fingerprint',entry.pop('fingerprint'))
+                entry.update(payer_review=True, reason='对方户名复读结果不一致，请对照原图人工核实')
+        yield entry
 
 
 def records(db):
@@ -153,8 +233,29 @@ def records(db):
         for uid, key, entries in db.query(Receipt.id, Receipt.account, Receipt.results[KEY]):
             rows.extend(dict(entry, receipt=str(uid), account=key) for entry in entries or [])
     _refresh_deposit_amounts(rows)
+    _refresh_automatic_tails(rows)
     db.info.update(incoming_tx=db.get_transaction(),incoming_rows=rows)
     return rows
+
+
+def _refresh_automatic_tails(rows):
+    """删除前一笔进账时保留尾款的实收与历史，缺款期间按部分收款展示。"""
+    if not any((r.get('target') or {}).get('prior_incoming') for r in rows):
+        return
+    totals = defaultdict(Decimal)
+    for row in rows:
+        target = row.get('target')
+        if target and row.get('amount') and not row.get('registered_link'):
+            totals[target.get('key'),row.get('currency') or 'CNY'] += Decimal(row['amount'])
+    for row in rows:
+        target = row.get('target') or {}
+        if row.get('stage') != 'final' or not target.get('prior_incoming'):
+            continue
+        amount = totals[target['key'],row.get('currency') or 'CNY']
+        if amount < Decimal(target['prior_incoming']) + Decimal(row['amount']):
+            row.update(stage='mid', reason='前序收款已撤销，当前仅部分收款，请重新核对')
+            row['target'] = dict(target, matched_stage='mid',
+                                 remaining_after=format(Decimal(target['prior_incoming'])+Decimal(row['amount'])-amount,'.2f'))
 
 
 def refresh(db):
@@ -257,7 +358,13 @@ def memo(row):
     check = ('人工核对 '+row['reviewer']+' '+row['reviewed_at'][:19].replace('T',' ')
              if row.get('reviewer') else '系统自动核对 '+row.get('processed_at','')[:19].replace('T',' '))
     stage = STAGES[row.get('stage','full')]
+    if row.get('stage') == 'mid' and row['target'].get('mid_no'):
+        stage += str(row['target']['mid_no'])
     reason = ' · 差额原因 '+row['difference_reason'] if row.get('difference_reason') else ''
+    if row['target'].get('match_basis'):
+        check += ' · ' + row['target']['match_basis']
+        if row['target'].get('matched_order'):
+            check += ' ' + row['target']['matched_order']
     if row.get('amount_only'):
         check += ' · 仅金额匹配 · 原对方户名 '+row['payer']
     if row.get('match_note'):
@@ -286,19 +393,39 @@ def registration(row, base=None):
     original = base.get('confirmation') or {}
     original_currency = (original.get('full_payment_currency') if original.get('full_payment_source')=='details' else None) or 'CNY'
     payments = [dict(p, currency=p.get('currency') or original_currency) for p in base.get('payments',[])]
+    # 期次按原付款计划定位；按交易时间回放时，新流水不能抢占另一笔已选的计划行。
+    mid_slots = {n: p for n, p in numbered_plans(payments) if n}
+    reserved = {t['mid_payment_id'] for payment in parts(row)
+                if (t := payment.get('target') or {}).get('mid_payment_id')}
     for r in parts(row):
         kind = r.get('stage','full')
         if kind=='full':
             continue
         currency = r.get('currency') or 'CNY'
-        slot = next((p for p in payments if p.get('stage_type')==kind and p.get('actual_amount') is None
+        target = r.get('target') or {}
+        matched_root = target.get('matched_root')
+        mid_no = target.get('mid_no') if kind == 'mid' else None
+        payment_id = target.get('mid_payment_id')
+        if mid_no:
+            eligible = ([p for p in payments if str(p.get('id')) == payment_id] if payment_id
+                        else [mid_slots[mid_no]] if mid_no in mid_slots else [])
+        else:
+            eligible = [p for p in payments if str(p.get('id')) not in reserved]
+        slot = next((p for p in eligible if p.get('stage_type')==kind and p.get('actual_amount') is None
+                     and (not matched_root or not p.get('matched_order_ids')
+                          or list(map(str,p['matched_order_ids'])) == [matched_root])
                      and p['currency']==currency and (p.get('planned_amount') is None
                      or Decimal(str(p['planned_amount']))==Decimal(r['amount']))), None)
         if slot is None:
             slot = dict(id=str(uuid5(NAMESPACE_URL,r.get('account','gz_gf')+':'+r['fingerprint'])),stage_no=len(payments)+1,
                         stage_type=kind,planned_amount=None,currency=currency,proofs='')
             payments.append(slot)
-        slot.update(incoming_matched=True,actual_amount=r['amount'],payment_time=r['at'],payment_timing=timing(r),
+        if mid_no:
+            slot['mid_no'] = mid_no
+        if matched_root:
+            slot['matched_order_ids'] = [matched_root]
+        slot.update(incoming_matched=True,incoming_fingerprint=r.get('account','gz_gf')+':'+r['fingerprint'],
+                    actual_amount=r['amount'],payment_time=r['at'],payment_timing=timing(r),
                     payment_method=payment_method(r),receipt_proofs=memo(r))
     return {**base,'confirmation':{**(base.get('confirmation') or {}),**confirmation(row)},
             'payments':payments,'full_payment_received_on':row['at'][:10] if status(row)=='full' else None}
@@ -335,25 +462,35 @@ def project_models():
     return {**MODELS,'translation':TranslationProject,'interpretation':InterpretationProject}
 
 
-def clients_with_projects(db, ids):
+def clients_with_projects(db, ids, directory=None):
     """核实项目本身，不受交易日期、是否已付款、币种或计价完整度影响。"""
     from sqlalchemy import select, union_all
     from models import SubClient
     if not ids:
         return set()
+    # 项目只保存实际选择的末级档案。一级档案查询包含它下面的二级，不能借用兄弟项目。
+    children = getattr(directory, 'children', {})
+    sub_ids = {uid for uid in ids if client_level(directory, uid)}
+    roots = set(ids) - sub_ids
+    descendants = {k:uid for uid in sub_ids for k in children.get(str(uid), ())}
     queries = []
     for model in project_models().values():
-        queries.append(select(model.client_id).where(model.client_id.in_(ids)))
-        queries.append(select(SubClient.parent_client_id).select_from(model)
-                       .join(SubClient, model.sub_client_id == SubClient.id)
-                       .where(SubClient.parent_client_id.in_(ids)))
-    return set(db.scalars(union_all(*queries)))
+        if roots:
+            queries.append(select(model.client_id).where(model.client_id.in_(roots)))
+            queries.append(select(SubClient.parent_client_id).select_from(model)
+                           .join(SubClient, model.sub_client_id == SubClient.id)
+                           .where(SubClient.parent_client_id.in_(roots)))
+        if sub_ids:
+            queries.append(select(model.sub_client_id).where(model.sub_client_id.in_(sub_ids | descendants.keys())))
+    found = set(db.scalars(union_all(*queries)))
+    return (found & set(ids)) | {descendants[k] for k in found if k in descendants}
 
 
 SIMILAR_NAME = '客户名称近似，需人工核实后登记'
 UNKNOWN_NAME = '系统中无法查到该客户的全称'
 LEGACY_UNKNOWN_NAME = '系统中无法查到该客户'
 DUPLICATE_NAME = '系统中有同名客户，无法唯一确定，请人工核实'
+SECOND_LEVEL_REVIEW = '已匹配二级子客户，需人工确认后入账'
 
 
 def client_key(name):
@@ -366,10 +503,45 @@ class ClientDirectory(dict):
     def __init__(self, rows):
         super().__init__()
         self.full_names = {}
+        self.english_names = {}
+        self.family_names = set()
+        self.roots = {}
+        self.parents = {}
+        self.children = defaultdict(set)
         for uid, full, english in rows:
-            self.full_names[str(uid)] = full or english
-            for key in {client_key(full), client_key(english)} - {''}:
-                self.setdefault(key, []).append(uid)
+            self.add(uid, full, english)
+
+    def add(self, uid, full, english, root=None, parent=None):
+        self.full_names[str(uid)] = full or english
+        if english:
+            self.english_names[str(uid)] = english
+        if root:
+            self.roots[str(uid)] = root
+        if parent:
+            self.parents[str(uid)] = str(parent)
+            self.children[str(parent)].add(uid)
+        for key in {client_key(full), client_key(english)} - {''}:
+            self.setdefault(key, []).append(uid)
+
+    def group_parent_names(self):
+        """母客户的台账已包含子客户。同一全称只查询一次，保留各档案的其他名称。"""
+        for name, ids in self.items():
+            if len(ids) < 2:
+                continue
+            roots = [uid for uid in ids if not client_level(self, uid)]
+            if len(roots) != 1 or any(client_level(self, uid) == 2 or
+                                      client_root(self, uid) != roots[0] for uid in ids):
+                continue
+            # 中文全称和另一档案的英文全称交叉命中时，仍须人工核实。
+            if not any(all(client_key(field.get(str(uid))) == name for uid in ids)
+                       for field in (self.full_names, self.english_names)):
+                continue
+            self[name] = roots
+            self.family_names.add(name)
+
+
+def family_payer(directory, payer):
+    return client_key(payer) in getattr(directory, 'family_names', ())
 
 
 def client_full_name(directory, uid, default):
@@ -377,8 +549,37 @@ def client_full_name(directory, uid, default):
 
 
 def client_directory(db):
-    from models import Client
-    return ClientDirectory(db.query(Client.id, Client.client_name, Client.english_name))
+    from models import Client, SubClient
+    from sub_client_hierarchy import SubClientHierarchy, ready
+    directory = ClientDirectory(db.query(Client.id, Client.client_name, Client.english_name))
+    if ready(db):
+        for row in db.query(SubClient.id, SubClient.client_name, SubClient.english_name,
+                            SubClient.parent_client_id, SubClientHierarchy.parent_sub_client_id
+                            ).outerjoin(SubClientHierarchy, SubClientHierarchy.sub_client_id == SubClient.id):
+            directory.add(*row)
+        directory.group_parent_names()
+    return directory
+
+
+def client_level(directory, uid):
+    if str(uid) in getattr(directory, 'parents', {}):
+        return 2
+    return int(str(uid) in getattr(directory, 'roots', {}))
+
+
+def client_root(directory, uid):
+    return getattr(directory, 'roots', {}).get(str(uid), uid)
+
+
+def unit_matches_client(directory, uid, unit):
+    if str(unit.get('client')) != str(client_root(directory, uid)):
+        return False
+    if not client_level(directory, uid):
+        return True
+    key = str(uid)
+    members = unit.get('subClientIds') or [unit.get('subClientId')]
+    return any(str(member) == key or directory.parents.get(str(member)) == key
+               for member in members if member)
 
 
 def similar_names(payer, directory):
@@ -423,7 +624,12 @@ def unmatched_name(name, directory):
     reason = SIMILAR_NAME if hits else UNKNOWN_NAME
     if len(directory.get(name, [])) > 1:
         reason = DUPLICATE_NAME
+    elif family_payer(directory, name):
+        return dict(reason='已找到同名母客户和一级子客户，请点击“再次核对”', matched_client=True,
+                    similar=[], suggestions=[], options=[])
     elif directory.get(name):
+        if client_level(directory,directory[name][0])==2:
+            return second_level_review()
         reason = '客户已找到，请重新核对'
     return dict(reason=reason, similar=hits,
                 matched_client=False, options=[], suggestions=suggestions)
@@ -444,16 +650,20 @@ def incoming_display_rows(db):
     for i,name in unresolved.items():
         rows[i] = {**rows[i], **hints[name]}
     matches = {name:directory[name][0] for name in set(pending.values()) if len(directory.get(name,[]))==1}
-    found = clients_with_projects(db, {uid for uid in matches.values() if uid})
+    found = clients_with_projects(db, {uid for uid in matches.values() if uid}, directory)
     for i,name in pending.items():
         uid = matches.get(name)
+        if uid and client_level(directory,uid)==2:
+            rows[i] = {**rows[i], **second_level_review()}
+            continue
         missing = bool(uid and uid not in found)
         rows[i] = dict(rows[i], no_projects=missing, reason=NO_PROJECTS if missing else NO_AMOUNT_MATCH)
     return rows
 
 
 def paid_notice(unit):
-    return {k:unit[k] for k in ('key','label','period','date','balances')}
+    notice = {k:unit[k] for k in ('key','label','period','date','balances')}
+    return dict(notice, clientId=unit.get('clientId') or unit.get('client'), module=unit.get('module'))
 
 
 def _amount_lookup_allowed(row, directory):
@@ -467,7 +677,7 @@ def _amount_index(units, previous):
     occupied = {key for r in previous if r.get('target') for key in r['target']['roots']}
     result = defaultdict(list)
     for unit in units:
-        if unit['paid'] or unit['full'] or occupied.intersection(unit['roots']):
+        if unit.get('missing_projects') or unit['paid'] or unit['full'] or occupied.intersection(unit['roots']):
             continue
         if 'balances' in unit:
             balances = unit['balances']
@@ -515,10 +725,16 @@ def paid_notices(db,user,*,include_amount=False):
         return empty
     ids = set(owners.values())
     grouped = {str(uid):[] for uid in ids}
-    units = candidates(db,user,next(iter(ids)) if len(ids)==1 and not unresolved else None,summary=True)
+    by_root = defaultdict(list)
+    for uid in ids:
+        by_root[str(client_root(directory,uid))].append(uid)
+    root = client_root(directory,next(iter(ids))) if len(by_root)==1 and not unresolved else None
+    units = candidates(db,user,root,summary=True)
     for unit in units:
-        if unit['full'] and unit['client'] in grouped:
-            grouped[unit['client']].append(paid_notice(unit))
+        if unit['full']:
+            for uid in by_root.get(unit['client'], ()):
+                if unit_matches_client(directory, uid, unit):
+                    grouped[str(uid)].append(paid_notice(unit))
     paid = {name:sorted(grouped[str(uid)],key=lambda u:u['date'],reverse=True)
             for name,uid in owners.items() if grouped[str(uid)]}
     if not include_amount:
@@ -604,7 +820,7 @@ def _prior_payments(plans):
         value = Decimal(str(p.get('actual_amount') or 0))
         if not value:
             continue
-        key = p.get('id')
+        key = p.get('incoming_fingerprint') or p.get('id')
         if key and key in seen:
             continue
         if key:
@@ -643,7 +859,7 @@ PROGRESS_REVIEW = '该结算单元已有进度款，收到整笔应收金额，�
 
 def prior_match(row, unit, occupied):
     """同客户、同一个结算单元且实收均为定金时，才允许再按应收全额登记。"""
-    if (unit.get('full') or unit.get('deposit_currency') != (row.get('currency') or 'CNY')
+    if (unit.get('missing_projects') or unit.get('full') or unit.get('deposit_currency') != (row.get('currency') or 'CNY')
             or Decimal(unit['amount']) != Decimal(row['amount'])):
         return None
     if any(p['target']['key']!=unit['key'] or p.get('stage','full') not in ('deposit','mid')
@@ -660,14 +876,37 @@ def prior_match(row, unit, occupied):
     return None
 
 
-def candidates(db,user,client_id=None,details=False,*,summary=False,on_unit=None):
+def merged_pricing(unit, roots, projects):
+    """只在未出单的合并组内按计费根订单汇总，零元是已填金额。"""
+    from finance_settlement_ledger import money_sum
+    rows = {str(p['id']): p for p in unit.get('audit_projects') or []}
+    for item in unit.get('items') or []:
+        uid = str(item['id'])
+        rows[uid] = {**rows.get(uid, {}), **item}
+    known, missing = [], []
+    for uid in roots:
+        member = rows.get(uid, {})
+        totals = member.get('billing_totals')
+        if totals and None not in totals.values():
+            known.append(totals)
+        else:
+            missing.append(dict(id=uid, order_no=projects[uid].order_no,
+                                project_name=member.get('project_name') or getattr(projects[uid], 'project_name', '')))
+    return money_sum(known), missing
+
+
+def candidates(db,user,client_id=None,details=False,*,summary=False,on_unit=None,layered=False):
+    from incoming_statement_amounts import prepare_amounts
+    from incoming_special_units import linked_payment
     from invoice_settlement_units import ledger
     from annotation_progress_time import business_datetime
     from translation_revenue import order_date
     models = project_models()
     result = []
     for module, label in MODULES.items():
-        units = ledger(db,user,module,client_id=client_id)
+        units = ledger(db,user,module,client_id=client_id,incoming=True)
+        if details or layered:
+            prepare_amounts(db, module, units)
         ids = {UUID(str(k)) for u in units for k in u['ledger_root_ids']}
         if not ids:
             continue
@@ -692,15 +931,18 @@ def candidates(db,user,client_id=None,details=False,*,summary=False,on_unit=None
                 special_boards = {(b['client_id'], b['id']): b for b in boards}
         for unit in units:
             roots = sorted(set(map(str,unit['ledger_root_ids'])))
-            if not roots or any(k not in projects for k in roots) or unit.get('ledger_pending') and not summary:
+            if not roots or any(k not in projects for k in roots):
                 continue
             members = unit.get('audit_projects') or []
             amounts = unit['ledger_amounts']
             special = unit.get('invoice_scope')=='special'
-            if not special and len(members)==len(roots):
-                from finance_settlement_ledger import money_sum
-                amounts = money_sum(p['billing_totals'] for p in members) if all(p.get('billing_totals') for p in members) else {}
-            if unit.get('ledger_pending'):amounts={}
+            missing = []
+            if unit.get('ledger_kind') == 'merged' and not unit.get('ledger_board_id'):
+                subtotal, missing = merged_pricing(unit, roots, projects)
+                if missing:
+                    amounts = subtotal
+            if unit.get('ledger_pending') and not missing:
+                amounts = {}
             eligible = set(amounts)=={'CNY'} and amounts['CNY'] is not None
             if not summary and not eligible:
                 continue
@@ -748,7 +990,7 @@ def candidates(db,user,client_id=None,details=False,*,summary=False,on_unit=None
                 for p in plans:
                     code=p.get('currency') or 'CNY'
                     receipts[code]=Decimal(str(receipts.get(code) or 0))+Decimal(str(p.get('actual_amount') or 0))
-                linked = board_entry(db,unit['ledger_board_id'])
+                linked = linked_payment(db,module,unit.get('ledger_board_id'),[] if unit.get('split_special_roots') else roots)
                 if linked:
                     plans = registration(linked, {'payments':plans})['payments']
                     for r in parts(linked):
@@ -785,6 +1027,10 @@ def candidates(db,user,client_id=None,details=False,*,summary=False,on_unit=None
                 settlementPeriodNumber=int(next(iter(numbers))) if len(numbers)==1 else None,
                 paymentMethod=mode,auditStatementMode=mode,statementBoardId=unit.get('ledger_board_id'),subClientId=first.get('sub_client_id'),
                 label=label+' · '+str(unit.get('ledger_label') or projects[roots[0]].order_no)+' · '+projects[roots[0]].order_no)
+            if missing:
+                target['missing_projects'] = missing
+            # 合并单元的第一行可能是其他子客户，必须检查每个实际计费根订单。
+            target['subClientIds'] = sorted({str(sid) for k in roots if (sid:=getattr(projects[k],'sub_client_id',None))})
             if not full and plans:
                 target.update(_prior_payments(plans))
             if summary:
@@ -798,65 +1044,52 @@ def candidates(db,user,client_id=None,details=False,*,summary=False,on_unit=None
                     balance=max(Decimal(0),Decimal(str(billed))-actual) if billed is not None else None
                     target['balances'].append(dict(currency=code,amount=str(billed) if billed is not None else None,
                         received=format(actual,'.2f'),remaining=format(balance,'.2f') if balance is not None else None))
-            if details and eligible:
-                sources=members or [unit]
-                if module!='translation':
-                    sources=[price_references(item,module) for item in (unit.get('items') or sources)]
-                target['references']=references(target,sources,plans)
+            if (details or layered) and len(amounts) == 1 and None not in amounts.values():
+                code = next(iter(amounts))
+                payable = target if eligible else currency_unit(target, code)
+                if payable:
+                    sources = unit['project_amounts']
+                    bases = []
+                    refs = references(payable, sources, plans, code=code, bases=bases)
+                    if details:
+                        target['references'] = refs
+                    if layered:
+                        target['_pricing'] = pricing(unit, sources, code, bases, projects)
             if on_unit:
                 on_unit(target, unit, plans, projects)
             result.append(target)
     return result
 
 
-def price_references(item,module):
-    payload=item.get('payload') or {}
-    adjustments=payload.get('settlement_adjustments') or []
-    if not adjustments:
-        return item
-    if module=='interpretation':
-        from interpretation_customer_finance import calculate
-    else:
-        from business_finance import totals as calculate
-    original=calculate({**payload,'settlement_adjustments':[]})
-    result={**item,'discounted_totals':{},'currency':'CNY'}
-    for kind,prefix,manual in [('excl_tax','excl','adjusted_total'),('incl_tax','incl','adjusted_total_incl_tax')]:
-        result['calculated_totals_'+kind]=base=original.get('totals_'+kind,{})
-        for a in adjustments:
-            if a.get('currency')!='CNY':continue
-            result[manual]=a.get(prefix+'_amount')
-            discount=a.get(prefix+'_discount')
-            if discount is not None and base.get('CNY') is not None:
-                result['discounted_totals'][kind]=str((Decimal(str(base['CNY']))*Decimal(str(discount))/100).quantize(Decimal('.01'),rounding=ROUND_HALF_UP))
-    return result
-
-
-def references(target,members,plans):
+def references(target,members,plans,*,code='CNY',bases=None):
     values=[]
     received=Decimal(target['received'])
     deposits=sum(Decimal(str(p.get('actual_amount') or 0)) for p in plans
-                 if p.get('stage_type')=='deposit' and p.get('currency','CNY')=='CNY')
+                 if p.get('stage_type')=='deposit' and (p.get('currency') or 'CNY')==code)
     def add(label,value,net=False):
         if value is None:return
         amount=Decimal(str(value))
         if amount<=0:return
+        if net and bases is not None:
+            bases.append((label,amount))
         values.append(dict(label=label,amount=format(amount,'.2f')))
         if net and deposits!=received and 0<deposits<amount:
             add(label+'－已付定金',amount-deposits)
         if net and 0<received<amount:
             add(label+'－实收金额',amount-received)
-    add('实际结算金额' if target['special'] else '应收金额',target['amount'],True)
+    label = '费用汇总' if target['special'] and 'board' in target and not target['board'] else '实际结算金额'
+    add('已填项目小计' if target.get('missing_projects') else label if target['special'] else '应收金额',target['amount'],True)
     for key,label in [('billing_totals','项目计费金额' if len(members)==1 else '费用汇总'),
                       ('totals_excl_tax','不含税总价'),('totals_incl_tax','含税总价'),
-                      ('calculated_totals_excl_tax','不含税原价'),('calculated_totals_incl_tax','含税原价'),
+                      ('calculated_totals','原价'),('calculated_totals_excl_tax','不含税原价'),('calculated_totals_incl_tax','含税原价'),
                       ('adjusted_totals','调整后金额')]:
-        amounts=[(p.get(key) or {}).get('CNY') for p in members]
-        if all(a is not None for a in amounts):
+        amounts=[(p.get(key) or {}).get(code) for p in members]
+        if amounts and all(a is not None for a in amounts):
             add(label,sum(Decimal(str(a)) for a in amounts),True)
     for p in members:
         prefix=(p.get('order_no') or '')+' ' if len(members)>1 else ''
-        if len(members)>1:add(prefix+'项目计费金额',(p.get('billing_totals') or {}).get('CNY'))
-        if p.get('currency') not in (None,'CNY'):continue
+        if len(members)>1:add(prefix+'项目计费金额',(p.get('billing_totals') or {}).get(code))
+        if p.get('currency') not in (None,code):continue
         for kind,label in [('excl_tax','不含税'),('incl_tax','含税')]:
             add(prefix+label+'折后金额',(p.get('discounted_totals') or {}).get(kind),len(members)==1)
             add(prefix+label+'手工调整后金额',p.get('adjusted_total' if kind=='excl_tax' else 'adjusted_total_incl_tax'),len(members)==1)
@@ -867,18 +1100,16 @@ def references(target,members,plans):
                 changed=False
                 for p in members:
                     value=(p.get(source) or {}).get(kind) if source!='manual' else p.get('adjusted_total' if kind=='excl_tax' else 'adjusted_total_incl_tax')
-                    if value is not None and p.get('currency') in (None,'CNY'):
+                    if value is not None and p.get('currency') in (None,code):
                         changed=True
                     else:
-                        value=(p.get('totals_'+kind) or {}).get('CNY')
+                        value=(p.get('totals_'+kind) or {}).get(code)
                     if value is None:break
                     subtotals.append(Decimal(str(value)))
                 if changed and len(subtotals)==len(members):add(label+title+'合计',sum(subtotals),True)
-    mid=0
-    for p in plans:
-        if p.get('currency','CNY')!='CNY':continue
+    for mid, p in numbered_plans(plans):
+        if (p.get('currency') or 'CNY')!=code:continue
         stage=p.get('stage_type')
-        if stage=='mid':mid+=1
         label=f'第{mid}次进度款' if stage=='mid' else STAGES.get(stage,'付款')
         add(label+' · 预定付款金额',p.get('planned_amount'))
         add(label+' · 实际付款金额',p.get('actual_amount'))
@@ -903,6 +1134,37 @@ def already_booked(row, previous):
     return booked_payment(row,previous) is not None
 
 
+def show_duplicate_payments(rows, previous):
+    """展示时以当前有效付款为准，包括跨截图列数和行号已变化的同一流水。"""
+    booked = {}
+    for paid in previous:
+        if paid.get('target') and not paid.get('excluded'):
+            for key in _transaction_keys(paid):
+                booked[key] = paid
+    for row in rows:
+        if (row.get('target') or row.get('archived_override') or row.get('excluded')
+                or row.get('resolution')=='已取消核对'):
+            continue
+        keys = _transaction_keys(row)
+        if row.get('possible_income') and row.get('payer') and row.get('at') and not row.get('fingerprint'):
+            # 旧版误判跨列时只允许查重，不在查询过程中为这笔生成付款或可自动匹配的指纹。
+            keys.add((row['account'],'fingerprint',_bank_key(row['payer'],row['at'],row['possible_income'])))
+        hit = next((booked[k] for k in keys if k in booked), None)
+        if not hit:
+            if row.get('reason')=='重复流水，未重复登记':
+                row['reason']='原匹配已撤销，可再次核对'
+            continue
+        if any(row.get(k) and hit.get(k) and row[k]!=hit[k] for k in ('serial','counterparty')):
+            continue
+        target = hit['target']
+        row['duplicate_of'] = {k:hit[k] for k in ('receipt','image','line') if k in hit}
+        row['duplicate_payment'] = dict(period=target.get('period'),label=target.get('label') or target.get('orderNo'),
+                                        stage=hit.get('stage') or 'full',amount=hit.get('amount'))
+        if target.get('mid_no'):
+            row['duplicate_payment']['mid_no'] = target['mid_no']
+        row['reason'] = '重复流水，原付款已保留，本次未重复入账'
+
+
 def payment_notice(row,target):
     return dict(line=row.get('line'),payer=row.get('payer'),amount=row.get('amount'),at=row.get('at'),
                 currency=row.get('currency') or 'CNY',
@@ -910,42 +1172,35 @@ def payment_notice(row,target):
                 label=target.get('label') or target.get('orderNo'))
 
 
-def match(row, options, previous, choice=None):
+def match(row, options, previous, choice=None, *, require_unique=False):
     if already_booked(row,previous):
         return dict(reason='重复流水，未重复登记',options=[])
-    possible = [o for o in options if Decimal(o['amount'])==Decimal(row['amount'])
-                and (o['date'] < row['at'][:10] if row.get('date_only') else o['date'] <= row['at'][:10]) and (not o['created'] or datetime.fromisoformat(o['created'])<=datetime.fromisoformat(row['at']))]
-    available, deposits = [], []
-    progress = False
-    for option in possible:
-        roots = set(option['roots'])
-        occupied = [p for p in previous if p.get('target') and roots.intersection(p['target']['roots'])]
-        prior = prior_match(row, option, occupied)
-        if prior=='deposit':
-            deposits.append(dict(option,possible_deposit_refund=True))
-        elif prior=='progress':
-            progress = True
-        elif not option['paid'] and not occupied:
-            available.append(option)
-    # 同额多单沿用未付款优先和交易日期最近优先，保留原有多单复核提示。
-    available = sorted(available or deposits,key=lambda o:(o['date'],o['created'],o['key']),reverse=True)
+    available, possible, review = ranked_matches(row, options, previous, require_unique=require_unique and not choice)
+    if review:
+        return dict(reason=review, progress_review=review==PROGRESS_REVIEW, amount_review=True, options=[])
+    # 同层同额仍优先无付款记录的结算单元，然后按来单时间由近到远排列。
+    fresh = [o for o in available if not o.get('possible_deposit_refund')]
+    available = sorted(fresh or available,key=lambda o:(o['date'],o['created'],o['key']),reverse=True)
     if not available:
         result = dict(reason='已有付款登记，保留原记录' if possible else NO_AMOUNT_MATCH, options=[])
-        if progress:
-            result.update(reason=PROGRESS_REVIEW, progress_review=True)
         if possible:
             result['possible_duplicates']=[payment_notice(row,o) for o in possible]
         return result
     target = next((o for o in available if o['key']==choice),None) if choice else available[0]
     if not target:
         raise HTTPException(409,'结算单元已变化，请刷新后重新核对')
-    return dict(target=target,options=available,reason='同金额有多个结算单元' if len(possible)>1 else '')
+    return dict(target=target,stage=target.get('matched_stage','full'),options=available,reason='同金额有多个结算单元' if len(possible)>1 else '')
 
 
 def lock(db):
     if db.get_bind().dialect.name=='postgresql':
         db.execute(text('SELECT pg_advisory_xact_lock(261217001)'))
     refresh(db)
+
+
+def second_level_review():
+    return dict(reason=SECOND_LEVEL_REVIEW, sub_client_review=True, matched_client=True,
+                similar=[], suggestions=[], options=[])
 
 
 def resolve(db,user,row,previous,cache,choice=None):
@@ -963,12 +1218,17 @@ def resolve(db,user,row,previous,cache,choice=None):
         clients = [] if name.endswith('...') else cache[None].get(name,[])
         if len(clients)!=1:
             return unmatched_name(name,cache[None])
-        db.query(Client.id).filter_by(id=clients[0]).with_for_update().one()
-        options = candidates(db,user,clients[0])
+        directory, uid = cache[None], clients[0]
+        if client_level(directory, uid)==2:
+            return second_level_review()
+        root = client_root(directory, uid)
+        db.query(Client.id).filter_by(id=root).with_for_update().one()
+        options = [restrict_payer(o,directory,uid) for o in candidates(db,user,root,layered=True)
+                   if unit_matches_client(directory,uid,o)]
         for option in options:
-            option['clientName'] = client_full_name(cache[None], clients[0], option.get('clientName'))
-        cache[name] = options if options or clients_with_projects(db,clients) else None
-    result = match(row,cache[name] or [],previous,choice)
+            option['clientName'] = client_full_name(directory, uid, option.get('clientName'))
+        cache[name] = options if options or clients_with_projects(db,clients,directory) else None
+    result = match(row,cache[name] or [],previous,choice,require_unique=family_payer(cache.get(None), name))
     if cache[name] is None and result.get('reason') == NO_AMOUNT_MATCH:
         result['reason'] = NO_PROJECTS
     return {**result,'matched_client':True,'similar':[],'suggestions':[]}
@@ -1165,7 +1425,10 @@ def process(db,user,receipt,image,table,auto=True,*,reextract=False,match_only=F
             audit['overwrites'].append(override_snapshot(receipt,n,before,cells))
     replace_sources(receipt,image,sources,retained,entries,audit)
     counts['retained']=len(keep)
-    for item in parsed:
+    # 银行明细常按时间倒序。先核对较早的款，列表和原图行号保持原顺序。
+    start = len(entries)
+    positions = {item['line']:i for i,item in enumerate(parsed)}
+    for item in sorted(parsed,key=lambda r:r.get('at') or ''):
         item.update(extracted_at=extracted_at,image=str(image),account=receipt.account,operator=str(user.id),processed_at=now().isoformat())
         existing = retained.get(item['line'])
         if existing and carry_forward(existing,item,match_only):
@@ -1207,8 +1470,9 @@ def process(db,user,receipt,image,table,auto=True,*,reextract=False,match_only=F
                 counts['linked']=counts.get('linked',0)+1
             elif item.get('target'):
                 counts['booked']+=1
-        previous.append(item)
+        previous.append(dict(item,_batch_credit=True) if item.get('target') else item)
         entries.append(item)
+    entries[start:] = sorted(entries[start:], key=lambda entry:positions[entry['line']])
     if keep:
         # 原图中的已登记流水不再出现时，保留历史原表和付款，避免与新行号重合。
         events=receipt.results.get('_events',[])
@@ -1298,9 +1562,21 @@ def options_for(db,user,row,previous,*,include_paid=False,offer_amount=False):
         raise HTTPException(409,'该流水已登记，请勿重复入账')
     result=[]
     paid=[]
+    unpriced=[]
     personal = row.get('account') in PERSONAL
-    for o in candidates(db,user,ids[0],True,summary=include_paid or personal):
+    plans_by_unit = {}
+    def capture_plans(target, unit, plans, projects):
+        plans_by_unit[target['key']] = plans
+    for o in candidates(db,user,client_root(directory,ids[0]),True,summary=include_paid or personal,on_unit=capture_plans):
+        if not unit_matches_client(directory, ids[0], o):
+            continue
         o['clientName'] = client_full_name(directory, ids[0], o.get('clientName'))
+        if (include_paid and not o['full'] and o.get('missing_projects')
+                and len(o['missing_projects']) == len(o['roots']) and o['date'] <= row['at'][:10]
+                and (not o['created'] or (o['created'][:10] <= row['at'][:10] if row.get('date_only')
+                     else datetime.fromisoformat(o['created']) <= datetime.fromisoformat(row['at'])))):
+            unpriced.append(dict(label=o['label'], missing_projects=o['missing_projects']))
+            continue
         if personal:
             o = currency_unit(o, row.get('currency','CNY'))
             if not o:
@@ -1324,14 +1600,17 @@ def options_for(db,user,row,previous,*,include_paid=False,offer_amount=False):
         occupied = [p for p in previous if p.get('target') and set(o['roots']).intersection(p['target']['roots'])]
         if prior_match(row,o,occupied)=='deposit':
             o['possible_deposit_refund']=True
+        o['mid_options'] = open_installments(plans_by_unit.get(o['key'], []), occupied, row, o['key'])
         o['signature']=sha256(str((o['key'],o['roots'],o['client'],o['period'],o['amount'],o['received'],
-                                   o.get('possible_deposit_refund'),o.get('has_progress'))).encode()).hexdigest()
+                                   o.get('possible_deposit_refund'),o.get('has_progress'),o.get('missing_projects'),
+                                   o['mid_options'])).encode()).hexdigest()
         result.append(o)
-    if not result and not paid and not clients_with_projects(db,ids):
+    if not result and not paid and not clients_with_projects(db,ids,directory):
         raise HTTPException(422,NO_PROJECTS)
     result.sort(key=lambda o:(o['paid'],Decimal(o['gap'])))
     if include_paid:
-        return dict(options=result,paid=sorted(paid,key=lambda o:o['date'],reverse=True))
+        return dict(options=result,paid=sorted(paid,key=lambda o:o['date'],reverse=True),
+                    **({'unpriced':unpriced} if unpriced else {}))
     return result
 
 
@@ -1372,6 +1651,8 @@ def review(db,user,receipt,image,line,choice,version,action='review',stage='full
     db.info.pop('incoming_index',None)
     row = {**before,'account':receipt.account}
     row.pop('progress_review', None)
+    row.pop('amount_review', None)
+    row.pop('sub_client_review', None)
     result = dict(target=None,reason='',options=[],resolution='已取消核对',stage=stage,difference_reason='')
     if action=='cancel' or (action=='review' and not choice):
         if not row.get('target'):
@@ -1427,12 +1708,22 @@ def review(db,user,receipt,image,line,choice,version,action='review',stage='full
         if stage not in STAGES or stage in ('deposit','full') and target['paid'] and not (
                 stage=='full' and target.get('possible_deposit_refund')):
             raise HTTPException(422,'已有付款记录，请选择进度款或尾款')
-        if stage in ('deposit','mid') and amount>=remaining:
+        if stage in ('deposit','mid') and amount>=remaining and not target.get('missing_projects'):
             raise HTTPException(422,'达到或超过待收金额，请选择全款或尾款')
-        if stage in ('full','final') and amount!=remaining and not difference_reason.strip():
+        if stage in ('full','final') and (amount!=remaining or target.get('missing_projects')) and not difference_reason.strip():
             raise HTTPException(422,'请填写付款差额原因')
         if stage != 'full':
             target.pop('possible_deposit_refund', None)
+        mid_options = target.pop('mid_options', [])
+        if stage == 'mid':
+            # 旧版仅发送 stage=mid，沿用首个可用期次。新版保存时再次核实所选期次。
+            mid_no = data.get('mid_no')
+            option = next((item for item in mid_options if mid_no is None or item['mid_no'] == mid_no), None)
+            if not option:
+                raise HTTPException(409,'进度款期次已收款或与登记不符，请重新查询')
+            target['mid_no'] = option['mid_no']
+            if option.get('payment_id'):
+                target['mid_payment_id'] = option['payment_id']
         target.pop('references',None)
         result.update(target=target,matched_client=True,resolution='人工核对',difference_reason=difference_reason.strip())
         if amount_only:
@@ -1455,7 +1746,10 @@ def review(db,user,receipt,image,line,choice,version,action='review',stage='full
         result=resolve(db,user,row,previous,{},choice)
         if not result.get('target') or any(original[field]!=result['target'][field] for field in ('roots','period','client','amount')):
             raise HTTPException(409,'结算单元内容已变化，请重新核对')
-        result.update(reason='',resolution='人工核对',stage='full')
+        if any(original.get(k)!=result['target'].get(k) for k in ('received','matched_root','matched_stage')
+               if k in original):
+            raise HTTPException(409,'实收金额或匹配项目已变化，请重新核对')
+        result.update(reason='',resolution='人工核对')
     else:
         raise HTTPException(422,'请选择核对操作及结算单元')
     row.pop('batch_removed',None)

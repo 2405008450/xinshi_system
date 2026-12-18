@@ -25,7 +25,7 @@
             </el-radio-group>
           </el-form-item>
 
-          </template><el-form-item label="项目客户报价"><ReadonlyField :model-value="recruitment&&model.salary_pricing?salaryQuote(model):sourcePrice||'未填写'" source="auto" /></el-form-item>
+          </template><el-form-item label="项目客户报价"><ReadonlyField :model-value="recruitment&&model.salary_pricing?salaryQuote(model,salaryText):sourcePrice||'未填写'" source="auto" /></el-form-item>
         </FinanceSettingsDisclosure>
         </section>
         <FinanceSettingsDisclosure class="finance-pricing-region" title="客户结算设置" :reset-key="project.id">
@@ -57,7 +57,7 @@
             <small>薪资、货币及人数引用候选人已保存资料；仅已填实际入职日期或状态为已入职的候选人计费，每人选用月薪或年薪计费一次。点击姓名可查看和修改薪资，倍数可分别填写。</small>
           </template>
         <p v-if="recruitment&&model.salary_pricing&&salaryCandidates.length" class="finance-help">每组人数为对应候选人数量，货币与薪资引用同一份候选人资料。</p><p v-else-if="recruitment" class="finance-help">项目登记人数：{{project.headcount_min??project.headcount_max??'未填写'}}<template v-if="project.headcount_max!=null&&project.headcount_max!==project.headcount_min">～{{project.headcount_max}}</template>人，可按实际情况调整。含税与不含税分别填写；总价留空时按对应单价乘人数计算。</p>
-        <el-table v-if="aggregating" :data="project.children||[]" row-key="id" border default-expand-all><el-table-column prop="order_no" label="订单号" min-width="180"/><el-table-column prop="project_name" label="项目名称" min-width="220"/><el-table-column label="总价／项目计费金额" min-width="230"><template #default="{row}"><FinanceAmountCell tabs project-follows-basis :billing-basis="row.payload?.settlement?.tax_basis" :reset-key="row.id" :excl="row.totals_excl_tax" :incl="row.totals_incl_tax" :project="row.billing_totals"/></template></el-table-column><el-table-column label="操作" width="100"><template #default="{row}"><el-button link type="primary" :disabled="documentDisabled||disabled" @click="emit('project',row)">打开订单</el-button></template></el-table-column></el-table><template v-else><p v-if="!recruitment" class="finance-help">含税与不含税分别填写；总价留空时按对应单价乘验收工作量计算。</p><section v-for="(price,index) in model.rates" :key="index" class="recruitment-rate" data-dialog-field-search-group :data-dialog-field-search-group-title="'收费明细 '+(index+1)">
+        <el-table v-if="aggregating" :data="project.children||[]" row-key="id" border default-expand-all><el-table-column prop="order_no" label="订单号" min-width="180"/><el-table-column prop="project_name" label="项目名称" min-width="220"/><el-table-column label="总价／项目计费金额" min-width="230"><template #default="{row}"><FinanceAmountCell :module="module" :client-id="row.client_id||project.client_id" tabs project-follows-basis :billing-basis="row.payload?.settlement?.tax_basis" :reset-key="row.id" :excl="row.totals_excl_tax" :incl="row.totals_incl_tax" :project="row.billing_totals"/></template></el-table-column><el-table-column label="操作" width="100"><template #default="{row}"><el-button link type="primary" :disabled="documentDisabled||disabled" @click="emit('project',row)">打开订单</el-button></template></el-table-column></el-table><template v-else><p v-if="!recruitment" class="finance-help">含税与不含税分别填写；总价留空时按对应单价乘验收工作量计算。</p><section v-for="(price,index) in model.rates" :key="index" class="recruitment-rate" data-dialog-field-search-group :data-dialog-field-search-group-title="'收费明细 '+(index+1)">
           <h4 data-dialog-field-search-group-title>{{recruitment&&model.salary_pricing?salaryTitle(index)+' · ':''}}收费明细 {{index+1}}</h4>
           <div class="rate-fields">
             <el-form-item v-if="!recruitment&&project.pricing_scope_choices?.length" label="项目子类型及语种"><el-select :model-value="scopeKey(price)" @change="bindScope(price,$event)"><el-option v-for="scope in project.pricing_scope_choices" :key="scopeKey(scope)" :value="scopeKey(scope)" :label="scope.label"/></el-select></el-form-item><el-form-item v-else-if="!recruitment" label="项目子类型" :prop="`rates.${index}.project_type`"><el-select v-model="price.project_type" filterable clearable><el-option v-for="option in annotationTypes" :key="option.value" v-bind="option" /></el-select></el-form-item>
@@ -67,24 +67,24 @@
             <el-form-item label="单位"><ReadonlyField v-if="recruitment" model-value="人" source="auto" /><el-select v-else v-model="price.unit" filterable allow-create><el-option v-for="unit in units" :key="unit" :value="unit"/></el-select></el-form-item>
           </div>
           <el-form-item v-if="recruitment&&model.salary_pricing" :label="'每人费用（'+({incl_tax:'含税',excl_tax:'不含税',legacy:'税口径未确认'}[model.settlement.tax_basis])+ '）'"><ReadonlyField :model-value="salaryUnit(price,model)==null?'待填写薪资及倍数':formatFinanceUnitPrice(salaryUnit(price,model),module)" source="auto" /></el-form-item>
-          <TaxPriceFields v-else v-model="price.taxPrices" :show-totals="false" :prefix="`rates.${index}.taxPrices`" />
+          <TaxPriceFields :module="module" :client-id="project.client_id" v-else v-model="price.taxPrices" :show-totals="false" :prefix="`rates.${index}.taxPrices`" />
           <div v-if="model.settlement.tax_basis==='legacy'&&!(recruitment&&model.salary_pricing)" class="legacy-unit">
-            <el-form-item label="原单价（税口径未确认）" :prop="`rates.${index}.amount`"><el-input-number v-model="price.amount" :min="0" :precision="6" :controls="false" /></el-form-item>
+            <el-form-item label="原单价（税口径未确认）" :prop="`rates.${index}.amount`"><FinanceNumberInput :module="module" :client-id="project.client_id" kind="unit_price" v-model="price.amount" :min="0" :precision="6" :controls="false" /></el-form-item>
           </div>
           <div class="rate-actions"><el-button link type="danger" :disabled="disabled" @click="model.rates.splice(index,1)">移除明细</el-button></div>
         </section>
 
-        </template></section><p v-if="model.settlement.pricing_mode==='fixed'">当前采用固定收费，在下方总价区域填写金额。</p></template><template #fees><AdditionalServicePrices v-model="model.additional_fees" v-model:workload-counts="model.workload_counts" :module="module" :rates="model.rates" :tax-basis="model.settlement.tax_basis" :readonly="disabled"/></template><template #total><section class="finance-pricing-region finance-settlement-section" data-dialog-field-search-group data-dialog-field-search-group-title="总价与说明">
+        </template></section><p v-if="model.settlement.pricing_mode==='fixed'">当前采用固定收费，在下方总价区域填写金额。</p></template><template #fees><AdditionalServicePrices :client-id="project.client_id" v-model="model.additional_fees" v-model:workload-counts="model.workload_counts" :module="module" :rates="model.rates" :tax-basis="model.settlement.tax_basis" :readonly="disabled"/></template><template #total><section class="finance-pricing-region finance-settlement-section" data-dialog-field-search-group data-dialog-field-search-group-title="总价与说明">
           <div class="region-heading"><h3 data-dialog-field-search-group-title>总价与说明</h3><div class="billing-mode"><span>计费口径</span><el-radio-group v-model="model.settlement.tax_basis" size="small" aria-label="计费口径"><el-radio-button value="excl_tax">不含税</el-radio-button><el-radio-button value="incl_tax">含税</el-radio-button><el-radio-button v-if="model.settlement.tax_basis==='legacy'" value="legacy">税口径未确认</el-radio-button></el-radio-group></div></div>
           <div class="finance-settlement-row">
-            <FinanceAmountCell tabs project-follows-basis :billing-basis="model.settlement.tax_basis" :reset-key="model" :excl="amounts('excl_tax')" :incl="amounts('incl_tax')" :project="amounts(model.settlement.tax_basis)"><template #default="{basis:shownBasis}"><FinanceSettingsDisclosure v-if="model.settlement.pricing_mode!=='fixed'&&!model.salary_pricing&&!aggregating&&model.rates.length" title="明细总价（选填）" :reset-key="project.id"><el-form-item v-for="(price,index) in model.rates" :key="index" :label="'收费明细 '+(index+1)+' · '+(shownBasis==='incl'?'含税总价':'不含税总价')" :prop="`rates.${index}.taxPrices.${shownBasis==='incl'?'totalInclTax':'totalExclTax'}`"><el-input-number v-model="price.taxPrices[shownBasis==='incl'?'totalInclTax':'totalExclTax']" :min="0" :precision="2" :controls="false" placeholder="留空按单价与数量计算"/></el-form-item></FinanceSettingsDisclosure><div class="tax-totals">
+            <FinanceAmountCell :module="module" :client-id="project.client_id" tabs project-follows-basis :billing-basis="model.settlement.tax_basis" :reset-key="model" :excl="amounts('excl_tax')" :incl="amounts('incl_tax')" :project="amounts(model.settlement.tax_basis)"><template #default="{basis:shownBasis}"><FinanceSettingsDisclosure v-if="model.settlement.pricing_mode!=='fixed'&&!model.salary_pricing&&!aggregating&&model.rates.length" title="明细总价（选填）" :reset-key="project.id"><el-form-item v-for="(price,index) in model.rates" :key="index" :label="'收费明细 '+(index+1)+' · '+(shownBasis==='incl'?'含税总价':'不含税总价')" :prop="`rates.${index}.taxPrices.${shownBasis==='incl'?'totalInclTax':'totalExclTax'}`"><FinanceNumberInput :module="module" :client-id="project.client_id" v-model="price.taxPrices[shownBasis==='incl'?'totalInclTax':'totalExclTax']" :min="0" :precision="2" :controls="false" placeholder="留空按单价与数量计算"/></el-form-item></FinanceSettingsDisclosure><div class="tax-totals">
               <div v-for="currency in amountCurrencies" :key="currency" class="currency-totals">
                 <div v-for="basis in taxBases.filter(item=>item.key===shownBasis||item.key==='legacy')" :key="basis.value" class="tax-total">
                   <h4 v-if="amountCurrencies.length>1" :class="{'total-filled':amounts(basis.value)[currency]!=null}">{{basis.label}}总价 <small>{{currency}}</small></h4>
                   <div class="total-inputs">
                     <el-form-item label="自动计算" :data-dialog-field-search-label="basis.label+'自动计算总价'"><ReadonlyField :model-value="formatFinanceAmount(amounts(basis.value,false)[currency],module,2,'待计算')" source="auto" /></el-form-item>
-                    <el-form-item label="折扣" :data-dialog-field-search-label="basis.label+'折扣'"><OrderDiscountField :preview="discountPreview(amounts(basis.value,false)[currency],adjustment(currency)[basis.key+'_discount'],currency)" :model-value="adjustment(currency)[basis.key+'_discount']" :label="currency+' '+basis.label+'折扣'" @update:model-value="setAdjustment(currency,basis.key+'_discount',$event)" /></el-form-item>
-                    <el-form-item label="调整后金额" :data-dialog-field-search-label="basis.label+'调整后总价'"><el-input-number :model-value="adjustmentNumber(currency,basis.key+'_amount')" :aria-label="currency+' '+basis.label+'调整后金额'" :min="0" :precision="2" :controls="false" placeholder="选填" @update:model-value="setAdjustment(currency,basis.key+'_amount',$event)" /></el-form-item>
+                    <el-form-item label="折扣" :data-dialog-field-search-label="basis.label+'折扣'"><OrderDiscountField :preview="discountPreview(amounts(basis.value,false)[currency],adjustment(currency)[basis.key+'_discount'],currency,module,project.client_id)" :model-value="adjustment(currency)[basis.key+'_discount']" :label="currency+' '+basis.label+'折扣'" @update:model-value="setAdjustment(currency,basis.key+'_discount',$event)" /></el-form-item>
+                    <el-form-item label="调整后金额" :data-dialog-field-search-label="basis.label+'调整后总价'"><FinanceNumberInput :module="module" :client-id="project.client_id" :model-value="adjustmentNumber(currency,basis.key+'_amount')" :aria-label="currency+' '+basis.label+'调整后金额'" :min="0" :precision="2" :controls="false" placeholder="选填" @update:model-value="setAdjustment(currency,basis.key+'_amount',$event)" /></el-form-item>
                   </div>
                   <small>结算总价：{{formatFinanceAmount(amounts(basis.value)[currency],module,2,'待填写')}}</small>
                 </div>
@@ -96,8 +96,8 @@
 
       <el-alert v-if="grouped" type="info" :closable="false">请在 <el-button link type="primary" @click="activeTab='merged'">{{modes[effectiveMode]}}</el-button> 查看结算情况和登记付款。</el-alert>
       <el-alert v-else-if="project.billed_by_parent" type="info" :closable="false" title="子订单随母订单登记付款，请打开母订单的价格与付款窗口。"/>
-      <PaymentRegistrationFields v-else v-model="model" class="finance-pricing-region" :draft-totals="paymentTotals" :currency-options="currencies" :history-url="`/business-finance/${module}/project/${project.id}/payment-history`"><template #actions><el-button :disabled="documentDisabled" @click="emit('invoice')">打开发票</el-button></template></PaymentRegistrationFields>
-      <BusinessFinanceHistory :module="module" :project-id="project.id" :order-no="project.order_no" :revision="project.revision"/>
+      <PaymentRegistrationFields :module="module" :client-id="project.client_id" v-else v-model="model" class="finance-pricing-region" :draft-totals="paymentTotals" :currency-options="currencies" :history-url="`/business-finance/${module}/project/${project.id}/payment-history`"><template #actions><el-button :disabled="documentDisabled" @click="emit('invoice')">打开发票</el-button></template></PaymentRegistrationFields>
+      <BusinessFinanceHistory :client-id="project.client_id" :module="module" :project-id="project.id" :order-no="project.order_no" :revision="project.revision"/>
     </el-tab-pane>
     <el-tab-pane v-if="grouped" :label="modes[effectiveMode]" name="merged"><el-alert v-if="documentDisabled" title="请先保存本订单修改，再查看结算情况及登记付款。" type="info" :closable="false"/><InterpretationMergedSettlement v-else-if="activeTab==='merged'" :module="module" :project-id="project.billing_root_id||project.id" :project="project" :mode="effectiveMode" :month="project.billing_month" :can-write="!disabled" @project="emit('project',$event)" @invoice="emit('invoice')" @saved="emit('saved')" @payment-state="setPaymentState"/></el-tab-pane>
   </el-tabs>
@@ -105,6 +105,7 @@
 </template>
 
 <script setup>
+import FinanceNumberInput from '@/components/common/FinanceNumberInput.vue'
 import {discountPreview} from '@/utils/discountPreview'
 import FinancePriceTotalPanel from './FinancePriceTotalPanel.vue'
 import AdditionalServicePrices from './AdditionalServicePrices.vue'
@@ -116,7 +117,7 @@ import RecruitmentCandidateFinanceDialog from '@/views/project/recruitment/Recru
 import {additionalFeeLines} from '@/utils/additionalServiceFees'
 import ProjectBillingPeriods from './ProjectBillingPeriods.vue'
 import {annotationProjectTypeOptions as annotationTypes} from '@/utils/annotationCatalog'
-import {formatFinanceMoney,formatFinanceAmount,formatFinanceUnitPrice} from '@/utils/financeAmountDisplay'
+import {financeFormatter} from '@/utils/financeAmountDisplay'
 import {computed,defineAsyncComponent,ref,watch} from 'vue'
 import {translationSettlementModeLabels as modes} from '@/utils/settlementModes'
 import {interpretationCurrencies as currencies} from '@/utils/interpretationCustomerFinance'
@@ -152,7 +153,8 @@ function setPaymentState(value){paymentState.value=value;emit('payment-state',va
 async function leaveTab(){if(paymentState.value.busy)return false;if(paymentState.value.dirty){try{await ElMessageBox.confirm('当前付款尚未保存，是否放弃并切换？','付款尚未保存',{confirmButtonText:'放弃修改',cancelButtonText:'继续编辑'})}catch{return false}}return true}
 const recruitment=computed(()=>props.module==='recruitment')
 const units=['个','条','份','页','字','次','人','秒','分钟','小时','天','月','周','项','其他']
-const money=value=>formatFinanceMoney(value,props.module)
+const {formatFinanceAmount,formatFinanceUnitPrice}=financeFormatter(()=>props.project.client_id)
+const salaryText=value=>formatFinanceAmount(value,props.module,null,'待填')
 const modeHints={individual:'每个项目单独结算。',monthly:'同客户、同月份项目合并制作对账单。',sub_client:'按当前子客户合并制作对账单。',special:'对账单保留独立设置，单内调整不回写项目收费。'}
 watch(()=>[model.value,model.value.salary_pricing,model.value.settlement.pricing_mode],()=>{if(!recruitment.value||model.value.settlement.pricing_mode==='fixed')return;if(model.value.salary_pricing){initializeSalaryGroups(model.value);regroupSalaries()}if(!model.value.rates.length&&(!model.value.salary_pricing||!salaryCandidates.value.length))addRate()},{immediate:true})
 const taxBases=computed(()=>[{key:'excl',value:'excl_tax',label:'不含税'},{key:'incl',value:'incl_tax',label:'含税'},...(model.value.settlement.tax_basis==='legacy'?[{key:'legacy',value:'legacy',label:'税口径未确认'}]:[])])

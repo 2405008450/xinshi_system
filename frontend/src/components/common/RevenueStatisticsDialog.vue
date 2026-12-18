@@ -54,14 +54,14 @@
         <template v-if="data">
           <section v-if="currencyReports.length" class="revenue-currency-reports">
             <p class="revenue-help">原币选项卡分别统计；“汇总”包含人民币及外币折合人民币。排名、金额筛选及同比环比采用当前选项卡的币种口径。</p>
-            <el-table :data="currencyReports" border size="small"><el-table-column prop="currency" label="币种" width="100" /><el-table-column label="本期营收"><template #default="{row}">{{row.currency}} {{revenueAmount(row.overall.amount)}}</template></el-table-column><el-table-column prop="overall.customers" label="有计费金额客户数" /></el-table>
+            <el-table :data="currencyReports" border size="small"><el-table-column prop="currency" label="币种" width="100" /><el-table-column label="本期营收"><template #default="{row}">{{row.currency}} {{revenueAmount(row.overall.amount,row.overall)}}</template></el-table-column><el-table-column prop="overall.customers" label="有计费金额客户数" /></el-table>
             <el-tabs v-model="activeCurrency" @tab-change="changeCurrencyReport"><el-tab-pane v-if="response.summary_report" name="SUMMARY" label="汇总" /><el-tab-pane v-for="report in currencyReports" :key="report.currency" :name="report.currency" :label="report.currency" /></el-tabs>
           </section>
           <StatisticsExchangeRates v-if="data.exchange_rates" :settings="data.exchange_rates" :currencies="data.currencies" />
           <el-alert v-if="data.conversion_error" type="warning" :closable="false" :title="data.conversion_error+'；汇总暂不可用，请补齐汇率后重新查询'" />
           <template v-else>
           <h4 class="revenue-period">{{data.period.label}} · {{data.period.start}} 至 {{data.period.end}} <el-tag v-if="data.partial_period" type="warning" size="small">周期未结束</el-tag></h4>
-          <div class="revenue-cards"><div><small>总营收 · {{data.currency}}</small><strong>{{revenueAmount(data.overall.amount)}}</strong><span>{{data.overall.customers}} 个有计费金额客户</span></div><div><small>同比 · {{data.last_year?.label||'无可比周期'}}</small><strong>{{revenueChange(data.overall.yoy)}}</strong><span>基期 {{revenueAmount(data.overall.yoy.amount)}} · 增减 {{revenueAmount(data.overall.yoy.difference)}}</span></div><div><small>环比 · {{data.previous?.label||'无可比周期'}}</small><strong>{{revenueChange(data.overall.mom)}}</strong><span>基期 {{revenueAmount(data.overall.mom.amount)}} · 增减 {{revenueAmount(data.overall.mom.difference)}}</span></div></div>
+          <div class="revenue-cards"><div><small>总营收 · {{data.currency}}</small><strong>{{revenueAmount(data.overall.amount,data.overall)}}</strong><span>{{data.overall.customers}} 个有计费金额客户</span></div><div><small>同比 · {{data.last_year?.label||'无可比周期'}}</small><strong>{{revenueChange(data.overall.yoy)}}</strong><span>基期 {{revenueAmount(data.overall.yoy.amount,data.overall.yoy)}} · 增减 {{revenueDifference(data.overall.yoy)}}</span></div><div><small>环比 · {{data.previous?.label||'无可比周期'}}</small><strong>{{revenueChange(data.overall.mom)}}</strong><span>基期 {{revenueAmount(data.overall.mom.amount,data.overall.mom)}} · 增减 {{revenueDifference(data.overall.mom)}}</span></div></div>
           <section v-if="data.project_type_totals" class="revenue-project-comparison" aria-label="本期项目对比">
             <h3>本期项目对比</h3>
             <el-table :data="data.project_type_totals" row-key="module" border size="small">
@@ -71,7 +71,7 @@
               <el-table-column prop="customers" label="客户数" min-width="90" align="right" />
               <el-table-column prop="orders" label="订单数" min-width="90" align="right" />
               <el-table-column :label="`总金额（${data.currency}）`" min-width="125" align="right">
-                <template #default="{row}">{{ revenueAmount(row.amount) }}</template>
+                <template #default="{row}">{{ revenueAmount(row.amount,row) }}</template>
               </el-table-column>
             </el-table>
             <CollapsibleHint><p class="revenue-help">客户数按类型去重，仅统计已关联客户。订单数含待补订单，母子订单按母单计数。总金额按所选币种及客户统计口径汇总。</p></CollapsibleHint>
@@ -81,24 +81,24 @@
           <details class="revenue-ranking-region" :open="sections.ranking" @toggle="toggleSection('ranking',$event)"><summary @click.prevent="setSection('ranking',!sections.ranking)">客户营收排名 / 周期趋势与客户跟踪</summary>
           <el-tabs v-if="sections.ranking" v-model="activeTab" @tab-change="changeRevenueTab">
             <el-tab-pane label="客户营收排名" name="ranking">
-              <div class="revenue-ranking-toolbar"><el-input v-model="filters.keyword" clearable placeholder="客户全称或简称，多关键词搜索" style="width:290px;max-width:100%" @input="queueSearch" @keyup.enter="search" /><span>匹配 {{data.total}} / {{data.ranked_customers}} 个客户 · 筛选后合计 {{data.currency}} {{revenueAmount(data.filtered_amount)}}</span></div>
+              <div class="revenue-ranking-toolbar"><el-input v-model="filters.keyword" clearable placeholder="客户全称或简称，多关键词搜索" style="width:290px;max-width:100%" @input="queueSearch" @keyup.enter="search" /><span>匹配 {{data.total}} / {{data.ranked_customers}} 个客户 · 筛选后合计 {{data.currency}} {{revenueAmount(data.filtered_amount,data.filtered_amount_scope||filteredClientId)}}</span></div>
               <CollapsibleHint><p class="revenue-help">排名按本期金额降序，同额按客户名称及编号排列；区间筛选后保留原排名。仅列出所选统计周期和所属日期范围内有项目的客户；全年或历史全部请切换统计周期。上方总营收和趋势不受排名、金额、客户关键词筛选影响。</p></CollapsibleHint>
               <StatisticsTable v-if="data.ranking_included" :rows="data.distribution_rows||data.items" :columns="rankingColumns" @filtered="rankingFiltered=$event"><template #cell="{row,column,value}">
                 <span v-if="column.key==='amount'"><RevenueOrderDetails :row="row" :query="orderDetailQuery" :period-label="data.period.label"/><RevenuePendingOrderDetails :row="row"/></span>
                 <StatisticsOrderDetails v-else-if="column.key==='order_count'" :orders="row.orders||[]" :label="value" :show-money="false"/>
                 <el-button v-else-if="column.key==='operation'" link type="primary" @click="trackClient(row.key)">跟踪</el-button><span v-else>{{value}}</span>
               </template></StatisticsTable>
-              <details class="revenue-distribution" :open="sections.customerCharts" @toggle="toggleSection('customerCharts',$event)"><summary @click.prevent="setSection('customerCharts',!sections.customerCharts)">新老客户与订单数量分布（饼图）</summary><StatisticsCustomerCharts v-if="sections.customerCharts&&data.customer_charts_included" :rows="rankingFiltered" chart-group="customers"/></details>
+              <details class="revenue-distribution" :open="sections.customerCharts" @toggle="toggleSection('customerCharts',$event)"><summary @click.prevent="setSection('customerCharts',!sections.customerCharts)">新老客户与订单数量分布（饼图）</summary><StatisticsCustomerCharts :module="orderDetailQuery.project_type" v-if="sections.customerCharts&&data.customer_charts_included" :rows="rankingFiltered" chart-group="customers"/></details>
             </el-tab-pane>
             <el-tab-pane label="周期趋势／客户跟踪" name="trend" lazy>
               <AppForm data-auto-draft="off" :model="filters" inline><el-form-item label="跟踪客户"><el-select v-model="focusClient" filterable clearable placeholder="全部客户汇总" style="width:320px;max-width:100%" @change="load"><el-option v-for="item in data.client_options" :key="item.key" :label="item.name" :value="item.key" /></el-select></el-form-item></AppForm>
               <CollapsibleHint><p class="revenue-help">{{focusName}} · {{displayedPeriod==='all'?'历史全部':'最近12个'+periodLabel}} · {{data.currency}}。鼠标移到柱形可查看金额；下表列出每期同比、环比。</p></CollapsibleHint>
-              <svg class="revenue-chart" viewBox="0 0 1000 210" role="img" :aria-label="`${focusName}营收趋势`"><line x1="30" :y1="chart.zero" x2="990" :y2="chart.zero" stroke="currentColor" opacity=".25" /><g v-for="(item,index) in chart.bars" :key="item.start"><title>{{item.label}}：{{data.currency}} {{revenueAmount(item.amount)}}</title><rect :x="42+index*79" :y="item.y" width="42" :height="Math.max(item.height,1)" rx="3" :fill="Number(item.amount)>=0?'#415a77':'#b45309'" /><text :x="63+index*79" y="199" text-anchor="middle" font-size="11">{{item.label.replace('年','/').replace('第','').replace('季度','季')}}</text></g></svg>
-              <el-table :data="data.timeline" border max-height="400"><el-table-column prop="label" label="周期" min-width="130" /><el-table-column label="日期范围" min-width="200"><template #default="{row}">{{row.start}} 至 {{row.end}}</template></el-table-column><el-table-column label="营收金额" min-width="130" align="right"><template #default="{row}">{{revenueAmount(row.amount)}}<el-tag v-if="row.missing" size="small" type="warning">待补</el-tag></template></el-table-column><el-table-column label="同比" min-width="110"><template #default="{row}">{{revenueChange(row.yoy)}}</template></el-table-column><el-table-column label="环比" min-width="110"><template #default="{row}">{{revenueChange(row.mom)}}</template></el-table-column></el-table>
+              <svg class="revenue-chart" viewBox="0 0 1000 210" role="img" :aria-label="`${focusName}营收趋势`"><line x1="30" :y1="chart.zero" x2="990" :y2="chart.zero" stroke="currentColor" opacity=".25" /><g v-for="(item,index) in chart.bars" :key="item.start"><title>{{item.label}}：{{data.currency}} {{revenueAmount(item.amount,item,trendClientId)}}</title><rect :x="42+index*79" :y="item.y" width="42" :height="Math.max(item.height,1)" rx="3" :fill="Number(item.amount)>=0?'#415a77':'#b45309'" /><text :x="63+index*79" y="199" text-anchor="middle" font-size="11">{{item.label.replace('年','/').replace('第','').replace('季度','季')}}</text></g></svg>
+              <el-table :data="data.timeline" border max-height="400"><el-table-column prop="label" label="周期" min-width="130" /><el-table-column label="日期范围" min-width="200"><template #default="{row}">{{row.start}} 至 {{row.end}}</template></el-table-column><el-table-column label="营收金额" min-width="130" align="right"><template #default="{row}">{{revenueAmount(row.amount,row,trendClientId)}}<el-tag v-if="row.missing" size="small" type="warning">待补</el-tag></template></el-table-column><el-table-column label="同比" min-width="110"><template #default="{row}">{{revenueChange(row.yoy)}}</template></el-table-column><el-table-column label="环比" min-width="110"><template #default="{row}">{{revenueChange(row.mom)}}</template></el-table-column></el-table>
             </el-tab-pane>
           </el-tabs></details>
-          <details class="revenue-tax-region" :open="sections.tax" @toggle="toggleSection('tax',$event)"><summary @click.prevent="setSection('tax',!sections.tax)">含税/不含税</summary><template v-if="sections.tax"><p class="revenue-help">沿用当前项目类型、日期、币种、客户及排名区间；税价分别汇总，特殊结算按实际结算金额计入营收，其他项目按项目计费金额计入。</p><StatisticsTaxOverview v-if="data.tax_included" :revenue-currency="data.currency" :key="taxChartKey" :periods="[{orders:data.tax_orders||[]}]" :summaries="data.tax_summaries||{}"/>
-           <details class="revenue-distribution" :open="sections.amountCharts" @toggle="toggleSection('amountCharts',$event)"><summary @click.prevent="setSection('amountCharts',!sections.amountCharts)">含税与不含税项目金额分布（饼图）</summary><StatisticsCustomerCharts v-if="sections.amountCharts&&data.amount_charts_included" :rows="data.distribution_rows||[]" chart-group="amounts"/></details>
+          <details class="revenue-tax-region" :open="sections.tax" @toggle="toggleSection('tax',$event)"><summary @click.prevent="setSection('tax',!sections.tax)">含税/不含税</summary><template v-if="sections.tax"><p class="revenue-help">沿用当前项目类型、日期、币种、客户及排名区间；税价分别汇总，特殊结算按实际结算金额计入营收，其他项目按项目计费金额计入。</p><StatisticsTaxOverview :module="orderDetailQuery.project_type" :client-id="clientId" v-if="data.tax_included" :revenue-currency="data.currency" :key="taxChartKey" :periods="[{orders:data.tax_orders||[]}]" :summaries="data.tax_summaries||{}"/>
+           <details class="revenue-distribution" :open="sections.amountCharts" @toggle="toggleSection('amountCharts',$event)"><summary @click.prevent="setSection('amountCharts',!sections.amountCharts)">含税与不含税项目金额分布（饼图）</summary><StatisticsCustomerCharts :module="orderDetailQuery.project_type" v-if="sections.amountCharts&&data.amount_charts_included" :rows="data.distribution_rows||[]" chart-group="amounts"/></details>
           </template></details>
           </template>
         </template>
@@ -121,7 +121,8 @@ import {computed,onBeforeUnmount,onMounted,reactive,ref,watch} from 'vue'
 import {getTranslationRevenue} from '@/api/translationRevenue'
 import {businessDateTimeInputValue,formatBusinessDateTime} from '@/utils/dateTime'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
-import {revenuePeriods,rankShortcuts,revenueAmount,revenueChange,normalizedRange} from '@/utils/revenueStatistics'
+import {revenuePeriods,rankShortcuts,revenueChange,normalizedRange} from '@/utils/revenueStatistics'
+import {statisticsAmountScope,statisticsMoneyText} from '@/utils/statisticsMoney'
 import {useDialogFieldSearch} from '@/composables/useDialogFieldSearch'
 import DraggableFormDialog from './DraggableFormDialog.vue'
 import DialogFieldSearchHeader from './DialogFieldSearchHeader.vue'
@@ -153,9 +154,19 @@ const sections=reactive({ranking:false,tax:false,customerCharts:false,amountChar
 function toggleSection(name,event){if(event.target===event.currentTarget)setSection(name,event.currentTarget.open)}
 function setSection(name,opened){if(sections[name]===opened)return;sections[name]=opened;if(opened){const flags={ranking:'ranking_included',tax:'tax_included',customerCharts:'customer_charts_included',amountCharts:'amount_charts_included'};if(!data.value?.[flags[name]])void load()}}
 const taxChartKey=computed(()=>`${taxChartRevision.value}:${data.value?.report_key||data.value?.currency||''}`)
-const rankingColumns=[{key:'rank',label:'排名',width:90},{key:'client_name',label:'客户名称',width:180},{key:'amount',label:'本期营收',width:160,format:row=>revenueAmount(row.amount),sort:row=>Number(row.amount)},{key:'projects',label:'计费项目数',width:130},{key:'order_count',label:'订单数（全部项目）',width:160},{key:'cohort',label:'新老客户',format:row=>({new:'新客户',old:'老客户',unknown:'未关联客户'}[row.cohort]||'未关联客户')},{key:'yoy',label:'同比',format:row=>revenueChange(row.yoy),sort:row=>Number(row.yoy?.rate??-Infinity)},{key:'mom',label:'环比',format:row=>revenueChange(row.mom),sort:row=>Number(row.mom?.rate??-Infinity)},{key:'operation',label:'操作',filter:false,sortable:false}]
+const rankingColumns=[{key:'rank',label:'排名',width:90},{key:'client_name',label:'客户名称',width:180},{key:'amount',label:'本期营收',width:160,format:row=>revenueAmount(row.amount,row),sort:row=>Number(row.amount)},{key:'projects',label:'计费项目数',width:130},{key:'order_count',label:'订单数（全部项目）',width:160},{key:'cohort',label:'新老客户',format:row=>({new:'新客户',old:'老客户',unknown:'未关联客户'}[row.cohort]||'未关联客户')},{key:'yoy',label:'同比',format:row=>revenueChange(row.yoy),sort:row=>Number(row.yoy?.rate??-Infinity)},{key:'mom',label:'环比',format:row=>revenueChange(row.mom),sort:row=>Number(row.mom?.rate??-Infinity)},{key:'operation',label:'操作',filter:false,sortable:false}]
 
 const orderDetailQuery = ref({})
+const trendClientId=computed(()=>data.value?.client_options?.find(item=>item.key===data.value?.focus_client)?.id||props.clientId)
+const filteredClientId=computed(()=>props.clientId||(data.value?.total===1?data.value.items?.[0]?.client_id:null))
+function revenueDifference(baseline){
+  const sources=[data.value.overall,baseline].filter(row=>row.amount_modules?.length)
+  return revenueAmount(baseline.difference,statisticsAmountScope(sources,orderDetailQuery.value.project_type,props.clientId))
+}
+function revenueAmount(value,scope,clientId=props.clientId){
+  const source=clientId&&typeof scope==='object'&&!scope?.client_id?{...scope,client_id:clientId}:scope
+  return statisticsMoneyText(value,source||clientId,orderDetailQuery.value.project_type)
+}
 let timer, controller, pendingKey, sequence = 0
 const currencies=computed(()=>[...new Set([filters.currency,...(response.value?.currencies||['CNY'])])].filter(code=>code!=='ALL'))
 const advancedCount=computed(()=>[filters.rankMin,filters.rankMax,filters.amountMin,filters.amountMax].filter(v=>v!=null&&v!=='').length)

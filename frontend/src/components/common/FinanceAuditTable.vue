@@ -24,13 +24,13 @@
           <span v-else-if="customOperations">{{row.projects[0].orderNo}} · {{row.projects[0].projectName}}</span><el-button v-else link type="primary" @click="emit('price',row.projects[0])">{{row.projects[0].projectName}}</el-button>
           <FinancePageSplitHint :row="row" />
         </div>
-        <template v-else-if="column.key==='amount'"><slot name="amount" :row="row"><template v-if="row.methods.includes('special')||row.unit.mode==='special'||row.unit.invoice_scope==='special'"><strong>实际结算金额</strong><div>{{Object.keys(row.amounts).length?money(row.amounts):'待结算'}}</div></template><FinanceAmountCell v-else project-label="应收金额" :excl="row.excl" :incl="row.incl" :project="row.amounts"/></slot><small v-if="row.type==='statement'&&row.subClients.length>1" class="audit-secondary">整份对账单金额，仅列一次</small></template>
+        <template v-else-if="column.key==='amount'"><slot name="amount" :row="row"><template v-if="row.methods.includes('special')||row.unit.mode==='special'||row.unit.invoice_scope==='special'"><strong>实际结算金额</strong><div>{{Object.keys(row.amounts).length?money(row,row.amounts):'待结算'}}</div></template><FinanceAmountCell v-else :module="row.module||module" :client-id="row.customerId" project-label="应收金额" :excl="row.excl" :incl="row.incl" :project="row.amounts"/></slot><small v-if="row.type==='statement'&&row.subClients.length>1" class="audit-secondary">整份对账单金额，仅列一次</small></template>
         <template v-else-if="column.key==='paymentStatus'">
           <strong v-if="row.units?.length>1&&row.units.some(possibleDepositRefund)" style="color:var(--el-color-danger)">{{auditPaymentStatus(row)}}</strong>
           <IncomingStatus v-else :row="row.unit">{{auditPaymentStatus(row)||'-'}}</IncomingStatus>
         </template>
-        <span v-else-if="column.key==='received'">{{money(row.received)}}<br/><small>待收金额　{{money(Object.fromEntries(Object.entries(row.amounts||{}).map(([c,v])=>[c,Math.max(0,Number(v)-Number(row.received?.[c]||0)).toFixed(2)])))}}</small></span>
-        <span v-else-if="column.key==='difference'">{{money(row.difference)}}</span>
+        <span v-else-if="column.key==='received'">{{money(row,row.received)}}<br/><small>待收金额　{{formatFinanceGapMoney(auditOutstanding(row),row.module||module,'待补',row.customerId,'total','实际待收')}}</small></span>
+        <span v-else-if="column.key==='difference'">{{formatFinanceGapMoney(row.difference,row.module||module,'待补',row.customerId)}}</span>
         <span v-else-if="column.key==='manager'">{{[...new Set(row.projects.flatMap(project=>project.clientPrimaryManagerNames||[]).filter(Boolean))].join('、')||'未分配'}}</span>
         <span v-else-if="column.key==='period'">{{periods(row)}}</span>
         <span v-else-if="column.key==='filled'">{{(row.module||module)==='recruitment'?'人数':'工作量'}}：{{row.projects.every(project=>project.wordCountFilled)?'已填':'未填'}} · 单价：{{row.projects.every(project=>project.unitPriceFilled)?'已填':'未填'}}</span>
@@ -43,17 +43,19 @@
     </OrderedTableColumns>
     <slot name="operations"/>
     <el-table-column v-if="!collection&&!customOperations" label="操作" fixed="right" width="130"><template #default="{row}"><el-button v-if="row.methods.includes('special')" link type="primary" @click="emit('statement',statementTarget(row))">特殊结算</el-button><el-button v-else link type="primary" @click="emit('price',row.projects[0])">价格与付款</el-button></template></el-table-column>
-    <el-table-column v-if="!collection&&!customOperations" label="详情" fixed="right" width="100"><template #default="{row}"><el-popover trigger="click" placement="left" :width="760" :title="row.customerName+'详情'"><template #reference><el-button link>查看详情</el-button></template><div class="audit-details"><el-descriptions :column="2" border size="small"><el-descriptions-item label="客户">{{row.customerName}}</el-descriptions-item><el-descriptions-item label="子客户">{{row.subClients.map(child=>child.name).join('、')||'-'}}</el-descriptions-item><el-descriptions-item label="对账单/合并/项目">{{row.label}}</el-descriptions-item><el-descriptions-item label="项目计费金额">{{money(row.amounts)}}</el-descriptions-item></el-descriptions><div v-for="project in row.projects" :key="project.id" class="audit-detail-project"><span>{{project.orderNo}} · </span><el-button link type="primary" @click="emit('price',project)">{{project.projectName}}</el-button></div></div></el-popover></template></el-table-column>
+    <el-table-column v-if="!collection&&!customOperations" label="详情" fixed="right" width="100"><template #default="{row}"><el-popover trigger="click" placement="left" :width="760" :title="row.customerName+'详情'"><template #reference><el-button link>查看详情</el-button></template><div class="audit-details"><el-descriptions :column="2" border size="small"><el-descriptions-item label="客户">{{row.customerName}}</el-descriptions-item><el-descriptions-item label="子客户">{{row.subClients.map(child=>child.name).join('、')||'-'}}</el-descriptions-item><el-descriptions-item label="对账单/合并/项目">{{row.label}}</el-descriptions-item><el-descriptions-item label="项目计费金额">{{money(row,row.amounts)}}</el-descriptions-item></el-descriptions><div v-for="project in row.projects" :key="project.id" class="audit-detail-project"><span>{{project.orderNo}} · </span><el-button link type="primary" @click="emit('price',project)">{{project.projectName}}</el-button></div></div></el-popover></template></el-table-column>
   </el-table>
 </template>
 <script setup>
+import {formatFinanceMoney} from '@/utils/financeAmountDisplay'
+import {formatFinanceGapMoney} from '@/utils/financeGap'
 import IncomingStatus from '@/components/common/IncomingStatus.vue'
 import {ledgerTypes} from '@/utils/ledgerTypes'
 import FinancePageSplitHint from './FinancePageSplitHint.vue'
 import FinanceAmountCell from '@/components/common/FinanceAmountCell.vue'
 import {invoiceStatusLabels} from '@/utils/documentRequirements'
 import {computed,reactive} from 'vue'
-import {auditPaymentStatus,auditNoteRows,auditCustomerSpans,auditSubClientSpans} from '@/utils/financeAuditRows'
+import {auditPaymentStatus,auditNoteRows,auditCustomerSpans,auditSubClientSpans,auditOutstanding} from '@/utils/financeAuditRows'
 import {financeCustomerCellBorder} from '@/utils/financeCustomerBorders'
 import {settlementModeLabels as modes} from '@/utils/settlementModes'
 import {paymentStatusFilterOptions,possibleDepositRefund} from '@/utils/paymentConfirmation'
@@ -72,13 +74,13 @@ function filterDefinition(column){
 const expanded=reactive({})
 const pricing=computed(()=>({fixed:'固定收费',metric:props.module==='recruitment'?'按人数':'按工作量',workload:props.module==='recruitment'?'按人数':'按工作量',aggregate:'子订单汇总'}))
 const get=(row,key)=>row[key]??row[key.replace(/[A-Z]/g,letter=>'_'+letter.toLowerCase())]
-const money=values=>Object.entries(values||{}).map(([currency,value])=>`${currency} ${value}`).join(' / ')||'待补'
+const money=(row,values)=>formatFinanceMoney(values,row.module||props.module,'待补',row.customerId)
 const customerSpans=computed(()=>auditCustomerSpans(props.rows))
 const subClientSpans=computed(()=>auditSubClientSpans(props.rows))
 function span({rowIndex,column}){const count=column.property==='customer'?customerSpans.value[rowIndex]:!props.collection&&column.property==='subClient'?subClientSpans.value[rowIndex]:1;return count?[count,1]:[0,0]}
 function cellBorder(context){return financeCustomerCellBorder(props.rows,context.rowIndex,span(context)[0])}
 function periods(row){return [...new Set(row.projects.map(project=>{const value=project.secondBillingPeriod||project.firstBillingPeriod;return value?.month?`${value.month} · ${value.number?'第'+value.number+'期':'未分账期'}`:'-'}))].join('、')}
-function statementTarget(row){const first=row.projects[0];return {...first,invoiceScope:row.unit.invoice_scope||'standard',id:first.id,statementBoardId:row.boardId,billingMonth:row.months[0]||first.billingMonth,statementStatus:[{boardId:row.boardId,clientId:row.customerId,months:row.months}],statement_board_id:row.boardId,statementBoardClientId:row.customerId,auditStatementMode:get(row.unit,'paymentMethod')||row.unit.mode||first.paymentMethod,client_id:row.customerId,order_no:first.orderNo}}
+function statementTarget(row){const first=row.projects[0];return {...first,module:row.module,invoiceScope:row.unit.invoice_scope||'standard',id:first.id,statementBoardId:row.boardId,billingMonth:row.months[0]||first.billingMonth,statementStatus:[{boardId:row.boardId,clientId:row.customerId,months:row.months}],statement_board_id:row.boardId,statementBoardClientId:row.customerId,auditStatementMode:get(row.unit,'paymentMethod')||row.unit.mode||first.paymentMethod,client_id:row.customerId,order_no:first.orderNo}}
 </script>
 <style scoped>
 .audit-projects{display:flex;flex-direction:column;align-items:flex-start;gap:6px;margin-top:6px}.audit-projects .el-button+.el-button{margin-left:0}.audit-settlement .el-button{white-space:normal;text-align:left;line-height:1.6;height:auto}.audit-secondary{display:block;color:var(--el-text-color-secondary);font-size:12px}.audit-unbilled{color:#b45309;font-size:12px}.audit-details{max-height:560px;overflow:auto;overflow-wrap:anywhere}.audit-detail-project{margin-top:8px;overflow-wrap:anywhere}

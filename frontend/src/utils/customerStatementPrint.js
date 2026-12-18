@@ -10,6 +10,12 @@ export const statementPrintStyles=`
 .statement-table thead{display:table-header-group;break-inside:avoid;page-break-inside:avoid;break-after:avoid;page-break-after:avoid}
 .statement-table thead tr,.statement-table thead th{break-inside:avoid;page-break-inside:avoid;break-after:avoid;page-break-after:avoid}
 .statement-table tbody tr{break-inside:avoid;page-break-inside:avoid}
+.statement-table .statement-price-summary td{padding-block:6px;border-block-color:#d9dfe6;border-inline-color:transparent}
+.statement-table .statement-price-summary td:first-child{border-left-color:#888}
+.statement-table .statement-price-summary td:last-child{border-right-color:#888}
+.statement-table .statement-price-label{text-align:right;padding-right:22px}
+.statement-table .statement-price-value{text-align:right;font-variant-numeric:tabular-nums}
+.statement-price-summary{break-before:avoid;page-break-before:avoid}
 .statement-table-wrap{overflow:visible!important}
 .statement-table thead,.statement-table thead tr,.statement-table thead th{position:static!important;transform:none!important;top:auto!important;bottom:auto!important}
 .statement-table tfoot{display:table-row-group;font-weight:bold}.statement-table tfoot td{height:56px}.statement-total-summary{display:flex;justify-content:space-between;align-items:center;gap:12px}.statement-issue-date{font-size:9px;font-weight:400;color:#64748b;text-align:left}.statement-total-label{text-align:right!important;padding-right:20px!important;border-left:0!important;border-bottom:0!important}

@@ -25,6 +25,7 @@
 </template>
 
 <script setup>
+import {formatFinanceUnitPrice} from '@/utils/financeAmountDisplay'
 import {computed,ref} from 'vue'
 import {ElMessage} from 'element-plus'
 import {getCustomerFinanceProject,saveCustomerFinanceProject} from '@/api/translationCustomerFinance'
@@ -43,7 +44,8 @@ const visible=ref(false),busy=ref(false),error=ref(''),context=ref(null),pickerR
 const find=(node,id)=>node.id===id?node:(node.children||[]).map(child=>find(child,id)).find(Boolean)
 const references=computed(()=>(context.value?.data.referencePrices?.items||[]).filter(reference=>expectedOrderPrices(context.value?.node.prices,context.value?.node.languagePair,context.value?.node.wordCountMatrix).some(price=>priceMatch(reference,price,context.value?.node.wordCountMatrix).matched)))
 const subReferences=computed(()=>(context.value?.data.subClientReferencePrices?.items||[]).filter(reference=>expectedOrderPrices(context.value?.node.prices,context.value?.node.languagePair,context.value?.node.wordCountMatrix).some(price=>priceMatch(reference,price,context.value?.node.wordCountMatrix).matched)))
-const describeRates = rows => rows.map(row => `${row.languagePair} ${taxPriceSummary(row.taxPrices, row.currency, `${row.unitSize}单位`, false) || `${row.currency} ${row.amount} / ${row.unitSize}`}`).join('；') || '暂无匹配单价'
+const displayPrice=value=>formatFinanceUnitPrice(value,'translation','—',props.row)
+const describeRates = rows => rows.map(row => `${row.languagePair} ${taxPriceSummary(row.taxPrices, row.currency, `${row.unitSize}单位`, false, displayPrice) || `${row.currency} ${displayPrice(row.amount)} / ${row.unitSize}`}`).join('；') || '暂无匹配单价'
 const hasConflict=computed(()=>context.value?.node.prices?.some(price=>hasCustomerRateConflict(
   price,preferredCustomerRates(references.value,subReferences.value),context.value.node.wordCountMatrix)))
 async function readCurrent(){

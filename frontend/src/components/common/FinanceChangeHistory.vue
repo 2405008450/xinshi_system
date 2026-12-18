@@ -5,8 +5,8 @@
   <el-collapse v-model="expanded"><el-collapse-item v-for="event in items" :key="event.id" :name="event.id" :title="`${orderNo||''} · 第${event.revision}次 · ${event.actor_name||'—'} · ${formatBusinessDateTime(event.created_at)}`">
    <div class="finance-history-comparison"><section v-for="[title,data] in [['修改前',event.before||{}],['修改后',event.after||{}]]" :key="title"><h4>{{title}}</h4>
     <p v-if="data.settlement">结算模式：{{modes[data.settlement.payment_method]||'未设置'}} · 计价方式：{{data.aggregate_children===true?'子订单汇总':data.settlement.pricing_mode==='fixed'?'固定收费':module==='recruitment'?'人数':'工作量'}}</p>
-    <pre>{{financeSummary(data,module)}}</pre>
-    <template v-if="data.salary_pricing"><p v-for="(rate,index) in data.rates||[]" :key="index">{{rate.direction||'招聘服务费'}} · {{rate.project_subtype||'未关联项目子类型'}} · {{(rate.salary_period||data.salary_period)==='annual'?'年薪':'月薪'}} {{rate.salary_basis??data.salary_basis??'待填写'}} × {{rate.salary_multiplier??data.salary_multiplier??'待填写'}} 倍 · {{rate.quantity??'待填写'}} 人</p></template>
+    <pre>{{financeSummary(data,module,clientId)}}</pre>
+    <template v-if="data.salary_pricing"><p v-for="(rate,index) in data.rates||[]" :key="index">{{rate.direction||'招聘服务费'}} · {{rate.project_subtype||'未关联项目子类型'}} · {{(rate.salary_period||data.salary_period)==='annual'?'年薪':'月薪'}} {{formatFinanceAmount(rate.salary_basis??data.salary_basis,module,null,'待填写','total',clientId)}} × {{rate.salary_multiplier??data.salary_multiplier??'待填写'}} 倍 · {{rate.quantity??'待填写'}} 人</p></template>
     <template v-if="data.settlement"><p>报价单：{{data.settlement.quotation_required?'需':'无需'}} · 对账单：{{data.settlement.statement_required?'需':'无需'}} · 发票：{{typeof data.settlement.invoice_requirement_override==='boolean'?(data.settlement.invoice_requirement_override?'需':'无需'):'按计费口径自动判断'}}</p><p v-for="[key,label] in [['quotation','报价单'],['statement','对账单'],['invoice','发票']]" :key="key">{{label}}说明：{{data.settlement.document_notes?.[key]||'—'}}</p><p>客户说明：{{data.settlement.customer_explanation||'—'}}</p></template>
    </section></div>
   </el-collapse-item></el-collapse>
@@ -19,10 +19,11 @@ import {onBeforeUnmount,ref,watch} from 'vue'
 import api from '@/api'
 import CollapsibleHint from './CollapsibleHint.vue'
 import {formatBusinessDateTime} from '@/utils/dateTime'
+import {formatFinanceAmount} from '@/utils/financeAmountDisplay'
 import {financeSummary} from '@/utils/interpretationCustomerFinance'
 import {translationSettlementModeLabels as modes} from '@/utils/settlementModes'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
-const props=defineProps({module:{type:String,required:true},projectId:{type:String,required:true},orderNo:String,scope:{type:String,default:'project'}})
+const props=defineProps({clientId:[String,Number],module:{type:String,required:true},projectId:{type:String,required:true},orderNo:String,scope:{type:String,default:'project'}})
 const items=ref([]),total=ref(0),page=ref(1),pageSize=ref(10),loading=ref(false),error=ref(''),expanded=ref([])
 let controller,sequence=0
 async function load(){controller?.abort();if(!props.projectId)return;const request=controller=new AbortController(),current=++sequence;loading.value=true;error.value='';expanded.value=[]

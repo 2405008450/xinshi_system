@@ -4,10 +4,26 @@ from uuid import UUID
 from fastapi import HTTPException
 
 
+def invoice_project_scope(query, model, client_id=None):
+    """只查经理可见的项目 ID 和所属母客户，子客户订单也按母客户读取工作区。"""
+    from models import SubClient
+    from sqlalchemy import func
+
+    owner = func.coalesce(model.client_id, SubClient.parent_client_id)
+    if client_id:
+        query = query.filter(owner == client_id)
+    allowed, clients = set(), set()
+    for uid, parent in query.with_entities(model.id, owner):
+        if parent:
+            allowed.add(str(uid))
+            clients.add(parent)
+    return allowed, clients
+
+
 def documents(db,user,module,client_id=None,manager_ids=None,only_mine=False,manager_basis='customer',excluded_customers=''):
     if module=='translation':
         from customer_statement_workspace import special_invoice_documents
-        return special_invoice_documents(months=None,client_id=client_id,manager_ids=manager_ids,only_mine=only_mine,
+        return special_invoice_documents(months=None,client_id=client_id,manager_ids=manager_ids,only_mine=only_mine,compact=True,
             client_manager=None,manager_basis=manager_basis,excluded_customers=excluded_customers,db=db,user=user)['items']
     import business_finance_source as sources
     from business_special_statements import documents as read
@@ -105,6 +121,9 @@ def mirror(db,user,module,unit,invoice,payload):
 def write_board_invoice(db,board,data,user):
     from invoice_lifecycle_state import write_invoice
     from annotation_progress_time import business_now
+    if (board.get('invoice') or {}).get('multi_request_id'):
+        from fastapi import HTTPException
+        raise HTTPException(409,'该单据已合开发票，请从财务管理的发票窗口同步维护全部结算单元')
     value=write_invoice(normalized(board.get('invoice')),{'invoice_status':data['status'],'proofs':data.get('proofs','')},user,business_now())
     value.update(status=value['invoice_status'],subject_key=data.get('subject_key'),actor_name=user.full_name or user.username,updated_at=business_now().isoformat())
     board['invoice']=value

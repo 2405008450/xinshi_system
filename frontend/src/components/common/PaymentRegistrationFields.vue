@@ -1,8 +1,8 @@
 <template>
 <section class="payment-registration-fields" data-dialog-field-search-group>
-        <RegisteredPaymentReviews v-if="confirmation?.incomingReviews?.length" :reviews="confirmation.incomingReviews"/>
+        <RegisteredPaymentReviews :client-id="clientId" :module="module" v-if="confirmation?.incomingReviews?.length" :reviews="confirmation.incomingReviews"/>
         <el-alert v-if="incomingMatched&&confirmation?.receiptProofs" :type="refund||confirmation.receiptProofs.includes('需人工核对')?'error':'success'" :title="confirmation.receiptProofs" :closable="false"/>
-        <PaymentConfirmationFields :history-url="historyUrl" :section-prefix="sectionPrefix" :pricing-mode="form.pricingMode" :billing-tax-mode="effectiveBillingTaxMode(form)" :draft-totals="effectiveDraftTotals" :summary-label="summaryLabel" :model-value="confirmation" :project-id="projectId" :details-in-payments="depositSelected" :payments="payments" :prefix="prefix" @update:model-value="updateConfirmation" @reference-change="updateReference">
+        <PaymentConfirmationFields :client-id="clientId" :module="module" :history-url="historyUrl" :section-prefix="sectionPrefix" :pricing-mode="form.pricingMode" :billing-tax-mode="effectiveBillingTaxMode(form)" :draft-totals="effectiveDraftTotals" :summary-label="summaryLabel" :model-value="confirmation" :project-id="projectId" :details-in-payments="depositSelected" :payments="payments" :prefix="prefix" @update:model-value="updateConfirmation" @reference-change="updateReference">
           <template #actions><slot name="actions" /></template>
           <template v-if="matchOrders.length" #match-full>
             <el-button :disabled="incomingMatched" @click="openMatch()">{{matchLabel}}</el-button>
@@ -36,13 +36,13 @@
           <el-form-item v-if="currencyOptions" label="付款币种"><el-select v-model="item.currency" :disabled="item.incoming_matched" @change="syncFromDetails"><el-option v-for="currency in currencyOptions" :key="currency" :value="currency" /></el-select></el-form-item>
           <el-form-item v-else-if="showReceiptCurrency" label="付款币种"><ReadonlyField :model-value="item.currency || confirmation.fullPaymentCurrency || 'CNY'" source="auto" /></el-form-item>
           <el-row :gutter="12">
-            <el-col :xs="12" :md="6"><el-form-item label="阶段"><ReadonlyField v-if="item.incoming_matched||(index===0&&depositSelected)" :model-value="item.incoming_matched?stageLabels[item.stage_type]:'定金'" source="auto" /><el-select v-else v-model="item.stage_type" @change="syncFromDetails"><el-option label="中期款" value="mid" /><el-option label="尾款" value="final" :disabled="hasFinal && item.stage_type!=='final'" /></el-select></el-form-item></el-col>
+            <el-col :xs="12" :md="6"><el-form-item label="阶段"><ReadonlyField v-if="item.incoming_matched||(index===0&&depositSelected)" :model-value="item.incoming_matched?stageLabels[item.stage_type]+(item.mid_no||''):'定金'" source="auto" /><el-select v-else v-model="item.stage_type" @change="syncFromDetails"><el-option label="中期款" value="mid" /><el-option label="尾款" value="final" :disabled="hasFinal && item.stage_type!=='final'" /></el-select></el-form-item></el-col>
             <el-col :xs="12" :md="6"><el-form-item label="期次"><ReadonlyField :model-value="String(index+1)" source="auto" /></el-form-item></el-col>
-            <el-col :xs="12" :md="6"><el-form-item label="预定金额"><el-input-number v-model="item.planned_amount" :disabled="item.incoming_matched" :min="0" :precision="2" :controls="false" /></el-form-item></el-col>
+            <el-col :xs="12" :md="6"><el-form-item label="预定金额"><FinanceNumberInput :module="module" :client-id="clientId" v-model="item.planned_amount" :disabled="item.incoming_matched" :min="0" :precision="2" :controls="false" /></el-form-item></el-col>
             <el-col :xs="12" :md="6">
               <el-form-item label="实际金额" :prop="`paymentDraft.${index}.actual_amount`"
                 :rules="hasFinal&&!item.incoming_matched?[{required:true,type:'number',message:'登记尾款后请填写每次实际金额',trigger:'change'}]:[]">
-                <el-input-number v-model="item.actual_amount" :disabled="item.incoming_matched" @change="syncFromDetails" :min="0" :precision="2" :controls="false" />
+                <FinanceNumberInput :module="module" :client-id="clientId" v-model="item.actual_amount" :disabled="item.incoming_matched" @change="syncFromDetails" :min="0" :precision="2" :controls="false" />
                 <div v-if="matchOrders.length" class="payment-detail-match">
                   <el-button link type="primary" :disabled="item.incoming_matched" @click="openMatch(item)">{{matchLabel}}</el-button>
                   <span v-if="item.matched_order_ids?.length">已选 {{item.matched_order_ids.length}} 笔 · {{matchTotalsLabel(item.matched_order_ids)}}</span>
@@ -63,12 +63,14 @@
         </template>
 
         <slot name="footer" />
-        <PaymentOrderMatchDialog v-if="matching" :title="matchLabel" :orders="matchOrders"
+        <PaymentOrderMatchDialog :client-id="clientId" :module="module" v-if="matching" :title="matchLabel" :orders="matchOrders"
           :order-ids="matching.ids" :currency="matching.currency" @close="matching=null" @apply="applyMatch" />
 </section>
 </template>
 
 <script setup>
+import FinanceNumberInput from '@/components/common/FinanceNumberInput.vue'
+import {formatFinanceAmount} from '@/utils/financeAmountDisplay'
 import PaymentProofFields from './PaymentProofFields.vue'
 import RegisteredPaymentReviews from './RegisteredPaymentReviews.vue'
 import {computed,ref,watch} from 'vue'
@@ -81,7 +83,7 @@ import TranslationSettlementNumbers from './TranslationSettlementNumbers.vue'
 import {collectMatchTotals,formatMatchTotals} from '@/utils/paymentOrderMatching'
 import {fullDepositRefundOption,possibleDepositRefund,paymentConfirmationForm,fixFirstDepositStage,clearPaymentSelection} from '@/utils/paymentConfirmation'
 const form=defineModel({type:Object,required:true})
-const props=defineProps({sectionPrefix:{type:String,default:''},projectId:String,draftTotals:{type:Array,default:null},summaryLabel:String,prefix:{type:String,default:'paymentConfirmation'},canConfirm:Boolean,confirmDisabled:Boolean,matchOrders:{type:Array,default:()=>[]},matchLabel:String,historyUrl:{type:String,default:''},currencyOptions:{type:Array,default:null},showDepositCurrency:{type:Boolean,default:true}})
+const props=defineProps({module:{type:String,default:'translation'},clientId:[String,Number],sectionPrefix:{type:String,default:''},projectId:String,draftTotals:{type:Array,default:null},summaryLabel:String,prefix:{type:String,default:'paymentConfirmation'},canConfirm:Boolean,confirmDisabled:Boolean,matchOrders:{type:Array,default:()=>[]},matchLabel:String,historyUrl:{type:String,default:''},currencyOptions:{type:Array,default:null},showDepositCurrency:{type:Boolean,default:true}})
 const emit=defineEmits(['confirm-payment'])
 const confirmation=computed({get:()=>form.value.paymentConfirmation,set:value=>{form.value.paymentConfirmation=value}})
 const payments=computed({get:()=>form.value.paymentDraft||[],set:value=>{form.value.paymentDraft=value}})
@@ -103,7 +105,7 @@ function confirmPayment(item){
 }
 const matching=ref(null)
 const matchTotals=ids=>collectMatchTotals(props.matchOrders,new Set(ids))
-const matchTotalsLabel=ids=>formatMatchTotals(matchTotals(ids))
+const matchTotalsLabel=ids=>formatMatchTotals(matchTotals(ids),props.module,props.clientId)
 const effectiveDraftTotals=computed(()=>{
   const ids=confirmation.value?.matchedOrderIds
   if(!isFull.value||!ids?.length||!props.matchOrders.length)return props.draftTotals
@@ -126,7 +128,7 @@ function applyMatch(ids){
 const hasFinal=computed(()=>depositSelected.value&&payments.value.some(item=>item.stage_type==='final'))
 const cents=value=>BigInt(Number(value||0).toFixed(2).replace('.',''))
 const totalCents=key=>payments.value.reduce((sum,item)=>sum+cents(item[key]),0n)
-const formatCents=value=>`${value/100n}.${String(value%100n).padStart(2,'0')}`
+const formatCents=value=>formatFinanceAmount(`${value/100n}.${String(value%100n).padStart(2,'0')}`,props.module,2,'-','total',props.clientId)
 function total(key){
   if(!props.currencyOptions&&!showReceiptCurrency.value)return formatCents(totalCents(key))
   const sums=new Map()
@@ -134,7 +136,7 @@ function total(key){
     const currency=row.currency||confirmation.value.fullPaymentCurrency||'CNY'
     sums.set(currency,(sums.get(currency)||0n)+cents(row[key]))
   }
-  return [...sums].map(([currency,value])=>`${currency} ${formatCents(value)}`).join(' / ')||'0.00'
+  return [...sums].map(([currency,value])=>`${currency} ${formatCents(value)}`).join(' / ')||formatCents(0n)
 }
 const paymentStatus=computed(()=>hasFinal.value?'尾款核对（实收金额）':payments.value.some(row=>Number(row.actual_amount)>0)?'已付定金／部分付款':'已确认定金（待补充明细）')
 function addPayment(){if(!depositSelected.value||terminalIncoming.value||payments.value.length>=100)return;const stage=payments.value.length?'mid':'deposit';payments.value=[...payments.value,{...(props.currencyOptions?{currency:confirmation.value.fullPaymentCurrency||'CNY'}:{}),stage_type:stage,stage_no:payments.value.length+1,planned_amount:undefined,actual_amount:undefined,payment_time:null,payment_method:confirmation.value.paymentAccount||'',proofs:payments.value.length?'':confirmation.value.proofs||''}]}

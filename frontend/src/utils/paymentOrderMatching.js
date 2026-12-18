@@ -1,3 +1,4 @@
+import {formatFinanceAmount} from './financeAmountDisplay.js'
 import {isSplitSource,pricingAmounts} from './financePageSplit.js'
 
 export function paymentMatchOrders(order){
@@ -27,6 +28,6 @@ export function collectMatchTotals(orders,ids){
   return Object.fromEntries(Object.entries(cents).map(([currency,value])=>[currency,(value/100).toFixed(2)]))
 }
 
-export function formatMatchTotals(totals){
-  return Object.entries(totals||{}).map(([currency,amount])=>`${currency} ${Number(amount).toFixed(2)}`).join('\n')||'—'
+export function formatMatchTotals(totals,module='translation',clientId=null){
+  return Object.entries(totals||{}).map(([currency,amount])=>`${currency} ${formatFinanceAmount(amount,module,2,'-','total',clientId)}`).join('\n')||'—'
 }

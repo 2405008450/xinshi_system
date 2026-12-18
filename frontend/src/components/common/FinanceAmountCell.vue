@@ -14,9 +14,12 @@
 import {computed,watch} from 'vue'
 import ReadonlyField from './ReadonlyField.vue'
 import {normalizeBillingBasis,resolveAutoFinanceBasis,singleFilledFinanceBasis} from '@/utils/financeAmountBasis'
+import {formatFinanceAmount} from '@/utils/financeAmountDisplay'
 import {discountLines} from '@/utils/interpretationCustomerFinance'
-const lines=computed(()=>discountLines(props.discountOrder?.payload,props.discountOrder?.module, basis.value,props.discountOrder))
-const props=defineProps({projectLabel:{type:String,default:'项目计费金额'},discountOrder:Object,excl:[Object,String,Number],incl:[Object,String,Number],project:[Object,String,Number],tabs:Boolean,projectFollowsBasis:Boolean,billingBasis:String,resetKey:[String,Number,Boolean,Object]})
+const lines=computed(()=>discountLines(props.discountOrder?.payload,moduleKey.value, basis.value,props.discountOrder,client.value))
+const props=defineProps({clientId:[String,Number],module:String,kind:{type:String,default:'total'},projectLabel:{type:String,default:'项目计费金额'},discountOrder:Object,excl:[Object,String,Number],incl:[Object,String,Number],project:[Object,String,Number],tabs:Boolean,projectFollowsBasis:Boolean,billingBasis:String,resetKey:[String,Number,Boolean,Object]})
+const client=computed(()=>props.clientId||props.discountOrder?.client_id||props.discountOrder?.clientId)
+const moduleKey=computed(()=>props.module||props.discountOrder?.module||'translation')
 const currencyLabel=computed(()=>{const codes=[...new Set([props.excl,props.incl].flatMap(value=>value&&typeof value==='object'?Object.keys(value):[]))];return codes.length===1?' '+codes[0]:''})
 const basis=defineModel('basis',{type:String,default:'excl'})
 const billingBasisValue=computed(()=>normalizeBillingBasis(props.billingBasis))
@@ -38,6 +41,12 @@ watch(
   },
   {immediate:true},
 )
-function money(value){if(value==null||value==='')return '待计算';if(typeof value!=='object')return String(value);return Object.entries(value).filter(([,v])=>v!=null&&v!=='').map(([c,v])=>c+' '+Number(v).toFixed(2)).join('；')||'待计算'}
+function money(value){
+  const display=amount=>formatFinanceAmount(amount,moduleKey.value,null,'待计算',props.kind,client.value)
+  if(value==null||value==='')return '待计算'
+  if(typeof value!=='object')return Number.isFinite(Number(value))?display(value):String(value)
+  return Object.entries(value).filter(([,amount])=>amount!=null&&amount!=='')
+    .map(([currency,amount])=>currency+' '+display(amount)).join('；')||'待计算'
+}
 </script>
 <style scoped>.finance-unified-amount{display:grid;gap:8px;min-width:0}.finance-project-amount{font-size:12px;line-height:1.6;overflow-wrap:anywhere}.finance-total-basis-tabs :deep(.el-tabs__header){margin-bottom:8px}.finance-total-basis-tabs :deep(.el-tabs__content){display:none}.finance-unified-amount--tabs :deep(.currency-totals),.finance-unified-amount--tabs :deep(.finance-settlement-grid){grid-template-columns:minmax(0,1fr)}.finance-unified-amount--tabs :deep(.finance-total-heading){display:none}</style>

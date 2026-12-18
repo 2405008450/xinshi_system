@@ -186,7 +186,9 @@ def finance_context(scope, entity, available, row, reference=None, *, include_qu
         from business_finance_payment import registration
         payload['payment_registration'] = registration(payload)
         result['invoice']=InterpretationInvoice.model_validate(invoice or {}).model_dump(mode='json')
+        display_client_id = entity.client_id or (entity.sub_client.parent_client_id if entity.sub_client else None)
         result.update(id=str(entity.id), order_no=entity.order_no, project_name=entity.project_name,
+                      client_id=str(display_client_id) if display_client_id else None,
                       client_short_name=entity.client_short_name or entity.client_full_name,
                       parent_client_short_name=entity.parent_client_short_name,
                       sub_client_name=entity.sub_client_name,
@@ -198,7 +200,6 @@ def finance_context(scope, entity, available, row, reference=None, *, include_qu
             result['quotation'] = quotation
         if entity.client_id and available:
             result['reference_rates'] = reference.payload.get('rates', []) if reference else []
-            result['client_id'] = str(entity.client_id)
             result['library_revision'] = reference.revision if reference else 0
             if not row or 'rates' not in row.payload:
                 from customer_finance_sync import oral_defaults
@@ -499,11 +500,15 @@ def page(excluded_customers:str='',manager_basis:Literal['customer','project','e
                            ('totals_incl_tax', incl), ('billing_totals', billed)]:
             for currency, amount in item[field].items():
                 acc[currency] = acc.get(currency, Decimal(0)) + Decimal(amount)
+    # 小计使用筛选后全部项目的母客户，翻页不能改变显示位数。
+    owners = {item.get('client_id') for item in items}
+    summary_client_id = owners.pop() if len(owners) == 1 else None
     selected_items=items[skip:skip+limit]
     if summary_only:
         from finance_disclosure_summary import finance_disclosure_summary
         selected_items=[finance_disclosure_summary(item) for item in selected_items]
-    return dict(items=selected_items, periods=periods, total=len(items), totals={k:str(v) for k,v in totals.items()},
+    return dict(items=selected_items, periods=periods, total=len(items), summary_client_id=summary_client_id,
+                totals={k:str(v) for k,v in totals.items()},
                 adjusted_totals={k:str(v) for k,v in adjusted.items()}, totals_excl_tax={k:str(v) for k,v in excl.items()},
                 totals_incl_tax={k:str(v) for k,v in incl.items()}, billing_totals={k:str(v) for k,v in billed.items()},
                 incomplete=sum(not row['billing_totals'] for row in items))

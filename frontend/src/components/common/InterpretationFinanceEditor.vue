@@ -60,10 +60,10 @@
 
             </FinanceSettingsDisclosure>
           </div>
-          <FinancePriceTotalPanel v-if="scope==='project'" :reset-key="`${targetId}:${visible}`"><template #unit><p v-if="draft.settlement.pricing_mode==='fixed'">当前采用固定收费，在下方总价区域填写金额。</p><InterpretationFinanceFields v-model="draft" :directions="activeDirections" :project-types="context.project_types||project.projectTypes||[]" compact hide-totals/></template><template #fees><AdditionalServicePrices v-model="draft.additional_fees" v-model:workload-counts="draft.workload_counts" module="interpretation" :rates="draft.rates" :tax-basis="draft.settlement.tax_basis" :readonly="saving||!canWrite"/></template><template #total><InterpretationSettlementAmounts v-model="draft"/></template></FinancePriceTotalPanel>
-          <InterpretationFinanceFields v-else v-model="draft" :directions="activeDirections" :project-types="context.project_types||project.projectTypes||[]" reference-only/>
+          <FinancePriceTotalPanel v-if="scope==='project'" :reset-key="`${targetId}:${visible}`"><template #unit><p v-if="draft.settlement.pricing_mode==='fixed'">当前采用固定收费，在下方总价区域填写金额。</p><InterpretationFinanceFields :client-id="financeClientId" v-model="draft" :directions="activeDirections" :project-types="context.project_types||project.projectTypes||[]" compact hide-totals/></template><template #fees><AdditionalServicePrices :client-id="financeClientId" v-model="draft.additional_fees" v-model:workload-counts="draft.workload_counts" module="interpretation" :rates="draft.rates" :tax-basis="draft.settlement.tax_basis" :readonly="saving||!canWrite"/></template><template #total><InterpretationSettlementAmounts :client-id="financeClientId" v-model="draft"/></template></FinancePriceTotalPanel>
+          <InterpretationFinanceFields :client-id="financeClientId" v-else v-model="draft" :directions="activeDirections" :project-types="context.project_types||project.projectTypes||[]" reference-only/>
           <template v-if="scope==='project'">
-            <InterpretationPaymentRegistration v-if="draft.settlement.payment_method==='individual'" v-model="draft" :project-id="targetId?String(targetId):''" :can-write="canWrite" :can-confirm="canManageHr()&&!deferSave&&!!context.revision" :confirm-disabled="saving||signature()!==original" @confirm-payment="confirmPayment" @invoice-saved="refreshQuotationRevision" />
+            <InterpretationPaymentRegistration :client-id="financeClientId" v-if="draft.settlement.payment_method==='individual'" v-model="draft" :project-id="targetId?String(targetId):''" :can-write="canWrite" :can-confirm="canManageHr()&&!deferSave&&!!context.revision" :confirm-disabled="saving||signature()!==original" @confirm-payment="confirmPayment" @invoice-saved="refreshQuotationRevision" />
             <p v-else class="finance-region">切换至 <el-button link type="primary" @click="settlementTab='merged'">{{settlementModeLabels[draft.settlement.payment_method]}}</el-button> 选项卡查看结算情况和登记付款。</p>
             <p v-if="deferSave">收费和报价单随项目保存，对账单使用已保存的收费。</p>
           </template>
@@ -79,7 +79,7 @@
           <p v-if="signature()!==original" class="finance-text">请先保存或放弃当前修改，再引入项目单价。</p>
           <CustomerRateDifferences module="interpretation" :client-id="targetId" :revision="context.revision||0" :disabled="saving || signature()!==original" @saved="open" />
         </template>
-        <div v-if="targetId" class="finance-adjustment-history"><el-button @click="historyDialogVisible=true">修改记录</el-button><FinanceChangeHistoryDialog v-model="historyDialogVisible" module="interpretation" :scope="scope" :project-id="String(targetId)" :order-no="context.order_no"/></div>
+        <div v-if="targetId" class="finance-adjustment-history"><el-button @click="historyDialogVisible=true">修改记录</el-button><FinanceChangeHistoryDialog :client-id="financeClientId" v-model="historyDialogVisible" module="interpretation" :scope="scope" :project-id="String(targetId)" :order-no="context.order_no"/></div>
 
         </template></CustomerFinanceModuleTabs>
       </div>
@@ -93,7 +93,7 @@
     </DraggableFormDialog>
     <OrderBillingPeriodDialog v-if="billingPeriodVisible" module="interpretation" :project-id="String(targetId)" :month="draft?.settlement.billing_month||context.billing_month" @close="billingPeriodVisible=false" @saved="billingPeriodVisible=false;open();emit('saved')" />
     <InterpretationInvoiceDialog v-if="invoiceVisible" v-model="invoiceVisible" :project-id="String(targetId||'')" :can-write="canWrite" @saved="refreshQuotationRevision" />
-    <CustomerQuotationDialog v-if="quotationVisible" v-model="quotationVisible" module="interpretation" :defer-save="deferSave"
+    <CustomerQuotationDialog :client-id="financeClientId" v-if="quotationVisible" v-model="quotationVisible" module="interpretation" :defer-save="deferSave"
       :projects="documentProjects" :draft-project="quotationProject" :draft="quotationDraft||context.quotation||quotationDefaults"
       @update:draft="quotationDraft=$event" @saved="refreshQuotationRevision" />
     <InterpretationStatementDialog v-if="statementVisible" v-model="statementVisible" :project-id="targetId" :projects="documentProjects" @saved="refreshFinanceSubject" />
@@ -190,7 +190,8 @@ const pendingMatchesSaved=computed(()=>!props.pending||JSON.stringify(interpreta
 watch(hasMergedSettlement,value=>{if(!value)settlementTab.value='order'})
 const {fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField,clearFieldSearch}=useDialogFieldSearch(body)
 const activeDirections=computed(()=>props.deferSave ? props.project.directions||[] : context.value.directions||[])
-const documentProjects=computed(()=>props.targetId?[{id:props.targetId,order_no:context.value.order_no,
+const financeClientId=computed(()=>props.scope==='client'?props.targetId:context.value.client_id||props.project?.clientId)
+const documentProjects=computed(()=>props.targetId?[{id:props.targetId,client_id:financeClientId.value,order_no:context.value.order_no,
   project_name:context.value.project_name,billing_month:context.value.billing_month,settlement_mode:context.value.settlement_mode,payload:context.value.payload}]:[])
 const quotationProject=computed(()=>({orderNo:context.value.order_no,projectName:context.value.project_name,
   clientShortName:context.value.client_short_name,languagePair:activeDirections.value[0]?.label}))

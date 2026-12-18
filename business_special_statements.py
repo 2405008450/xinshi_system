@@ -71,20 +71,29 @@ def documents(db,user,*,client_id=None,months=None,manager_ids=None,only_mine=Fa
     from client_primary_managers import financial_query
     from interpretation_statement_workspace import rendered
     from statement_materials import redact_business
+    from invoice_special_units import invoice_project_scope
+    from models import SubClient
     Model=sources.model()
     query=financial_query(db,db.query(Model),Model,user,manager_ids,only_mine,client_manager,manager_basis=manager_basis,excluded_customers=excluded_customers)
-    if client_id:
-        from models import SubClient
-        from sqlalchemy import func
-        query=query.outerjoin(SubClient,Model.sub_client_id==SubClient.id).filter(func.coalesce(Model.client_id,SubClient.parent_client_id)==client_id)
-    allowed={str(item.id):item for item in query.all()}
-    rows=db.query(finance.InterpretationCustomerFinance).filter(finance.InterpretationCustomerFinance.client_id.is_not(None))
-    if client_id:rows=rows.filter_by(client_id=client_id)
+    allowed,clients=invoice_project_scope(query.outerjoin(SubClient,Model.sub_client_id==SubClient.id),Model,client_id)
+    if not clients:
+        return []
+    # 三类项目共用同一工作区。只传输当前类型的有效特殊单和修订号。
+    storage=finance.InterpretationCustomerFinance
+    ws=storage.payload['_oral_workspace']
+    boards=ws['boards']
+    prefix=sources.MODULE.get()+':special:'
+    if db.get_bind().dialect.name=='postgresql':
+        from sqlalchemy import cast,func
+        from sqlalchemy.dialects.postgresql import JSONB
+        boards=func.jsonb_path_query_array(cast(boards,JSONB),
+            '$[*] ? (@.mode == "special" && @.status == "active" && @.group starts with $prefix)',
+            cast({'prefix':prefix},JSONB))
+    rows=db.query(storage.client_id,ws['revision'].as_integer(),boards).filter(storage.client_id.in_(clients))
     result=[]
-    for storage in rows:
-        ws=storage.payload.get('_oral_workspace',{})
-        for board in ws.get('boards',[]):
-            if not board.get('group','').startswith(sources.MODULE.get()+':special:') or board.get('mode')!='special' or board.get('status')!='active':continue
+    for owner,revision,items in rows:
+        for board in items or []:
+            if not board.get('group','').startswith(prefix) or board.get('mode')!='special' or board.get('status')!='active':continue
             if months and not set(months)&set(board['months']):continue
             ids=list(dict.fromkeys(row['root_id'] for row in board['statement']['rows']))
             anchors=[uid for uid in ids if uid in allowed]
@@ -94,7 +103,7 @@ def documents(db,user,*,client_id=None,months=None,manager_ids=None,only_mine=Fa
                 values=[(sources.record(db,UUID(uid)).payload if sources.record(db,UUID(uid)) else {}).get('settlement',{}).get('invoice_required') for uid in ids]
                 required=True if True in values else None if None in values else False
             paper=redact_business(rendered(board)['statement'])
-            result.append(dict(client_id=str(storage.client_id),project_id=anchors[0],board_id=board['id'],revision=ws['revision'],name=board['name'],statement=paper,project_ids=ids,totals=paper['totals'],subject_key=paper.get('subject_key'),invoice_required=required,invoice=deepcopy(board.get('invoice',{}))))
+            result.append(dict(client_id=str(owner),project_id=anchors[0],board_id=board['id'],revision=revision,name=board['name'],statement=paper,project_ids=ids,totals=paper['totals'],subject_key=paper.get('subject_key'),invoice_required=required,invoice=deepcopy(board.get('invoice',{}))))
     return result
 
 

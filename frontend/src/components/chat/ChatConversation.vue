@@ -87,6 +87,8 @@ import { useAnnotationMentionManagers } from '@/composables/useAnnotationMention
 import { useRecalledMessageDrafts } from '@/composables/useRecalledMessageDrafts'
 import { combineRecallDraft } from '@/utils/recallDrafts'
 import { createChatMessageScroller } from '@/utils/chatMessageScroll'
+import { captureChatHistoryAnchor } from '@/utils/chatHistoryAnchor'
+import { watchLocateInterrupt } from '@/utils/chatLocateInterrupt'
 
 const props = defineProps({
   projectType: { type: String, default: 'annotation' },
@@ -170,6 +172,7 @@ function cancelLocate() {
   ++locateVersion
   highlighted.value = ''
   messageScroller.stop()
+  autoScroll.setLocateLock(false)
   if (locateController) { ++generation; locateController.abort(); locateController = null }
 }
 watch(() => props.active, active => { if (!active) cancelLocate() })
@@ -186,7 +189,7 @@ function positionUnread() {
 watch(() => props.accessPending, pending => {
   if (!pending && props.active && !props.targetMessageId && unreadBoundary.value) positionUnread()
 }, { flush: 'post' })
-const bottom = async () => { messageScroller.stop(); await autoScroll.bottom(); pendingNew.value = 0 }
+const bottom = async () => { cancelLocate(); await autoScroll.bottom(); pendingNew.value = 0 }
 
 
 const { sessions: followed, refresh: refreshSessions } = useAnnotationFollowed()
@@ -216,7 +219,7 @@ async function startDirect(member) {
     await refreshSessions()
   } catch (e) { ElMessage.error(detail(e)) }
 }
-watch(() => [props.targetMessageId, props.targetMessageSeq], ([id]) => { if (id) locate(id) })
+watch(() => [props.targetMessageId, props.targetMessageSeq], ([id]) => { if (id && initialized) locate(id) })
 
 const messageFreshness = createChatWindowFreshness(CHAT_WINDOW_REFRESH_MS)
 const memberFreshness = createChatWindowFreshness(CHAT_MEMBERS_REFRESH_MS)
@@ -316,18 +319,20 @@ async function loadEarlier() {
   const firstReal = messages.value.find(m => !isOptimisticMessage(m))
   if (loadingEarlier.value || !firstReal) return
   autoScroll.pause()
-  const version = generation, height = list.value.scrollHeight, top = list.value.scrollTop
+  const version = generation
   loadingEarlier.value = true
   try {
     const data = await request(props.projectId, 'timeline', { params: { before: firstReal.sequenceNo } })
     if (version !== generation || disposed) return
+    const restore = captureChatHistoryAnchor(list.value)
     merge(data.items); hasEarlier.value = data.hasMore
-    await nextTick(); if (list.value) list.value.scrollTop = top + list.value.scrollHeight - height
+    await nextTick()
+    if (version === generation && !disposed && props.active) restore()
   } catch (e) { error.value = detail(e) } finally { loadingEarlier.value = false }
 }
 async function sync() {
   if (!canRefresh() || !initialized || !props.projectId || loading.value) return
-  const version = generation, wasBottom = atBottom()
+  const version = generation
   const markFresh = messageFreshness.begin()
   const refreshLoaded = refreshLoadedMessages || viewingHistory.value
   refreshLoadedMessages = false
@@ -354,10 +359,13 @@ async function sync() {
         merge(data.items)
         more = data.hasMore && next > syncedSequence
         if (next > syncedSequence) syncedSequence = next
-        if (!wasBottom || !props.active) pendingNew.value += incoming.length
+        if (incoming.length) {
+          const followed = await autoScroll.follow()
+          if (version !== generation || disposed) return
+          if (!followed) pendingNew.value += incoming.length
+        }
       }
     }
-    if (wasBottom && !viewingHistory.value && props.active && !messageScroller.isLocating()) await bottom()
     error.value = ''
     markFresh()
     void resumeQueue()
@@ -366,28 +374,34 @@ async function sync() {
     if (!disposed && version === generation) error.value = detail(e)
   }
 }
-async function returnLatest() { await search(); await bottom() }
+async function returnLatest() { await search() }
 async function locate(id) {
-  autoScroll.pause()
-  autoScroll.setLocateLock(true)
-  const requestVersion = ++locateVersion
-  locateController?.abort()
-  await ready
-  if (disposed || requestVersion !== locateVersion) { autoScroll.setLocateLock(false); return false }
-  autoScroll.pause()
+  cancelLocate()
+  const requestVersion = locateVersion
+  if (!initialized) await ready
+  if (disposed || requestVersion !== locateVersion) return false
   autoScroll.setLocateLock(true)
   const version = ++generation
   searchController?.abort()
   loading.value = false
   if (!messages.value.some(m => m.id === id)) {
     const controller = new AbortController(); searchController = controller; locateController = controller
+    const stopWatching = watchLocateInterrupt(list.value, cancelLocate, controller.signal)
     try {
       const data = await request(props.projectId, 'timeline', { params: { around: id }, signal: controller.signal })
       if (version !== generation || disposed || requestVersion !== locateVersion) return false
       if (!data.items?.some(m => m.id === id && !m.recalledAt)) { autoScroll.setLocateLock(false); return false }
       messages.value = []; visibleMessages.clear(); merge(data.items); hasEarlier.value = true; viewingHistory.value = true
-    } catch (e) { autoScroll.setLocateLock(false); if (!controller.signal.aborted && requestVersion === locateVersion) ElMessage.error(detail(e)); return false }
-    finally { if (locateController === controller) locateController = null }
+    } catch (e) {
+      if (requestVersion === locateVersion) {
+        autoScroll.setLocateLock(false)
+        if (!controller.signal.aborted) ElMessage.error(detail(e))
+      }
+      return false
+    } finally {
+      stopWatching()
+      if (locateController === controller) locateController = null
+    }
   }
   await nextTick()
   if (disposed || requestVersion !== locateVersion || version !== generation) return false
@@ -630,6 +644,7 @@ function updateOptimisticMessage(tempId, patch) {
   messages.value = next
 }
 async function deliverOptimisticMessage(tempMessage) {
+  const version = generation
   const payload = tempMessage.optimisticPayload
   if (!payload) return
   const scope = outboxScope()
@@ -650,12 +665,11 @@ async function deliverOptimisticMessage(tempMessage) {
       seenMentions.value = [...new Set([...seenMentions.value, payload.replyToMessageId])]
     }
     void refreshSessions({ projectType: scope.projectType, projectId: scope.projectId })
-    if (viewingHistory.value) {
+    if (viewingHistory.value && version === generation && autoScroll.canFollow()) {
       await search()
-    } else {
-      const follow = atBottom()
+    } else if (!viewingHistory.value || messages.value.some(row => row.id === tempMessage.id)) {
       merge(message ? [message] : [], { replaceTempId: tempMessage.id })
-      if (follow) await bottom()
+      await autoScroll.follow()
     }
     if (!isDirect.value && payload.mentionedUserIds?.length) {
       memberFreshness.invalidate()
@@ -781,8 +795,9 @@ async function startConversation() {
     if (catchUpUnread && !props.targetMessageId) void messageRefresh.schedule()
     scheduleRead()
     if (props.targetMessageId) {
-      const located = await locate(props.targetMessageId)
-      if (!located && !disposed) await bottom()
+      const locating = locate(props.targetMessageId)
+      const version = locateVersion
+      if (!await locating && version === locateVersion && !disposed && props.active) await bottom()
     }
     // 实时事件即时同步，低频轮询覆盖连接恢复前的断线间隔。
     let pollCount = 0
@@ -823,14 +838,18 @@ onMounted(async () => {
   cleanup.push(subscribe('chat_message', event => {
     if (!initialized || !event.message?.id || event.projectType !== props.projectType || event.projectId !== String(props.projectId)) return
     const isNew = !messages.value.some(row => row.id === event.message.id)
-    const follow = atBottom() && props.active
+    if (isNew && viewingHistory.value) { pendingNew.value += 1; return }
     merge([event.message])
     if (!isDirect.value && event.message.mentions?.some(mention => !group.members.some(member => member.id === mention.mentionedUserId))) {
       memberFreshness.invalidate()
       void groupRefresh.schedule()
     }
-    if (follow) nextTick(() => bottom())
-    else if (isNew) pendingNew.value += 1
+    if (isNew) {
+      const version = generation
+      void autoScroll.follow().then(followed => {
+        if (!disposed && version === generation && !followed) pendingNew.value += 1
+      })
+    }
     if (props.active && document.hasFocus()) scheduleRead()
   }))
   const recoverRealtime = () => {

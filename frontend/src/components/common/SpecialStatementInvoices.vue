@@ -8,9 +8,9 @@
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
     <el-table :data="visible" row-key="board_id" border max-height="560" @selection-change="selected=$event">
       <el-table-column type="selection" width="45" :selectable="row=>row.invoice_required===true" />
-      <el-table-column label="对账单" min-width="320"><template #default="{row}"><details><summary>{{row.statement.statement_number||row.name}} · {{row.statement.client_name}} · {{row.statement.month}}</summary><div class="special-invoice-paper"><CustomerStatementPaper :statement="row.statement" /></div></details></template></el-table-column>
+      <el-table-column label="对账单" min-width="320"><template #default="{row}"><details><summary>{{row.statement.statement_number||row.name}} · {{row.statement.client_name}} · {{row.statement.month}}</summary><div class="special-invoice-paper"><CustomerStatementPaper :client-id="row.client_id" :statement="row.statement" /></div></details></template></el-table-column>
       <el-table-column label="是否需发票" width="110"><template #default="{row}">{{row.invoice_required==null?'待判断':row.invoice_required?'需':'无需'}}</template></el-table-column>
-      <el-table-column label="对账单金额" min-width="150"><template #default="{row}">{{amount(row.totals)}}</template></el-table-column>
+      <el-table-column label="对账单金额" min-width="150"><template #default="{row}">{{formatFinanceMoney(row.totals,module,'待补',row.client_id)}}</template></el-table-column>
       <el-table-column label="开票主体" min-width="140"><template #default="{row}">{{invoiceSubjectLabels[row.invoice.subject_key||row.subject_key]||'待选择'}}</template></el-table-column>
       <el-table-column label="发票状态" width="110"><template #default="{row}">{{statusLabels[row.invoice.status||'unissued']}}</template></el-table-column>
       <el-table-column label="操作" width="100" fixed="right"><template #default="{row}"><el-button link type="primary" @click="edit(row)">开具</el-button></template></el-table-column>
@@ -19,7 +19,7 @@
     <InvoiceRequestDialog v-if="requestVisible&&module==='translation'" special-settlement :statement-refs="selected.map(row=>({client_id:row.client_id,board_id:row.board_id,revision:row.revision}))" :project-ids="[...new Set(selected.flatMap(row=>row.project_ids))]" @close="requestVisible=false" @sent="requestVisible=false;load()" />
     </template><DraggableFormDialog @closed="editorOnly&&emit('close')" v-model="editVisible" :before-close="closeEdit" class="special-statement-invoice-editor" title="对账单发票" append-to-body width="min(800px, calc(100vw - 32px))" top="5vh">
       <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" title="对账单发票" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch" /></template>
-      <div ref="invoiceBody"><AppForm :model="form" label-position="top"><el-form-item label="对账单"><ReadonlyField :model-value="editing?.statement.statement_number||editing?.name" source="auto" /></el-form-item><el-form-item label="开票主体"><el-select v-model="form.subject_key"><el-option v-for="(label,key) in invoiceSubjectLabels" :key="key" :value="key" :label="label" /></el-select></el-form-item><el-form-item v-if="module!=='translation'" label="是否需发票"><el-select v-model="form.invoice_required" @change="value=>{if(value===false)form.status='unissued'}"><el-option label="待判断" :value="'unknown'"/><el-option label="需" :value="true"/><el-option label="无需" :value="false"/></el-select></el-form-item><el-form-item label="发票状态"><el-select v-model="form.status" :disabled="(module==='translation'?editing?.invoice_required:form.invoice_required)===false"><el-option v-for="(label,key) in statusLabels" :key="key" :value="key" :label="label" /></el-select></el-form-item><el-form-item label="发票及备注"><ScreenshotInput v-model="form.proofs" type="textarea" allow-invoice-files :invoice-order-no="editing?.statement.statement_number||editing?.name" :rows="4" :maxlength="20000" /></el-form-item></AppForm>
+      <div ref="invoiceBody"><AppForm :model="form" label-position="top"><el-form-item label="对账单"><ReadonlyField :model-value="editing?.statement.statement_number||editing?.name" source="auto" /></el-form-item><el-form-item label="开票主体"><el-select v-model="form.subject_key"><el-option v-for="(label,key) in invoiceSubjectLabels" :key="key" :value="key" :label="label" /></el-select></el-form-item><el-form-item v-if="module!=='translation'" label="是否需发票"><el-select v-model="form.invoice_required" @change="value=>{if(value===false)form.status='unissued'}"><el-option label="待判断" :value="'unknown'"/><el-option label="需" :value="true"/><el-option label="无需" :value="false"/></el-select></el-form-item><el-form-item label="发票状态"><el-select v-model="form.status" :disabled="(module==='translation'?editing?.invoice_required:form.invoice_required)===false"><el-option v-for="(label,key) in statusLabels" :key="key" :value="key" :label="label" /></el-select></el-form-item><el-form-item label="发票及备注"><ScreenshotInput v-model="form.proofs" type="textarea" allow-invoice-files :invoice-order-no="editing?.statement.statement_number||editing?.name" :rows="4" :maxlength="20000" @uploading-change="uploading=$event" /><InvoiceProofDelete v-if="canWrite&&form.proofs" :disabled="saving||uploading" @confirm="deleteProofs"/></el-form-item></AppForm>
       <el-collapse @change="loadOriginal"><el-collapse-item title="原发票（只读）" name="original"><p v-if="originalLoading">正在加载原发票…</p><p v-else-if="!originals.length">没有已登记的原发票。</p><div v-for="(item,index) in originals" :key="index"><strong>{{item.order_no}} · {{item.kind}} · {{statusLabels[item.status]}}</strong><ScreenshotText :text="item.proofs" invoice-drag :invoice-order-no="item.order_no" /></div></el-collapse-item></el-collapse></div>
       <template #footer><el-button @click="closeEdit()">关闭</el-button><el-button type="primary" :disabled="!canWrite" :loading="saving" @click="save">保存发票</el-button></template>
     </DraggableFormDialog>
@@ -43,10 +43,19 @@ import DraggableFormDialog from './DraggableFormDialog.vue'
 import { onOrderCertificateSaved } from '@/utils/orderCertificateSync'
 import { syncStatementCertificates } from '@/utils/statementCertificates'
 import CustomerStatementPaper from './CustomerStatementPaper.vue'
+import {formatFinanceMoney} from '@/utils/financeAmountDisplay'
 import InvoiceRequestDialog from './InvoiceRequestDialog.vue'
 import BusinessInvoiceRequestDialog from './BusinessInvoiceRequestDialog.vue'
 import ScreenshotText from './ScreenshotText.vue'
 import ScreenshotInput from './ScreenshotInput.vue'
+import InvoiceProofDelete from './InvoiceProofDelete.vue'
+const uploading=ref(false)
+async function deleteProofs(){
+  const previous=form.proofs
+  form.proofs=''
+  await save()
+  if(editVisible.value)form.proofs=previous
+}
 const props=defineProps({module:{type:String,default:'translation'},invoiceClientId:String,invoiceClientName:String,initialMonth:String,editorOnly:Boolean,readOnly:Boolean,focusBoardId:String,managerQuery:{type:Object,default:()=>({})}})
 const invoiceBody=ref()
 const {fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField,clearFieldSearch}=useDialogFieldSearch(invoiceBody)
@@ -66,7 +75,7 @@ async function confirmClose(){if(saving.value)return false;if(requestVisible.val
 async function closeEdit(done){if(await confirmClose()){editVisible.value=false;if(typeof done==='function')done()}}
 const form=reactive({status:'unissued',proofs:'',subject_key:null}),statusLabels={unissued:'未开票',partial:'部分开票',issued:'已开票'}
 const visible=computed(()=>items.value.filter(row=>filters.required==='all'||(row.invoice_required==null?'unknown':row.invoice_required?'yes':'no')===filters.required))
-const amount=value=>Object.entries(value||{}).map(([currency,total])=>`${currency} ${total}`).join(' / ')||'待补'
+
 let request,sequence=0
 async function load(){request?.abort();const controller=request=new AbortController(),seq=++sequence;loading.value=true;error.value='';try{const data=await api.get(props.module==='translation'?'/translation-statement-workspaces/special-invoice-documents':'/interpretation-customer-finance/statement-workspace/special-invoice-documents',{params:{module:props.module,...props.managerQuery,client_id:props.invoiceClientId||undefined,months:filters.months.length?filters.months:undefined},paramsSerializer:{indexes:null},signal:controller.signal,timeout:60000});if(seq===sequence){items.value=data.items;selected.value=[];if(props.editorOnly&&!editVisible.value){const found=items.value.find(row=>row.board_id===props.focusBoardId);if(found)edit(found);else{ElMessage.warning('对账单已废除或不存在，请刷新需求后核对');emit('close')}}}}catch(e){if(!controller.signal.aborted)error.value=getLocalizedErrorMessage(e,'对账单发票加载失败')}finally{if(seq===sequence)loading.value=false}}
 function edit(row){originals.value=[];originalLoaded=false;editing.value=row;Object.assign(form,{status:row.invoice.status||'unissued',proofs:row.invoice.proofs||'',subject_key:row.invoice.subject_key||row.subject_key,invoice_required:row.invoice_required??'unknown'});editSignature=JSON.stringify(form);editVisible.value=true}

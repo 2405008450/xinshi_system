@@ -12,13 +12,13 @@
 <script setup>
 import {computed,ref,watch,onBeforeUnmount,onMounted} from 'vue'
 import api from '@/api'
-import {summedCnyMoney} from '@/utils/statisticsCurrencyConversion'
+import {statisticsCnySummary} from '@/utils/statisticsCurrencyConversion'
 import StatisticsExchangeRates from './StatisticsExchangeRates.vue'
-const props=defineProps({rows:{type:Array,default:()=>[]}})
+const props=defineProps({clientId:[String,Number],module:[String,Array],rows:{type:Array,default:()=>[]}})
 const opened=ref(false),settings=ref(null),error=ref('')
 let controller
 const currencies=computed(()=>[...new Set(props.rows.flatMap(row=>Object.keys(row.amounts||{})))])
-const converted=computed(()=>props.rows.map(row=>({label:row.label,...summedCnyMoney(row.amounts,settings.value?.rates)})))
+const converted=computed(()=>props.rows.map(row=>({label:row.label,...statisticsCnySummary(row,settings.value?.rates,props.module,props.clientId)})))
 async function load(){controller?.abort();const request=new AbortController();controller=request;error.value='';try{const result=await api.get('/currency-rates',{signal:request.signal});if(!request.signal.aborted)settings.value=result}catch(e){if(!request.signal.aborted)error.value='汇率加载失败，请重试'}}
 watch(opened,value=>{if(value)void load();else controller?.abort()})
 function refresh(){settings.value=null;if(opened.value)void load()}

@@ -23,10 +23,11 @@
 </template>
 <script setup>
 import {ref} from 'vue'
-import {formatFinanceAmount,formatFinanceUnitPrice} from '@/utils/financeAmountDisplay'
+import {financeFormatter} from '@/utils/financeAmountDisplay'
 import {metricName} from '@/utils/translationQuantityBasis'
 import {taxPriceSummary} from '@/utils/taxPrices'
-defineProps({prices:Array,compact:Boolean,canEdit:{type:Boolean,default:true}})
+const props=defineProps({prices:Array,compact:Boolean,canEdit:{type:Boolean,default:true},clientId:[String,Number]})
+const {formatFinanceAmount,formatFinanceUnitPrice}=financeFormatter(()=>props.clientId)
 const emit=defineEmits(['edit-order'])
 const openedSources=ref({})
 </script>

@@ -62,6 +62,92 @@ def test_interpretation_special_board_shared_invoice(environment,monkeypatch):
     assert_shared(db,actor,'interpretation',project.client_id,board['id'])
 
 
+def test_invoice_listing_does_not_copy_or_erase_print_assets(setup):
+    from customer_statement_workspace import StatementWorkspace
+    from invoice_special_units import documents
+    _,db,clients,_,actor,*_=setup
+    state=generate(setup)
+    board=next(item for item in state['documents'] if item['statement']['rows'])
+    owner=db.get(StatementWorkspace,clients[0].id)
+    payload=deepcopy(owner.payload)
+    sheet=next(item for item in payload['boards'] if item['id']==board['id'])
+    sheet['fields'].update(logo_image='logo-original',stamp_image='stamp-original')
+    sheet['company_materials_verified']=True
+    owner.payload=payload
+    db.commit()
+    entry=next(doc for doc in documents(db,actor,'translation') if doc['board_id']==board['id'])
+    assert entry['totals']==board['statement']['totals']
+    assert not entry['statement'].get('logo_image') and not entry['statement'].get('stamp_image')
+    db.refresh(owner)
+    saved=next(item for item in owner.payload['boards'] if item['id']==board['id'])
+    assert saved['fields']['logo_image']=='logo-original'
+    assert saved['fields']['stamp_image']=='stamp-original'
+
+
+def test_special_invoice_workspaces_follow_visible_projects(setup):
+    """笔译只读取有可见项目的客户，保留仅挂在子客户的订单。"""
+    from sqlalchemy import event
+    from uuid import uuid4
+    from invoice_special_units import documents
+    from models import SubClient
+    _,db,clients,_,actor,first,second=setup
+    state=generate(setup)
+    board=next(item for item in state['documents'] if item['statement']['rows'])
+    owner=clients[0].id
+    child=SubClient(id=uuid4(),parent_client_id=owner,sub_client_code='SUB-INV',
+                    client_short_name='子客户',client_name='子客户')
+    db.add(child)
+    db.flush()
+    first.client_id=None
+    first.sub_client_id=child.id
+    second.client_id=clients[1].id
+    excluded='c:'+str(clients[1].id)
+    db.commit()
+    queries=[]
+    def record(conn,cursor,sql,params,*_):
+        if 'FROM customer_statement_workspace ' in ' '.join(sql.split())+' ':
+            queries.append((sql,params))
+    engine=db.get_bind()
+    event.listen(engine,'before_cursor_execute',record)
+    try:
+        doc,=documents(db,actor,'translation',excluded_customers=excluded)
+        assert doc['board_id']==board['id'] and doc['client_id']==str(owner)
+        assert queries and 'customer_statement_workspace.client_id IN' in queries[0][0]
+        assert queries[0][1]==(owner.hex,)
+        queries.clear()
+        assert documents(db,actor,'translation',client_id=owner,excluded_customers='c:'+str(owner))==[]
+        assert not queries
+    finally:
+        event.remove(engine,'before_cursor_execute',record)
+
+
+def test_business_invoice_uses_scoped_board_projection(environment,monkeypatch):
+    """共用工作区只读所需 JSON 片段，无可见项目时不查工作区。"""
+    from sqlalchemy import event
+    from invoice_special_units import documents
+    db,actor,project,state,board=generated(environment,monkeypatch)
+    owner=project.client_id
+    queries=[]
+    def record(conn,cursor,sql,params,*_):
+        if 'FROM interpretation_customer_finance ' in ' '.join(sql.split())+' ':
+            queries.append((sql,params))
+    engine=db.get_bind()
+    event.listen(engine,'before_cursor_execute',record)
+    try:
+        doc,=documents(db,actor,'interpretation')
+        assert doc['board_id']==board['id'] and doc['revision']==state['revision']
+        assert queries
+        sql,params=queries[0]
+        assert 'interpretation_customer_finance.client_id IN' in sql and owner.hex in params
+        assert 'JSON_EXTRACT' in sql and ' AS interpretation_customer_finance_payload' not in sql
+        queries.clear()
+        for module in ('interpretation','annotation','recruitment'):
+            assert documents(db,actor,module,excluded_customers='c:'+str(owner))==[]
+        assert not queries
+    finally:
+        event.remove(engine,'before_cursor_execute',record)
+
+
 @pytest.mark.parametrize('module',['annotation','recruitment'])
 def test_business_special_board_shared_invoice(environment,monkeypatch,module):
     import business_finance as business

@@ -102,7 +102,7 @@
           <el-table-column v-if="ledgerOnly" label="订单号" min-width="190"><template #default="{row}"><LedgerOrderNumbers :row="row"/><FinancePageSplitHint :row="row" /></template></el-table-column>
           <el-table-column v-if="ledgerOnly&&activeTab==='overview'" label="填写情况" min-width="175"><template #default="{row}">工作量：{{row.ledgerWordCountFilled?'已填':'未填'}} · 单价：{{row.ledgerUnitPriceFilled?'已填':'未填'}}</template></el-table-column>
           <el-table-column v-if="ledgerOnly&&activeTab==='overview'" label="计价／结算" min-width="170"><template #default="{row}">{{({fixed:'固定收费',metric:'按工作量',aggregate:'子订单汇总'})[row.pricingMode]||row.pricingMode}} · {{translationSettlementModeLabels[row.paymentMethod]||row.paymentMethod}}</template></el-table-column>
-          <el-table-column v-if="ledgerOnly" label="对账单／多单合并／项目名称" min-width="260"><template #default="{row}"><LedgerOrdersPopover :label="row.ledgerLabel||row.projectName" :title="`${row.ledgerLabel||row.projectName} · 订单明细`" :orders="row.ledgerOrders||[]" /></template></el-table-column>
+          <el-table-column v-if="ledgerOnly" label="对账单／多单合并／项目名称" min-width="260"><template #default="{row}"><LedgerOrdersPopover :amount-client-id="row.clientId" :label="row.ledgerLabel||row.projectName" :title="`${row.ledgerLabel||row.projectName} · 订单明细`" :orders="row.ledgerOrders||[]" /></template></el-table-column>
           <el-table-column v-if="!ledgerOnly" prop="projectName" label="项目名称" min-width="200" show-overflow-tooltip />
           <el-table-column prop="clientShortName" label="客户简称" show-sub-client min-width="185" sortable="custom">
             <template #default="{row}">
@@ -142,13 +142,13 @@
             </template>
           </el-table-column>
           <el-table-column v-if="activeTab!=='invoice'" label="付款状态" min-width="175"><template #default="{row}"><IncomingStatus :row="row">{{ledgerOnly&&row.ledgerPaymentLabel?row.ledgerPaymentLabel:paymentStatusLabel(row)}}</IncomingStatus></template></el-table-column>
-          <el-table-column v-if="activeTab!=='invoice'" label="实收金额" min-width="180"><template #default="{row}">{{ledgerOnly?formatTotals(row.ledgerReceivedTotals):row.paymentActualTotal==null?'未登记金额':`${row.paymentCurrency||'CNY'} ${row.paymentActualTotal}`}}</template></el-table-column>
-          <el-table-column v-if="ledgerOnly" label="总价/应收金额" min-width="260"><template #default="{row}"><FinanceAmountCell project-label="应收金额" :excl="row.totalsExclTax" :incl="row.totalsInclTax" :project="row.ledgerAmounts"/><small v-if="row.ledgerPending"> · 部分金额待补</small></template></el-table-column>
-          <el-table-column v-if="ledgerOnly" label="付款差额（实收－应收）" min-width="235"><template #default="{row}">{{formatTotals(row.ledgerPaymentDifference)}}<small v-if="row.ledgerPending"> · 应收金额待补，差额待核实</small></template></el-table-column>
+          <el-table-column v-if="activeTab!=='invoice'" label="实收金额" min-width="180"><template #default="{row}">{{ledgerOnly?formatTotals(row.ledgerReceivedTotals,row,'total'):row.paymentActualTotal==null?'未登记金额':`${row.paymentCurrency||'CNY'} ${formatFinanceAmount(row.paymentActualTotal,'translation',2,'-','total',row)}`}}</template></el-table-column>
+          <el-table-column v-if="ledgerOnly" label="总价/应收金额" min-width="260"><template #default="{row}"><FinanceAmountCell :client-id="row.clientId" project-label="应收金额" :excl="row.totalsExclTax" :incl="row.totalsInclTax" :project="row.ledgerAmounts"/><small v-if="row.ledgerPending"> · 部分金额待补</small></template></el-table-column>
+          <el-table-column v-if="ledgerOnly" label="付款差额（实收－应收）" min-width="235"><template #default="{row}">{{formatFinanceGapMoney(row.ledgerPaymentDifference,'translation','—',row)}}<small v-if="row.ledgerPending"> · 应收金额待补，差额待核实</small></template></el-table-column>
           <el-table-column v-if="ledgerOnly" label="返点" width="130"><template #default="{row}"><LedgerRebate :row="row" :can-write="canWrite" @saved="value=>row.ledgerRebate=value" /></template></el-table-column>
           <el-table-column v-if="ledgerOnly" label="说明" min-width="280"><template #default="{row}"><FinanceNotesList :rows="row.ledgerNotes||[row]" module="translation" /></template></el-table-column><el-table-column v-if="ledgerOnly" label="毛利率" width="115"><template #default><span title="后续开发，暂不计算">待开发</span></template></el-table-column>
           <el-table-column v-if="ledgerOnly&&activeTab==='collection'" label="客户付款账期" min-width="265"><template #default="{row}"><template v-if="row.clientId"><el-select :model-value="paymentTermOptions.includes(termValue(row))?termValue(row):''" placeholder="选择付款账期" :disabled="!canWrite||termsSaving.has(row.clientId)" @change="value=>setTerm(row,value,true)"><el-option v-for="value in paymentTermOptions" :key="value" :value="value" :label="value" /></el-select><el-input :model-value="termValue(row)" :disabled="!canWrite||termsSaving.has(row.clientId)" placeholder="可自由填写付款账期" maxlength="300" @update:model-value="value=>setTerm(row,value,false)" @blur="saveTerm(row)" @keyup.enter="saveTerm(row)" /></template><span v-else>未关联客户</span></template></el-table-column>
-          <el-table-column v-if="!ledgerOnly" label="总价／项目计费金额" min-width="230"><template #default="{row}"><FinanceAmountCell :excl="row.totalsExclTax" :incl="row.totalsInclTax" :project="row.billingTotals"><template #default="{basis}"><ReadonlyField :model-value="formatPaymentTotals(row[basis==='incl'?'totalsInclTax':'totalsExclTax'],row[basis==='incl'?'adjustedTotalsInclTax':'adjustedTotalsExclTax'],row.billingCurrencies[basis==='incl'?'incl_tax':'excl_tax'])" source="auto"/><OrderPriceDetails :order="row" :side="basis"/></template></FinanceAmountCell></template></el-table-column>
+          <el-table-column v-if="!ledgerOnly" label="总价／项目计费金额" min-width="230"><template #default="{row}"><FinanceAmountCell :client-id="row.clientId" :excl="row.totalsExclTax" :incl="row.totalsInclTax" :project="row.billingTotals"><template #default="{basis}"><ReadonlyField :model-value="formatPaymentTotals(row,row[basis==='incl'?'totalsInclTax':'totalsExclTax'],row[basis==='incl'?'adjustedTotalsInclTax':'adjustedTotalsExclTax'],row.billingCurrencies[basis==='incl'?'incl_tax':'excl_tax'])" source="auto"/><OrderPriceDetails :order="row" :side="basis"/></template></FinanceAmountCell></template></el-table-column>
           <el-table-column label="操作" :width="embedded?210:activeTab==='invoice'&&scopeOrder?160:120" fixed="right">
             <template #default="{row}">
               <div v-if="activeTab==='invoice'" class="invoice-row-actions">
@@ -168,8 +168,8 @@
           </el-table-column>
         </el-table>
         <div :class="{'ledger-results-footer':ledgerOnly}">
-        <FinanceAuditStatistics v-if="ledgerOnly&&activeTab==='overview'&&auditSummary" :amount-rows="settlementSummary?[{label:'应收金额',amounts:settlementSummary.billingTotals},{label:'实收金额',amounts:settlementSummary.receivedTotals},{label:'付款差额',amounts:settlementSummary.paymentDifferenceTotals}]:[]" :counts="auditSummary.collectionCounts" :invoice-totals="auditSummary.invoiceTotals" :unissued-totals="auditSummary.unissuedTotals" :clients="auditSummary.clients"><p v-if="settlementSummary" class="ledger-total"><strong>应收金额小计（全部筛选结果）：{{formatTotals(settlementSummary.billingTotals)}}</strong><span v-if="settlementSummary.pendingCount"> · {{settlementSummary.pendingCount}} 个结算单元金额待补，小计尚不完整</span><br><strong>实收金额小计：{{formatTotals(settlementSummary.receivedTotals)}}　付款差额小计：{{formatTotals(settlementSummary.paymentDifferenceTotals)}}</strong><small>（负数为尚欠，正数为超付；按币种分别统计）</small></p></FinanceAuditStatistics>
-        <p v-else-if="ledgerOnly&&activeTab!=='collection'&&settlementSummary" class="ledger-total"><strong>应收金额小计（全部筛选结果）：{{formatTotals(settlementSummary.billingTotals)}}</strong><span v-if="settlementSummary.pendingCount"> · {{settlementSummary.pendingCount}} 个结算单元金额待补，小计尚不完整</span><br><strong>实收金额小计：{{formatTotals(settlementSummary.receivedTotals)}}　付款差额小计：{{formatTotals(settlementSummary.paymentDifferenceTotals)}}</strong><small>（负数为尚欠，正数为超付；按币种分别统计）</small></p>
+        <FinanceAuditStatistics module="translation" :client-id="summaryClientId" v-if="ledgerOnly&&activeTab==='overview'&&auditSummary" :amount-rows="settlementSummary?[{label:'应收金额',amounts:settlementSummary.billingTotals},{label:'实收金额',amounts:settlementSummary.receivedTotals},{label:'付款差额',gap:true,amounts:settlementSummary.paymentDifferenceTotals}]:[]" :counts="auditSummary.collectionCounts" :invoice-totals="auditSummary.invoiceTotals" :unissued-totals="auditSummary.unissuedTotals" :clients="auditSummary.clients"><p v-if="settlementSummary" class="ledger-total"><strong>应收金额小计（全部筛选结果）：{{formatTotals(settlementSummary.billingTotals)}}</strong><span v-if="settlementSummary.pendingCount"> · {{settlementSummary.pendingCount}} 个结算单元金额待补，小计尚不完整</span><br><strong>实收金额小计：{{formatTotals(settlementSummary.receivedTotals)}}　付款差额小计：{{formatFinanceGapMoney(settlementSummary.paymentDifferenceTotals,'translation','—',summaryClientId,'subtotal')}}</strong><small>（负数为尚欠，正数为超付；按币种分别统计）</small></p></FinanceAuditStatistics>
+        <p v-else-if="ledgerOnly&&activeTab!=='collection'&&settlementSummary" class="ledger-total"><strong>应收金额小计（全部筛选结果）：{{formatTotals(settlementSummary.billingTotals)}}</strong><span v-if="settlementSummary.pendingCount"> · {{settlementSummary.pendingCount}} 个结算单元金额待补，小计尚不完整</span><br><strong>实收金额小计：{{formatTotals(settlementSummary.receivedTotals)}}　付款差额小计：{{formatFinanceGapMoney(settlementSummary.paymentDifferenceTotals,'translation','—',summaryClientId,'subtotal')}}</strong><small>（负数为尚欠，正数为超付；按币种分别统计）</small></p>
         <el-pagination v-if="activeTab!=='collection'" v-model:current-page="projectPage" v-model:page-size="projectPageSize" :page-sizes="[10, 20, 50]" @size-change="projectPage=1;searchProjects(projectKeyword)" :total="displayedProjectTotal" layout="sizes, total,prev,pager,next" @current-change="searchProjects(projectKeyword)" />
         </div>
       </section>
@@ -198,6 +198,8 @@
     :special-settlement="embedded" @close="requestVisible = false" @sent="projectTable?.clearSelection()" />
 </template>
 <script setup>
+import {formatFinanceGapMoney} from '@/utils/financeGap'
+import {formatFinanceAmount} from '@/utils/financeAmountDisplay'
 import IncomingStatus from './IncomingStatus.vue'
 import FinanceCustomerExclusion from '@/components/common/FinanceCustomerExclusion.vue'
 
@@ -418,7 +420,8 @@ const ledgerManagerQuery=computed(()=>{const query=paymentQuery('');return{manag
 function termValue(row){return paymentTermsDraft[row.clientId]??row.paymentTerms??''}
 function setTerm(row,value,save){paymentTermsDraft[row.clientId]=value;if(save)void saveTerm(row)}
 async function saveTerm(row){const value=termValue(row).trim();if(!row.clientId||termsSaving.has(row.clientId)||value===(row.paymentTerms||''))return;termsSaving.add(row.clientId);try{const saved=await api.put(`/translation-statement-workspaces/${row.clientId}/collection-terms`,{revision:row.paymentTermsRevision||0,value});for(const item of options.value)if(item.clientId===row.clientId){item.paymentTerms=saved.value;item.paymentTermsRevision=saved.revision}paymentTermsDraft[row.clientId]=saved.value;ElMessage.success('客户付款账期已保存')}catch(e){error.value=getLocalizedErrorMessage(e,'付款账期保存失败')}finally{termsSaving.delete(row.clientId)}}
-const formatTotals=value=>Object.entries(value||{}).map(([currency,total])=>`${currency} ${total}`).join(' / ')||'—'
+const summaryClientId=computed(()=>props.invoiceClientId||props.scopeOrder?.clientId||(auditSummary.value?.clients?.length===1?auditSummary.value.clients[0].clientId||auditSummary.value.clients[0].client_id:undefined))
+const formatTotals=(value,client=summaryClientId.value,kind='subtotal')=>Object.entries(value||{}).map(([currency,total])=>`${currency} ${formatFinanceAmount(total,'translation',2,'-',kind,client)}`).join(' / ')||'—'
 const auditFiltersVisible=ref(false),auditSummary=ref(null),auditFilters=reactive({wordCountState:'',unitPriceState:'',documentType:'',documentRequirement:'',documentPresence:'',pricingMode:'',settlementMode:'',invoiceStatus:''})
 useFilterSession("components/common/ProjectPaymentDialog.vue", { auditFilters })
 
@@ -508,11 +511,11 @@ const managerBaseLabel=computed(()=>managerScope.value==='self'?`本人（${self
 const managerLabel=computed(()=>managerBaseLabel.value+(managerScope.value!=='all'?('｜'+financeManagerBasisLabel(managerBasis.value)):''))
 let filterTimer,projectTimer,searchSequence=0,controller
 const invoiceRequirementLabel = row => row.invoiceRequired == null ? '待判断' : row.invoiceRequired ? '需' : '无需'
-function formatPaymentTotals(totals, adjustments, billingCurrencies) {
+function formatPaymentTotals(row, totals, adjustments, billingCurrencies) {
   return Object.entries(totals || {}).map(([currency, amount]) => {
     const suffix = Object.hasOwn(adjustments || {}, currency) ? '（调整后）' : ''
     const check = billingCurrencies.has(currency) ? ' ✓' : ''
-    return `${currency} ${amount}${suffix}${check}`
+    return `${currency} ${formatFinanceAmount(amount,'translation',2,'-','total',row)}${suffix}${check}`
   }).join('；') || '未填写'
 }
 

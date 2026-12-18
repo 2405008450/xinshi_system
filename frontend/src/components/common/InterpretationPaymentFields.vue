@@ -5,7 +5,7 @@
     <template v-if="model.settlement.payment_status!=='unrecorded'||model.settlement.payments.length">
       <section v-for="(receipt,index) in model.settlement.payments" :key="index" class="finance-receipt" data-dialog-field-search-group :data-dialog-field-search-group-title="'付款明细 '+(index+1)">
         <el-form-item label="付款类型"><el-select :model-value="receipt.stage_type||legacyStage(index)" @update:model-value="receipt.stage_type=$event"><el-option label="定金" value="deposit" /><el-option label="进度款" value="mid" /><el-option label="尾款" value="tail" /><el-option label="一次性全款" value="full" /></el-select></el-form-item>
-        <el-form-item label="实际付款金额" :prop="'settlement.payments.'+index+'.amount'" :rules="[{required:true,message:'请填写实际付款金额'}]"><el-input-number v-model="receipt.amount" :min="0" :precision="2" :controls="false" /></el-form-item>
+        <el-form-item label="实际付款金额" :prop="'settlement.payments.'+index+'.amount'" :rules="[{required:true,message:'请填写实际付款金额'}]"><FinanceNumberInput module="interpretation" :client-id="clientId" v-model="receipt.amount" :min="0" :precision="2" :controls="false" /></el-form-item>
         <el-form-item label="付款货币"><el-select v-model="receipt.currency" filterable allow-create><el-option v-for="currency in interpretationCurrencies" :key="currency" :value="currency" /></el-select></el-form-item>
         <el-form-item label="付款日期"><el-date-picker v-model="receipt.received_on" type="date" value-format="YYYY-MM-DD" /></el-form-item>
         <el-form-item label="付款备注"><el-input v-model="receipt.note" maxlength="2000" /></el-form-item>
@@ -14,9 +14,9 @@
       <el-button :disabled="model.settlement.payments.length>=100" @click="addPayment">{{model.settlement.payment_status==='full'&&model.settlement.payments.length?'新增尾款明细':'新增付款明细'}}</el-button>
     </template>
     <div class="payment-summary">
-      <el-form-item label="应收金额"><ReadonlyField :model-value="formatFinanceAmounts(due)" source="auto" /></el-form-item>
-      <el-form-item label="实收金额"><ReadonlyField :model-value="formatFinanceAmounts(received)" source="auto" /></el-form-item>
-      <el-form-item label="付款差额（实收－应收）"><ReadonlyField :model-value="formatFinanceAmounts(difference)" source="auto" /></el-form-item>
+      <el-form-item label="应收金额"><ReadonlyField :model-value="formatFinanceAmounts(due,'interpretation',clientId)" source="auto" /></el-form-item>
+      <el-form-item label="实收金额"><ReadonlyField :model-value="formatFinanceAmounts(received,'interpretation',clientId)" source="auto" /></el-form-item>
+      <el-form-item label="付款差额（实收－应收）"><ReadonlyField :model-value="formatFinanceGapMoney(difference,'interpretation','待设置',clientId)" source="auto" /></el-form-item>
     </div>
     <el-alert v-if="model.settlement.payment_status==='full'&&Object.values(difference).some(value=>Number(value)!==0)" type="warning" :closable="false" title="已选已付全款，但实收金额与应收金额不一致，请核对金额并填写付款说明。" />
     <small>负数为尚欠，正数为超付；按币种核对，不自动换算。</small>
@@ -24,13 +24,15 @@
   </section>
 </template>
 <script setup>
+import FinanceNumberInput from '@/components/common/FinanceNumberInput.vue'
 import {computed,ref} from 'vue'
 import {ElMessageBox} from 'element-plus'
 import ReadonlyField from './ReadonlyField.vue'
 import {quotationLineCents,quotationMoney} from '@/utils/quotation'
+import {formatFinanceGapMoney} from '@/utils/financeGap'
 import {interpretationCurrencies,interpretationFinanceTotals,formatFinanceAmounts} from '@/utils/interpretationCustomerFinance'
 const model=defineModel({type:Object,required:true}),switching=ref(false)
-const props=defineProps({amounts:Object})
+const props=defineProps({clientId:[String,Number],amounts:Object})
 const due=computed(()=>props.amounts??interpretationFinanceTotals(model.value))
 const received=computed(()=>{const sums={};for(const row of model.value.settlement.payments){if(row.amount==null||!Number.isFinite(Number(row.amount)))continue;const cents=quotationLineCents({quantity:1,unit_price:row.amount},2);sums[row.currency]=(sums[row.currency]||0n)+cents}return Object.fromEntries(Object.entries(sums).map(([key,value])=>[key,quotationMoney(value)]))})
 const difference=computed(()=>Object.fromEntries([...new Set([...Object.keys(due.value),...Object.keys(received.value)])].map(currency=>[currency,quotationMoney(quotationLineCents({quantity:1,unit_price:received.value[currency]||0},2)-quotationLineCents({quantity:1,unit_price:due.value[currency]||0},2))])))
