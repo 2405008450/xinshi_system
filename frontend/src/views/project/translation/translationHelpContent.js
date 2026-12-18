@@ -1,4 +1,5 @@
 import {certificateRecheckHelp,settlementAmountsHelp,projectContactSaveHelp} from '@/utils/dec17OperationsHelp'
+import {certificateRulesHelp,certificateHelpUpdatedAt} from '@/utils/translationCertificateHelp'
 import {dispatchFlowHelp,financeDec16Help,projectContextDec16Help,paymentDec16Help} from '@/utils/dec16OperationsHelp'
 import {pricingScopeHelp,projectSubtypeSelectionHelp,chatHeadingIdentityHelp} from '@/utils/dec08PricingScopeHelp'
 import {dec08TranslationHelp} from '@/utils/dec08TranslationHelp'
@@ -16,10 +17,10 @@ import {hiddenNavigationHelp} from '@/utils/hiddenNavigationHelp'
 import {projectConsultationHelp} from '@/utils/projectConsultationHelp'
 import {dec12TranslationHelp} from '@/utils/dec12ProjectHelp'
 
-export const translationHelpUpdatedAt = '2026-12-17'
+export const translationHelpUpdatedAt = certificateHelpUpdatedAt
 
 export const translationHelpSections = [
- certificateRecheckHelp,settlementAmountsHelp,projectContactSaveHelp,
+ certificateRulesHelp,certificateRecheckHelp,settlementAmountsHelp,projectContactSaveHelp,
  dispatchFlowHelp,financeDec16Help,projectContextDec16Help,paymentDec16Help,
   ...dec12TranslationHelp,
   currencyRateHelp,
@@ -114,7 +115,7 @@ export const translationHelpSections = [
     headers:['统计维度','含义'],
     rows:[['我司统计','我司实际登记的字数、字符数、外文字数、份数、页数等。'],['客户统计','客户确认或提供的统计；费用可按所选客户口径计算。'],['预统计','尚未确定的初步估算，不用于计算费用。'],['译员预定','未分配具体译员时登记的项目预估。']],
     paragraphs:['我司统计、客户统计每行可同时填写字数类、份数、页数与时长；分钟和小时保留单位切换。自动计费按客户统计优先、无则我司，依次选择字数、字符数（不计空格）、中朝、外文字数、份数、页数、分钟、小时；明确指定口径的价格使用所选口径。空白表示未登记，“0”表示已经登记为零。',
-      '每个成功提取的文件计 1 份，文件夹不计。回填字数或页数时自动补齐空白份数。按页计价时，请在价格设置中选定页数口径。在“小量新增”中可直接填写统计。子订单管理的工作量表中，每格可分别选择字数、页数、份数等统计方式。表头可切换当前显示的整列，选择“按已有统计显示”恢复逐单查看。切换保留原值。用 Tab 或方向键移动，从 Excel 粘贴时按每格当前口径填入。',
+      '常规文件每个计 1 份，文件夹不计。凯琛留学教育在 A 模式按文件类型二级判断份数。回填字数或页数时自动补齐空白份数。按页计价时，请在价格设置中选定页数口径。在“小量新增”中可直接填写统计。子订单管理的工作量表中，每格可分别选择字数、页数、份数等统计方式。表头可切换当前显示的整列，选择“按已有统计显示”恢复逐单查看。切换保留原值。用 Tab 或方向键移动，从 Excel 粘贴时按每格当前口径填入。',
       '已有订单独立填报，点击“保存工作量”保存。待建订单按目录拆单时请在文件行填写，点击“暂存工作量”，再点“汇总至母订单并确认”并保存外层表单。同一文件按翻译方向拆单时，各方向复制上一级的统计，可通过“调整工作量统计”单独修改。'],
     warning:'有子订单时，正常保存或发送前，需要先打开子订单管理并确认资料，各末级文件至少填写一项我司统计或客户统计；只有预统计不算完成。',
     image:{src:'/help/translation/statistics.png',alt:'小量新增窗口中的我司统计、客户统计、预统计、译员预定填写表',caption:'示例界面：先选对统计维度和单位，再填写数量。空白与零的含义不同。'}

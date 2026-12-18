@@ -26,6 +26,12 @@ def isolated_db(monkeypatch):
     def configure(connection, _):
         connection.create_function('gen_random_uuid', 0, lambda: uuid4().hex)
     TranslationProject.__table__.create(engine)
+    # 保存订单会核对子单、继承关系和客户确认依据；独立运行时也注册这些表。
+    from client_cooperation_auto import ClientProjectConfirmation
+    from models import TranslationSubOrder
+    from translation_order_inheritance import TranslationOrderInheritance
+    for model in (ClientProjectConfirmation, TranslationSubOrder, TranslationOrderInheritance):
+        model.__table__.create(engine)
     from project_client_manager import ProjectClientManagerChange
     ProjectClientManagerChange.__table__.create(engine)
     # 名称写入保留真实 CRUD 与事务，隔离工作流、人员目录及计费等旁支。
@@ -49,7 +55,7 @@ def create(db, **values):
 
 
 def remarks_response(row):
-    # 此隔离库只建主项目表；接口旁支的关联集合由响应模型使用默认值。
+    # 接口旁支的关联集合由响应模型使用默认值。
     return TranslationProjectResponse.model_validate({
         column.key: getattr(row, column.key) for column in row.__table__.columns
     })

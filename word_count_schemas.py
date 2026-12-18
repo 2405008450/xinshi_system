@@ -53,6 +53,10 @@ class TranslatorWordCountRow(BaseModel):
 
 
 class WordCountMatrixResponse(BaseModel):
+    source_path: Optional[str] = None
+    can_sync_source_path: bool = False
+    source_is_summary: bool = False
+    synced_suborder_count: int = 0
     project_file_id: Optional[UUID] = None
     page_split: Optional[dict] = None
     page_file_name: Optional[str] = None
@@ -102,9 +106,17 @@ class WordCountCellChange(BaseModel):
 
 
 class WordCountMatrixPatch(BaseModel):
+    source_path: Optional[str] = Field(default=None, min_length=1, max_length=502)
     certificate: Optional[Certificate] = None
     expected_variant: Optional[BankVariant] = None
     project_file_id: Optional[UUID] = None
     expected_category: Optional[str] = Field(default=None, max_length=255)
+    expected_review_reasons: Optional[list[str]] = None
     expected_path: Optional[str] = Field(default=None, max_length=2048)
     changes: list[WordCountCellChange] = Field(default_factory=list, max_length=500)
+
+    @model_validator(mode='after')
+    def validate_source_change(self):
+        if self.source_path is not None and self.expected_path is None:
+            raise ValueError('同步原文路径前请先读取原路径')
+        return self

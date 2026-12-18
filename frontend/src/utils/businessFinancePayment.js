@@ -3,7 +3,7 @@ import {paymentDetailsForm,paymentDetailsPayload} from './paymentDetails.js'
 
 export function businessPaymentForm(value={}) {
   return {
-    paymentConfirmation:paymentConfirmationForm({...value.confirmation,paymentTiming:value.confirmation?.payment_timing??value.confirmation?.paymentTiming??(value.full_payment_received_on?{date:value.full_payment_received_on}:null)}),
+    paymentConfirmation:paymentConfirmationForm({...value.confirmation,paymentTiming:value.confirmation?.payment_timing??value.confirmation?.paymentTiming??(value.full_payment_received_on?{date:value.full_payment_received_on}:null)},value),
     paymentLegacyFullReceivedOn:value.full_payment_received_on||null,
     paymentDraft:paymentDetailsForm(value.payments||[]).map((row,index)=>({...row,currency:value.payments[index].currency||'CNY'})),
   }

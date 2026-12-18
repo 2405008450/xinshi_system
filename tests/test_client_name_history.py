@@ -45,3 +45,23 @@ def test_delete_parent_keeps_child_names(environment):
     result = read_history(client_id=client.id, keyword='', page=1, page_size=10, db=db, user=users[0])
     assert result['total'] == 2
     assert {row['client_code'] for row in result['items']} == {'PARENT', 'CHILD'}
+
+
+def test_merge_history_searchable_by_both_numbers_without_private_archive(environment):
+    db, users = environment
+    apply_migration(db.connection())
+    client_id = uuid4()
+    db.add(ClientNameHistory(
+        client_id=client_id, client_code='KEEP-1', operation='merge',
+        before_names={'client_code': 'OLD-2', 'client_name': '演示', 'registration': {'private': 'hidden'}},
+        after_names={'client_code': 'KEEP-1', 'client_name': '演示', 'orders': ['test']},
+        actor_name='系统维护',
+    ))
+    db.commit()
+    for code in ('OLD-2', 'KEEP-1'):
+        result = read_history(client_id, code, 1, 10, db, users[0])
+        assert result['total'] == 1
+        row = result['items'][0]
+        assert row['operation'] == 'merge'
+        assert row['before'] == {'client_code': 'OLD-2', 'client_name': '演示'}
+        assert row['after'] == {'client_code': 'KEEP-1', 'client_name': '演示'}

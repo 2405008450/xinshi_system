@@ -28,7 +28,7 @@ from project_file_service import list_sub_order_source_files
 from bounded_file_io import shared_file_io
 
 from translation_suborder_paths import SubOrderPathReplacement, replace_project_suborder_paths
-from translation_page_service import PageOperation, describe, read_context, operate
+from translation_page_service import PageOperation, describe, read_context, operate, preview
 
 router = APIRouter(prefix="/sub-orders", tags=["sub-orders"], dependencies=[Depends(require_module_access("projects:read", "projects:write"))])
 logger = logging.getLogger(__name__)
@@ -38,6 +38,16 @@ logger = logging.getLogger(__name__)
 def page_split_detail(entity_type: Literal['project', 'suborder'], entity_id: UUID,
                       db: Session = Depends(get_db)):
     return describe(*read_context(db, entity_type, entity_id))
+
+
+@router.post('/page-split/{entity_type}/{entity_id}/preview', dependencies=[Depends(require_any_permission('projects:write'))])
+def page_split_preview(entity_type: Literal['project', 'suborder'], entity_id: UUID,
+                       payload: PageOperation, db: Session = Depends(get_db),
+                       user: AppUser = Depends(get_current_user)):
+    try:
+        return preview(db, entity_type, entity_id, payload, user.id)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 @router.post('/page-split/{entity_type}/{entity_id}', dependencies=[Depends(require_any_permission('projects:write'))])
@@ -111,6 +121,9 @@ def create_sub_order_endpoint(
         )
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    except HTTPException:
+        db.rollback()
+        raise
     except IntegrityError as exc:
         db.rollback()
         if idempotency_key:
@@ -237,10 +250,15 @@ def read_sub_order(sub_order_id: UUID, db: Session = Depends(get_db)):
 def update_sub_order_endpoint(
     sub_order_id: UUID,
     sub_order_update: TranslationSubOrderUpdate,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: AppUser = Depends(get_current_user),
 ):
     try:
-        db_sub = update_sub_order(db, sub_order_id=sub_order_id, sub_order_update=sub_order_update)
+        db_sub = update_sub_order(db, sub_order_id=sub_order_id, sub_order_update=sub_order_update,
+                                  actor_user_id=current_user.id)
+    except HTTPException:
+        db.rollback()
+        raise
     except ValueError as exc:
         db.rollback()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc

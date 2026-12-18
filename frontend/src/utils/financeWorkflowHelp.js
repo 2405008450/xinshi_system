@@ -1,4 +1,5 @@
-import {financeDec17Sections} from './dec17OperationsHelp.js'
+import {financeDec17Sections,certificateRecheckHelp} from './dec17OperationsHelp.js'
+import {certificateRulesHelp,certificateHelpUpdatedAt} from './translationCertificateHelp.js'
 import {financeDec16Help,dispatchFlowHelp,paymentDec16Help} from './dec16OperationsHelp.js'
 import {dec10RefinementHelp} from './dec10FinanceRefinementsHelp.js'
 import {financeAuditPeriodHelp} from './financeAuditPeriodHelp.js'
@@ -17,7 +18,7 @@ import {invoiceTaxHelpSection} from './nov30HelpContent.js'
 // 帮助与实际入口共用术语；截图使用系统开发测试客户，不展示真实客户资料。
 import { customerManagementAccess } from './customerManagementHelp.js'
 
-export const financeHelpUpdatedAt = '2026-12-17'
+export const financeHelpUpdatedAt = certificateHelpUpdatedAt
 
 export const financeWorkflowOverview = {
   id: 'workflow-overview',
@@ -122,6 +123,9 @@ export const financeEntryComparison = [
 
 export const financeWorkflowSections = [
  ...financeDec17Sections,
+ {...certificateRulesHelp, summary:'', table:{headers:certificateRulesHelp.headers,rows:certificateRulesHelp.rows},
+  paragraphs:[certificateRulesHelp.summary,...certificateRulesHelp.paragraphs]},
+ certificateRecheckHelp,
  financeDec16Help,dispatchFlowHelp,paymentDec16Help,
   financeAuditPeriodHelp,
   currencyRateHelp,
@@ -254,7 +258,8 @@ export const financeWorkflowSections = [
   ]},
   {id:'payment',title:'查账追账、付款登记与确认',paragraphs:[
     '点击财务主表「特殊结算」右侧的「查账追账」。「查账」可按客户、月份和付款状态核对已保存的收款，「追账」聚焦未付清项目。登记与修改付款使用「价格与付款」。',
-    '状态筛选：“未付款”“已付定金”“已付进度款”；“已部分付款”仅包含定金和进度款；“已付款（含部分）”包含定金、进度款及全款。“已付全款（仅有差额）”只看已付全款但金额不匹配的项目；最后一项“已付全款（含有差额）”包含全部已付全款及已登记实付尾款的项目。多选按“或”组合；追账未选状态时默认排除已付全款项目。',
+    '“已部分付款”包含定金和进度款。“已付款（含部分）”还包含全款。“已付全款（仅有差额）”只看已付全款但金额不匹配的项目。“已付全款（含有差额）”包含全部已付全款及已登记实付尾款的项目。多选时符合任意一项即可。追账未选状态时默认排除已付全款项目。',
+    '选择“已付全款（可能需退定金）”，可查找仅实收过定金、后续又匹配到整笔应收全额的结算单元。请在“价格与付款”中核实定金及本次全款，系统不会自动退款。已收过进度款的单元需人工核实。',
     '选择“已付定金”后，付款明细 1 固定为定金。付款账户、实际金额、付款时间、付款方式、截图及备注在明细中登记，后续明细可选中期款或尾款。',
     '选择“已付全款”时，可直接登记全款金额，不必再填分期明细。系统优先选同币种流程靠后的总价进行比对，也可手动选择对应总价。',
     '登记尾款时累计各次实际付款，与选定项目总价核对。金额不匹配需要原因，并保留“不匹配”标记；看到“已付全款”仍应检查核对结果。',

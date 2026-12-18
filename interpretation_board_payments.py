@@ -46,8 +46,10 @@ def original_registration(db,board,ws):
 
 def result(db,ws,board):
     from icbc_payment_reviews import with_board_reviews
+    from payment_deposit_refund import refund_fields
+    registration=with_board_reviews(db, board, initial(db,board,ws))
     return dict(revision=ws['revision'],totals=workspace.rendered(board)['statement']['totals'],
-        registration=with_board_reviews(db, board, initial(db,board,ws)),
+        registration=registration,**refund_fields(registration['confirmation']),
         notice='项目旧付款只带入核对，保存后按本对账单登记；同一项目分属多份特殊单据时，请分别核对付款，原项目记录仍保留。')
 
 
@@ -114,6 +116,7 @@ def history(target:UUID,board_id:str,mode:workspace.Mode='monthly',page:int=Quer
 
 def ledger_units(db,items,module='interpretation',*,include_individual=False):
     """有独立单据的项目按有效单据统计，避免再累加源项目金额及旧付款。"""
+    from payment_deposit_refund import incoming_receipt_total,refund_fields
     mapping={row['id']:row for row in items};units=[];covered=set()
     client_ids={UUID(row['client_id']) for row in items if row.get('client_id')}
     storage=db.query(finance.InterpretationCustomerFinance).filter(finance.InterpretationCustomerFinance.client_id.in_(client_ids)).all() if client_ids else []
@@ -127,7 +130,9 @@ def ledger_units(db,items,module='interpretation',*,include_individual=False):
             # 对账单是不可拆分的结算单位；混合负责人时仍统计完整单据金额。
             billing=workspace.rendered(board)['statement']['totals'];state=initial(db,board,ws)
             confirmation=state['confirmation'];received={}
-            if confirmation.get('is_paid') and confirmation.get('payment_option')=='full':
+            if total:=incoming_receipt_total(confirmation):
+                received[total[0]]=total[1]
+            elif confirmation.get('is_paid') and confirmation.get('payment_option')=='full':
                 if confirmation.get('full_payment_amount') is not None:received[confirmation.get('full_payment_currency','CNY')]=Decimal(str(confirmation['full_payment_amount']))
             else:
                 for payment in state['payments']:
@@ -137,5 +142,6 @@ def ledger_units(db,items,module='interpretation',*,include_individual=False):
             payment_status='full' if full else 'mid' if any(payment.get('stage_type')=='mid' and payment.get('actual_amount') is not None for payment in state['payments']) else 'deposit' if confirmation.get('is_paid') or any(amount>0 for amount in received.values()) else 'unpaid'
             difference={key:format(received.get(key,Decimal(0))-Decimal(str(billing.get(key,0))),'.2f') for key in billing.keys()|received.keys()}
             units.append(dict(id=board['id'],client_id=str(saved.client_id),client_name=selected[0].get('client_name'),name=board['number']+' · '+board['name'],mode=board['mode'],months=board['months'],project_ids=sorted(roots),billing_totals=billing,received_totals={key:format(value,'.2f') for key,value in received.items()},payment_difference=difference,paid_full=bool(full),payment_status=payment_status,partial_scope=len(selected)!=len(roots)))
+            units[-1].update(refund_fields(confirmation))
             covered.update(roots)
     return units,sorted(covered)

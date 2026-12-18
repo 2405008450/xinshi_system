@@ -7,6 +7,7 @@
 """
 import json
 import os
+from collections import Counter
 from pathlib import Path
 import shutil
 import subprocess
@@ -88,9 +89,9 @@ def _pdf_statistics(texts, length):
     return _page_statistics(len(texts), parts, characters_with_spaces=length)
 
 
-def count_ocr_file(path, *, include_page_counts=False):
+def count_ocr_file(path, *, include_page_counts=False, certificate=False):
     from document_local_ocr import extract
-    result = extract(path, keep_pages=include_page_counts)
+    result = extract(path, keep_pages=include_page_counts, certificate=certificate)
     if not result['text'].strip():
         return dict(status='needs_ocr', words=None, message='未识别到文字，请人工核验')
     if include_page_counts:
@@ -108,12 +109,14 @@ def count_ocr_file(path, *, include_page_counts=False):
         ocr_pages=result['ocr_pages'],
         review_required=result['review_required'],
         _texts=result.get('page_texts') or result['text'].split('\n\n'),
+        _household_counts=result.get('household_counts', {}),
         ocr_text=result['text'] if result['ocr_used'] else '',
         message='本地 OCR 完成，请核对识别文本' if result['ocr_used'] else '',
     )
 
 
-def _count_pdf_file(path, allow_ocr=True, *, per_image=False):
+def _count_pdf_file(path, allow_ocr=True, *, per_image=False, certificate=False):
+    heads = {}
     try:
         import pymupdf
     except ImportError:
@@ -128,6 +131,11 @@ def _count_pdf_file(path, allow_ocr=True, *, per_image=False):
             for page in document:
                 text = page.get_text() or ''
                 page_texts.append(text)
+                if certificate and all(char in text for char in '户主关系'):
+                    from translation_household_layout import pdf_household_count
+                    count = pdf_household_count(page)
+                    if count is not None:
+                        heads[page.number + 1] = count
                 if not per_image and len(text.strip()) < 40 and page.get_images():
                     needs_ocr = True
                     break
@@ -141,13 +149,13 @@ def _count_pdf_file(path, allow_ocr=True, *, per_image=False):
     if needs_ocr:
         if not allow_ocr:
             return dict(status=DEFER_OCR_STATUS)
-        return count_ocr_file(path, include_page_counts=True)
+        return count_ocr_file(path, include_page_counts=True, certificate=certificate)
     if not per_image and not any(text.strip() for text in page_texts):
         return dict(status='needs_ocr', message='未提取到文字，请核验空白文档或扫描内容', words=None)
     return dict(
         status='counted',
         **_pdf_statistics(page_texts, sum(map(len, page_texts)) + len(page_texts) - 1),
-        _texts=page_texts, pages=len(page_texts),
+        _texts=page_texts, pages=len(page_texts), _household_counts=heads,
         hidden_words=0,
         policy=POLICY,
     )
@@ -166,7 +174,8 @@ def _count_local_file(path, include_hidden=False, include_extra=False, allow_ocr
     if suffix in IMAGE_EXTENSIONS:
         if not allow_ocr:
             return dict(status=DEFER_OCR_STATUS)
-        return count_ocr_file(path)
+        return count_ocr_file(path, include_page_counts=bool(certificate_name and suffix in {'.tif', '.tiff'}),
+                              certificate=bool(certificate_name))
     if suffix in LEGACY_OFFICE_EXTENSIONS:
         executable = find_libreoffice()
         with tempfile.TemporaryDirectory(prefix='xinshi-count-convert-') as temporary:
@@ -200,7 +209,8 @@ def _count_local_file(path, include_hidden=False, include_extra=False, allow_ocr
             if sum(info.file_size for info in archive.infolist()) > 512 * 1024 * 1024:
                 raise ValueError('Office 解压内容超过 512 MB 限制')
     if suffix == '.pdf':
-        return _count_pdf_file(path, allow_ocr=allow_ocr, per_image=image_mode in ('ocr', 'include'))
+        return _count_pdf_file(path, allow_ocr=allow_ocr, per_image=image_mode in ('ocr', 'include'),
+                               certificate=bool(certificate_name))
     extractor = {
         '.docx': _extract_docx_content,
         '.xlsx': _extract_xlsx_content,
@@ -245,7 +255,7 @@ def _count_local_file(path, include_hidden=False, include_extra=False, allow_ocr
             pdf = directory / (path.stem + '.pdf')
             if not pdf.is_file():
                 raise ValueError('扫描 Office 渲染 PDF 失败')
-            result = count_ocr_file(pdf, include_page_counts=suffix == '.pptx')
+            result = count_ocr_file(pdf, include_page_counts=suffix == '.pptx', certificate=bool(certificate_name))
             if suffix == '.pptx' and result['status'] == 'counted' and result['pages'] != content.page_count:
                 raise ValueError('演示文稿渲染页数与幻灯片数量不一致，请核验隐藏幻灯片或另存为 PDF 后重试')
             return result
@@ -279,6 +289,56 @@ def _count_local_file(path, include_hidden=False, include_extra=False, allow_ocr
     )
 
 
+def _certificate_extraction_reasons(result):
+    reasons = []
+    report = result.get('embedded_images') or {}
+    if report.get('error'):
+        reasons.append('内嵌图片检测未完成')
+    failed = sum(item.get('status') == 'failed' for item in report.get('items', []))
+    if failed:
+        reasons.append(f'{failed} 张内嵌图片 OCR 识别失败')
+    if result['status'] == 'needs_ocr':
+        reasons.append('未识别到正文，请核对原件或重新进行 OCR 识别')
+    return reasons
+
+
+def _prepare_word_pages(path, result):
+    """只在 Word 明确分页、正文一致且各分项与原统计相符时开放分组。"""
+    from translation_certificates import word_pages
+
+    parts = word_pages(path)
+    if len(parts) < 2 or result.get('pages') not in (None, 1, len(parts)):
+        return
+    original = ''.join(result.get('_texts') or [])
+    if ''.join(original.split()) != ''.join(''.join(parts).split()):
+        return
+    statistics = _pdf_statistics(parts, len(original))
+    if any(statistics[key] != result.get(key) for key in PAGE_FIELDS):
+        return
+    result.update(_texts=parts, page_counts=statistics['page_counts'], pages=len(parts),
+                  page_note='Word 正文有明确分页，逐页合计与整份统计一致')
+
+
+def _add_page_certificates(result, name, texts, household_counts=None):
+    """逐页正文仅在统计进程使用。结果及后续任意选页组合共用同一套规则。"""
+    from translation_certificates import classify_pages, identity_groups, page_features
+    rows = result.get('page_counts')
+    if not rows or len(rows) != len(texts):
+        return
+    report = result.get('embedded_images') or {}
+    failures = Counter(item.get('page') for item in report.get('items', []) if item.get('status') == 'failed')
+    for row, text in zip(rows, texts):
+        row['certificate_features'] = page_features(
+            text, image_error=bool(report.get('error') or failures[None]), failed_images=failures[row['page']],
+            household_head_count=(household_counts or {}).get(row['page']),
+        )
+    groups = identity_groups(name, rows, mark=True)
+    if groups:
+        result['identity_groups'] = groups
+    for row in rows:
+        row['certificate'] = classify_pages(name, [row])
+
+
 def count_file(path, include_hidden=False, include_extra=False, allow_ocr=True, extraction_mode='full', image_mode='detect', certificate_name=None):
     path = Path(path)
     suffix = path.suffix.lower()
@@ -286,24 +346,26 @@ def count_file(path, include_hidden=False, include_extra=False, allow_ocr=True, 
         raise ValueError('不支持的文件类型')
     def inspect(local):
         result = _count_local_file(local, include_hidden, include_extra, allow_ocr=allow_ocr, extraction_mode=extraction_mode, image_mode=image_mode, certificate_name=certificate_name)
+        heads = result.pop('_household_counts', {})
+        if (certificate_name and extraction_mode == 'full' and local.suffix.lower() == '.docx'
+                and result['status'] == 'counted'):
+            _prepare_word_pages(local, result)
+            if any(all(char in text for char in '户主关系') for text in result.get('_texts', [])):
+                from translation_household_word import word_household_counts
+                tables = word_household_counts(local)
+                if len(tables) == len(result['_texts']):
+                    heads.update({i: n for i, n in enumerate(tables, 1) if n is not None})
+                elif any(n is not None for n in tables):
+                    heads[1] = sum(n or 0 for n in tables)
         if (extraction_mode == 'full' and image_mode != 'off' and local.suffix.lower() in {'.pdf', '.docx'}
                 and result['status'] == 'counted'):
             from document_embedded_images import inspect_images
+            if certificate_name:
+                result['_household_counts'] = heads
             if not inspect_images(local, result, image_mode, allow_ocr, text_statistics):
                 return dict(status=DEFER_OCR_STATUS)
-        texts = result.pop('_texts', [])
-        if (certificate_name and extraction_mode == 'full' and local.suffix.lower() not in LEGACY_OFFICE_EXTENSIONS
-                and result['status'] in ('counted', 'needs_ocr')):
-            from translation_certificates import classify, word_pages
-            pages = result.get('pages')
-            if local.suffix.lower() == '.docx' and texts and '公民身份号码' in ''.join(''.join(texts).split()):
-                parts = word_pages(local)
-                if len(parts) > 1:
-                    texts = parts + texts[1:]
-            report = result.get('embedded_images') or {}
-            uncertain = bool(report.get('error')) or any(item['status'] == 'failed' for item in report.get('items', []))
-            result['certificate'] = classify(certificate_name, texts, pages, uncertain=uncertain)
-        result['documents'] = (result.get('certificate') or {}).get('documents', 1) if result['status'] == 'counted' else None
+            result.pop('_household_counts', None)
+        # 无文字的 PDF 也能读取页数。分类和界面须使用同一个页数，避免误报未取得页数。
         suffix = local.suffix.lower()
         if suffix not in LEGACY_OFFICE_EXTENSIONS and 'page_note' not in result:
             if suffix == '.pdf' and result.get('pages') is not None:
@@ -316,6 +378,20 @@ def count_file(path, include_hidden=False, include_extra=False, allow_ocr=True, 
                 result['pages'] = metadata['pages']
             result.setdefault('page_unit', metadata['page_unit'])
             result.setdefault('page_note', metadata['page_note'])
+        texts = result.pop('_texts', [])
+        if (certificate_name and extraction_mode == 'full' and suffix not in LEGACY_OFFICE_EXTENSIONS
+                and result['status'] in ('counted', 'needs_ocr')):
+            from translation_certificates import classify
+            # 页眉等无确定页码的图片也可能被 OCR 读到，不能据此给正文页分配工作量。
+            if result.get('page_counts') and len(result['page_counts']) != len(texts):
+                result.pop('page_counts')
+            if result.get('page_counts'):
+                _add_page_certificates(result, certificate_name, texts, heads)
+            result['certificate'] = classify(certificate_name, texts, result.get('pages'),
+                                             household_counts=heads,
+                                             extraction_reasons=_certificate_extraction_reasons(result),
+                                             page_boundaries=bool(result.get('page_counts')))
+        result['documents'] = (result.get('certificate') or {}).get('documents', 1) if result['status'] == 'counted' else None
         return result
     # UNC 共享文件先单次顺序拷贝到本地临时目录，避免 ZipFile/openpyxl/pymupdf 在 SMB 上反复随机 seek。
     if str(path).startswith('\\\\') and suffix != '.txt':

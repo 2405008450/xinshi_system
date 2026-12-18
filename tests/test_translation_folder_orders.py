@@ -241,6 +241,142 @@ def test_batch_replace_paths_requires_current_preview_and_preserves_relative_pat
     assert conflict.value.status_code == 409
 
 
+def test_project_file_move_updates_only_matching_paths_and_keeps_workloads(case, monkeypatch):
+    from models import TranslationSubOrder
+    from schemas import ProjectFileCreate, ProjectFileUpdate
+    from translation_folder_orders import FolderFileCount, TranslationOrderFolder, import_records
+    from word_count_service import get_word_count_matrix
+
+    db, user, crud = case
+    root = root_project(case)
+    payload = folder_payload(root)
+    payload.file_counts = [FolderFileCount(
+        relative_path='一级资料/一级文件.docx', values={'words': 123, 'pages': 4})]
+    import_folders(db, payload, user.id)
+    file = crud.create_project_file(db, ProjectFileCreate(
+        translation_project_id=root.id, file_name=root.order_no, storage_path=payload.root_path,
+        dispatch_path=r'D:\派稿'))
+    # 历史数据以路径组中的原文路径为准，备用路径可能早已过期。
+    root.network_file_path = r'F:\旧路径'
+    extra = [
+        TranslationSubOrder(id=uuid4(), parent_project_id=root.id, sub_order_no=root.order_no + suffix,
+                            sub_project_name='独立.pdf', network_file_path=path)
+        for suffix, path in [
+            ('.090', r'D:\客户项目备份\独立.pdf'), ('.091', '同上一级订单'),
+            ('.092', r'F:\旧路径\独立.pdf'), ('.093', None),
+        ]
+    ]
+    db.add_all(extra)
+    db.commit()
+    before = {row.id: (row.sub_order_no, row.sub_project_name, row.network_file_path)
+              for row in db.query(TranslationSubOrder)}
+    shared = r'\\allowed\share'
+    monkeypatch.setenv('OPENPATH_ALLOWED_ROOTS', shared)
+    crud.update_project_file(db, file.id, ProjectFileUpdate(storage_path=shared))
+    db.expire_all()
+    assert root.network_file_path == file.storage_path == shared
+    assert file.dispatch_path == r'D:\派稿'
+    for row in db.query(TranslationSubOrder):
+        no, name, old = before[row.id]
+        assert (row.sub_order_no, row.sub_project_name) == (no, name)
+        assert row.network_file_path == (old if row in extra else old.replace(payload.root_path, shared, 1))
+        if name == '一级文件.docx':
+            result = get_word_count_matrix(db, 'suborder', row.id)['company']
+            assert (result['words'], result['pages']) == (123, 4)
+    for folder in db.query(TranslationOrderFolder):
+        assert folder.root_path == shared
+        assert folder.source_kind == 'unc'
+        assert folder.relative_path.startswith('share/一级资料')
+    assert import_records(db, root.id)[0]['root_path'] == payload.root_path
+
+
+def test_first_path_group_and_direct_project_edit_use_the_existing_root(case):
+    from schemas import ProjectFileCreate, TranslationProjectUpdate
+    from models import TranslationSubOrder
+    db, user, crud = case
+    root = root_project(case)
+    import_folders(db, folder_payload(root), user.id)
+    file = crud.create_project_file(db, ProjectFileCreate(
+        translation_project_id=root.id, file_name=root.order_no, storage_path=r'E:\第二版'))
+    child = db.query(TranslationSubOrder).filter_by(sub_project_name='一级文件.docx').one()
+    assert child.network_file_path == r'E:\第二版\一级资料\一级文件.docx'
+    crud.update_translation_project(db, root.id, TranslationProjectUpdate(network_file_path=r'E:\第三版'))
+    db.expire_all()
+    assert root.network_file_path == file.storage_path == r'E:\第三版'
+    assert child.network_file_path == r'E:\第三版\一级资料\一级文件.docx'
+
+
+def test_moved_folder_reimport_reuses_nested_orders(case):
+    from models import TranslationSubOrder
+    db, user, _ = case
+    db.autoflush = False
+    root = root_project(case)
+    payload = folder_payload(root)
+    import_folders(db, payload, user.id)
+    before = {row.id for row in db.query(TranslationSubOrder)}
+    payload.root_path = r'E:\客户项目'
+    assert import_folders(db, payload, user.id)['created_count'] == 0
+    db.expire_all()
+    assert {row.id for row in db.query(TranslationSubOrder)} == before
+    assert all(row.network_file_path.startswith('E:\\客户项目\\') for row in db.query(TranslationSubOrder))
+
+
+def test_exact_file_moves_with_parent_but_is_not_replaced_by_a_folder(case):
+    from models import TranslationSubOrder
+    from schemas import ProjectFileCreate, ProjectFileUpdate
+    db, user, crud = case
+    root = root_project(case)
+    file = crud.create_project_file(db, ProjectFileCreate(
+        translation_project_id=root.id, file_name=root.order_no, storage_path=r'D:\原名.docx'))
+    child = TranslationSubOrder(id=uuid4(), parent_project_id=root.id, sub_order_no=root.order_no + '.001',
+                                sub_project_name='原名.docx', network_file_path=r'd:\原名.docx')
+    db.add(child)
+    db.commit()
+    crud.update_project_file(db, file.id, ProjectFileUpdate(storage_path=r'E:\第二版\原名.docx'))
+    assert child.network_file_path == file.storage_path == r'E:\第二版\原名.docx'
+    crud.update_project_file(db, file.id, ProjectFileUpdate(storage_path=r'E:\第二版'))
+    assert child.network_file_path == r'E:\第二版\原名.docx'
+    assert file.storage_path == root.network_file_path == r'E:\第二版'
+
+
+def test_move_dotted_root_preserves_descendants(case):
+    from models import TranslationSubOrder
+    from schemas import ProjectFileCreate, ProjectFileUpdate
+    db, user, crud = case
+    root = root_project(case)
+    file = crud.create_project_file(db, ProjectFileCreate(
+        translation_project_id=root.id, file_name=root.order_no, storage_path=r'D:\目录.pdf'))
+    child = TranslationSubOrder(id=uuid4(), parent_project_id=root.id, sub_order_no=root.order_no + '.001',
+                                sub_project_name='原名.docx', network_file_path=r'd:\目录.pdf\原名.docx')
+    db.add(child)
+    db.commit()
+    crud.update_project_file(db, file.id, ProjectFileUpdate(storage_path=r'E:\目录.pdf'))
+    assert child.network_file_path == r'E:\目录.pdf\原名.docx'
+    crud.update_project_file(db, file.id, ProjectFileUpdate(storage_path=r'E:\目录.001'))
+    assert child.network_file_path == r'E:\目录.001\原名.docx'
+
+
+def test_source_move_is_atomic_on_permission_validation_or_length_error(case):
+    from fastapi import HTTPException
+    from models import TranslationSubOrder
+    from routers.project_files import update_project_file_endpoint
+    from schemas import ProjectFileCreate, ProjectFileUpdate
+    from translation_folder_orders import TranslationOrderFolder
+    db, user, crud = case
+    root = root_project(case)
+    payload = folder_payload(root)
+    import_folders(db, payload, user.id)
+    file = crud.create_project_file(db, ProjectFileCreate(
+        translation_project_id=root.id, file_name=root.order_no, storage_path=payload.root_path))
+    for path, code in [(r'E:\新目录', 403), (r'E:\单个文件.pdf', 400), ('E:\\' + 'a' * 487, 400)]:
+        with pytest.raises(HTTPException) as error:
+            update_project_file_endpoint(file.id, ProjectFileUpdate(storage_path=path), db, user)
+        assert error.value.status_code == code
+        assert root.network_file_path == file.storage_path == payload.root_path
+        assert all(row.network_file_path.startswith('D:\\客户项目\\') for row in db.query(TranslationSubOrder))
+        assert all(folder.root_path == payload.root_path for folder in db.query(TranslationOrderFolder))
+
+
 def test_folder_migration_only_creates_one_new_table_and_is_repeatable():
     from tools.apply_translation_order_folder_migration import apply_migration
     engine=create_engine('sqlite://')

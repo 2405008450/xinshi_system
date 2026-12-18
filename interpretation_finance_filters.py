@@ -13,7 +13,7 @@ ENUM_FIELDS = {
     'project_status': {'initial_follow_up', 'deal_pending_execution', 'in_progress', 'cancelled', 'partially_cancelled', 'ended', 'settled'},
     'pricing_mode': {'time', 'fixed'},
     'settlement_mode': {'individual', 'monthly', 'sub_client', 'special'},
-    'payment_status': {'unrecorded', 'deposit', 'partial', 'full'},
+    'payment_status': {'unrecorded', 'deposit', 'partial', 'full', 'full_deposit_refund', 'paid'},
     'documents': {'quotation', 'invoice', 'none'},
 }
 MONEY_FIELDS = {'totals_excl_tax', 'totals_incl_tax', 'billing_totals', 'totals', 'adjusted_totals','received_totals','payment_difference'}
@@ -92,6 +92,17 @@ def text_value(item, key):
     return item.get(key) or ''
 
 
+def payment_values(item):
+    setting = item['payload'].get('settlement') or {}
+    value = setting.get('payment_status') or 'unrecorded'
+    values = {value}
+    if value != 'unrecorded':
+        values.add('paid')
+    if value == 'full' and item.get('possible_deposit_refund'):
+        values.add('full_deposit_refund')
+    return values
+
+
 def matches(item, filters):
     for key, spec in filters.items():
         if key in TEXT_FIELDS:
@@ -103,7 +114,7 @@ def matches(item, filters):
                 values = [label for label, flag in (('quotation', 'quotation_required'), ('invoice', 'invoice_required'))
                           if setting.get(flag)] or ['none']
             elif key == 'payment_status':
-                values = [setting.get(key) or 'unrecorded']
+                values = payment_values(item)
             else:
                 values = [item.get(key)]
             if spec.value and not set(values).intersection(spec.value):

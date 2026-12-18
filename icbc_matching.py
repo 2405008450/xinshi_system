@@ -119,36 +119,47 @@ def _owners(db, row, cache):
 
 
 def _direct(db, user, row, previous, cache, *, manual=False):
-    """先按对方全称核对原币应收。已登记的实收留给逐笔关联分支。"""
+    """核对原币应收，允许实际定金后收到全额，进度款须人工核实。"""
+    from incoming_payments import prior_match
     if row['account'] in (ACCOUNT, SHOP) or not row.get('payer') or row['payer'].endswith(('...','…')):
-        return []
+        return [], False
     mask = wallet_mask(row)
     if mask:
         owners = masked_clients(db, row, cache) if manual else {}
     elif row['account']==WECHAT and any(mark in row['payer'] for mark in ('•','…','●')):
-        return []
+        return [], False
     else:
         owners = _owners(db, row, cache)
     if not owners:
-        return []
-    taken = {k for p in previous if p.get('target') for k in p['target']['roots']}
+        return [], False
+    taken = [p for p in previous if p.get('target')]
     at = datetime.fromisoformat(row['at'])
-    matches = []
+    matches, progress = [], False
     for unit in _units(db,user,cache):
-        if unit['client'] not in owners or unit['paid'] or unit['full'] or taken.intersection(unit['roots']):
+        if unit['client'] not in owners or unit['full']:
             continue
         if unit['date'] > row['at'][:10] or unit['created'] and datetime.fromisoformat(unit['created']) > at:
             continue
         target = currency_unit(unit, row['currency'])
-        if not target or Decimal(target['received']) or Decimal(target['amount'])!=Decimal(row['amount']):
+        if not target or Decimal(target['amount'])!=Decimal(row['amount']):
+            continue
+        roots = set(target['roots'])
+        occupied = [p for p in taken if roots.intersection(p['target']['roots'])]
+        prior = prior_match(row, target, occupied)
+        if prior=='progress':
+            progress = True
+            continue
+        if prior=='deposit':
+            target['possible_deposit_refund'] = True
+        elif unit['paid'] or Decimal(target['received']) or occupied:
             continue
         identity = (row['account'], row['fingerprint'], target['key'], target['client'], sorted(target['roots']),
-                    target['period'], target['amount'], row['currency'])
+                    target['period'], target['amount'], row['currency'], target['received'], prior)
         name = owners[unit['client']]
         if mask:
             identity += (name,)
         matches.append(dict(target, clientName=name, signature=sha256(str(identity).encode()).hexdigest()))
-    return matches
+    return matches, progress
 
 
 def _book(target,manual=False):
@@ -238,11 +249,14 @@ def resolve_personal(db, user, row, previous, cache):
         if masked_clients(db, row, cache):
             # 即便存在唯一的同额登记，也必须由操作人核实星号遮住的字符。
             return dict(reason=MASKED_REVIEW, mask_priority=True, options=[])
-        matches = _direct(db,user,row,previous,cache)
+        matches, progress = _direct(db,user,row,previous,cache)
         if len(matches)>1:
             return dict(reason=f'全称、币种和应收金额一致的结算单元有 {len(matches)} 个，请人工选择',options=[])
         if matches:
             return _book(matches[0])
+        if progress:
+            from incoming_payments import PROGRESS_REVIEW
+            return dict(reason=PROGRESS_REVIEW, progress_review=True, matched_client=True, options=[])
     elif (not row.get('icbc_detail_amount') or
             row['icbc_detail_amount'] != row.get('icbc_transaction_amount') or
             row['icbc_detail_amount'] != row['amount']):
@@ -323,7 +337,7 @@ def registration_options(db, user, row, previous):
     options.sort(key=lambda o:(not o.get('mask_priority'),bool(o['issues']),Decimal(o['gap']),o['date_gap']))
     foreign.sort(key=lambda o:(Decimal(o['gap']), o['date_gap']))
     unpaid = [] if row.get('target') else _unpaid_suggestions(db, row, cache['units'], masked)
-    direct = [] if row.get('registered_link') else _direct(db,user,row,previous,cache,manual=True)
+    direct = [] if row.get('registered_link') else _direct(db,user,row,previous,cache,manual=True)[0]
     priority_names = [o['clientName'] for o in direct + options + unpaid if o['client'] in masked]
     return dict(registration_mode=True, options=options, paid=[], unpaid=unpaid, direct=direct,
                 masked_names=list(dict.fromkeys([*priority_names, *sorted(set(masked.values()))])),
@@ -336,7 +350,7 @@ def confirm_registration(db, user, row, previous, choice, signature, difference_
         raise HTTPException(409, '该流水已登记，请勿重复匹配')
     cache = {}
     if not quick and not row.get('registered_link'):
-        for target in _direct(db,user,row,previous,cache,manual=True):
+        for target in _direct(db,user,row,previous,cache,manual=True)[0]:
             if target['key']==choice and target['signature']==signature:
                 return _book(target,manual=True)
     plans = list(_plans(db, user, row, previous, cache, manual_fx=not quick))

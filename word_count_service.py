@@ -224,11 +224,40 @@ def _arrangements_for_entity(
     )
 
 
+def _source_info(db, entity_type, entity, read_files, write_source):
+    """按本单登记路径统计。共用上级文件的方向单只读取路径，不改写继承标记。"""
+    from models import ProjectFile
+    if read_files is None:
+        return {}
+    if entity_type == 'suborder':
+        path = (entity.network_file_path or '').strip()
+        if path != '同上一级订单':
+            return {'source_path': path, 'can_sync_source_path': write_source}
+        write_source = False
+        parent_no = entity.sub_order_no.rsplit('.', 1)[0]
+        while '.' in parent_no:
+            path = db.query(TranslationSubOrder.network_file_path).filter_by(
+                parent_project_id=entity.parent_project_id, sub_order_no=parent_no
+            ).scalar()
+            if path and path.strip() != '同上一级订单':
+                return {'source_path': path.strip(), 'can_sync_source_path': False}
+            parent_no = parent_no.rsplit('.', 1)[0]
+        entity = db.get(TranslationProject, entity.parent_project_id)
+    if not read_files or not entity:
+        return {}
+    file = db.query(ProjectFile).filter_by(translation_project_id=entity.id).first()
+    return {'source_path': ((file.storage_path if file else None) or entity.network_file_path or '').strip(),
+            'can_sync_source_path': write_source}
+
+
 def get_word_count_matrix(
     db: Session,
     entity_type: str,
     entity_id: UUID,
     dispatch_id: Optional[UUID] = None,
+    *,
+    read_files: Optional[bool] = None,
+    write_source: bool = False,
 ) -> dict:
     entity = _load_entity(db, entity_type, entity_id)
     owner = hierarchy_matrix(db, entity_type, entity)
@@ -258,13 +287,17 @@ def get_word_count_matrix(
                 values[metric.dimension][metric.metric_type] = float(metric.count_value) if metric.metric_type in {'minutes','hours'} else metric.count_value
 
     from translation_page_service import file_name, FORMATS
+    from translation_certificate_rates import certificate_summary
     from translation_page_split import number_of
     from pathlib import PureWindowsPath
     split = getattr(owner, 'page_split', None)
     name = (split or {}).get('file_name') or file_name(owner)
+    summary = certificate_summary(name, sub_order_count)
     return {
+        **_source_info(db, entity_type, entity, read_files, write_source and not split and not summary),
+        "source_is_summary": summary,
         "entity_type": entity_type,
-        "page_file_name": name if PureWindowsPath(name).suffix.lower() in FORMATS else None,
+        "page_file_name": name if (split or {}).get('file_name') or PureWindowsPath(name).suffix.lower() in FORMATS else None,
         "page_order_no": number_of(owner),
         "entity_id": entity_id,
         "source": source,
@@ -341,6 +374,33 @@ def _apply_cell(
         existing.updated_at = business_now().replace(tzinfo=None)
 
 
+def _sync_count_source(db, entity_type, entity, file, new_path, updated_by):
+    from models import ProjectFile
+    from path_security import validate_managed_path
+    from translation_suborder_paths import absolute_path, sync_project_source_path
+
+    path = absolute_path(new_path)
+    if not path or len(path) > 500:
+        raise HTTPException(422, '请输入不超过 500 个字符的本地或 UNC 完整原文路径')
+    try:
+        path = validate_managed_path(path)
+        if entity_type == 'suborder':
+            from annotation_progress_time import business_now
+            if (entity.network_file_path or '').strip() == '同上一级订单':
+                raise HTTPException(409, '共用上级原文，请在上级订单修改路径')
+            entity.network_file_path = path
+            entity.updated_at = business_now().replace(tzinfo=None)
+            return None, 0
+        count = sync_project_source_path(db, entity, file, path)
+        if not file:
+            file = ProjectFile(id=uuid4(), translation_project_id=entity.id, storage_path=path,
+                               file_name=entity.source_file_name or entity.project_name, uploaded_by=updated_by)
+            db.add(file)
+        return file, count
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
 def patch_word_count_matrix(
     db: Session,
     entity_type: str,
@@ -356,16 +416,20 @@ def patch_word_count_matrix(
     touched={change.dimension for change in entity_changes if change.dimension in {'company','customer'}}
     record_changes = bool(entity_changes and updated_by is not None)
     change_certificate = 'certificate' in payload.model_fields_set
-    if touched or record_changes or change_certificate:
+    split_certificate = False
+    change_path = payload.source_path is not None
+    synced_count = 0
+    source = None
+    if touched or record_changes or change_certificate or change_path:
         project_id = entity.id if entity_type == 'project' else entity.parent_project_id
-        db.query(TranslationProject).filter_by(id=project_id).with_for_update().first()
+        db.query(TranslationProject).filter_by(id=project_id).populate_existing().with_for_update().first()
         if entity_type == 'suborder':
-            db.query(TranslationSubOrder).filter_by(id=entity_id).with_for_update().first()
+            db.query(TranslationSubOrder).filter_by(id=entity_id).populate_existing().with_for_update().first()
         if entity_type == 'suborder' and 'expected_path' in payload.model_fields_set and (entity.network_file_path or '').strip() != payload.expected_path:
             raise HTTPException(409, '子订单原文路径已变更，请重新提取')
-        if entity_type == 'project' and 'expected_path' in payload.model_fields_set and not change_certificate:
+        if entity_type == 'project' and 'expected_path' in payload.model_fields_set:
             from models import ProjectFile
-            source = db.query(ProjectFile).filter_by(translation_project_id=entity.id).with_for_update().first()
+            source = db.query(ProjectFile).filter_by(translation_project_id=entity.id).populate_existing().with_for_update().first()
             path = (source.storage_path if source else None) or entity.network_file_path or ''
             if path.strip() != payload.expected_path:
                 raise HTTPException(409, '母订单原文路径已变更，请重新提取')
@@ -374,7 +438,9 @@ def patch_word_count_matrix(
             if 'expected_value' in cell.model_fields_set and before.get((cell.dimension, cell.metric_type)) != cell.expected_value:
                 raise HTTPException(409, '工作量已被修改，请重新提取后核对')
         from translation_page_split import active_role
-        if active_role(db, entity) and (change_certificate or any(before.get((c.dimension, c.metric_type)) != c.value for c in entity_changes)):
+        split_role = active_role(db, entity)
+        split_certificate = bool(split_role and change_certificate and not payload.changes and not change_path)
+        if split_role and not split_certificate and (change_path or change_certificate or any(before.get((c.dimension, c.metric_type)) != c.value for c in entity_changes)):
             raise HTTPException(409, '按页分配的工作量由系统维护，请先在原文件的“逐页字数”中撤销拆页。')
     if touched:
         values={dimension:{} for dimension in touched}
@@ -388,15 +454,22 @@ def patch_word_count_matrix(
         row.id for row in _arrangements_for_entity(db, entity_type, entity, dispatch_id)
     }
     try:
-        if change_certificate:
+        if change_path:
+            file, synced_count = _sync_count_source(db, entity_type, entity, source, payload.source_path, updated_by)
+        if split_certificate:
+            from translation_page_certificates import update_review
+            update_review(db, entity, project_id, payload, updated_by)
+        elif change_certificate:
             from models import ProjectFile, Client
             client = db.query(Client).join(TranslationProject, TranslationProject.client_id == Client.id).filter(TranslationProject.id == project_id).first()
             if not client or client.client_short_name.strip() != '凯琛留学教育':
                 raise HTTPException(409, '该客户不适用证件分类')
             if entity_type == 'project':
                 from project_bank_variant import load_variants, save_variant
-                file = db.query(ProjectFile).filter_by(translation_project_id=project_id).with_for_update().first()
-                if not payload.certificate or (file and file.id != payload.project_file_id) or (not file and payload.project_file_id):
+                if not change_path:
+                    file = db.query(ProjectFile).filter_by(translation_project_id=project_id).with_for_update().first()
+                previous_file = source if change_path else file
+                if not payload.certificate or (previous_file.id if previous_file else None) != payload.project_file_id:
                     raise HTTPException(409, '项目文件已变更，请重新提取')
                 from translation_certificate_rates import legacy_project_category
                 previous = (file.file_type_secondary or None) if file else legacy_project_category(entity.file_type_secondary)
@@ -409,7 +482,7 @@ def patch_word_count_matrix(
                             file_name=entity.source_file_name or entity.project_name, uploaded_by=updated_by)
                     except ValueError as exc:
                         raise HTTPException(409, '请先核对母订单原文路径') from exc
-                    file = ProjectFile(**values.model_dump(exclude={'bank_variant'}))
+                    file = ProjectFile(**values.model_dump(exclude={'bank_variant', 'certificate'}))
                     db.add(file)
                 if file.file_type not in (None, '', '证件类'):
                     raise HTTPException(409, '原文件一级类型不是证件类，请先核对')
@@ -419,10 +492,10 @@ def patch_word_count_matrix(
                     variant = load_variants(db, [project_id]).get(project_id) if previous == '银行流水' else None
                     if variant != payload.expected_variant:
                         raise HTTPException(409, '银行流水版本已变更，请刷新后重试')
-                if 'expected_path' in payload.model_fields_set and (file.storage_path or entity.network_file_path or '').strip() != payload.expected_path:
-                    raise HTTPException(409, '原文路径已变更，请重新提取')
                 file.file_type = '证件类'
                 file.file_type_secondary = payload.certificate.category
+                from translation_certificate_review import save_project_review
+                save_project_review(db, entity, file, payload.certificate, updated_by, payload.expected_review_reasons)
                 if previous == '银行流水' or payload.certificate.variant:
                     save_variant(db, project_id, payload.certificate.variant)
             else:
@@ -438,7 +511,11 @@ def patch_word_count_matrix(
                         and (overrides.get('certificate') or {}).get('variant') != payload.expected_variant):
                     raise HTTPException(409, '银行流水版本已变更，请刷新后重试')
                 if payload.certificate:
-                    overrides['certificate'] = payload.certificate.model_dump()
+                    from translation_certificate_review import save_certificate
+                    overrides['certificate'] = save_certificate(
+                        db, 'suborder', entity, payload.certificate.model_dump(), overrides.get('certificate'), updated_by,
+                        payload.expected_review_reasons,
+                    )
                 else:
                     overrides.pop('certificate', None)
                 record.overrides = overrides
@@ -464,12 +541,18 @@ def patch_word_count_matrix(
         if record_changes:
             db.flush()
             _record_word_count_changes(db, entity_type, entity, before, updated_by)
+        if payload.certificate and payload.certificate.identity_split:
+            from translation_identity_split import apply_splits
+            apply_splits(db, db.get(TranslationProject, project_id), [(entity, payload.certificate)], updated_by)
         db.commit()
     except Exception:
         db.rollback()
         raise
     result = get_word_count_matrix(db, entity_type, entity_id, dispatch_id)
-    if change_certificate and entity_type == 'project':
+    if change_path:
+        result['source_path'] = file.storage_path if entity_type == 'project' else entity.network_file_path
+        result['synced_suborder_count'] = synced_count
+    if not split_certificate and (change_certificate or change_path) and entity_type == 'project':
         result['project_file_id'] = file.id
     return result
 

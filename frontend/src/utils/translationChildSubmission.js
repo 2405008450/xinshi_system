@@ -204,12 +204,16 @@ export function preservesDirectionStatistics(owner, children) {
 export function rollUpPendingRows(rows){
   const children=new Map()
   for(const row of rows){const parent=row.subOrderNo.slice(0,row.subOrderNo.lastIndexOf('.'));if(!children.has(parent))children.set(parent,[]);children.get(parent).push(row)}
+  const isSource = row => (row.pageSplit ?? row.page_split)?.role === 'source'
   for(const row of [...rows].sort((a,b)=>b.subOrderNo.split('.').length-a.subOrderNo.split('.').length)){
     const direct=children.get(row.subOrderNo)
-    if(!direct?.length || preservesDirectionStatistics(row, direct))continue
+    if(!direct?.length || isSource(row) || preservesDirectionStatistics(row, direct))continue
+    // 原文件独立登记剩余页。只有更上一级汇总时，才把原文件和拆出的组一起计入。
+    const items = direct.flatMap(child => isSource(child)
+      ? [child, ...(children.get(child.subOrderNo) || [])] : [child])
     const matrix=createEmptyWordCountMatrix()
     for(const dim of Object.keys(matrix))for(const metric of Object.keys(matrix[dim])){
-      const values=direct.map(child=>child.wordCountMatrix?.[dim]?.[metric]).filter(value=>value!==null&&value!==undefined&&value!=='')
+      const values=items.map(child=>child.wordCountMatrix?.[dim]?.[metric]).filter(value=>value!==null&&value!==undefined&&value!=='')
       matrix[dim][metric]=values.length?values.reduce((sum,value)=>sum+Number(value),0):null
     }
     for(const values of Object.values(matrix))if(values.minutes!==null&&values.hours!==null){values.minutes=Math.round((values.minutes+values.hours*60)*10000)/10000;values.hours=null}

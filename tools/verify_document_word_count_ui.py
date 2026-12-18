@@ -12,6 +12,9 @@ import {createApp,h,reactive} from VUE;import Matrix from '/src/components/commo
 const s=window.testState=reactive({matrix:{company:{words:200,documents:0},customer:{words:120}}});createApp({render:()=>h(Matrix,{local:true,pendingDraft:null,modelValue:s.matrix,'onUpdate:modelValue':v=>s.matrix=v})}).mount('#app');</script>""".replace('from VUE','from '+json.dumps(vue))
 requests=[]
 scenario='single'
+saved_matrix = {'company':{'words':8, 'documents':1}, 'source_path':r'\\demo.invalid\共享目录\旧稿.docx',
+                'can_sync_source_path':True}
+patches = []
 
 
 def batch(statuses, status='completed'):
@@ -24,12 +27,24 @@ def batch(statuses, status='completed'):
 
 def api(route):
     path=urlparse(route.request.url).path;requests.append((path,route.request.method))
-    if path=='/api/document-word-count/discover':data={'files':[{'relative_path':'样本.docx','size':100}]}
+    if path=='/api/word-count-matrices/suborder/demo':
+        if route.request.method == 'PATCH':
+            payload=route.request.post_data_json
+            patches.append(payload)
+            if 'source_path' in payload:
+                saved_matrix['source_path']=payload['source_path']
+            for cell in payload['changes']:
+                saved_matrix[cell['dimension']][cell['metric_type']]=cell['value']
+        data=saved_matrix
+    elif path=='/api/document-word-count/discover':data={'files':[{'relative_path':'样本.docx','size':100}]}
     elif path in ['/api/document-word-count/upload','/api/document-word-count/paths']:data={'job_id':'test-job'}
     elif path=='/api/document-word-count/jobs/test-job/cancel':
         data=batch(['counted','cancelled'], 'cancelled')
     elif path=='/api/document-word-count/jobs/test-job':
-        if scenario=='single':
+        if scenario in ('saved', 'changed'):
+            data=batch(['counted'])
+            data['files'][0].update(name='样本.docx', words=8 if scenario=='saved' else 12)
+        elif scenario=='single':
             data=batch(['counted'])
             data['files'][0].update(words=8,characters_no_spaces=20,cjk_chars_korean_words=6,foreign_words=2)
         elif scenario=='multiple':
@@ -143,6 +158,40 @@ with sync_playwright() as p:
     assert page.evaluate('window.testState.matrix.customer.words')==120
     assert not errors,errors
     assert all(method!='PATCH' for _,method in requests)
+    # 已登记的子订单应带出原文路径。更换同字数文件也要保存，取消或仅回填不得改路径。
+    scenario='saved'
+    remote=html.replace('local:true,pendingDraft:null', "entityType:'suborder',entityId:'demo',pendingDraft:null")
+    context.route(BASE+'/saved-count-test',lambda route:route.fulfill(content_type='text/html',body=remote))
+    page.goto(BASE+'/saved-count-test')
+    old = saved_matrix['source_path']
+    new = r'\\demo.invalid\改稿\样本.docx'
+    def open_counter(expected, selected):
+        page.get_by_role('button',name='工作量统计',exact=True).click()
+        page.get_by_text('选择文件／UNC 共享路径自动统计',exact=True).click()
+        path_input=page.get_by_role('textbox',name='统计共享路径')
+        expect(path_input).to_have_value(expected)
+        path_input.fill(selected)
+        page.get_by_role('button',name='开始统计',exact=True).click()
+        page.get_by_role('button',name='确认覆盖我司工作量',exact=True).click()
+    def save_counter():
+        page.locator('.word-count-matrix__footer').get_by_role('button',name='保存',exact=True).click()
+        expect(page.locator('.word-count-matrix')).not_to_be_visible()
+    open_counter(old, new)
+    page.get_by_role('button',name='取消',exact=True).click()
+    assert not patches
+    page.get_by_role('button',name='确认覆盖我司工作量',exact=True).click()
+    page.get_by_role('button',name='同步路径并回填',exact=True).click()
+    expect(page.locator('.counter-path')).to_contain_text(new)
+    save_counter()
+    assert patches == [{'changes':[], 'source_path':new, 'expected_path':old}], patches
+    scenario='changed'
+    open_counter(new, old)
+    page.get_by_role('button',name='仅回填统计',exact=True).click()
+    expect(page.get_by_role('spinbutton',name='我司统计-字数',exact=True)).to_have_value('12')
+    save_counter()
+    assert len(patches)==2 and 'source_path' not in patches[-1] and patches[-1]['expected_path']==new
+    assert saved_matrix['source_path']==new and saved_matrix['company']['words']==12
+    assert not errors,errors
     (output/'ui.json').write_text(json.dumps({'passed':True,'requests':requests,'errors':errors},ensure_ascii=False,indent=2),encoding='utf-8')
     browser.close()
 print('PASS: upload, UNC selection, single/multiple/failed/cancelled document counts, safe replacement and matrix save; APIs mocked')

@@ -13,7 +13,7 @@
     <el-row :gutter="16">
       <el-col :xs="24" :md="12">
         <el-form-item label="原文路径">
-          <el-input v-model="form.originalStoragePath" :disabled="converted" clearable placeholder="单文件可留空；文件夹建项前需读取路径并提取至少两个文件名" />
+          <el-input v-model="form.originalStoragePath" :disabled="converted" clearable placeholder="单文件可留空；文件夹建项前需读取路径并提取至少两个文件名" @change="value => form.sourceFileName && remindSourceRecount(value)" />
           <SingleSourceExtraction v-if="form.mode==='single'" :path="form.originalStoragePath"
             :extraction-mode="form.fileExtractionMode" :count-options="fileCountOptions" :company-counts="form.wordCountMatrix?.company"
             folder-tab="新增（临时）母子订单" :disabled="converted" :can-apply-counts="()=>true"
@@ -22,7 +22,7 @@
       </el-col>
       <el-col :xs="24" :md="12"><el-form-item label="项目名称（文件名）"><ReadonlyField v-if="form.mode==='folder'||converted" :model-value="form.sourceFileName" source="auto" placeholder="读取路径后自动填写" /><el-input v-else v-model="form.sourceFileName" maxlength="255" clearable placeholder="可手工填写项目名称，或提取后再修改" /></el-form-item></el-col>
     </el-row>
-    <el-form-item label="项目工作量统计"><span>{{formatWordCountMatrix(form.wordCountMatrix)}}</span><WordCountMatrixPopover ref="matrixRef" :pending-draft="pendingMatrix" @update:pending-draft="value=>emit('update:pendingMatrix',value)" v-if="form.mode==='single'&&!converted" v-model="form.wordCountMatrix" local title="临时订单工作量统计"><template #reference><el-button link type="primary">展开工作量统计</el-button></template></WordCountMatrixPopover><el-button v-if="children.length&&!converted" link type="primary" @click="managerVisible=true">编辑临时子订单及工作量</el-button></el-form-item>
+    <el-form-item label="项目工作量统计"><span>{{formatWordCountMatrix(form.wordCountMatrix)}}</span><WordCountMatrixPopover ref="matrixRef" :pending-draft="pendingMatrix" @update:pending-draft="value=>emit('update:pendingMatrix',value)" v-if="form.mode==='single'&&!converted" v-model="form.wordCountMatrix" v-model:source-path="form.originalStoragePath" can-sync-source-path local title="临时订单工作量统计"><template #reference><el-button link type="primary">展开工作量统计</el-button></template></WordCountMatrixPopover><el-button v-if="children.length&&!converted" link type="primary" @click="managerVisible=true">编辑临时子订单及工作量</el-button></el-form-item>
     <el-table :data="previewRows" row-key="id" border size="small" max-height="320">
       <el-table-column prop="subOrderNo" label="临时订单号" min-width="230" />
       <el-table-column prop="subProjectName" label="文件/文件夹名称" min-width="230" show-overflow-tooltip />
@@ -53,6 +53,7 @@ import {CUSTOMER_TYPES} from '@/utils/customerTypes'
 import {getStatementPreference} from '@/api/customerStatements'
 import ReadonlyField from '@/components/common/ReadonlyField.vue'
 import WordCountMatrixPopover from '@/components/common/WordCountMatrixPopover.vue'
+import { remindSourceRecount } from '@/utils/sourcePathReminder'
 import DraftFolderRecount from '@/views/project/translation/components/DraftFolderRecount.vue'
 import SingleSourceExtraction from '@/views/project/translation/components/SingleSourceExtraction.vue'
 import SubOrderBatchCreateDialog from '@/views/project/translation/components/SubOrderBatchCreateDialog.vue'

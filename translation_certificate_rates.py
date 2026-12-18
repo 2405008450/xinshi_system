@@ -197,12 +197,24 @@ def attach_categories(db, roots):
                 row['project_file_id'] = str(file_id)
                 if kind == '证件类':
                     row['certificate_category'] = category or None
+        from translation_certificate_review import pending_projects
+        for key, review in pending_projects(db, [k for k, row in parents.items() if row['certificate_category']]).items():
+            if review and review.get('category') == parents[key]['certificate_category']:
+                parents[key]['certificate'] = review
         bank_ids = [key for key, row in parents.items() if row['certificate_category'] == '银行流水']
         if bank_ids:
             from project_bank_variant import load_variants
             variants = load_variants(db, bank_ids)
             for key in bank_ids:
-                parents[key]['certificate'] = dict(category='银行流水', review=False, variant=variants.get(key))
+                certificate = parents[key]['certificate'] or dict(category='银行流水', review=False)
+                parents[key]['certificate'] = dict(certificate, variant=variants.get(key))
+        # 拆页原单可能没有项目文件记录。按剩余页计费，不能再取整份文件的类别或流水版本。
+        from translation_page_certificates import root_categories
+        for key, certificate in root_categories(db, parents.keys()).items():
+            row = parents[key]
+            row['certificate'] = certificate
+            row['certificate_category'] = (certificate or {}).get('category')
+            row['certificate_applicable'] = certificate is not None
     if children:
         project_ids = {UUID(str(row['root_id'])) for row in children.values()}
         certificates, summaries = child_certificate_context(db, project_ids)

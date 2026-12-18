@@ -3041,11 +3041,20 @@ id UUID 主键；client_id / sub_client_id UUID 分别关联 client / sub_client
 
 - id UUID 主键。client_id、parent_client_id、client_code 保存客户/子客户身份快照，无外键以保留删除历史。
 - operation 为 rename/delete 时，before_names/after_names JSON 保存中文及英文全称和简称。
+- merge 记录档案合并，client_id 指向保留的客户，before_names、after_names 各自保留合并前后的编号与名称。名称记录可以用任一编号查询。
 - convert 记录客户转换前后的类型、名称、领域、地址与联系人快照，以及转换方向、选用联系人和原因。联系方式遵循客户档案的部门权限，名称记录列表仅展示名称和类型。
 - convert_sync 通过 after_names.conversion_id 关联本次转换，result 留存各业务更新数量、关联会话数和通知的会话 ID。同一客户锁定后检查是否已调整，避免重复通知。
 - actor_id、actor_name 保存操作人快照，occurred_at 为 UTC+8 业务时间。
 - 与名称修改或删除在同一事务内保存，无变化不记录。仅记录启用后的操作。
 - 初始化脚本 tools/apply_client_name_history_migration.py，仅创建新表及索引。
+
+### 客户梳理调整记录（client_consolidation_history）
+
+- 每次确认合并生成一条记录。id 为 UUID 主键。target_id、target_code、target_name 为目标客户标识及合并时的编号与名称。
+- source_ids 为来源客户 UUID 字符串数组（PostgreSQL JSONB，GIN 索引）。sources 保存来源编号和名称快照。目标客户和来源客户均可查询同一次操作。
+- changes 为 JSON 数组，保存所选资料的来源、修改前后内容及四类项目的订单号和原、新归属。联系人敏感内容单独放在 contact_details，按查询人的部门权限展示。
+- actor_id、actor_name 和 occurred_at 记录操作账号及 UTC+8 时间。按目标客户和时间建索引。保留历史快照，不对客户表做级联删除。
+- 初始化脚本 tools/apply_client_consolidation_migration.py 只创建该表及索引。
 
 
 ### project_customer_source（项目客户来源）

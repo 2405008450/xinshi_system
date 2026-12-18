@@ -1,6 +1,23 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {pendingChildRows,missingChildStatistics,aggregatePendingStatistics,initialChildDetails,inheritPendingField,pendingCertificateCounts} from '../src/utils/translationChildSubmission.js'
+import {pendingChildRows,missingChildStatistics,aggregatePendingStatistics,initialChildDetails,inheritPendingField,pendingCertificateCounts,rollUpPendingRows} from '../src/utils/translationChildSubmission.js'
+
+test('拆页原单只显示剩余工作量，更上一级合计原单与每个拆页子单一次', () => {
+  const row = (number, role, words, pages, documents) => ({
+    subOrderNo:number, pageSplit:{role}, wordCountMatrix:{company:{words,pages,documents}},
+  })
+  for (const full of [false,true]) {
+    const parent = row('TP.001','summary',null,null,null)
+    const file = row('TP.001.001','source',full ? 0 : 180,full ? 0 : 2,full ? 0 : 1)
+    const saved = file.wordCountMatrix
+    const first = row('TP.001.001.001','child',95,1,1)
+    const second = row('TP.001.001.002','child',120,1,1)
+    rollUpPendingRows([parent, file, first, second])
+    assert.equal(file.wordCountMatrix,saved)
+    const {words,pages,documents} = parent.wordCountMatrix.company
+    assert.deepEqual([words,pages,documents],full ? [215,2,2] : [395,4,3])
+  }
+})
 
 test('紧急预告保留目录中已提取的文件类型和我司页数，不带入未确认的其它资料',()=>{
   const certificate={category:'成绩单',review:true}

@@ -1,7 +1,7 @@
 <template>
 <section class="payment-registration-fields" data-dialog-field-search-group>
         <RegisteredPaymentReviews v-if="confirmation?.incomingReviews?.length" :reviews="confirmation.incomingReviews"/>
-        <el-alert v-if="incomingMatched&&confirmation?.receiptProofs" :type="confirmation.receiptProofs.includes('需人工核对')?'error':'success'" :title="confirmation.receiptProofs" :closable="false"/>
+        <el-alert v-if="incomingMatched&&confirmation?.receiptProofs" :type="refund||confirmation.receiptProofs.includes('需人工核对')?'error':'success'" :title="confirmation.receiptProofs" :closable="false"/>
         <PaymentConfirmationFields :history-url="historyUrl" :section-prefix="sectionPrefix" :pricing-mode="form.pricingMode" :billing-tax-mode="effectiveBillingTaxMode(form)" :draft-totals="effectiveDraftTotals" :summary-label="summaryLabel" :model-value="confirmation" :project-id="projectId" :details-in-payments="depositSelected" :payments="payments" :prefix="prefix" @update:model-value="updateConfirmation" @reference-change="updateReference">
           <template #actions><slot name="actions" /></template>
           <template v-if="matchOrders.length" #match-full>
@@ -17,7 +17,7 @@
         <el-form-item v-if="currencyOptions&&hasFinal&&new Set(payments.map(item=>item.currency)).size>1" label="付款差额原因" :prop="`${prefix}.mismatchReason`"><el-input v-model="confirmation.mismatchReason" :disabled="incomingMatched" type="textarea" :rows="2" maxlength="2000" placeholder="多币种尾款与应收金额不一致时填写原因" /></el-form-item>
         <p v-if="isFull&&!incomingMatched" class="payment-help">已确认全款，无需填写分期明细；切换时确认清除的明细会记入历史。</p>
         <template v-if="depositSelected">
-        <el-descriptions :column="3" border class="payment-summary"><el-descriptions-item label="预定付款金额合计">{{total('planned_amount')}}</el-descriptions-item><el-descriptions-item label="实收金额">{{total('actual_amount')}}</el-descriptions-item><el-descriptions-item label="付款状态">{{paymentStatus}}</el-descriptions-item></el-descriptions>
+        <el-descriptions :column="3" border class="payment-summary"><el-descriptions-item label="预定付款金额合计">{{total('planned_amount')}}</el-descriptions-item><el-descriptions-item label="实收金额">{{total('actual_amount')}}</el-descriptions-item><el-descriptions-item label="付款状态"><strong v-if="refund" style="color:var(--el-color-danger)">{{fullDepositRefundOption.label}}</strong><template v-else>{{paymentStatus}}</template></el-descriptions-item></el-descriptions>
         <details :key="projectId" class="payment-details">
           <summary>
             <span class="payment-details-collapse">折叠全部付款明细</span>
@@ -79,7 +79,7 @@ import ReadonlyField from './ReadonlyField.vue'
 import PaymentOrderMatchDialog from './PaymentOrderMatchDialog.vue'
 import TranslationSettlementNumbers from './TranslationSettlementNumbers.vue'
 import {collectMatchTotals,formatMatchTotals} from '@/utils/paymentOrderMatching'
-import {paymentConfirmationForm,fixFirstDepositStage,clearPaymentSelection} from '@/utils/paymentConfirmation'
+import {fullDepositRefundOption,possibleDepositRefund,paymentConfirmationForm,fixFirstDepositStage,clearPaymentSelection} from '@/utils/paymentConfirmation'
 const form=defineModel({type:Object,required:true})
 const props=defineProps({sectionPrefix:{type:String,default:''},projectId:String,draftTotals:{type:Array,default:null},summaryLabel:String,prefix:{type:String,default:'paymentConfirmation'},canConfirm:Boolean,confirmDisabled:Boolean,matchOrders:{type:Array,default:()=>[]},matchLabel:String,historyUrl:{type:String,default:''},currencyOptions:{type:Array,default:null},showDepositCurrency:{type:Boolean,default:true}})
 const emit=defineEmits(['confirm-payment'])
@@ -87,6 +87,7 @@ const confirmation=computed({get:()=>form.value.paymentConfirmation,set:value=>{
 const payments=computed({get:()=>form.value.paymentDraft||[],set:value=>{form.value.paymentDraft=value}})
 const depositSelected=computed(()=>confirmation.value?.isPaid&&confirmation.value.paymentOption==='deposit')
 const isFull=computed(()=>confirmation.value?.isPaid&&confirmation.value.paymentOption==='full')
+const refund=computed(()=>possibleDepositRefund(confirmation.value)||payments.value.some(possibleDepositRefund))
 const incomingMatched=computed(()=>confirmation.value?.incomingMatched||payments.value.some(item=>item.incoming_matched))
 const showReceiptCurrency=computed(()=>incomingMatched.value||confirmation.value?.incomingReviews?.length>0)
 const terminalIncoming=computed(()=>payments.value.some(item=>item.incoming_matched&&item.stage_type==='final'))

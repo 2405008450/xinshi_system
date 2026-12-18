@@ -3,7 +3,7 @@
     :popper-style="{maxWidth:'calc(100vw - 32px)'}" popper-class="incoming-party-popover"
     :title="row.payer ? row.payer + ' · 流水详情' : '流水详情'">
     <template #reference>
-      <el-button link type="primary" class="party-name" title="点击查看流水详情" @click.stop>
+      <el-button link type="primary" class="party-name" :data-field-copy="row.payer ? 'true' : undefined" data-field-copy-label="公司名／对方户名" title="点击查看流水详情" @click.stop>
         {{ row.payer || '查看流水详情' }}
       </el-button>
     </template>
@@ -16,7 +16,7 @@
       </el-descriptions>
     </div>
   </el-popover>
-  <span v-else-if="row.payer">{{ row.payer }}</span>
+  <span v-else-if="row.payer" data-field-copy="true" data-field-copy-label="公司名／对方户名">{{ row.payer }}</span>
 </template>
 
 <script setup>

@@ -50,12 +50,14 @@ def settlement_payment_states(db, projects):
             monthly_groups[key]=tuple(sorted({project.id,*(peer.id for peer in monthly_tax_projects(db,project))}))
         groups[project.id]=monthly_groups[key]
     ids = sorted({uid for group in groups.values() for uid in group})
-    state = case((payment_status_condition(db,'full'),'full'),(payment_status_condition(db,'mid'),'mid'),
-                 (payment_status_condition(db,'deposit'),'deposit'),else_='unpaid')
+    # 银行进账在下面一次覆盖每个项目，SQL 仅查原始登记。
+    state = case((payment_status_condition(db,'full',include_incoming=False),'full'),
+                 (payment_status_condition(db,'mid',include_incoming=False),'mid'),
+                 (payment_status_condition(db,'deposit',include_incoming=False),'deposit'),else_='unpaid')
     states = {}
     for offset in range(0,len(ids),1000):
         states.update(db.query(TranslationProject.id,state).filter(TranslationProject.id.in_(ids[offset:offset+1000])).all())
-    from incoming_payments import index, status
+    from incoming_payments import index, possible_deposit_refund, status
     linked = index(db)
     for uid in ids:
         if str(uid) in linked:
@@ -65,7 +67,8 @@ def settlement_payment_states(db, projects):
     result = {}
     for project_id, group in groups.items():
         if group not in shared:
-            source = max(group,key=lambda uid:priority[states.get(uid,'unpaid')])
+            source = max(group,key=lambda uid:(priority[states.get(uid,'unpaid')],
+                                               possible_deposit_refund(linked.get(str(uid)))))
             shared[group] = (source,states.get(source,'unpaid'),len(group)>1)
         result[str(project_id)] = shared[group]
     return result
@@ -73,6 +76,7 @@ def settlement_payment_states(db, projects):
 
 def attach_payment_status(db,result,*,settlement_states,check_amount=True):
     from decimal import Decimal
+    from payment_deposit_refund import incoming_receipt_total,refund_fields
     from translation_payment_confirmation import TranslationPaymentConfirmation,ready,record_value
     items=result.get('items',[])
     if not items:return result
@@ -92,7 +96,17 @@ def attach_payment_status(db,result,*,settlement_states,check_amount=True):
             confirmation=auto_payment(incoming)
             item['incoming_note']=confirmation['receipt_proofs']
         amount=confirmation.get('full_payment_amount') if confirmation.get('is_paid') and confirmation.get('payment_option')=='full' else amounts.get(source_key,0)
-        if incoming and confirmation.get('payment_option')!='full':
+        refund_total=incoming_receipt_total(confirmation)
+        if refund_total:
+            code,amount=refund_total
+            item.update(refund_fields(confirmation),payment_received_totals={code:format(amount,'.2f')},
+                        received_totals={code:format(amount,'.2f')},
+                        payment_amount_mismatch=amount!=Decimal(str(confirmation['full_payment_amount'])))
+            # 即使同一对账单跨月或含逐笔项目，整单实收也只按一个来源累计一次。
+            item['ledger_payment_source_id']=str(incoming['target']['roots'][0])
+            if item.get('payment_confirmation') is not None:
+                item['payment_confirmation']={**item['payment_confirmation'],**confirmation}
+        elif incoming and confirmation.get('payment_option')!='full':
             from incoming_payments import parts
             from finance_settlement_ledger import money_sum
             # 原手工实付和各次银行进账保留各自币种，不能将人民币定金算入美元尾款。
@@ -121,13 +135,26 @@ def attach_payment_status(db,result,*,settlement_states,check_amount=True):
         pending=list(item.get('children',[]))
         while pending:
             child=pending.pop();child['payment_status']=item['payment_status']
+            if refund_total:
+                child.update(refund_fields(confirmation))
             if 'payment_amount_mismatch' in item:
                 child['payment_amount_mismatch']=item['payment_amount_mismatch']
             pending.extend(child.get('children',[]))
     return result
 
-def payment_status_condition(db,status):
+def payment_status_condition(db,status,*,include_incoming=True):
     from translation_payment_confirmation import TranslationPaymentConfirmation,ready
+    from payment_deposit_refund import FILTER
+    flagged=false()
+    if include_incoming:
+        from uuid import UUID
+        from incoming_payments import index,possible_deposit_refund
+        ids=[UUID(uid) for uid,row in index(db).items() if possible_deposit_refund(row)
+             and row['target'].get('module')=='translation']
+        if ids:
+            flagged=TranslationProject.id.in_(ids)
+    if status==FILTER:
+        return flagged
     def paid_stage(stage=None):
         conditions=[FinanceRecord.project_id==TranslationProject.id,FinancePayment.actual_amount.is_not(None)]
         if stage:conditions.append(FinancePayment.stage_type==stage)
@@ -139,7 +166,7 @@ def payment_status_condition(db,status):
         paid=exists(select(1).where(*base).correlate(TranslationProject))
         option=func.replace(TranslationPaymentConfirmation.payment_option,' ','')
         manual_full=exists(select(1).where(*base,or_(option=='full',option.contains('"type":"full"'))).correlate(TranslationProject))
-    full=or_(manual_full,paid_stage('final'))
+    full=or_(manual_full,paid_stage('final'),flagged)
     mid=paid_stage('mid')
     any_paid=or_(paid,paid_stage())
     return {'paid':or_(full,mid,any_paid),'full':full,'mid':and_(~full,mid),'deposit':and_(~full,~mid,any_paid),'unpaid':and_(~full,~mid,~any_paid)}[status]

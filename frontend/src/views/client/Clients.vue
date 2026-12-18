@@ -26,10 +26,12 @@
       <el-tab-pane name="clients" label="客户列表" />
       <el-tab-pane name="field-work" label="外勤管理" />
       <el-tab-pane name="follow-ups" label="客户跟进" />
+      <el-tab-pane name="consolidation" label="客户梳理" />
       <el-tab-pane name="notices" label="客户须知" />
     </el-tabs>
     <FieldWorkPanel v-if="listTab === 'field-work'" customer-view />
     <ClientFollowUpActions v-if="listTab === 'follow-ups'" :can-write="canWrite" @open-client="id=>handleEdit({id})" />
+    <ClientConsolidation v-if="listTab === 'consolidation'" :can-write="canWrite" @saved="refreshConsolidatedClients" />
     <ProjectNotices v-if="listTab === 'notices'" module="customer" module-label="客户" write-permission="clients:write" />
     <div v-show="listTab === 'clients'" class="clients-list-layout">
     <div class="search-bar">
@@ -362,6 +364,8 @@
             </el-form-item>
           </el-col>
         </el-row>
+        <ClientDuplicateCheck v-if="dialogVisible" :key="(form.id || 'new')+':'+form.updated_at"
+          ref="clientDuplicateCheck" :model="form" @select="candidateClientId=$event.id" />
         <el-row :gutter="20">
           <el-col :xs="24" :md="12">
             <el-form-item label="客户状态" prop="client_status">
@@ -470,7 +474,7 @@
         </el-tabs>
       </div>
       <template #footer>
-        <el-button @click="dialogVisible = false">取消</el-button>
+        <el-button :disabled="submitLoading" @click="dialogVisible = false">取消</el-button>
         <el-button type="primary" :loading="submitLoading" @click="handleSubmit">确定</el-button>
       </template>
     </DraggableFormDialog>
@@ -549,6 +553,8 @@
         <el-button type="primary" :loading="subSubmitLoading" @click="handleSubSubmit">确定</el-button>
       </template>
     </DraggableFormDialog>
+    <CandidateClientEditor v-if="candidateClientId" :key="candidateClientId" :editor-client-id="candidateClientId"
+      @editor-closed="closeCandidate" @editor-load-error="candidateClientId=''" />
 </template>
 
 <script setup>
@@ -564,6 +570,7 @@ import ClientNameGuidance from '@/components/common/ClientNameGuidance.vue'
 import ClientCohortSettings from '@/components/common/ClientCohortSettings.vue'
 import ClientContactNamesEditor from '@/components/common/ClientContactNamesEditor.vue'
 import ClientNameHistory from '@/components/common/ClientNameHistory.vue'
+import ClientDuplicateCheck from '@/components/common/ClientDuplicateCheck.vue'
 import ClientFollowUps from '@/components/common/ClientFollowUps.vue'
 import ClientConversions from '@/components/common/ClientConversions.vue'
 import ClientFollowUpActions from '@/components/common/ClientFollowUpActions.vue'
@@ -581,7 +588,7 @@ import { customerManagementHelpSections } from '@/utils/customerManagementHelp'
 import CustomerRegionFields from '@/components/common/CustomerRegionFields.vue'
 import OrderedTableColumns from '@/components/common/OrderedTableColumns.vue'
 import { refreshAfterSave } from '@/utils/postSaveRefresh.js'
-import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
+import { ref, reactive, computed, defineAsyncComponent, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import TableExpandButton from '@/components/common/TableExpandButton.vue'
@@ -612,11 +619,12 @@ const helpVisible = ref(false)
 const emit = defineEmits(['editor-closed', 'editor-load-error'])
 const loading = ref(false)
 const canWrite = hasPermission('clients:write')
+const ClientConsolidation = defineAsyncComponent(() => import('@/components/common/ClientConsolidation.vue'))
 const canReadProjects = hasPermission('projects:read')
 const route = useRoute()
 const router = useRouter()
 const listTab = computed({
-  get: () => ['field-work','follow-ups','notices'].includes(route.query.section) ? route.query.section : 'clients',
+  get: () => ['field-work','follow-ups','consolidation','notices'].includes(route.query.section) ? route.query.section : 'clients',
   set: section => {
     const query = {...route.query}
     if (section === 'clients') delete query.section
@@ -639,6 +647,15 @@ function closeSubClientQuery() {
   }
 }
 const submitLoading = ref(false)
+const clientDuplicateCheck = ref(null)
+const candidateClientId = ref('')
+const CandidateClientEditor = defineAsyncComponent(() => import('./Clients.vue'))
+function closeCandidate() {
+  delete detailCache[candidateClientId.value]
+  candidateClientId.value = ''
+  clientDuplicateCheck.value?.refresh()
+  if (!props.editorClientId) fetchData()
+}
 const dialogVisible = ref(false)
 const clientActiveTab = ref('basic')
 // 临时页签只属于本次编辑，切换主选项卡时保留，不参与客户保存和草稿。
@@ -656,6 +673,10 @@ const {
   clearFieldSearch: clearClientFieldSearch,
 } = useDialogFieldSearch(clientEditorBodyRef)
 const detailCache = reactive({})
+function refreshConsolidatedClients(ids) {
+  for (const id of ids) delete detailCache[id]
+  fetchData()
+}
 const detailLoadingId = ref(null)
 const currentUserId = localStorage.getItem('user_id') || null
 const CLIENT_COLUMNS_STORAGE_KEY = `client_visible_columns:${currentUserId || 'anonymous'}`
@@ -1185,11 +1206,13 @@ const handleSubmit = async () => {
         delete submitData.cooperation_start_date
         if (form.id) {
           delete submitData.client_code
-          await clientApi.updateClient(form.id, submitData)
+          const result = await clientDuplicateCheck.value.save(token => clientApi.updateClient(form.id, submitData, token))
+          if (result === null) return
           delete detailCache[form.id]
           ElMessage.success('更新成功')
         } else {
-          await clientApi.createClient(submitData)
+          const result = await clientDuplicateCheck.value.save(token => clientApi.createClient(submitData, token))
+          if (result === null) return
           pagination.page = 1
           ElMessage.success('创建成功')
         }

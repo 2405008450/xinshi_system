@@ -90,7 +90,9 @@ def preserve_original(db,root,actor,*,existing_child=None,original_matrix=None):
             category = file.get('file_type_secondary')
         category = legacy_project_category({'出生证明': '出生证', '户口本': '户口簿'}.get(category, category))
         if category:
-            data['certificate'] = {'category': category}
+            from translation_certificate_review import pending_projects
+            pending = pending_projects(db, [root.id])[root.id]
+            data['certificate'] = pending if pending.get('category') == category else {'category': category}
             if category == '银行流水':
                 from project_bank_variant import load_variants
                 data['certificate']['variant'] = load_variants(db, [root.id]).get(root.id)

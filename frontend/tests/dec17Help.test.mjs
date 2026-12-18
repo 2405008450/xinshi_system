@@ -51,8 +51,11 @@ test('进账帮助说明流水详情、户名匹配、状态多选和纠正已�
 test('27张操作图有效，明确自定义表情名额、自动匹配边界及实际结算金额',()=>{
   const sections=[incomingPaymentsHelp,incomingMatchingHelp,settlementAmountsHelp,statementInvoiceEntryHelp,chatDec17Help,projectContactSaveHelp]
   const images=sections.flatMap(row=>row.images||[])
-  assert.equal(images.length,27)
+  // 只统计 12 月 17 日的原图数量，后续补图也逐张校验文件、描述及重复路径。
+  assert.equal(images.filter(image => image.src.startsWith('/help/20261217/')).length,27)
   assert.ok(chatDec17Help.images.some(image => image.src.endsWith('/chat-custom-emojis.png')))
+  assert.ok(incomingMatchingHelp.images.some(image => image.src.endsWith('/incoming-deposit-refund.png')))
+  assert.match(incomingMatchingHelp.steps.join(''), /已收进度款.*人工核实.*已付全款（可能需退定金）/)
   assert.match(chatDec17Help.paragraphs.join(''), /自定义.*各有 3 个名额.*10 KB/)
   assert.equal(new Set(images.map(row=>row.src)).size,images.length)
   for(const image of images){

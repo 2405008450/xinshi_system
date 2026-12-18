@@ -25,7 +25,10 @@
           <FinancePageSplitHint :row="row" />
         </div>
         <template v-else-if="column.key==='amount'"><slot name="amount" :row="row"><template v-if="row.methods.includes('special')||row.unit.mode==='special'||row.unit.invoice_scope==='special'"><strong>实际结算金额</strong><div>{{Object.keys(row.amounts).length?money(row.amounts):'待结算'}}</div></template><FinanceAmountCell v-else project-label="应收金额" :excl="row.excl" :incl="row.incl" :project="row.amounts"/></slot><small v-if="row.type==='statement'&&row.subClients.length>1" class="audit-secondary">整份对账单金额，仅列一次</small></template>
-        <IncomingStatus v-else-if="column.key==='paymentStatus'" :row="row.unit">{{row.statusLabel||get(row.unit,'ledgerPaymentLabel')||labels[ledgerPaymentState(row.statusRow)]||'-'}}</IncomingStatus>
+        <template v-else-if="column.key==='paymentStatus'">
+          <strong v-if="row.units?.length>1&&row.units.some(possibleDepositRefund)" style="color:var(--el-color-danger)">{{auditPaymentStatus(row)}}</strong>
+          <IncomingStatus v-else :row="row.unit">{{auditPaymentStatus(row)||'-'}}</IncomingStatus>
+        </template>
         <span v-else-if="column.key==='received'">{{money(row.received)}}<br/><small>待收金额　{{money(Object.fromEntries(Object.entries(row.amounts||{}).map(([c,v])=>[c,Math.max(0,Number(v)-Number(row.received?.[c]||0)).toFixed(2)])))}}</small></span>
         <span v-else-if="column.key==='difference'">{{money(row.difference)}}</span>
         <span v-else-if="column.key==='manager'">{{[...new Set(row.projects.flatMap(project=>project.clientPrimaryManagerNames||[]).filter(Boolean))].join('、')||'未分配'}}</span>
@@ -50,18 +53,22 @@ import FinancePageSplitHint from './FinancePageSplitHint.vue'
 import FinanceAmountCell from '@/components/common/FinanceAmountCell.vue'
 import {invoiceStatusLabels} from '@/utils/documentRequirements'
 import {computed,reactive} from 'vue'
-import {auditNoteRows,auditCustomerSpans,auditSubClientSpans} from '@/utils/financeAuditRows'
+import {auditPaymentStatus,auditNoteRows,auditCustomerSpans,auditSubClientSpans} from '@/utils/financeAuditRows'
 import {financeCustomerCellBorder} from '@/utils/financeCustomerBorders'
 import {settlementModeLabels as modes} from '@/utils/settlementModes'
-import {paymentStatusFilterOptions,paymentStatusLabels as labels} from '@/utils/paymentConfirmation'
-import {ledgerPaymentState} from '@/utils/ledgerPaymentStatus'
+import {paymentStatusFilterOptions,possibleDepositRefund} from '@/utils/paymentConfirmation'
+
 import LedgerRebate from './LedgerRebate.vue'
 import OrderedTableColumns from './OrderedTableColumns.vue'
 import FinanceNotesList from './FinanceNotesList.vue'
 import ConfiguredColumnHeaderFilter from './ConfiguredColumnHeaderFilter.vue'
 const props=defineProps({rows:{type:Array,default:()=>[]},columns:{type:Array,default:()=>[]},module:{type:String,default:'translation'},canWrite:Boolean,collection:Boolean,customOperations:Boolean,offset:{type:Number,default:0},settingsKey:{type:String,required:true},columnFilters:{type:Object,default:()=>({})}})
 const emit=defineEmits(['price','statement','filter','sort'])
-function filterDefinition(column){return {...column,type:props.collection&&column.key==='paymentStatus'?'select':'text',...(props.collection&&column.key==='paymentStatus'?{multiple:true,options:paymentStatusFilterOptions}:{})}}
+function filterDefinition(column){
+  return column.key==='paymentStatus'
+    ? {...column,type:'select',multiple:true,options:paymentStatusFilterOptions}
+    : {...column,type:'text'}
+}
 const expanded=reactive({})
 const pricing=computed(()=>({fixed:'固定收费',metric:props.module==='recruitment'?'按人数':'按工作量',workload:props.module==='recruitment'?'按人数':'按工作量',aggregate:'子订单汇总'}))
 const get=(row,key)=>row[key]??row[key.replace(/[A-Z]/g,letter=>'_'+letter.toLowerCase())]

@@ -4,6 +4,7 @@
       :style="{left:position.x+'px',top:position.y+'px'}" @mousedown.prevent @contextmenu.prevent @keydown.esc.prevent.stop="close">
       <button type="button" role="menuitem" @click="copy"><el-icon><CopyDocument /></el-icon>复制</button>
       <span>{{selected ? '复制选中内容' : '复制整个字段'}}</span>
+      <button v-for="(item,index) in choices" :key="index" type="button" role="menuitem" @click="copyChoice(item.text)">复制{{item.label}}</button>
     </div>
   </Teleport>
 </template>
@@ -12,8 +13,8 @@ import { nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { CopyDocument } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { copyTextToClipboard } from '@/utils/clipboard'
-import { fieldCopyScope, selectedFieldText, wholeFieldText } from '@/utils/fieldCopy'
-const visible=ref(false),selected=ref(false),menu=ref()
+import { fieldCopyScope, selectedFieldText, wholeFieldText, fieldCopyChoices } from '@/utils/fieldCopy'
+const visible=ref(false),selected=ref(false),menu=ref(),choices=ref([])
 const position=reactive({x:0,y:0})
 let text='',origin,pendingSelection
 function close(){visible.value=false;text=''}
@@ -26,6 +27,7 @@ async function open(event){
   if(!value)return
   event.preventDefault();event.stopPropagation()
   text=value;selected.value=!!selection;origin=event.target
+  choices.value=selection ? [] : fieldCopyChoices(scope)
   const rect=scope.getBoundingClientRect()
   position.x=event.clientX||rect.left;position.y=event.clientY||rect.bottom
   visible.value=true
@@ -43,6 +45,7 @@ async function copy(){
   else ElMessage.error('复制失败，请选中文字后按 Ctrl+C')
   if(origin?.isConnected)origin.focus?.({preventScroll:true})
 }
+function copyChoice(value){text=value;void copy()}
 function dismiss(event){if(visible.value&&!menu.value?.contains(event.target))close()}
 function rememberSelection(event){
   pendingSelection=undefined
@@ -79,4 +82,5 @@ onBeforeUnmount(()=>{
 .field-copy-menu button:hover,.field-copy-menu button:focus-visible{background:var(--el-color-primary-light-9);color:var(--el-color-primary)}
 .field-copy-menu>span{display:block;padding:0 12px 5px;font-size:12px;color:var(--el-text-color-secondary)}
 .app-field-copy-cell,.client-management-link{user-select:text!important}
+[data-field-copy="true"]{user-select:text!important}
 </style>

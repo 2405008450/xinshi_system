@@ -78,12 +78,20 @@ def attach_page_splits(db, projects=(), sub_orders=()):
         if source:
             source.page_split = dict(info, role='source', pages=remaining,
                                      label=f'已拆页 · 原单剩余 {len(remaining)}/{len(record.page_counts)} 页，单独计价')
+            if 'remaining_certificate' in record.batches[-1]:
+                certificate = record.batches[-1]['remaining_certificate']
+                source.page_split['certificate'] = certificate
+                if record.source_id == record.project_id:
+                    source.project_file_type_level1 = '证件类' if certificate else None
+                    source.project_file_type_level2 = (certificate or {}).get('category')
         for child in children:
             row = by_id.get(UUID(child['id']))
             if row:
                 label = page_label(child['pages'])
                 row.page_split = dict(info, role='child', pages=child['pages'],
                                       label=f'拆页子单 · {number} 第 {label} 页，单独计价')
+                if 'certificate' in child:
+                    row.page_split['certificate'] = child['certificate']
         while '.' in number:
             number = number.rsplit('.', 1)[0]
             if number in by_no:

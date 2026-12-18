@@ -141,7 +141,7 @@
               <span v-else>否</span>
             </template>
           </el-table-column>
-          <el-table-column v-if="activeTab!=='invoice'" label="付款状态" min-width="175"><template #default="{row}">{{ledgerOnly&&row.ledgerPaymentLabel?row.ledgerPaymentLabel:paymentStatusLabel(row)}}</template></el-table-column>
+          <el-table-column v-if="activeTab!=='invoice'" label="付款状态" min-width="175"><template #default="{row}"><IncomingStatus :row="row">{{ledgerOnly&&row.ledgerPaymentLabel?row.ledgerPaymentLabel:paymentStatusLabel(row)}}</IncomingStatus></template></el-table-column>
           <el-table-column v-if="activeTab!=='invoice'" label="实收金额" min-width="180"><template #default="{row}">{{ledgerOnly?formatTotals(row.ledgerReceivedTotals):row.paymentActualTotal==null?'未登记金额':`${row.paymentCurrency||'CNY'} ${row.paymentActualTotal}`}}</template></el-table-column>
           <el-table-column v-if="ledgerOnly" label="总价/应收金额" min-width="260"><template #default="{row}"><FinanceAmountCell project-label="应收金额" :excl="row.totalsExclTax" :incl="row.totalsInclTax" :project="row.ledgerAmounts"/><small v-if="row.ledgerPending"> · 部分金额待补</small></template></el-table-column>
           <el-table-column v-if="ledgerOnly" label="付款差额（实收－应收）" min-width="235"><template #default="{row}">{{formatTotals(row.ledgerPaymentDifference)}}<small v-if="row.ledgerPending"> · 应收金额待补，差额待核实</small></template></el-table-column>
@@ -198,6 +198,7 @@
     :special-settlement="embedded" @close="requestVisible = false" @sent="projectTable?.clearSelection()" />
 </template>
 <script setup>
+import IncomingStatus from './IncomingStatus.vue'
 import FinanceCustomerExclusion from '@/components/common/FinanceCustomerExclusion.vue'
 
 import FinanceManagerFilterFields from './FinanceManagerFilterFields.vue'

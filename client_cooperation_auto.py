@@ -43,11 +43,15 @@ def first_project_received(model=Client):
     return select(func.min(received.c.received_at)).scalar_subquery()
 
 
-def expressions(model=Client):
+def has_confirmed_project(model=Client):
     root=aliased(TranslationProject);sub=aliased(SubClient)
     confirmed=or_(root.project_status.in_(CONFIRMED_STATUSES),exists(select(ClientProjectConfirmation.project_id).where(ClientProjectConfirmation.project_id==root.id)),exists(select(TranslationSubOrder.id).where(TranslationSubOrder.parent_project_id==root.id,TranslationSubOrder.status.in_(CONFIRMED_STATUSES))))
     owner=root.sub_client_id==model.id if model is SubClient else or_(root.client_id==model.id,root.sub_client_id.in_(select(sub.id).where(sub.parent_client_id==model.id)))
-    eligible=exists(select(root.id).where(owner,confirmed)).correlate(model)
+    return exists(select(root.id).where(owner,confirmed)).correlate(model)
+
+
+def expressions(model=Client):
+    eligible = has_confirmed_project(model)
     # Cooperation status still requires confirmation; the displayed first receipt does not.
     return case((eligible,'active'),else_=func.coalesce(model.client_status,'pending')), first_project_received(model)
 

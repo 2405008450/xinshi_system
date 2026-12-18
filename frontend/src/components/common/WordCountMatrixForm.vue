@@ -4,11 +4,18 @@
     <p v-if="aggregated">此订单由下级汇总，请在末级子订单修改统计。</p>
     <p v-else>字数类、份数、页数与时长可同时填写；分钟和小时选择一种。预统计不用于计算费用。</p>
     <el-form-item v-if="certificateClient && !aggregated" label="文件类型二级">
-      <CertificateField v-model="certificate" :disabled="disabled" />
+      <CertificateField v-model="certificate" :disabled="disabled" :entity-type="entityType" :entity-id="entityId"
+        :confirm-hint="confirmHint" />
     </el-form-item>
+    <small v-if="sourceIsSummary && !aggregated">汇总订单请在下级文件订单提取工作量。</small>
     <DocumentWordCounter :certificate="certificateClient" :current-certificate="certificateClient ? certificate : null"
+      :source-path="sourcePath === '同上一级订单' ? inheritedPath : sourcePath || defaultSourcePath || sourcePath"
+      :registered-path="sourcePath === '同上一级订单' ? inheritedPath : sourcePath"
+      :can-sync-source-path="sourcePath !== undefined && sourcePath !== '同上一级订单'"
+      @update:source-path="sourcePath = $event"
+      @clear-split="certificate = withoutIdentitySplit(certificate)"
       @bank-variant="variant => certificate = certificateSelection({...certificate,variant})"
-      @certificate="applyCertificate" v-if="!disabled && !aggregated" :current-matrix="matrix" @apply="applyFileCount" @file-name="applyFileName" />
+      @certificate="applyCertificate" v-if="!disabled && !aggregated && !sourceIsSummary" :current-matrix="matrix" @apply="applyFileCount" @file-name="applyFileName" />
     <div class="word-count-inline-scroll"><table><thead><tr><th>统计维度</th><th v-for="metric in WORD_COUNT_METRICS" :key="metric.key">{{ metric.label }}</th></tr></thead><tbody>
       <tr v-for="dimension in dimensions" :key="dimension.key">
         <th>
@@ -23,13 +30,14 @@
   </section>
 </template>
 <script setup>
-import {computed} from 'vue'
+import {computed, watch} from 'vue'
 import DocumentWordCounter from './DocumentWordCounter.vue'
 import {WORD_COUNT_METRICS,applyFileWordCountValue,createEmptyWordCountValues,normalizeWordCountMatrix,isWordCountRegionLocked} from '@/utils/wordCountMatrix'
 const fileName = defineModel('fileName', { type: String })
+const sourcePath = defineModel('sourcePath', { type: String })
 let lastAutoName = ''
 function applyFileName(name) {
-  if (fileName.value == null || (fileName.value.trim() && fileName.value !== lastAutoName)) return
+  if (props.entityId || fileName.value == null || (fileName.value.trim() && fileName.value !== lastAutoName)) return
   lastAutoName = name
   fileName.value = name
 }
@@ -40,9 +48,15 @@ function applyFileCount({dimension, metric, value, documents, values}) {
   emit('update:modelValue', next)
 }
 import CertificateField from './CertificateField.vue'
-import { certificateSelection } from '@/utils/translationCertificate'
+import { certificateSelection, identitySplit, withoutIdentitySplit } from '@/utils/translationCertificate'
 const certificate = defineModel('certificate', {type:Object})
 let certificateSource
+watch([fileName, sourcePath], ([name, path], [, previousPath]) => {
+  const split = identitySplit(certificate.value)
+  if (split && (path !== previousPath || (name != null && name.trim().toLowerCase() !== split.file_name?.trim().toLowerCase()))) {
+    certificate.value = withoutIdentitySplit(certificate.value)
+  }
+})
 function applyCertificate(value, sourceKey) {
   const variant = sourceKey === certificateSource ? certificate.value?.variant : null
   certificateSource = sourceKey
@@ -52,7 +66,11 @@ function applyCertificate(value, sourceKey) {
   next.company.documents = value.documents
   emit('update:modelValue', next)
 }
-const props=defineProps({certificateClient:Boolean,modelValue:Object,disabled:Boolean,aggregated:Boolean});const emit=defineEmits(['update:modelValue'])
+const props=defineProps({
+  inheritedPath:String, defaultSourcePath:String, sourceIsSummary:Boolean, certificateClient:Boolean,
+  entityType:String, entityId:String, confirmHint:String, modelValue:Object, disabled:Boolean, aggregated:Boolean,
+})
+const emit=defineEmits(['update:modelValue'])
 const matrix=computed(()=>normalizeWordCountMatrix(props.modelValue))
 const dimensions=[{key:'company',label:'我司统计'},{key:'customer',label:'客户统计'},{key:'preliminary',label:'预统计'},{key:'translatorEstimate',label:'译员预定'}]
 function locked(dimension, key) {

@@ -8,7 +8,7 @@ from lxml import etree
 import document_local_ocr as ocr
 
 
-def _word_images(path):
+def _word_images(path, *, numbered=False):
     with ZipFile(path) as archive:
         names = set(archive.namelist())
         parser = etree.XMLParser(resolve_entities=False, no_network=True)
@@ -27,13 +27,19 @@ def _word_images(path):
             if not targets:
                 continue
             root = etree.fromstring(archive.read(name), parser)
-            for node in root.iter('{*}blip', '{*}imagedata'):
+            if numbered and name == 'word/document.xml':
+                from translation_certificates import word_page_nodes
+                nodes = ((page, node) for page, node in word_page_nodes(root)
+                         if node.tag.endswith(('}blip', '}imagedata')))
+            else:
+                nodes = ((None, node) for node in root.iter('{*}blip', '{*}imagedata'))
+            for page, node in nodes:
                 if any(parent.tag.endswith('}Fallback') and len(parent.getparent()) > 1
                        for parent in node.iterancestors()):
                     continue
                 key = next((v for k, v in node.attrib.items() if k.endswith(('}embed', '}id'))), None)
                 if key in targets:
-                    yield None, '', lambda target=targets[key]: archive.read(target)
+                    yield page, '', lambda target=targets[key]: archive.read(target)
 
 
 def _pdf_images(path, recognize):
@@ -79,7 +85,9 @@ def inspect_images(path, result, mode, allow_ocr, statistics):
     if result.pop('image_only_word', False) and mode == 'detect':
         mode = 'include'  # 纯扫描件沿用自动 OCR，避免把图片和整页重复计算。
     recognize = mode in ('ocr', 'include')
-    images = _word_images(path) if path.suffix.lower() == '.docx' else _pdf_images(path, recognize)
+    heads = result.get('_household_counts')
+    images = (_word_images(path, numbered=bool(result.get('page_counts')))
+              if path.suffix.lower() == '.docx' else _pdf_images(path, recognize))
     rows, previews = [], []
     report = dict(items=rows, added_words=0, mode=mode, base_words=result['words'])
     try:
@@ -92,8 +100,10 @@ def inspect_images(path, result, mode, allow_ocr, statistics):
                 continue
             try:
                 from PIL import Image
+                layout = {}
                 with Image.open(BytesIO(read())) as image:
-                    text, _ = ocr.recognize_image(image)
+                    text, _ = (ocr.recognize_image(image, layout=layout) if heads is not None
+                               else ocr.recognize_image(image))
             except Exception:
                 item['status'] = 'failed'
                 continue
@@ -102,12 +112,22 @@ def inspect_images(path, result, mode, allow_ocr, statistics):
                 item['status'] = 'empty'
                 continue
             previews.append(f'图 {len(rows)}\n{text}')
+            # 证件识别与字数统计均只追加原文文字层没有的内容，避免号码栏重复计份。
+            extra = _additional_text(text, layer)
             texts = result.setdefault('_texts', [])
+            if heads is not None and extra and all(char in extra for char in '户主关系'):
+                from translation_certificates import HOUSEHOLD_RELATION, compact, household_text_count
+                index = page if page and page <= len(texts) else len(texts) + 1
+                original = texts[index - 1] if index <= len(texts) else ''
+                hits = layout.get('household_head_count') if _normalize(extra) == _normalize(text) else None
+                if hits is not None or HOUSEHOLD_RELATION in compact(extra):
+                    heads[index] = heads.get(index, household_text_count(original)) + (
+                        household_text_count(extra) if hits is None else hits)
             if page and page <= len(texts):
-                texts[page - 1] += '\n' + text
+                texts[page - 1] += '\n' + extra
             else:
-                texts.append(text)
-            additional = statistics(_additional_text(text, layer))
+                texts.append(extra)
+            additional = statistics(extra)
             item['duplicate_words'] = max(0, item['words'] - additional['words'])
             if mode == 'include':
                 for field, value in additional.items():

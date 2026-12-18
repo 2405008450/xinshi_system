@@ -337,6 +337,7 @@ function checkSummary({counts:c={},matching:m,overwrites}){
   const overwritten=m?.overwritten??overwrites?.length
   if(c.linked)notes.push(`关联已有付款 ${c.linked} 笔`)
   if(m?.uncertain)notes.push(`已系统自动匹配但存疑 ${m.uncertain} 笔`)
+  if(m?.deposit_refunds)notes.push(`可能需退定金 ${m.deposit_refunds} 笔`)
   if(overwritten)notes.push(`覆盖重复流水 ${overwritten} 笔`)
   if(m?.missing)notes.push(`原表另有 ${m.missing} 行本次未识别，已留档备查`)
   if(c.retained)notes.push(`保留原记录 ${c.retained} 笔`)

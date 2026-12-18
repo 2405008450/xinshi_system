@@ -171,9 +171,12 @@
         <el-alert v-if="parentSplitNotice && parentSplitNotice.parentSubOrderId === subOrderForm.id" type="warning" :closable="false" show-icon :title="parentSplitMessage(parentSplitNotice)" />
         <OrderWordCountSource :order="subOrders.find(row => row.id === subOrderForm.id)" />
         <WordCountMatrixForm v-if="dialogVisible" :certificate-client="certificateClient && !isSummaryChild(subOrderForm)" v-model:certificate="subOrderForm.certificate" v-model="subOrderForm.wordCountMatrix"
+          entity-type="suborder" :entity-id="subOrderForm.id" confirm-hint="点击“保存”后生成核实记录。"
+          :source-path="subOrderForm.networkFilePath || ''" @update:source-path="subOrderForm.networkFilePath = $event"
+          :inherited-path="inheritedSourcePath(subOrderForm, subOrders, project.networkFilePath)"
           :disabled="pageSplitLocked"
-          :file-name="subOrderForm.id ? undefined : subOrderForm.subProjectName" @update:file-name="subOrderForm.subProjectName = $event"
-          :aggregated="subOrderForm.wordCountMatrixSource === 'suborder_aggregate'" />
+          v-model:file-name="subOrderForm.subProjectName"
+          :source-is-summary="isSummaryChild(subOrderForm)" :aggregated="subOrderForm.wordCountMatrixSource === 'suborder_aggregate'" />
                 <OriginalProjectInformation :value="subOrderForm.originalProjectInformation" />
         <el-form-item v-if="!subOrderForm.id" label="上级订单"><el-select v-model="subOrderForm.parentSubOrderId" clearable placeholder="母订单（创建一级子订单）"><el-option v-for="row in subOrders.filter(item=>item.subOrderNo.split('.').length<5)" :key="row.id" :value="row.id" :label="row.subOrderNo+' / '+row.subProjectName" /></el-select></el-form-item>
         <el-row :gutter="16">
@@ -232,7 +235,7 @@
           </el-collapse-item>
         </el-collapse>
         <el-row :gutter="16">
-          <el-col :span="24"><el-form-item label="文件路径"><el-input v-model="subOrderForm.networkFilePath" /></el-form-item></el-col>
+          <el-col :span="24"><el-form-item label="文件路径"><el-input v-model="subOrderForm.networkFilePath" @change="remindSourceRecount" /></el-form-item></el-col>
         </el-row>
         <el-row :gutter="16">
           <el-col :span="24"><el-form-item label="客户反馈"><el-input v-model="subOrderForm.clientFeedback" /></el-form-item></el-col>
@@ -308,6 +311,8 @@ import InlineSubProjectName from './components/InlineSubProjectName.vue'
 import SubOrderBatchCreateDialog from './components/SubOrderBatchCreateDialog.vue'
 import ReplaceSubOrderPathsDialog from './components/ReplaceSubOrderPathsDialog.vue'
 import WordCountMatrixForm from '@/components/common/WordCountMatrixForm.vue'
+import { remindSourceRecount } from '@/utils/sourcePathReminder'
+import { inheritedSourcePath } from '@/utils/translationFolderPaths'
 import MotherSplitReviewNotice from './components/MotherSplitReviewNotice.vue'
 import SmallOrderCreateHint from './components/SmallOrderCreateHint.vue'
 import { parentSplitMessage } from '@/utils/translationSmallCreate'
@@ -327,7 +332,7 @@ import { hasPermission } from '@/utils/permission'
 const props=defineProps({projectId:String,embedded:Boolean,afterFolderImport:Boolean})
 const route = useRoute()
 const router = useRouter()
-import { isCertificateClient } from '@/utils/translationCertificate'
+import { identitySplit, isCertificateClient } from '@/utils/translationCertificate'
 const certificateClient = computed(() => hasPermission('project_files:read') && isCertificateClient(project))
 const statisticsGrid = ref(null)
 import RecountOrdersDialog from './components/RecountOrdersDialog.vue'
@@ -487,7 +492,11 @@ const openEditDialog = (row) => {
   dialogVisible.value = true
 }
 const buildPayload = (source) => cleanPayload({ certificate:certificateClient.value ? source.certificate : undefined, serviceContent:source.serviceContent||null, customerRequirementProfessional:source.customerRequirementProfessional||null, customerRequirementSpecial:source.customerRequirementSpecial||null, parentSubOrderId: source.parentSubOrderId || null, parentProjectId: projectId, subProjectName: source.subProjectName || '', fileTypeSecondary: source.fileTypeSecondary || '', languagePair: source.languagePair || '', priority: source.priority || '', wordCountMatrix: source.wordCountMatrix, customerChargeItems: source.customerChargeItems || [], customerDeadlineTime: source.customerDeadlineTime || '', sentToClientTime: source.sentToClientTime || '', clientFeedback: source.clientFeedback || '', translatorId: source.translatorId || '', translatorAssignmentTime: source.translatorAssignmentTime || '', status: normalizeStatus(source.status) || 'pending_confirmation', translatorDeliveryProgress: source.translatorDeliveryProgress || '', preReviewQcProgress: source.preReviewQcProgress || '', review1Progress: source.review1Progress || '', review2Progress: source.review2Progress || '', postReviewQcProgress: source.postReviewQcProgress || '', layoutProgress: source.layoutProgress || '', consolidationProgress: source.consolidationProgress || '', networkFilePath: source.networkFilePath || '', remarks: source.remarks || '' })
-const handleSubmit = async () => { if (!subOrderFormRef.value) return; const valid = await subOrderFormRef.value.validate().catch(() => false); if (!valid) return; try { const payload = projectFinanceFields(buildPayload(subOrderForm),!!subOrderForm.id); let saved; if (dialogTitle.value === '小量新增') { saved = await createSubOrder({...payload,preserveOriginalFile:true}); ElMessage.success('子订单创建成功') } else { editedCertificate.omitUnchanged(payload); saved = await updateSubOrder(subOrderForm.id, payload); ElMessage.success('子订单更新成功') } if (saved?.autoCreatedChildCount) ElMessage.success(`已按翻译方向自动生成 ${saved.autoCreatedChildCount} 个子订单`); dialogVisible.value = false; if(saved?.id===parentSplitNotice.value?.parentSubOrderId)parentSplitNotice.value=null; await loadData();if(saved?.parentSplitNotice){
+const handleSubmit = async () => { if (!subOrderFormRef.value) return; const valid = await subOrderFormRef.value.validate().catch(() => false); if (!valid) return; try { const payload = projectFinanceFields(buildPayload(subOrderForm),!!subOrderForm.id); let saved; if (dialogTitle.value === '小量新增') { saved = await createSubOrder({...payload,preserveOriginalFile:true}); ElMessage.success('子订单创建成功') } else { editedCertificate.omitUnchanged(payload); saved = await updateSubOrder(subOrderForm.id, payload); ElMessage.success('子订单更新成功') }
+  editedCertificate.acceptSaved(subOrderForm, payload, saved)
+  if (identitySplit(payload.certificate)) ElMessage.success('已按证件类型拆页并生成下级子订单')
+  else if (saved?.autoCreatedChildCount) ElMessage.success(`已按翻译方向自动生成 ${saved.autoCreatedChildCount} 个子订单`)
+  dialogVisible.value = false; if(saved?.id===parentSplitNotice.value?.parentSubOrderId)parentSplitNotice.value=null; await loadData();if(saved?.parentSplitNotice){
   parentSplitNotice.value=saved.parentSplitNotice
   ElMessage.warning({message:parentSplitMessage(saved.parentSplitNotice),duration:10000,showClose:true})
   const parent=subOrders.value.find(row=>row.id===saved.parentSplitNotice.parentSubOrderId)

@@ -1,6 +1,11 @@
 <template>
   <div class="payment-confirmation">
     <div class="payment-confirmation-heading"><h3 data-dialog-field-search-group-title>{{sectionPrefix}}付款情况</h3><div><slot name="actions" /><el-button v-if="projectId||historyUrl" link @click="openHistory">付款修改记录</el-button></div></div>
+    <el-alert v-if="refund" :title="fullDepositRefundOption.label" type="error" :closable="false" show-icon>
+      <span v-if="value.depositAmount!=null">已收定金 {{value.fullPaymentCurrency}} {{value.depositAmount}}。 </span>
+      <span v-if="value.fullPaymentAmount!=null">本次全额进账 {{value.fullPaymentCurrency}} {{value.fullPaymentAmount.toFixed(2)}}。 </span>
+      请核实是否需要退还定金。
+    </el-alert>
     <el-alert v-if="incomingMatched" title="已关联进账核对。关联的付款记录仅可在「查账追账 → 进账核对」中修改。" type="info" :closable="false" show-icon />
     <p v-if="summaryLabel" class="payment-confirmation-help">请按上方{{summaryLabel}}的计费合计付款，登记全款或尾款时按同一金额核对。</p>
     <el-form-item label="付款状态" :prop="`${prefix}.paymentOption`" :rules="value.isPaid?[{required:true,message:'请选择付款状态',trigger:'change'}]:[]">
@@ -37,7 +42,7 @@ import api from '@/api'
 import {ElMessageBox,ElMessage} from 'element-plus'
 import {formatBusinessDateTime as formatDateTime} from '@/utils/dateTime'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
-import {paymentOptions,paymentConfirmationForm,paymentConfirmationLabel,clearPaymentSelection,switchPaymentSelection} from '@/utils/paymentConfirmation'
+import {fullDepositRefundOption,possibleDepositRefund,paymentOptions,paymentConfirmationForm,paymentConfirmationLabel,clearPaymentSelection,switchPaymentSelection} from '@/utils/paymentConfirmation'
 import ScreenshotInput from './ScreenshotInput.vue'
 import ReadonlyField from './ReadonlyField.vue'
 import FullPaymentMatchFields from './FullPaymentMatchFields.vue'
@@ -47,6 +52,7 @@ import DraggableFormDialog from './DraggableFormDialog.vue'
 const props=defineProps({sectionPrefix:{type:String,default:''},modelValue:Object,projectId:{type:String,default:''},prefix:{type:String,default:'confirmation'},detailsInPayments:Boolean,pricingMode:String,billingTaxMode:String,payments:{type:Array,default:null},draftTotals:{type:Array,default:null},summaryLabel:String,historyUrl:{type:String,default:''}})
 const emit=defineEmits(['update:modelValue','reference-change'])
 const value=computed(()=>paymentConfirmationForm(props.modelValue))
+const refund=computed(()=>possibleDepositRefund(value.value)||props.payments?.some(possibleDepositRefund))
 const incomingMatched=computed(()=>value.value.incomingMatched||!!props.payments?.some(item=>item.incoming_matched))
 function update(key,data){if(!incomingMatched.value)emit('update:modelValue',{...value.value,[key]:data})}
 const matchState=ref({status:'pending',reference:null})

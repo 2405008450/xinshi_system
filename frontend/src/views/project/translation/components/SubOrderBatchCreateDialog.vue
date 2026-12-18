@@ -717,10 +717,10 @@ const reset = () => {
   selectedLocalIds.value = []
   clearUncListing()
   const project = props.project
-  uncPath.value = normalizeFolderRootInput([
-    project.pendingFolderImport?.rootPath, project.originalStoragePath, project.networkFilePath,
-    project.sourceFolderPath,
-  ].find(isUncPath))
+  const source = normalizeFolderRootInput(project.originalStoragePath || project.pendingFolderImport?.rootPath ||
+    project.networkFilePath || project.sourceFolderPath)
+  uncPath.value = isUncPath(source) ? source : ''
+  directoryPath.value = uncPath.value
   Object.assign(form, createForm())
 }
 watch(() => props.modelValue, (visible) => { if (visible) reset(); else clearDirectory() }, { immediate: true })

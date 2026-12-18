@@ -882,7 +882,8 @@ def build_statement(db,project_id,order_id,month,scope,order_display='children',
                 for child in children:visit(child,current_month)
             elif current_month==month:
                 prices=item['prices']
-                if not prices:append(item,None,None,None,item['currency'],item.get('explanation',''),issue='未登记客户单价')
+                if not prices and not item.get('page_split_without_charge'):
+                    append(item,None,None,None,item['currency'],item.get('explanation',''),issue='未登记客户单价')
                 for price in prices:
                     tax=price.get('tax_prices') or {};unit=tax.get('unit_price_'+kind)
                     if unit is None and not any(tax.get('unit_price_'+side) is not None for side in ('excl_tax','incl_tax')):

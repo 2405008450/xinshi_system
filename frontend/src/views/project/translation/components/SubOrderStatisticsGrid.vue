@@ -35,6 +35,7 @@
                 {{ hasDirectionCountOverride(row) ? '统计已单独调整' : '工作量跟随' + row.wordCountCopySourceLabel }}
               </small></CollapsibleHint>
               <WordCountMatrixPopover v-if="editable" local
+                :source-path="inheritedSourcePath(row, rows, rootPath)"
                 :model-value="previewMatrices.get(row.id)" :title="row.subOrderNo + ' · 调整工作量统计'"
                 :draft-scope="row.subOrderNo + ':' + row.languagePair"
                 :pending-draft="directionDrafts[row.id] ?? null"
@@ -50,6 +51,7 @@
             <span v-if="isFolderSummaryOrder(row, parentNumbers.has(row.subOrderNo))">—</span>
             <OrderCertificateField v-else-if="!local" :row="row" :disabled="!editable || saving" />
             <CertificateField v-else-if="!row.folderInfo && !directionCopy(row)"
+              confirm-hint="随母订单保存后生成核实记录。"
               :model-value="certificateFor(row)" :disabled="!editable || saving || splitLocked(row)"
               @update:model-value="value => certificateChanges[row.id]=value" />
             <span v-else>—</span>
@@ -97,6 +99,7 @@
 <script setup>
 import { certificateDirection } from '@/utils/translationCertificate'
 import { isFolderSummaryOrder, recountParentNumbers } from '@/utils/translationFileCounts'
+import { inheritedSourcePath } from '@/utils/translationFolderPaths'
 import OrderCertificateField from '@/components/common/OrderCertificateField.vue'
 import CertificateField from '@/components/common/CertificateField.vue'
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'

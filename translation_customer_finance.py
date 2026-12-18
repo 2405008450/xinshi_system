@@ -163,7 +163,7 @@ def version(project):
             if preference:
                 fields.append(('sub_client_finance',str(project.sub_client_id),preference.revision))
         import translation_certificate_rates as certificates
-        if (getattr(project, 'client_short_name', '') or '').strip() == certificates.CLIENT:
+        if _pricing_client_name(project).strip() == certificates.CLIENT:
             prepare_certificate_prices(db, [project])
             fields.append(getattr(project, '_certificate_price_context', None))
         fields.append(billing_tax.modes(db,project.id))
@@ -346,6 +346,15 @@ def statement_client_id(project):
     return project.client_id or (project.sub_client.parent_client_id if project.sub_client else None)
 
 
+def _pricing_client_name(project):
+    # 仅关联子客户的旧拆页项目，预览、计价和保存均从同一母客户读取价目。
+    if split_role(project) and not project.client_id and project.sub_client:
+        from translation_certificate_rates import CLIENT
+        if (getattr(project.sub_client.parent_client, 'client_short_name', None) or '').strip() == CLIENT:
+            return CLIENT
+    return getattr(project, 'client_short_name', None) or ''
+
+
 def project_statement_client_id(db, project_id):
     return db.query(func.coalesce(TranslationProject.client_id, SubClient.parent_client_id)).outerjoin(
         SubClient, SubClient.id == TranslationProject.sub_client_id).filter(TranslationProject.id == project_id).scalar()
@@ -458,6 +467,10 @@ def unified_tax_mode(db, project, node, stored, fallback):
         return None
     peers = monthly_tax_projects(db, project) if db and method in GROUPED_SETTLEMENT_MODES else [project]
     choices = set(billing_tax.available(node))
+    # 剩余页为未选版本的银行流水时，原单还没有税价。已匹配的拆页仍按含税价结算。
+    if not choices and split_role(node) == 'source' and any(
+            price.get('certificate_auto') for child in node['children'] for price in child['prices']):
+        choices = {mode for child in node['children'] for mode in billing_tax.available(child)}
     if len(peers) > 1:
         key = ('available', tuple(sorted((peer.id, peer.updated_at) for peer in peers)))
         cache = db.info.setdefault('translation_monthly_tax_modes', {})
@@ -597,7 +610,8 @@ def sync_statement_customer(db, project, scope, value, user, locked_client, paym
 def tree(project, billing_month=None, *, summary_only=False, include_billing_tax_mode=True, include_version=True, amounts_only=False):
     from customer_finance_sync import reference_tax
     import translation_certificate_rates as certificates
-    certificate_client = (project.client_short_name or '').strip() == certificates.CLIENT
+    client_name = _pricing_client_name(project)
+    certificate_client = client_name.strip() == certificates.CLIENT
     owners, numbers, parents = hierarchy(project)
     db=object_session(project)
     amount_cache=db.info.get('revenue_project_amount_cache') if db is not None else None
@@ -631,7 +645,7 @@ def tree(project, billing_month=None, *, summary_only=False, include_billing_tax
         nodes[key] = dict(id=key,root_id=str(project.id),order_no=numbers[key],project_name=(project.source_file_name or project.project_name) if owner is project else owner.sub_project_name,
             pricing_mode=row.pricing_mode if row else 'metric',
             direct_pricing=False, fixed_pricing_from=None, _has_fixed_charge=bool(row and row.pricing_mode=='fixed'),
-            client_short_name=project.client_short_name or project.client_name or '-',project_status=project.project_status if owner is project else owner.status,
+            client_short_name=client_name or project.client_name or '-',project_status=project.project_status if owner is project else owner.status,
             project_subtypes=__import__("translation_service_content").project_subtypes(getattr(owner,"service_content",None) or project.service_content),
             language_pair=owner.language_pair or project.language_pair, children=[], amount=str(rate[0]) if rate and rate[0] is not None else None,
             currency=rate[1] if rate else 'CNY',metric=rate[2] if rate else 'characters_no_spaces',unit_size=str(rate[3] or 1) if rate else '1',
@@ -695,6 +709,8 @@ def tree(project, billing_month=None, *, summary_only=False, include_billing_tax
                 if payment is None:
                     payment = confirmations.read(db,project.id)
                 nodes[key]['payment_confirmation'] = with_project_reviews(db, project.id, {'confirmation': payment})['confirmation']
+                from payment_deposit_refund import refund_fields
+                nodes[key].update(refund_fields(payment))
             else:
                 nodes[key]['payment_confirmation'] = None
             nodes[key]['statement_required']=bool(getattr(project,'statement_required',True))
@@ -749,7 +765,13 @@ def tree(project, billing_month=None, *, summary_only=False, include_billing_tax
             apply_total_adjustment(node,total_adjustments.get(node['id']),matches)
             node['incomplete']=not (node['totals_excl_tax'] or node['totals_incl_tax'])
             return
-        allow_inheritance=node['id'] not in getattr(project,'cleared_price_orders',())
+        # 全拆后原单已没有可计价的证件，不能再套用普通参考价，也不缺单价。
+        empty_source = (certificate_client and split_role(node) == 'source'
+                        and node['page_split'].get('remaining_pages') == 0
+                        and not node['prices'] and node['amount'] is None)
+        if empty_source:
+            node['page_split_without_charge'] = True
+        allow_inheritance=not empty_source and node['id'] not in getattr(project,'cleared_price_orders',())
         if catalog and allow_inheritance:
             if not node['prices']:
                 node['prices'] = certificates.automatic_prices(catalog, node)
@@ -807,7 +829,7 @@ def tree(project, billing_month=None, *, summary_only=False, include_billing_tax
 
             if amount is None:missing=True
             else:amounts[price['currency']]=amounts.get(price['currency'],Decimal(0))+amount
-        if not node['direct_pricing'] and node['amount'] is None and inherited and (not inherited['prices'] or node['prices']):
+        if not empty_source and not node['direct_pricing'] and node['amount'] is None and inherited and (not inherited['prices'] or node['prices']):
             for key in ('amount','currency','metric','unit_size'):
                 node[key] = inherited[key]
             node['inherited'] = True
@@ -815,6 +837,9 @@ def tree(project, billing_month=None, *, summary_only=False, include_billing_tax
         count = node['word_count_matrix'].get('customer', {}).get(node['metric'])
         node['quantity'] = count
         own = None if count is None or node['amount'] is None else (Decimal(str(count))*Decimal(node['amount'])/Decimal(node['unit_size'])).quantize(Decimal('.01'), rounding=ROUND_HALF_UP)
+        if empty_source:
+            own = Decimal('0.00')
+            tax_amounts['incl_tax']['CNY'] = computed_tax['incl_tax']['CNY'] = own
         node['own_total'] = str(own) if own is not None else None
         totals, adjusted, incomplete = {}, {}, False
         original_children=[] if node['direct_pricing'] else node['children']
@@ -990,7 +1015,7 @@ def prepare_certificate_prices(db, projects):
     targets = []
     catalogs = {}
     for project in projects:
-        if (getattr(project, 'client_short_name', None) or '').strip() != certificates.CLIENT:
+        if _pricing_client_name(project).strip() != certificates.CLIENT:
             continue
         client_id = statement_client_id(project)
         if not client_id:
@@ -1057,7 +1082,7 @@ def missing_child_order_fields(root, order_directions):
         if node['children']:
             for child in node['children']:
                 visit(child)
-            if split_role(node) != 'source':
+            if split_role(node) != 'source' or node.get('page_split_without_charge'):
                 return
 
         directions = {value.strip() for value in (order_directions.get(node['id']) or '').split('；') if value.strip()}
@@ -1276,6 +1301,11 @@ def payment_summary(db, project, method=None, *, include_orders=False):
         from translation_payment_filters import attach_payment_status, settlement_payment_states
         attach_payment_status(db, {'items':result['orders']}, check_amount=False,
                               settlement_states=settlement_payment_states(db,projects))
+        from payment_deposit_refund import refund_fields
+        for order in result['orders']:
+            if order.get('possible_deposit_refund'):
+                result.update(refund_fields(order))
+                break
     if method == 'statement':
         result['message'] = '对账单尚未生成，当前按本月需对账单的项目预估。'
     return result
@@ -1358,7 +1388,7 @@ def save_prices(db,user,project,owners,parents,key,payload):
     if certificate_client and any(data['amount'] is None for data in values):
         prepare_certificate_prices(db, [project])
         catalog, categories = getattr(project, '_certificate_price_context', (None, {}))
-        source = dict(client_short_name=project.client_short_name, project_subtypes=allowed,
+        source = dict(client_short_name=_pricing_client_name(project), project_subtypes=allowed,
                       certificate_applicable=categories.get(key, {}).get('certificate_applicable', True),
                       certificate_category=categories.get(key, {}).get('certificate_category'),
                       certificate=categories.get(key, {}).get('certificate'),
@@ -1988,6 +2018,9 @@ def matches_missing_fields(node, word_count=False, unit_price=False, total=None)
     if unit_price:
         if node.get('pricing_mode')=='fixed':
             return False
+        if node.get('page_split_without_charge') and not any(
+                matches_missing_fields(child, unit_price=True) for child in node.get('children', [])):
+            return False
         prices=[price for price in (node.get('prices') or [{'amount':node.get('amount')}]) if price.get('pricing_mode')!='fixed']
         if not any(price.get('amount') is None and all((price.get('tax_prices') or {}).get(key) is None for key in ('unit_price_excl_tax','unit_price_incl_tax')) for price in prices):
             return False
@@ -2048,12 +2081,16 @@ def apply_order_page(node,selection):
 
 
 @router.get('/page',dependencies=[Depends(require_module_access('projects:read','projects:write'))])
-def page(excluded_customers:str='',manager_basis:str=Query('customer',pattern='^(customer|project|either)$'),skip:int=Query(0,ge=0),limit:int=Query(10,ge=1,le=100),keyword:str|None=None,project_status:str|None=None,billing_month:str|None=Query(None,pattern=r'^\d{4}-(0[1-9]|1[0-2])$'),client:str|None=None,client_manager:str|None=None,client_id:UUID|None=None,db:Session=Depends(get_db),only_mine:bool=False,user=Depends(get_current_user),manager_ids:list[UUID]|None=Query(None,max_length=2000),statement_required:bool|None=None,sort:Literal['client_short_name_asc','client_short_name_desc','client_manager_asc','client_manager_desc']|None=None,missing_word_count:bool=False,missing_unit_price:bool=False,missing_total:Literal['excl','incl','both','either','fixed']|None=None,project_statuses:list[str]|None=Query(None,max_length=100),client_order_count:Literal['single','multiple']|None=None,group_clients:bool=True,selected_client_ids:list[UUID]|None=Query(None,alias='client_ids',max_length=100),payment_status:Literal['unpaid','deposit','mid','partial','full','paid','full_mismatch']|None=None,include_payment_status:bool=False,exclude_full:bool=False,payment_project_id:UUID|None=None,include_invoice_status:bool=False,invoice_status:InvoiceStatus|Literal['not_required']|None=None,invoice_required:Literal['yes','no','unknown']|None=None,statement_customers:Literal['include','exclude']|None=None,payment_amount_mismatch:bool=False,pricing_mode:Literal['metric','fixed','aggregate']|None=None,billing_months:list[Annotated[str,Field(pattern=r'^\d{4}-(0[1-9]|1[0-2])$')]]|None=Query(None,max_length=1200),paginate_children:bool=False,count_parent_orders:bool=False,expand_all_orders:bool=True,order_expansion_ids:list[UUID]|None=Query(None), settlement_project_id:UUID|None=None, settlement_scope:StatementScope|None=None,period_number:int|None=Query(None,ge=1),special_invoice_tracking:bool=False,special_invoice_project_id:UUID|None=None, unassigned_period:bool=False, quotation_required:bool|None=None, settlement_mode:SettlementMode|None=None, language_direction:str|None=Query(None,max_length=200), fixed_manager_name:str|None=Query(None,max_length=255),sub_client_id:UUID|None=None,sub_client:str|None=None,statement_presence:Literal['present','absent']|None=None,statement_period_state:Literal['assigned','unassigned']|None=None,statement_board_ids:list[UUID]|None=Query(None,max_length=100),first_billing_months:bool=False,ledger_view:bool=False,ledger_audit:bool=False,word_count_state:Literal['filled','missing']|None=None,unit_price_state:Literal['filled','missing']|None=None,document_type:Literal['quotation','statement','invoice']|None=None,document_requirement:Literal['yes','no','unknown']|None=None,document_presence:Literal['present','absent']|None=None,
+def page(excluded_customers:str='',manager_basis:str=Query('customer',pattern='^(customer|project|either)$'),skip:int=Query(0,ge=0),limit:int=Query(10,ge=1,le=100),keyword:str|None=None,project_status:str|None=None,billing_month:str|None=Query(None,pattern=r'^\d{4}-(0[1-9]|1[0-2])$'),client:str|None=None,client_manager:str|None=None,client_id:UUID|None=None,db:Session=Depends(get_db),only_mine:bool=False,user=Depends(get_current_user),manager_ids:list[UUID]|None=Query(None,max_length=2000),statement_required:bool|None=None,sort:Literal['client_short_name_asc','client_short_name_desc','client_manager_asc','client_manager_desc']|None=None,missing_word_count:bool=False,missing_unit_price:bool=False,missing_total:Literal['excl','incl','both','either','fixed']|None=None,project_statuses:list[str]|None=Query(None,max_length=100),client_order_count:Literal['single','multiple']|None=None,group_clients:bool=True,selected_client_ids:list[UUID]|None=Query(None,alias='client_ids',max_length=100),payment_status:Literal['unpaid','deposit','mid','partial','full','paid','full_mismatch','full_deposit_refund']|None=None,include_payment_status:bool=False,exclude_full:bool=False,payment_project_id:UUID|None=None,include_invoice_status:bool=False,invoice_status:InvoiceStatus|Literal['not_required']|None=None,invoice_required:Literal['yes','no','unknown']|None=None,statement_customers:Literal['include','exclude']|None=None,payment_amount_mismatch:bool=False,pricing_mode:Literal['metric','fixed','aggregate']|None=None,billing_months:list[Annotated[str,Field(pattern=r'^\d{4}-(0[1-9]|1[0-2])$')]]|None=Query(None,max_length=1200),paginate_children:bool=False,count_parent_orders:bool=False,expand_all_orders:bool=True,order_expansion_ids:list[UUID]|None=Query(None), settlement_project_id:UUID|None=None, settlement_scope:StatementScope|None=None,period_number:int|None=Query(None,ge=1),special_invoice_tracking:bool=False,special_invoice_project_id:UUID|None=None, unassigned_period:bool=False, quotation_required:bool|None=None, settlement_mode:SettlementMode|None=None, language_direction:str|None=Query(None,max_length=200), fixed_manager_name:str|None=Query(None,max_length=255),sub_client_id:UUID|None=None,sub_client:str|None=None,statement_presence:Literal['present','absent']|None=None,statement_period_state:Literal['assigned','unassigned']|None=None,statement_board_ids:list[UUID]|None=Query(None,max_length=100),first_billing_months:bool=False,ledger_view:bool=False,ledger_audit:bool=False,word_count_state:Literal['filled','missing']|None=None,unit_price_state:Literal['filled','missing']|None=None,document_type:Literal['quotation','statement','invoice']|None=None,document_requirement:Literal['yes','no','unknown']|None=None,document_presence:Literal['present','absent']|None=None,
          blank_fields:list[Literal['client_short_name','language_pair','payment_status','statement_required','payment_method','project_status','pricing_mode']]|None=Query(None,max_length=7),customer_options:bool=False,filter_client_ids:list[UUID]|None=Query(None,max_length=100),sub_client_ids:list[UUID]|None=Query(None,max_length=100),
-         payment_statuses:list[Literal['unpaid','deposit','mid','partial','full','paid','full_mismatch']]|None=Query(None,max_length=7),audit_customer_groups:bool=False,audit_filters:str=Query('{}',max_length=20000),audit_sort:str=Query('',max_length=100),combined_ledger:bool=False,statement_root_filter:list[UUID]|None=Query(None,max_length=2000)):
+         payment_statuses:list[Literal['unpaid','deposit','mid','partial','full','paid','full_mismatch','full_deposit_refund']]|None=Query(None,max_length=8),audit_customer_groups:bool=False,audit_filters:str=Query('{}',max_length=20000),audit_sort:str=Query('',max_length=100),combined_ledger:bool=False,statement_root_filter:list[UUID]|None=Query(None,max_length=2000)):
     special_invoice_tracking=special_invoice_tracking and settlement_scope=='special'
     blanks = set(blank_fields) if isinstance(blank_fields, list) else set()
     selected_payment_statuses = set(payment_statuses) if isinstance(payment_statuses, list) else set()
+    from payment_deposit_refund import FILTER as refund_filter
+    filter_refund = refund_filter in (selected_payment_statuses or {payment_status})
+    if filter_refund:
+        include_payment_status=True
     filter_amount_mismatch = payment_amount_mismatch or payment_status == 'full_mismatch' or selected_payment_statuses == {'full_mismatch'}
     filter_invoice = invoice_status is not None or invoice_required is not None
 
@@ -2219,6 +2256,8 @@ def page(excluded_customers:str='',manager_basis:str=Query('customer',pattern='^
             if 'partial' in selected_payment_statuses:wanted.update({'deposit','mid'})
             if 'paid' in selected_payment_statuses:wanted.update({'deposit','mid','full'})
             if 'full_mismatch' in selected_payment_statuses:wanted.add('full')
+        if filter_refund:
+            wanted.add('full')
         if exclude_full:
             wanted.discard('full')
         projects=[project for project in projects if payment_states[str(project.id)][1] in wanted]
@@ -2321,12 +2360,17 @@ def page(excluded_customers:str='',manager_basis:str=Query('customer',pattern='^
             attach_invoices(db,{'items':matched})
             matched=filter_rows(matched,word_count_state=word_count_state,unit_price_state=unit_price_state,document_type=document_type,document_requirement=document_requirement,document_presence=document_presence)
             if ledger_audit:ledger_summary=summary(matched)
-        if filter_amount_mismatch or 'full_mismatch' in selected_payment_statuses:
+        if filter_amount_mismatch or 'full_mismatch' in selected_payment_statuses or filter_refund:
             attach_payment_status(db,{'items':matched},settlement_states=payment_states)
-            regular=selected_payment_statuses-{'full_mismatch','paid','partial'}
+            regular=selected_payment_statuses-{'full_mismatch','paid','partial',refund_filter}
             if 'partial' in selected_payment_statuses:regular.update({'deposit','mid'})
             if 'paid' in selected_payment_statuses:regular.update({'deposit','mid','full'})
-            matched=[node for node in matched if (not filter_amount_mismatch and node['payment_status'] in regular) or node['payment_status']=='full' and node['payment_amount_mismatch']]
+            mismatch=filter_amount_mismatch or 'full_mismatch' in selected_payment_statuses
+            matched=[node for node in matched
+                     if (not filter_amount_mismatch and node['payment_status'] in regular)
+                     or node['payment_status']=='full' and (
+                         mismatch and node.get('payment_amount_mismatch')
+                         or filter_refund and node.get('possible_deposit_refund'))]
             if ledger_audit:ledger_summary=summary(matched)
         if ledger_view:
             from finance_settlement_ledger import build as build_ledger
@@ -2334,7 +2378,7 @@ def page(excluded_customers:str='',manager_basis:str=Query('customer',pattern='^
             from translation_project_invoices import attach as attach_ledger_invoices
             attach_ledger_invoices(db,{'items':settlement_nodes})
             for node in settlement_nodes:
-                if node['id'] in payment_states:node['ledger_payment_source_id']=str(payment_states[node['id']][0])
+                if node['id'] in payment_states:node.setdefault('ledger_payment_source_id',str(payment_states[node['id']][0]))
             units,settlement_summary=build_ledger(db,settlement_nodes,matched,months=billing_months or ([billing_month] if billing_month else None),project_period_months=bool(ledger_audit or audit_customer_groups))
             if keyword:
                 from search_matching import matches_keywords

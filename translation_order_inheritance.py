@@ -119,7 +119,8 @@ def create_state(db, row, parent, payload):
     supplied = payload.model_dump(exclude_unset=True)
     own = {field: serial(supplied[field]) for field in FIELDS if field in supplied and serial(supplied[field]) != parent_values[field]}
     if supplied.get('certificate'):
-        own['certificate'] = supplied['certificate']
+        from translation_certificate_review import save_certificate
+        own['certificate'] = save_certificate(db, 'suborder', row, supplied['certificate'])
         row.certificate = own['certificate']
     db.add(TranslationOrderInheritance(sub_order_id=row.id, overrides=own))
     for field, value in {**parent_values, **own}.items():
