@@ -9,14 +9,16 @@
             <button type="button" role="tab" :aria-selected="view === 'usage'" :class="{ on: view === 'usage' }" @click="view = 'usage'"><i class="pulse"></i>用量分析</button>
             <button type="button" role="tab" :aria-selected="view === 'accounts'" :class="{ on: view === 'accounts' }" @click="view = 'accounts'">订阅账号与月费</button>
             <button type="button" role="tab" :aria-selected="view === 'apis'" :class="{ on: view === 'apis' }" @click="view = 'apis'">API 接口与用量</button>
+            <button type="button" role="tab" :aria-selected="view === 'report'" :class="{ on: view === 'report' }" @click="view = 'report'">费用汇总</button>
           </div>
-          <h1>{{ view === 'usage' ? 'AI 订阅与 Token 用量' : view === 'apis' ? 'LLM API 接口与月度用量' : 'AI 订阅账号与月费' }}</h1>
-          <p v-if="view === 'usage'">汇总各项目调用 LLM API 的 Token 与费用（数据来自「API 接口与用量」），按月追踪服务商、接口与项目分摊。</p>
+          <h1>{{ view === 'usage' ? 'AI 订阅与 Token 用量' : view === 'apis' ? 'LLM API 接口与月度用量' : view === 'report' ? 'AI 费用汇总报告' : 'AI 订阅账号与月费' }}</h1>
+          <p v-if="view === 'report'">合并订阅账单（已扣除折算退款）与 API 用量费用，统计截至目前的累计支出、月均成本与各维度占比。</p>
+          <p v-else-if="view === 'usage'">汇总各项目调用 LLM API 的 Token 与费用（数据来自「API 接口与用量」），按月追踪服务商、接口与项目分摊。</p>
           <p v-else-if="view === 'apis'">登记 OpenRouter、Vertex AI、官方 API 与中转站等接口，每月导入一次账单，按项目与模型统计费用、Token 和请求数。</p>
           <p v-else>登记每个订阅的登录账号、密码、验证方式、月费与付款人，按月记账统计订阅支出。</p>
         </div>
         <div class="hero-actions">
-          <div class="month-nav" role="group" aria-label="统计月份切换">
+          <div v-if="view !== 'report'" class="month-nav" role="group" aria-label="统计月份切换">
             <button type="button" class="month-step" aria-label="上个月" title="上个月" @click="stepMonth(-1)">‹</button>
             <el-popover v-model:visible="monthPopOpen" trigger="click" placement="bottom-end" :width="268" popper-class="ai-month-popper" @show="pickerYear = Number(month.slice(0, 4))">
               <template #reference>
@@ -55,12 +57,13 @@
             </el-popover>
             <button type="button" class="month-step" aria-label="下个月" title="下个月" :disabled="month >= maxMonth" @click="stepMonth(1)">›</button>
           </div>
-          <button v-if="month !== nowMonth" type="button" class="btn-today" @click="selectMonth(nowMonth)">本月</button>
+          <button v-if="month !== nowMonth && view !== 'report'" type="button" class="btn-today" @click="selectMonth(nowMonth)">本月</button>
           <button v-if="view === 'accounts'" type="button" class="btn-light" @click="accountsRef?.openEditor()">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
             新增账号
           </button>
           <button v-if="view === 'accounts'" type="button" class="btn-icon" aria-label="刷新" title="刷新" @click="accounts.loadAccounts()">↻</button>
+          <button v-if="view === 'report'" type="button" class="btn-icon" aria-label="刷新" title="刷新" @click="reportStore.load()">↻</button>
           <button v-if="view === 'apis'" type="button" class="btn-light" @click="apisRef?.openEditor()">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
             登记接口
@@ -73,7 +76,18 @@
         </div>
       </div>
 
-      <div v-if="view === 'apis'" class="kpis">
+      <div v-if="view === 'report'" class="kpis">
+        <div class="kpi kpi-main">
+          <span class="kpi-label">截至 {{ shortYearMonth(nowMonth) }} · 累计费用（{{ rep.currency }}）</span>
+          <strong class="money">{{ money(rep.lifetime, rep.currency) }}</strong>
+          <span class="kpi-sub">{{ rep.first ? `自 ${rep.first} 起 ${rep.span} 个月` : '暂无费用记录' }}{{ rep.otherCurrencies.length ? ` · 另有 ${rep.otherCurrencies.map(o => money(o.amount, o.currency)).join(' + ')}` : '' }}</span>
+        </div>
+        <div class="kpi"><span class="kpi-label">月均成本</span><strong class="money-sm">{{ rep.avgMonthly == null ? '—' : money(rep.avgMonthly, rep.currency) }}</strong><span class="kpi-sub">累计 ÷ 月数（自首笔起）</span></div>
+        <div class="kpi"><span class="kpi-label">近 3 个月月均</span><strong class="money-sm">{{ rep.last3Avg == null ? '—' : money(rep.last3Avg, rep.currency) }}</strong><span class="kpi-sub">不含本月</span></div>
+        <div class="kpi"><span class="kpi-label">今年累计</span><strong class="money-sm">{{ money(rep.ytd, rep.currency) }}</strong><span class="kpi-sub">{{ nowMonth.slice(0, 4) }} 年 1 月起</span></div>
+        <div class="kpi"><span class="kpi-label">年化预估</span><strong class="money-sm">{{ rep.annualized == null ? '—' : money(rep.annualized, rep.currency) }}</strong><span class="kpi-sub">近 3 个月月均 × 12</span></div>
+      </div>
+      <div v-else-if="view === 'apis'" class="kpis">
         <div class="kpi kpi-main">
           <span class="kpi-label">{{ monthLabel }} · API 费用</span>
           <strong class="money" :title="moneyList(apis.stats.value.cost)">{{ moneyList(apis.stats.value.cost) }}</strong>
@@ -128,8 +142,10 @@
       </div>
     </section>
 
+    <OpenRouterStatement v-if="view === 'apis' && (!apisProvider || apisProvider === 'OpenRouter')" :store="apis" @synced="onStatementSynced" />
+
     <!-- 服务商筛选 -->
-    <nav class="chips" aria-label="服务商筛选">
+    <nav v-if="view !== 'report'" class="chips" aria-label="服务商筛选">
       <button type="button" class="chip" :class="{ on: !provider }" @click="provider = ''">
         全部服务商<b>{{ view === 'usage' ? compact(monthTotalAll) : view === 'apis' ? apiChips.all || '' : accountChips.all || '' }}</b>
       </button>
@@ -141,6 +157,7 @@
       </button>
     </nav>
 
+    <AiReport v-if="view === 'report'" :store="reportStore" :now="nowMonth" />
     <AiApis v-if="view === 'apis'" ref="apisRef" :store="apis" :month="apisMonth" :max-month="nowMonth" :provider="apisProvider" @update:month="selectMonth" />
 
     <AiAccounts
@@ -282,7 +299,8 @@
 
     </template>
 
-    <p v-if="view === 'usage'" class="foot">按香港时间（UTC+8）自然月统计 · 数据来自企业数据库中的 API 月度用量 · 不同币种分别汇总</p>
+    <p v-if="view === 'report'" class="foot">按香港时间（UTC+8）自然月统计 · 不含未来月份 · 不同币种分别统计，不做汇率换算</p>
+    <p v-else-if="view === 'usage'" class="foot">按香港时间（UTC+8）自然月统计 · 数据来自企业数据库中的 API 月度用量 · 不同币种分别汇总</p>
     <p v-else-if="view === 'apis'" class="foot">用量按「月份 × 项目 × 模型」保存在企业数据库 · 不保存完整 API Key · 时间戳按香港时间归入月份</p>
     <p v-else class="foot">账号与月费保存在企业数据库 · 仅开发／IT 部与系统管理员可见 · 密码按需读取，不随列表下发 · 不同币种分别汇总</p>
   </div>
@@ -291,11 +309,14 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { businessDateTimeInputValue } from '@/utils/dateTime'
-import { breakdown, compact, isOfficial, moneyList, providerColor, providers, shiftMonth, sumByCurrency, summarize, syncTrendWindow } from './aiUsage'
+import { breakdown, compact, isOfficial, money, moneyList, providerColor, providers, shiftMonth, sumByCurrency, summarize, syncTrendWindow } from './aiUsage'
 import { useAiAccounts } from './aiAccounts'
 import { useAiApis } from './aiApis'
+import { useAiReport } from './aiReportStore'
 import AiAccounts from './AiAccounts.vue'
 import AiApis from './AiApis.vue'
+import OpenRouterStatement from './OpenRouterStatement.vue'
+import AiReport from './AiReport.vue'
 
 const thisMonth = () => businessDateTimeInputValue().slice(0, 7)
 const nowMonth = thisMonth()
@@ -313,11 +334,13 @@ const pickerYear = ref(Number(nowMonth.slice(0, 4)))
 
 const type = ref('all')
 const VIEW_KEY = 'xinshi.aiUsage.view'
-const view = ref(['accounts', 'apis'].includes(localStorage.getItem(VIEW_KEY)) ? localStorage.getItem(VIEW_KEY) : 'usage')
+const view = ref(['accounts', 'apis', 'report'].includes(localStorage.getItem(VIEW_KEY)) ? localStorage.getItem(VIEW_KEY) : 'usage')
 const accountsRef = ref()
 const apisRef = ref()
 const accounts = useAiAccounts(accountsMonth, accountsTrendEnd)
 const apis = useAiApis(apisMonth)
+const reportStore = useAiReport(accounts, apis, nowMonth)
+const rep = computed(() => reportStore.report.value)
 // 「用量分析」读取数据库中的 API 月度用量。
 const rows = computed(() => apis.analysisRows.value)
 
@@ -376,6 +399,7 @@ watch(view, value => {
   localStorage.setItem(VIEW_KEY, value)
   monthPopOpen.value = false
   if (value === 'accounts' && !accounts.loaded.value && !accounts.loading.value) accounts.loadAccounts()
+  if (value === 'report' && !reportStore.loading.value) reportStore.load()
   if (value !== 'accounts' && !apis.loaded.value && !apis.loading.value) apis.load()
 }, { immediate: true })
 const apiChips = computed(() => {
@@ -389,6 +413,11 @@ const apiProviderChips = computed(() => {
 })
 const prepaidBalance = computed(() => moneyList(sumByCurrency(apis.stats.value.prepaid.flatMap(e => e.balance || []))))
 const monthCost = computed(() => sumByCurrency(current.value.filter(r => r.cost != null), r => r.cost))
+function onStatementSynced(latestMonth) {
+  if (latestMonth && !apis.monthUsage.value.length) {
+    apisMonth.value = latestMonth > nowMonth ? nowMonth : latestMonth
+  }
+}
 // 有数据后把用量分析定位到最近有记录的月份。
 watch(() => apis.loaded.value, ok => {
   if (!ok || !rows.value.length || rows.value.some(r => r.month === usageMonth.value)) return
