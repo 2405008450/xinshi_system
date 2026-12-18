@@ -15,7 +15,7 @@ router=APIRouter(prefix='/editor-screenshots',tags=['editor_screenshots'])
 
 @router.get('/capabilities')
 def capabilities(db:Session=Depends(get_db),user:AppUser=Depends(get_current_user)):
-    return {'ready':service.ready(db),'maxImages':9,'maxBytes':2*1024*1024,'chatMaxUploadBytes':UPLOAD_MAX_BYTES,'chatOriginalMaxBytes':ORIGINAL_MAX_BYTES,'businessRetention':'permanent','chatRetentionDays':30}
+    return {'ready':service.ready(db),'maxImages':9,'maxBytes':2*1024*1024,'chatMaxUploadBytes':UPLOAD_MAX_BYTES,'chatOriginalMaxBytes':ORIGINAL_MAX_BYTES,'businessRetention':'permanent','chatRetentionDays':service.CHAT_RETENTION.days}
 
 
 @router.post('',status_code=201)
@@ -85,7 +85,7 @@ def download(image_id:UUID,request:Request,chat_message_id:str|None=Query(None),
     elif image_id not in service.permitted_ids(db,user.id,[image_id],tokens):raise HTTPException(403,'请先打开有权查看的业务记录后再查看截图')
     row=db.get(Image,image_id)
     if not row:raise HTTPException(404,'截图不存在')
-    if row.blob_sha256 is None or (row.expires_at and service.api_time(row.expires_at)<=service.now()):raise HTTPException(410,'聊天截图已超过30天保留期，文字记录仍保留')
+    if row.blob_sha256 is None or (row.expires_at and service.api_time(row.expires_at)<=service.now()):raise HTTPException(410,service.CHAT_EXPIRED_MESSAGE)
     want_thumb = (variant or '').strip().lower() == 'thumb'
     etag = f'"{row.blob_sha256}:{"thumb" if want_thumb else "orig"}"'
     grant,expires=service.grant(db,user.id,{image_id})

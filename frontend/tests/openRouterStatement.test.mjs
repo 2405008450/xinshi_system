@@ -58,21 +58,68 @@ test('OpenRouter 对账同步载荷：仅取 Credits Usage，充值按日期时�
   assert.equal(second.topups[0].note, 'OpenRouter 充值 14:20')
 })
 
-test('OpenRouter BYOK 同步：合并汇总与按比例拆分为 Vertex (Gemini) / Azure (GPT) 金额与请求数精确守恒', () => {
-  const data = {
-    rows: [
-      { month: '2026-12', credits_usage: 1000000, byok_usage: 100000003, platformRequests: 10, byok_request_count: 99, requests: 109, tokens_prompt: 1000, tokens_completion: 500 }
-    ],
-    transactions: []
+import { apiCardView, expandByok, readByokModels, byokProvider, groupByok } from '../src/views/technology/openRouterStatement.js'
+
+test('BYOK cards isolate providers, keep unsplit months and never duplicate the platform', () => {
+  const source = { id: 'combined', name: 'OpenRouter BYOK', status: '使用中' }
+  const platform = { id: 'platform', provider: 'OpenRouter' }
+  const rows = [
+    { endpoint_id: source.id, month: '2026-03', byokProvider: 'Google', cost: 8, requests: 114 },
+    { endpoint_id: source.id, month: '2026-04', byokProvider: 'Azure', cost: 3, requests: 5 },
+    { endpoint_id: source.id, month: '2026-04', byokProvider: 'Google', cost: 2, requests: 4 },
+    { endpoint_id: platform.id, month: '2026-03', cost: 1, requests: 24 }
+  ]
+  const { cards, usage } = apiCardView([source, platform], rows)
+  assert.deepEqual(cards.map(c => c.provider), ['Google', 'Azure', 'OpenRouter'])
+  assert.equal(cards[0].sourceEndpoint, source)
+  assert.equal(cards[1].coveredMonths.has('2026-03'), true)
+  assert.equal(cards[1].coveredMonths.has('2026-02'), false)
+  assert.deepEqual(cards.map(c => usage.filter(u => u.endpoint_id === c.id).reduce((n,u) => n + u.requests, 0)), [118, 5, 24])
+  assert.equal(usage.reduce((n,u) => n + u.cost, 0), 14)
+  assert.equal(rows[0].endpoint_id, source.id)
+  const partial = apiCardView([source, platform], [...rows, {endpoint_id: source.id, month:'2026-02', cost: 7}])
+  assert.equal(partial.cards.find(c => c.id === source.id).last_month, '2026-02')
+  assert.equal(partial.usage.length, 5)
+  assert.deepEqual(apiCardView([source], []).cards, [source])
+})
+import { costEntries } from '../src/views/technology/aiReport.js'
+
+const detailFiles = ['byok_usage', 'byok_request_count'].map((field, idx) => [
+  'date__month,model,' + field + ',request_count',
+  ...[['Gemini Flash', '1.000001', 3], ['GPT-5', '0.999998', 4], ['DeepSeek V3', '0.1', 1]]
+    .map(([name, usd, count]) => '2026-05-01,' + name + ',' + (idx ? count : usd) + ',20')
+].join('\n'))
+
+test('BYOK 依模型归属，合并行仅在对账匹配时替换，金额和请求数守恒', () => {
+  const data = readStatement(sample)
+  const models = readByokModels(data, detailFiles)
+  assert.deepEqual(groupByok(models,'provider').map(g => g.name), ['Google','Azure','DeepSeek'])
+  assert.equal(byokProvider('OpenAI/gpt-oss-120b'), 'Azure')
+  assert.equal(byokProvider('AI Studio'), 'Google')
+  assert.equal(byokProvider('Vertex AI'), 'Google')
+  assert.equal(byokProvider('unknown'), '其他')
+  const { byokCombined } = buildOpenRouterSyncPayload(data)
+  const row = { ...byokCombined[0], endpoint_id: 1 }
+  const endpoints = [{ id: 1, provider: 'OpenRouter', name: 'OpenRouter BYOK（Vertex / Azure）' }]
+  const usage = expandByok([row], endpoints, models)
+  assert.equal(usage.length, 3)
+  assert.equal(usage.reduce((s,u) => s + u.requests,0), 8)
+  assert.equal(usage.reduce((s,u) => s + Math.round(u.cost * 1e6),0), 2100000)
+  assert.ok(usage.every(u => u.input_tokens === null && u.output_tokens === null))
+  assert.deepEqual(costEntries({ endpoints, usage }).map(e => e.provider), ['Google','Azure','DeepSeek'])
+  for (const changed of [{cost: 2}, {requests: 9}, {model: '其他'}, {currency: 'CNY'}]) {
+    const original = [{...row, ...changed}]
+    assert.deepEqual(expandByok(original, endpoints, models), original)
   }
-  const res = buildOpenRouterSyncPayload(data, [], { vertexRatio: 60 })
-  assert.equal(res.byokCombined.length, 1)
-  assert.equal(res.byokCombined[0].cost, 100)
-  assert.equal(res.byokCombined[0].input_tokens, null)
-  assert.equal(res.byokVertex.length, 1)
-  assert.equal(res.byokAzure.length, 1)
-  assert.equal(Math.round((res.byokVertex[0].cost + res.byokAzure[0].cost) * 10000) / 10000, 100)
-  assert.equal(res.byokVertex[0].requests + res.byokAzure[0].requests, 99)
-  assert.equal(res.byokVertex[0].project, 'Vertex AI (Gemini)')
-  assert.equal(res.byokAzure[0].project, 'Azure OpenAI (GPT)')
+})
+
+test('缺失、重复或金额不一致的 BYOK 明细不允许导入', () => {
+  for (const bad of [[detailFiles[0]], [detailFiles[0],detailFiles[0]], detailFiles.map(f => f.replace('1.000001','1.01')), detailFiles.map(f => f.replace('GPT-5,4','GPT-5,5'))]) {
+    assert.throws(() => readByokModels(readStatement(sample), bad))
+  }
+})
+
+import { sumByCurrency } from '../src/views/technology/aiUsage.js'
+test('模型金额先求和再展示，保留小额 BYOK 费用', () => {
+  assert.deepEqual(sumByCurrency([0.004,0.004,0.000093].map(amount => ({currency:'USD',amount}))), [{currency:'USD',amount:0.008093}])
 })

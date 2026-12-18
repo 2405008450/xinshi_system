@@ -441,12 +441,12 @@ watch(view, value => {
   if (value !== 'accounts' && !apis.loaded.value && !apis.loading.value) apis.load()
 }, { immediate: true })
 const apiChips = computed(() => {
-  const counts = { all: apis.endpoints.value.filter(e => e.status === '使用中').length }
-  for (const e of apis.endpoints.value) if (e.status === '使用中') counts[e.provider] = (counts[e.provider] || 0) + 1
+  const counts = { all: apis.cards.value.filter(e => e.status === '使用中').length }
+  for (const e of apis.cards.value) if (e.status === '使用中') counts[e.provider] = (counts[e.provider] || 0) + 1
   return counts
 })
 const apiProviderChips = computed(() => {
-  const names = [...new Set([...apis.endpoints.value.map(e => e.provider), ...rows.value.map(r => r.provider)])]
+  const names = [...new Set([...apis.cards.value.map(e => e.provider), ...rows.value.map(r => r.provider)])]
   return names.map(name => ({ name, total: summarize(monthAll.value.filter(r => r.provider === name)).total }))
 })
 const prepaidBalanceRaw = computed(() => moneyList(sumByCurrency(apis.stats.value.prepaid.flatMap(e => e.balance || []))))

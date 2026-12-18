@@ -38,7 +38,7 @@
       <el-button size="small" @click="editor.chain().focus().redo().run()">重做</el-button>
       <label v-if="imageApi" class="rich-editor__upload">插入截图<input type="file" accept="image/png,image/jpeg,image/webp" multiple :disabled="imageUploading||disabled" @change="chooseImages" /></label>
       <label v-if="imageApi" class="rich-editor__upload" :title="editorAttachmentHint">上传附件<input type="file" :accept="editorAttachmentAccept" multiple :disabled="imageUploading||disabled" aria-label="上传附件" @change="chooseDesignFiles" /></label>
-      <span v-if="imageApi" class="rich-editor__color-label" role="status">{{ imageUploading ? '附件上传中，请稍候…' : chatScreenshots ? '聊天截图保留30天；文件附件最多20MB' : '支持粘贴截图、上传附件；文件最多20MB' }}</span>
+      <span v-if="imageApi" class="rich-editor__color-label" role="status">{{ imageUploading ? '附件上传中，请稍候…' : chatScreenshots ? '聊天截图保留90天；文件附件最多20MB' : '支持粘贴截图、上传附件；文件最多20MB' }}</span>
     </fieldset>
     <EditorContent :editor="editor" class="rich-editor__content" />
   </div>

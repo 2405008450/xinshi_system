@@ -19,7 +19,7 @@ def images(environment,monkeypatch):
  for i in range(7):
   digest=f'{i+1:064x}'
   if i!=5:db.add(EditorScreenshotBlob(sha256=digest,content=b'png',content_type='image/png',byte_size=3))
-  shot=EditorScreenshot(id=uuid4(),blob_sha256=digest if i!=5 else None,uploaded_by=actor.id,retention_kind='chat',expires_at=clock+timedelta(days=30))
+  shot=EditorScreenshot(id=uuid4(),blob_sha256=digest if i!=5 else None,uploaded_by=actor.id,retention_kind='chat',expires_at=clock+timedelta(days=90))
   db.add(shot);shots.append(shot)
  def token(index):return f'![截图]({signed_reference(shots[index].id)})'
  def message(seq,content,doc=None,foreign_room=False,recalled=False):

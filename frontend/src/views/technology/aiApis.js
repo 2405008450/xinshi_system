@@ -1,11 +1,19 @@
 import { computed, reactive, ref } from 'vue'
 import * as api from '@/api/aiSubscriptions'
+import { apiCardView, expandByok, loadOpenRouterSnapshot } from './openRouterStatement.js'
 import { sumByCurrency } from './aiUsage'
 
 // LLM API 接口与月度用量的数据状态；用量按当前月份往前取 6 个月（与趋势图一致）。
 export function useAiApis(month) {
   const endpoints = ref([])
   const usage = ref([])
+  const byokModels = ref([])
+  try { byokModels.value = loadOpenRouterSnapshot(localStorage.getItem('user_id'))?.models || [] }
+  catch { /* 读取失败时保留企业合并账单，对账区显示错误 */ }
+  const reportingUsage = computed(() => expandByok(usage.value, endpoints.value, byokModels.value))
+  const cardView = computed(() => apiCardView(endpoints.value, reportingUsage.value))
+  const cards = computed(() => cardView.value.cards)
+  const cardUsage = computed(() => cardView.value.usage)
   const options = reactive({ providers: [], currencies: ['USD', 'CNY'] })
   const loading = ref(false)
   const loaded = ref(false)
@@ -70,7 +78,7 @@ export function useAiApis(month) {
     version.value++
   }
 
-  const monthUsage = computed(() => usage.value.filter(u => u.month === month.value))
+  const monthUsage = computed(() => cardUsage.value.filter(u => u.month === month.value))
   const usageOf = (id, m = month.value) => usage.value.filter(u => u.endpoint_id === id && u.month === m)
   const tokens = list => {
     const known = list.filter(u => u.input_tokens != null || u.output_tokens != null)
@@ -83,7 +91,7 @@ export function useAiApis(month) {
       cost: sumByCurrency(list, u => u.cost),
       tokens: tokens(list),
       requests: requests.length ? requests.reduce((n, u) => n + u.requests, 0) : null,
-      endpoints: endpoints.value.filter(e => e.status === '使用中').length,
+      endpoints: cards.value.filter(e => e.status === '使用中').length,
       recorded: new Set(list.map(u => u.endpoint_id)).size,
       projects: new Set(list.map(u => u.project || '未分配')).size,
       prepaid: endpoints.value.filter(e => e.billing_mode === '预充值' && e.status === '使用中')
@@ -93,12 +101,12 @@ export function useAiApis(month) {
   // 供「用量分析」使用：转换成与原月报相同的行结构，并带上费用。
   const analysisRows = computed(() => {
     const byId = new Map(endpoints.value.map(e => [e.id, e]))
-    return usage.value.map(u => {
+    return reportingUsage.value.map(u => {
       const e = byId.get(u.endpoint_id) || {}
       const hasTokens = u.input_tokens != null || u.output_tokens != null
       return {
-        month: u.month, provider: e.provider || '未知', type: 'API', name: e.name || '已删除接口', channel: e.channel || '官方',
-        project: u.project, model: u.model, resource: u.endpoint_id,
+        month: u.month, provider: u.byokProvider || e.provider || '未知', type: 'API', name: u.byokProvider ? u.project : e.name || '已删除接口', channel: u.byokProvider ? 'BYOK' : e.channel || '官方',
+        project: u.project, model: u.model, resource: u.byokProvider ? u.endpoint_id + u.byokProvider : u.endpoint_id,
         input: hasTokens ? u.input_tokens || 0 : null, output: hasTokens ? u.output_tokens || 0 : null,
         total: hasTokens ? (u.input_tokens || 0) + (u.output_tokens || 0) : null,
         cost: u.cost, currency: u.currency, requests: u.requests
@@ -106,7 +114,7 @@ export function useAiApis(month) {
     })
   })
 
-  return { endpoints, usage, options, loading, loaded, error, version, range, monthUsage, usageOf, stats, analysisRows, tokens,
+  return { endpoints, cards, cardUsage, usage, reportingUsage, byokModels, options, loading, loaded, error, version, range, monthUsage, usageOf, stats, analysisRows, tokens,
     load, loadUsage, save, remove, saveUsage, removeUsage, addTopup, removeTopup,
     topups: id => api.listAiApiTopups(id), usageHistory: (id, start, end) => api.listAiApiUsage(start, end, id) }
 }

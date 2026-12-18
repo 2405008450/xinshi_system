@@ -28,7 +28,7 @@ export function useAiReport(accounts, apis, nowMonth, fx) {
   // 订阅账单有增删改时重新读取，保证报告与其他视图一致。
   watch(() => accounts.historyVersion.value, () => { if (loaded.value) load() })
 
-  const sources = computed(() => ({ bills: bills.value, usage: apis.usage.value, accounts: accounts.accounts.value, endpoints: apis.endpoints.value }))
+  const sources = computed(() => ({ bills: bills.value, usage: apis.reportingUsage.value, accounts: accounts.accounts.value, endpoints: apis.endpoints.value }))
   const currencies = computed(() => {
     const set = new Set([...bills.value.map(b => b.currency), ...apis.usage.value.filter(u => u.cost != null).map(u => u.currency)])
     return set.size ? [...set].sort((a, b) => (a === 'USD' ? -1 : b === 'USD' ? 1 : a.localeCompare(b))) : ['USD']

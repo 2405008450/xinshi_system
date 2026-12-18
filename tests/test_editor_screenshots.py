@@ -65,6 +65,17 @@ def test_only_expired_chat_bytes_removed_and_bad_images_rejected(environment):
     with pytest.raises(ValueError):service.save_image(db,owner.id,b'notimage','image/png')
 
 
+def test_cleanup_at_ninety_days(environment, monkeypatch):
+    db, (owner, *_) = environment
+    start = service.now()
+    monkeypatch.setattr(service, 'now', lambda: start)
+    uid = UUID(service.save_image(db, owner.id, png(), 'image/png', 'chat')['id'])
+    for age in (30, 89, 90):
+        monkeypatch.setattr(service, 'now', lambda age=age: start + timedelta(days=age))
+        service.cleanup(db)
+        assert bool(db.get(Image, uid).blob_sha256) == (age < 90)
+
+
 def test_chat_image_requires_exact_message_and_participation(environment):
     db,(owner,member,outsider)=environment
     from models import ChatProjectMessage,AnnotationChatMember
@@ -76,7 +87,15 @@ def test_chat_image_requires_exact_message_and_participation(environment):
     service.check_chat_reference(db,member,uid,message.id)
     with pytest.raises(HTTPException):service.check_chat_reference(db,outsider,uid,message.id)
     with pytest.raises(HTTPException):service.check_chat_reference(db,member,uuid4(),message.id)
-    message.created_at=(service.now()-timedelta(days=30)).replace(tzinfo=None);db.commit()
+    from routers.editor_screenshots import capabilities
+    assert capabilities(db, member)['chatRetentionDays'] == 90
+    shot = db.get(Image, uid)
+    assert shot.expires_at - shot.created_at == timedelta(days=90)
+    message.created_at = (service.now() - timedelta(days=89)).replace(tzinfo=None)
+    db.commit()
+    service.check_chat_reference(db, member, uid, message.id)
+    message.created_at = (service.now() - timedelta(days=90)).replace(tzinfo=None)
+    db.commit()
     with pytest.raises(HTTPException) as error:service.check_chat_reference(db,member,uid,message.id)
     assert error.value.status_code==410
 

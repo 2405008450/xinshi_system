@@ -16,7 +16,7 @@
     <p v-if="error" role="alert">{{ error }}</p>
     <details ref="pastePanel">
       <summary>粘贴对账数据</summary>
-      <p>依次粘贴八份 CSV 内容，各表之间留一个空行。导入会替换当前账号的本机快照。</p>
+      <p>粘贴八份基础 CSV，或单独粘贴两份 BYOK 模型 CSV 更新本机明细。各表间留一个空行。</p>
       <el-input v-model="draft" type="textarea" :rows="4" aria-label="对账 CSV 文本" />
       <el-button :disabled="!draft.trim()" @click="importText">导入文本</el-button>
     </details>
@@ -27,19 +27,28 @@
         <div>当前余额<b :title="usdExact(data.balance)">{{ usd(data.balance) }}</b>累计充值 {{ usd(data.funded) }} · {{ data.transactions.length }} 笔</div>
         <div>全部 Token（{{ data.rows.length }} 个月累计）<b>{{ num(data.input + data.output) }}</b>输入 {{ num(data.input) }} · 输出 {{ num(data.output) }}</div>
       </div>
-      <p>平台扣款计入「OpenRouter 平台」（扣预充值余额），BYOK 计入后付费供应商接口（Vertex / Azure，不扣 OpenRouter 余额），Token 仅挂在平台侧避免翻倍。<span v-if="data.difference">官网余额与充值减额度消耗的差额为 {{ usd(data.difference) }}，待核对。</span></p>
-      <div v-if="store" class="byok-cfg">
-        <span>BYOK 归属：</span>
-        <div class="byok-seg">
-          <button type="button" :class="{ on: byokMode === 'combined' }" @click="setByokMode('combined')">合并计入 BYOK（Vertex / Azure）</button>
-          <button type="button" :class="{ on: byokMode === 'split' }" @click="setByokMode('split')">拆分为 Vertex (Gemini) + Azure (GPT)</button>
+      <p>平台扣款计入「OpenRouter 平台」（扣预充值余额），BYOK 计入后付费供应商接口（Google、Azure 等，不扣 OpenRouter 余额），Token 仅挂在平台侧避免翻倍。<span v-if="data.difference">官网余额与充值减额度消耗的差额为 {{ usd(data.difference) }}，待核对。</span></p>
+      <section v-if="data.models" class="split-panel">
+        <header>
+          <strong>BYOK 供应商与模型</strong>
+          <select v-model="period" aria-label="BYOK 统计月份">
+            <option value="">全部月份</option>
+            <option v-for="r in data.rows" :key="r.month">{{ r.month }}</option>
+          </select>
+        </header>
+        <p>Google 合并 Vertex AI 和 AI Studio 的 Gemini 模型，GPT 归入 Azure。下列金额已包含在 BYOK 合计中。模型明细保存在本机。</p>
+        <div class="metrics">
+          <details v-for="g in groups" :key="g.name">
+            <summary>{{ g.name }} · {{ num(g.requests) }} 次<b :title="usdExact(g.amount)">{{ usd(g.amount) }}</b>查看模型明细</summary>
+            <div class="scroll">
+              <div class="model" v-for="m in g.models" :key="m.name">
+                <span>{{ m.name }}</span><span :title="usdExact(m.amount)">{{ usd(m.amount) }} · {{ num(m.requests) }} 次</span>
+              </div>
+            </div>
+          </details>
         </div>
-        <template v-if="byokMode === 'split'">
-          <label class="ratio">Vertex (Gemini) <el-input-number v-model="vertexRatio" size="small" :min="0" :max="100" :step="5" controls-position="right" style="width: 92px" /> %</label>
-          <span class="ratio-rest">Azure (GPT) {{ 100 - (Number(vertexRatio) || 0) }}%</span>
-        </template>
-        <button type="button" class="apply-byok" :disabled="syncing" @click="syncToDb(false)">{{ syncing ? '同步中…' : '按此方式同步' }}</button>
-      </div>
+      </section>
+      <p v-else>尚未导入 BYOK 模型明细。请补充按 Model 分组的 BYOK Usage 和 BYOK Requests 两份 CSV。</p>
       <details>
         <summary>月度明细（{{ data.rows.length }} 个月）</summary>
         <div class="scroll">
@@ -61,17 +70,17 @@
     <details>
       <summary>对账文件格式</summary>
       <p>在 OpenRouter 探索页选择 GMT+8、Monthly、None，使用同一日期范围导出 Credits Usage、BYOK Usage、Total Usage、BYOK Requests、Tokens (Prompt) 和 Tokens (Completion)。</p>
-      <p>另备两份 CSV，余额表头为 as_of,balance_usd，充值表头为 date,source_time,topup_usd。日期为 YYYY-MM-DD，时间为 HH:mm。一次选中全部八份文件，校验通过后替换本机快照。</p>
+      <p>另备两份 CSV，余额表头为 as_of,balance_usd，充值表头为 date,source_time,topup_usd。日期为 YYYY-MM-DD，时间为 HH:mm。可再导入同区间 Monthly、Model 的 BYOK Usage 和 BYOK Requests。模型金额和请求数须逐月匹配。</p>
     </details>
   </section>
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { createAiApiTopup, deleteAiApiUsage } from '@/api/aiSubscriptions'
+import { createAiApiTopup } from '@/api/aiSubscriptions'
 import { DEFAULT_FX_RATES, convertAmount } from './aiUsage'
-import { buildOpenRouterSyncPayload, readStatement } from './openRouterStatement'
+import { buildOpenRouterSyncPayload, readStatement, readByokModels, groupByok, loadOpenRouterSnapshot } from './openRouterStatement'
 
 const props = defineProps({
   store: Object,
@@ -103,26 +112,18 @@ const usdExact = n => {
 const owner = localStorage.getItem('user_id')
 const key = 'xinshi.openrouter.statement.v1.' + owner
 const syncKey = 'xinshi.openrouter.synced.v2.' + owner
-const byokCfgKey = 'xinshi.openrouter.byokCfg.v1.' + owner
-const savedByokCfg = (() => { try { return JSON.parse(localStorage.getItem(byokCfgKey) || '{}') } catch { return {} } })()
-const byokMode = ref(savedByokCfg.mode === 'split' ? 'split' : 'combined')
-const vertexRatio = ref(Number.isFinite(Number(savedByokCfg.vertexRatio)) ? Number(savedByokCfg.vertexRatio) : 50)
-function setByokMode(mode) { byokMode.value = mode }
+const period = ref('')
+const groups = computed(() => {
+  const list = (data.value?.models || []).filter(i => !period.value || i.month === period.value)
+  return groupByok(list, 'provider').map(g => ({ ...g, models: groupByok(list.filter(i => i.provider === g.name), 'model') }))
+})
 const syncedId = ref(owner ? localStorage.getItem(syncKey) || '' : '')
 const syncedTarget = computed(() => {
   if (!props.store || !syncedId.value) return ''
   return props.store.endpoints.value.find(e => e.id === syncedId.value)?.name || ''
 })
-// 本地有未同步的对账数据时（含升级到包含 BYOK 的 v2），等 API 列表加载完自动同步一次。
-let autoSynced = false
-watch(() => props.store?.loaded.value, loaded => {
-  if (!loaded || autoSynced || !data.value || syncedTarget.value) return
-  autoSynced = true
-  syncToDb(false)
-}, { immediate: true })
 try {
-  const saved = owner && localStorage.getItem(key)
-  if (saved) data.value = readStatement(JSON.parse(saved))
+  data.value = loadOpenRouterSnapshot(owner)
 } catch { error.value = '本机对账数据无法读取，请重新导入。' }
 
 function importText() {
@@ -134,28 +135,25 @@ function importText() {
 }
 
 function save(contents) {
-  const next = readStatement(contents)
   if (!owner || owner !== localStorage.getItem('user_id')) throw new Error('请重新登录后导入')
-  localStorage.setItem(key, JSON.stringify(contents))
+  const detailsOnly = contents.length === 2
+  const files = detailsOnly ? [...(JSON.parse(localStorage.getItem(key) || '[]')).slice(0,8), ...contents] : contents
+  const next = readStatement(files.slice(0,8))
+  if (files.length !== 8) next.models = readByokModels(next, files.slice(8))
+  localStorage.setItem(key, JSON.stringify(files))
+  period.value = ''
+  data.value = next
+  if (props.store) props.store.byokModels.value = next.models || []
+  error.value = ''
+  if (detailsOnly) return
   localStorage.removeItem(syncKey)
   syncedId.value = ''
-  data.value = next
-  error.value = ''
-  // 导入新对账文件后自动同步到企业数据库，避免上下板块数据脱节。
-  if (props.store) syncToDb(true)
 }
 
 async function ensureEndpoint(matchFn, payload) {
   const found = props.store.endpoints.value.find(matchFn)
   if (found) return found
   return props.store.save(payload)
-}
-
-async function clearMonthsForEndpoint(endpoint, months) {
-  if (!endpoint) return
-  const monthSet = new Set(months)
-  const stale = props.store.usage.value.filter(u => u.endpoint_id === endpoint.id && monthSet.has(u.month))
-  for (const row of stale) await deleteAiApiUsage(row.id)
 }
 
 async function syncToDb(silent = false) {
@@ -166,7 +164,11 @@ async function syncToDb(silent = false) {
 
   syncing.value = true
   try {
-    localStorage.setItem(byokCfgKey, JSON.stringify({ mode: byokMode.value, vertexRatio: Number(vertexRatio.value) || 0 }))
+    if (!props.store.loaded.value || props.store.error.value) throw new Error('请先刷新接口数据')
+    const legacyIds = props.store.endpoints.value.filter(e => ['Vertex AI（BYOK · Gemini）','Azure OpenAI（BYOK · GPT）'].includes(e.name)).map(e => e.id)
+    if (props.store.usage.value.some(u => legacyIds.includes(u.endpoint_id) && months.includes(u.month))) {
+      throw new Error('所选月份已有旧版拆分账单，为避免重复记账，请先核对旧账单。')
+    }
     const target = await ensureEndpoint(
       e => e.id === syncedId.value || (e.provider === 'OpenRouter' && e.status === '使用中' && e.billing_mode === '预充值'),
       {
@@ -177,51 +179,20 @@ async function syncToDb(silent = false) {
       }
     )
     const existingTopups = (await props.store.topups(target.id)).items
-    const { usage, topups, byokCombined, byokVertex, byokAzure } = buildOpenRouterSyncPayload(data.value, existingTopups, { vertexRatio: vertexRatio.value })
+    const { usage, topups, byokCombined } = buildOpenRouterSyncPayload(data.value, existingTopups)
     if (usage.length) await props.store.saveUsage(target.id, usage, true)
     for (const item of topups) await createAiApiTopup(target.id, item)
 
     const combinedName = 'OpenRouter BYOK（Vertex / Azure）'
-    const vertexName = 'Vertex AI（BYOK · Gemini）'
-    const azureName = 'Azure OpenAI（BYOK · GPT）'
-    const existingCombined = props.store.endpoints.value.find(e => e.name === combinedName)
-    const existingVertex = props.store.endpoints.value.find(e => e.name === vertexName)
-    const existingAzure = props.store.endpoints.value.find(e => e.name === azureName)
-
-    if (byokMode.value === 'combined') {
-      if (byokCombined.length) {
-        const ep = await ensureEndpoint(e => e.name === combinedName, {
-          provider: 'OpenRouter', name: combinedName, channel: 'Vertex / Azure', account: '', key_hint: 'BYOK',
-          billing_mode: '后付费', currency: 'USD', payment_method: '信用卡', payer_name: '',
-          projects: 'Vertex (Gemini)、Azure (GPT)', start_date: firstMonth, end_date: null, status: '使用中',
-          notes: 'OpenRouter BYOK 汇总（Google Vertex AI Gemini 系 + Azure OpenAI GPT 系），后付费不扣 OpenRouter 余额'
-        })
-        await props.store.saveUsage(ep.id, byokCombined, true)
-      }
-      await clearMonthsForEndpoint(existingVertex, months)
-      await clearMonthsForEndpoint(existingAzure, months)
-    } else {
-      if (byokVertex.length) {
-        const ep = await ensureEndpoint(e => e.name === vertexName, {
-          provider: 'Google Vertex AI', name: vertexName, channel: '官方', account: '', key_hint: 'BYOK · Gemini',
-          billing_mode: '后付费', currency: 'USD', payment_method: 'GCP 结算账号', payer_name: '',
-          projects: 'Vertex AI (Gemini)', start_date: firstMonth, end_date: null, status: '使用中',
-          notes: '由 OpenRouter BYOK 拆分同步（Gemini 系模型）'
-        })
-        await props.store.saveUsage(ep.id, byokVertex, true)
-      } else await clearMonthsForEndpoint(existingVertex, months)
-      if (byokAzure.length) {
-        const ep = await ensureEndpoint(e => e.name === azureName, {
-          provider: 'Azure OpenAI', name: azureName, channel: '官方', account: '', key_hint: 'BYOK · GPT',
-          billing_mode: '后付费', currency: 'USD', payment_method: '信用卡', payer_name: '',
-          projects: 'Azure OpenAI (GPT)', start_date: firstMonth, end_date: null, status: '使用中',
-          notes: '由 OpenRouter BYOK 拆分同步（GPT 系模型）'
-        })
-        await props.store.saveUsage(ep.id, byokAzure, true)
-      } else await clearMonthsForEndpoint(existingAzure, months)
-      await clearMonthsForEndpoint(existingCombined, months)
+    if (byokCombined.length) {
+      const ep = await ensureEndpoint(e => e.name === combinedName, {
+        provider: 'OpenRouter', name: combinedName, channel: 'BYOK', account: '', key_hint: 'BYOK',
+        billing_mode: '后付费', currency: 'USD', payment_method: '信用卡', payer_name: '',
+        projects: 'Google、Azure、其他', start_date: firstMonth, end_date: null, status: '使用中',
+        notes: 'OpenRouter BYOK 汇总，不扣 OpenRouter 余额'
+      })
+      await props.store.saveUsage(ep.id, byokCombined, true)
     }
-
     await props.store.load()
     localStorage.setItem(syncKey, target.id)
     localStorage.setItem('xinshi.openrouter.synced.v1.' + owner, target.id)
@@ -241,7 +212,7 @@ async function loadFiles(event) {
   event.target.value = ''
   if (!files.length) return
   try {
-    if (files.length !== 8 || files.some(f => f.size > 512000)) throw new Error('请选择八份不超过 500 KB 的 CSV')
+    if (![2, 8, 10].includes(files.length) || files.some(f => f.size > 512000)) throw new Error('请选择两份模型、八份基础或全部十份不超过 500 KB 的 CSV')
     save(await Promise.all(files.map(f => f.text())))
   } catch (e) { error.value = e.message }
 }
@@ -264,13 +235,11 @@ b { display:block; font-size:21px; color:#172033; margin:6px 0; }
 p,details { margin:10px 0 0; line-height:1.6; }
 p span, [role=alert] { color:#92400e; }
 .scroll { overflow:auto; max-height:360px; }
-.byok-cfg { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-top:12px; padding:10px 12px; border-radius:10px; background:#f8fafc; border:1px solid #e2e8f0; font-size:12px; }
-.byok-seg { display:inline-flex; padding:2px; border-radius:8px; background:#e2e8f0; }
-.byok-seg button { padding:4px 10px; border-radius:6px; background:transparent; color:#475569; font-size:12px; }
-.byok-seg button.on { background:#fff; color:#0f172a; font-weight:600; box-shadow:0 1px 2px rgba(15,23,42,.08); }
-.ratio { display:inline-flex; align-items:center; gap:6px; color:#334155; }
-.ratio-rest { color:#64748b; }
-.apply-byok { margin-left:auto; background:#eef2ff; color:#4338ca; font-weight:600; padding:5px 12px; border-radius:8px; }
+.split-panel { margin-top:16px; padding-top:14px; border-top:1px solid #e2e8f0; }
+.split-panel details { margin:0; }
+.split-panel select { border:1px solid #cbd5e1; border-radius:6px; padding:5px; background:white; }
+.metrics .model { display:flex; gap:8px; justify-content:space-between; flex-wrap:wrap; padding:6px 0; border-bottom:1px solid #e2e8f0; }
+.metrics .scroll { padding:0; margin-top:6px; }
 table { width:100%; border-collapse:collapse; text-align:right; white-space:nowrap; }
 td,th,.transaction { padding:6px 10px; border-bottom:1px solid #e2e8f0; }
 th { background:#f8fafc; position:sticky; top:0; }

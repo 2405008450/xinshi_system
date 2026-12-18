@@ -153,7 +153,8 @@ export function sumByCurrency(items, amountOf = item => item.amount, currencyOf 
     const amount = amountOf(item)
     if (amount == null) continue
     const currency = currencyOf(item)
-    totals[currency] = Math.round(((totals[currency] || 0) + Number(amount)) * 100) / 100
+    // 模型费用可能低于一美分，保留六位原币精度到最终显示。
+    totals[currency] = Math.round(((totals[currency] || 0) + Number(amount)) * 1e6) / 1e6
   }
   return Object.entries(totals).sort((a, b) => b[1] - a[1]).map(([currency, amount]) => ({ currency, amount }))
 }

@@ -1454,10 +1454,10 @@
 ### 通用编辑截图（2026-10-22 经用户确认建表）
 
 - `editor_screenshot_blob`：`sha256 varchar(64)` 主键，`content bytea` 压缩图片（延迟加载），`content_type varchar(40)`、`byte_size integer`。相同图片内容去重，单图压缩后不超过2MB。
-- `editor_screenshot`：`id uuid` 主键，`blob_sha256 varchar(64)` 可空外键，`uploaded_by uuid` 人员外键，`created_at timestamptz`，`retention_kind varchar(16)`（business/chat/emoji_upload/emoji_saved/emoji_archived），`expires_at timestamptz` 可空。业务图片永久；聊天截图30天后清除内容引用、保留过期占位。业务表中的原文字字段保存 `![截图](screenshot://UUID#签名)` 引用（签名阻止旧接口伪造图片引用；认证签名密钥轮换时须一并规划图片引用兼容），原历史文字不转换。
+- `editor_screenshot`：`id uuid` 主键，`blob_sha256 varchar(64)` 可空外键，`uploaded_by uuid` 人员外键，`created_at timestamptz`，`retention_kind varchar(16)`（business/chat/emoji_upload/emoji_saved/emoji_archived），`expires_at timestamptz` 可空。业务图片永久；聊天截图90天后清除内容引用、保留过期占位。业务表中的原文字字段保存 `![截图](screenshot://UUID#签名)` 引用（签名阻止旧接口伪造图片引用；认证签名密钥轮换时须一并规划图片引用兼容），原历史文字不转换。
 - 自定义表情按 `uploaded_by` 隔离，每个账号最多上传 3 张（`emoji_upload`），另可收藏他人发来的 3 张（`emoji_saved`）。两类每张均限 10 KB（10240 字节），支持 PNG、JPEG、GIF 和 WebP 原图。内置表情收藏使用 `text/plain` 保存原文。图片按内容去重，每份收藏使用独立 UUID。消息中的 `[表情#编号]` 以 UUID 字节的无填充 Base64URL 编码作为编号。读取或收藏消息图片时校验会话权限、未撤回的消息正文和发送人。移除已发送图片后保留 `emoji_archived` 引用供历史消息显示，不占名额。移除未发送图片时删除引用，无引用的字节由公共清理任务回收。表情不接受截图签名或授权。
 - `editor_screenshot_grant`：`id uuid` 主键，`user_id uuid` 人员外键，`image_ids json`，`expires_at timestamptz`。只有已通过业务接口授权且实际返回的图片才能获得10分钟读取授权；授权与账号绑定，过期清理。聊天图片下载额外按原消息参与权限和消息时间验证。
-- 将聊天截图保存到业务记录后，该引用提升为长期保存；聊天内仍按消息创建时间限制30天。清理图片字节不删除文字、业务资料及非图片文件。现有云端文件附件不在此建表迁移中删除。
+- 将聊天截图保存到业务记录后，该引用提升为长期保存；聊天内仍按消息创建时间限制90天。清理图片字节不删除文字、业务资料及非图片文件。现有云端文件附件不在此建表迁移中删除。
 - 可重复迁移：`tools/apply_editor_screenshots_migration.py`；服务启动不创建或迁移表。
 
 ### 组织架构与跨部门人员（2026-10-22，经用户确认创建并初始化）

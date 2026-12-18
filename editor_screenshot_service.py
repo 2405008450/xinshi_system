@@ -16,6 +16,8 @@ REFERENCE_RE=re.compile(r'screenshot://([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F
 SIGNED_REFERENCE_RE=re.compile(REFERENCE_RE.pattern+r'#([0-9a-fA-F]{64})')
 MAX_INVOICE_FILE_BYTES = 10 * 1024 * 1024
 MAX_DESIGN_FILE_BYTES = 20 * 1024 * 1024
+CHAT_RETENTION = timedelta(days=90)
+CHAT_EXPIRED_MESSAGE = '聊天截图已过期，文字记录仍保留'
 SCREENSHOT_KINDS = ('business', 'chat')
 
 
@@ -157,7 +159,9 @@ def store_blob(db, data, mime):
 
 def _save_attachment(db, user_id, data, mime, retention):
     digest = store_blob(db, data, mime)
-    row=Image(id=uuid4(),blob_sha256=digest,uploaded_by=user_id,retention_kind=retention,expires_at=now()+timedelta(days=30) if retention=='chat' else None)
+    created = now()
+    row = Image(id=uuid4(), blob_sha256=digest, uploaded_by=user_id, retention_kind=retention,
+                created_at=created, expires_at=created + CHAT_RETENTION if retention == 'chat' else None)
     db.add(row);db.commit();return {'id':str(row.id),'reference':signed_reference(row.id),'size':len(data),'contentType':mime}
 
 
@@ -186,7 +190,7 @@ def check_chat_reference(db,user,image_id,message_id,kind=None):
     image = db.get(Image, image_id)
     if not image or image.retention_kind not in SCREENSHOT_KINDS:
         raise HTTPException(404, '截图不属于该消息')
-    if message.created_at and api_time(message.created_at)<=now()-timedelta(days=30):raise HTTPException(410,'聊天截图已超过30天保留期，文字记录仍保留')
+    if message.created_at and api_time(message.created_at)<=now()-CHAT_RETENTION:raise HTTPException(410,CHAT_EXPIRED_MESSAGE)
 
 
 def clean_expired_grants(db):

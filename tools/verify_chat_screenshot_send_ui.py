@@ -25,7 +25,7 @@ def api(route):
     if id==ids[1]:
         retry_count+=1
         if retry_count==1:route.fulfill(status=404,json={'detail':'会话消息不存在'});return
-    if id==ids[2]:route.fulfill(status=410,json={'detail':'聊天截图已超过30天保留期，文字记录仍保留'});return
+    if id==ids[2]:route.fulfill(status=410,json={'detail':'聊天截图已过期，文字记录仍保留'});return
     if id in ids:route.fulfill(content_type='image/png',body=png);return
     route.fulfill(json=[])
 

@@ -34,7 +34,7 @@ def verify(page, workspace, contexts, errors, requests, output, me, other, annot
         expect(composer.locator('.app-screenshot-tools')).to_have_count(0)
         expect(composer).not_to_contain_text('每条最多9个附件')
         expect(composer).not_to_contain_text('Enter发送')
-        expect(composer).not_to_contain_text('聊天截图保留30天')
+        expect(composer).not_to_contain_text('聊天截图保留90天')
     def paste(files, items_only=False):
         return composer.locator('textarea').evaluate("""(input, data) => {
           const dt=new DataTransfer();

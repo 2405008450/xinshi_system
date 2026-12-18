@@ -58,17 +58,19 @@
               <span class="logo">{{ initials(e.provider) }}</span>
               <div class="name"><strong :title="e.name">{{ e.name }}</strong><small>{{ e.provider }}</small></div>
               <span class="tag" :class="isOfficial(e.channel) ? 'official' : 'relay'">{{ isOfficial(e.channel) ? '官方' : e.channel }}</span>
-              <button type="button" class="icon" title="编辑" @click="openEditor(e)">✎</button>
+              <button v-if="!e.sourceEndpoint" type="button" class="icon" title="编辑" @click="openEditor(e)">✎</button>
             </header>
             <dl class="meta">
               <div v-if="e.account"><dt>账号/项目</dt><dd class="mono" :title="e.account">{{ e.account }}</dd></div>
               <div v-if="e.key_hint"><dt>Key</dt><dd class="mono">{{ e.key_hint }}</dd></div>
-              <div><dt>计费</dt><dd>{{ e.billing_mode }} · {{ e.payment_method }}{{ e.payer_name ? ` · ${e.payer_name}` : '' }}</dd></div>
+              <div v-if="e.sourceEndpoint"><dt>来源</dt><dd>OpenRouter · {{ e.billing_mode }}</dd></div>
+              <div v-else><dt>计费</dt><dd>{{ e.billing_mode }} · {{ e.payment_method }}{{ e.payer_name ? ` · ${e.payer_name}` : '' }}</dd></div>
             </dl>
             <div class="nums">
-              <div><span>本月费用</span><b>{{ showMoney(sumByCurrency(store.usageOf(e.id, month), u => u.cost)) }}</b></div>
-              <div><span>Token</span><b>{{ compact(store.tokens(store.usageOf(e.id, month))) }}</b></div>
-              <div><span>请求</span><b>{{ compact(requestsOf(e.id)) }}</b></div>
+              <div><span>本月费用</span><b>{{ knownZero(e) ? showMoney([{ currency: 'USD', amount: 0 }]) : showMoney(sumByCurrency(cardRows(e.id, month), u => u.cost)) }}</b></div>
+              <div v-if="e.sourceEndpoint"><span>模型数</span><b>{{ modelCount(e) }}</b></div>
+              <div v-else><span>Token</span><b>{{ compact(store.tokens(cardRows(e.id, month))) }}</b></div>
+              <div><span>请求</span><b>{{ knownZero(e) ? 0 : e.sourceEndpoint ? requestsOf(e.id)?.toLocaleString('en-US') ?? '—' : compact(requestsOf(e.id)) }}</b></div>
             </div>
             <div v-if="e.billing_mode === '预充值'" class="balance" :class="balanceLevel(e)">
               <span>余额</span><b>{{ e.balance?.length ? showMoney(e.balance) : '未登记充值' }}</b>
@@ -78,12 +80,21 @@
               <span v-for="p in projectsOf(e)" :key="p" class="proj">{{ p }}</span>
               <span class="muted">{{ e.last_month ? `最近记录 ${e.last_month}` : '尚无用量记录' }}</span>
             </div>
-            <footer>
+            <footer v-if="e.sourceEndpoint">
+              <span class="muted">{{ knownZero(e) ? '本月无调用' : '按 BYOK 模型统计' }}</span>
+            </footer>
+            <footer v-else>
               <button type="button" class="mini strong" @click="openImport(e)">导入账单</button>
               <button type="button" class="mini" @click="openMonth(e)">录入本月</button>
               <button v-if="e.billing_mode === '预充值'" type="button" class="mini" @click="openTopups(e)">充值</button>
             </footer>
           </article>
+        </div>
+        <div v-for="source in sharedSources" :key="source.id" class="shared-actions">
+          <span>OpenRouter BYOK 原始账单 · 录入和导入影响全部供应商</span>
+          <button type="button" class="mini" @click="openEditor(source)">编辑原接口</button>
+          <button type="button" class="mini" @click="openImport(source)">导入账单</button>
+          <button type="button" class="mini" @click="openMonth(source)">录入本月</button>
         </div>
       </section>
     </div>
@@ -174,7 +185,7 @@ const initials = name => (name || '?').split(/\s+/).map(w => w[0]).join('').slic
 const split = t => (t || '').split(/[、,，;；\n]+/).map(s => s.trim()).filter(Boolean)
 const share = (v, base) => base ? Math.max(2, 100 * (v || 0) / base) + '%' : '0%'
 
-const byProvider = computed(() => store.endpoints.value.filter(e => !props.provider || e.provider === props.provider))
+const byProvider = computed(() => store.cards.value.filter(e => !props.provider || e.provider === props.provider))
 const visibleIds = computed(() => new Set(byProvider.value.map(e => e.id)))
 const keyword = ref('')
 const status = ref('使用中')
@@ -190,8 +201,12 @@ const filtered = computed(() => {
     return words.every(w => hay.includes(w))
   })
 })
-const requestsOf = id => { const list = store.usageOf(id, props.month).filter(u => u.requests != null); return list.length ? list.reduce((n, u) => n + u.requests, 0) : null }
-const projectsOf = e => { const used = [...new Set(store.usageOf(e.id, props.month).map(u => u.project).filter(Boolean))]; return (used.length ? used : split(e.projects)).slice(0, 6) }
+const cardRows = (id, month) => store.cardUsage.value.filter(r => r.endpoint_id === id && r.month === month)
+const knownZero = e => e.coveredMonths?.has(props.month) && !cardRows(e.id, props.month).length
+const modelCount = e => e.coveredMonths.has(props.month) ? new Set(cardRows(e.id, props.month).map(r => r.model)).size : '—'
+const sharedSources = computed(() => [...new Set(filtered.value.map(e => e.sourceEndpoint).filter(Boolean))])
+const requestsOf = id => { const list = cardRows(id, props.month).filter(u => u.requests != null); return list.length ? list.reduce((n, u) => n + u.requests, 0) : null }
+const projectsOf = e => { if (e.sourceEndpoint) return split(e.projects); const used = [...new Set(cardRows(e.id, props.month).map(u => u.project).filter(Boolean))]; return (used.length ? used : split(e.projects)).slice(0, 6) }
 const balanceLevel = e => {
   const bal = e.balance?.[0]?.amount, funded = e.total_funded?.[0]?.amount
   if (bal == null) return 'none'
@@ -215,7 +230,7 @@ const trend = computed(() => {
     const m = shiftMonth(props.month, i - 5)
     const parts = byProvider.value.map(e => ({
       id: e.id, name: e.name, provider: e.provider,
-      cost: store.usageOf(e.id, m).filter(u => convertAll || u.currency === currency.value).reduce((n, u) => n + convertAmount(u.cost || 0, u.currency, currency.value, props.fxRates), 0)
+      cost: cardRows(e.id, m).filter(u => convertAll || u.currency === currency.value).reduce((n, u) => n + convertAmount(u.cost || 0, u.currency, currency.value, props.fxRates), 0)
     })).filter(x => x.cost > 0)
     return { month: m, parts, total: Math.round(parts.reduce((n, x) => n + x.cost, 0) * 100) / 100 }
   })
@@ -225,7 +240,7 @@ const barHeight = v => !v || !peak.value ? '0%' : Math.max(3, 100 * v / peak.val
 
 const projectRank = computed(() => {
   const map = new Map()
-  for (const u of store.usage.value.filter(x => x.month === props.month && visibleIds.value.has(x.endpoint_id))) {
+  for (const u of store.cardUsage.value.filter(x => x.month === props.month && visibleIds.value.has(x.endpoint_id))) {
     const name = u.project || '未分配'
     if (!map.has(name)) map.set(name, [])
     map.get(name).push(u)
@@ -387,6 +402,7 @@ h3, h4, p { margin: 0; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .proj { padding: 2px 8px; border-radius: 999px; font-size: 11px; color: var(--ink-2); background: var(--bg); }
 .muted { font-size: 11px; color: #94a3b8; margin-left: auto; }
+.shared-actions { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-top:14px; font-size:12px; color:var(--mute); }
 .tile footer { margin: 0 -16px; padding: 10px 16px; display: flex; gap: 6px; justify-content: flex-end; border-top: 1px solid var(--line); background: #fafbfd; }
 .mini { border: 0; padding: 3px 10px; border-radius: 6px; background: #fff; color: #4f46e5; font-size: 12px; box-shadow: 0 0 0 1px var(--line); }
 .mini:hover { background: #eef2ff; }

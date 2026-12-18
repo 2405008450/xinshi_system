@@ -1,7 +1,6 @@
 """聊天截图保存到共享图片存储；业务交接附件沿用永久保存路径。"""
 from io import BytesIO
 from uuid import UUID,uuid4
-from datetime import timedelta
 from PIL import Image,UnidentifiedImageError
 from fastapi import HTTPException
 from fastapi.responses import Response
@@ -30,8 +29,8 @@ def check_retention(db,attachment):
     if db.query(WorkflowHandoverAttachment).filter_by(attachment_id=attachment.id).first():return
     rows=db.query(ChatProjectMessage.created_at).join(ChatProjectMessageAttachment,ChatProjectMessageAttachment.message_id==ChatProjectMessage.id).filter(ChatProjectMessageAttachment.attachment_id==attachment.id).all()
     # 业务交接中没有聊天消息关联的图片不属于聊天截图保留策略。
-    if rows and all(created and api_time(created)<=now()-timedelta(days=30) for created, in rows):
-        raise HTTPException(410,'聊天截图已超过30天保留期，文字记录仍保留')
+    if rows and all(created and api_time(created)<=now()-screenshots.CHAT_RETENTION for created, in rows):
+        raise HTTPException(410,screenshots.CHAT_EXPIRED_MESSAGE)
 
 
 def read_attachment(db,attachment):
@@ -41,6 +40,6 @@ def read_attachment(db,attachment):
     from editor_screenshot_models import EditorScreenshot,EditorScreenshotBlob
     row=db.get(EditorScreenshot,UUID(attachment.storage_name.split(':',1)[1]))
     if not row or not row.blob_sha256 or row.expires_at and api_time(row.expires_at)<=now():
-        raise HTTPException(410,'聊天截图已超过30天保留期，文字记录仍保留')
+        raise HTTPException(410,screenshots.CHAT_EXPIRED_MESSAGE)
     blob=db.get(EditorScreenshotBlob,row.blob_sha256)
     return Response(blob.content,media_type=blob.content_type,headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'})

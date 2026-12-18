@@ -26,8 +26,8 @@ export function costEntries({ bills = [], usage = [], accounts = [], endpoints =
     const e = eps.get(u.endpoint_id) || {}
     out.push({
       month: u.month, source: 'API', kind: 'API', currency: u.currency, amount: u.cost,
-      key: 'api:' + u.endpoint_id, name: e.name || '已删除接口', account: e.account || '',
-      provider: e.provider || '未知', payer: e.payer_name || '未登记', project: u.project || '未分配'
+      key: 'api:' + u.endpoint_id + (u.byokProvider ? ':' + u.byokProvider : ''), name: u.byokProvider ? u.project : e.name || '已删除接口', account: e.account || '',
+      provider: u.byokProvider || e.provider || '未知', payer: e.payer_name || '未登记', project: u.project || '未分配'
     })
   }
   return out
