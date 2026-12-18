@@ -65,7 +65,7 @@ export function breakdown(rows, field) {
   })).sort((a, b) => (b.total ?? -1) - (a.total ?? -1))
 }
 
-const brand = { OpenAI: '#10A37F', Claude: '#D97757', Google: '#4285F4', 'Grok Build': '#52525B', Kiro: '#8B5CF6' }
+const brand = { OpenAI: '#10A37F', Claude: '#D97757', Google: '#4285F4', 'Grok Build': '#52525B', Kiro: '#8B5CF6', OpenRouter: '#6366F1', 'Google Vertex AI': '#1A73E8', 'Azure OpenAI': '#0078D4' }
 const fallback = ['#0EA5E9', '#F59E0B', '#EC4899', '#14B8A6', '#6366F1', '#84CC16']
 export function providerColor(name = '') {
   if (brand[name]) return brand[name]

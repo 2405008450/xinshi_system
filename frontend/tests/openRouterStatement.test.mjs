@@ -57,3 +57,22 @@ test('OpenRouter 对账同步载荷：仅取 Credits Usage，充值按日期时�
   assert.equal(second.topups.length, 1)
   assert.equal(second.topups[0].note, 'OpenRouter 充值 14:20')
 })
+
+test('OpenRouter BYOK 同步：合并汇总与按比例拆分为 Vertex (Gemini) / Azure (GPT) 金额与请求数精确守恒', () => {
+  const data = {
+    rows: [
+      { month: '2026-12', credits_usage: 1000000, byok_usage: 100000003, platformRequests: 10, byok_request_count: 99, requests: 109, tokens_prompt: 1000, tokens_completion: 500 }
+    ],
+    transactions: []
+  }
+  const res = buildOpenRouterSyncPayload(data, [], { vertexRatio: 60 })
+  assert.equal(res.byokCombined.length, 1)
+  assert.equal(res.byokCombined[0].cost, 100)
+  assert.equal(res.byokCombined[0].input_tokens, null)
+  assert.equal(res.byokVertex.length, 1)
+  assert.equal(res.byokAzure.length, 1)
+  assert.equal(Math.round((res.byokVertex[0].cost + res.byokAzure[0].cost) * 10000) / 10000, 100)
+  assert.equal(res.byokVertex[0].requests + res.byokAzure[0].requests, 99)
+  assert.equal(res.byokVertex[0].project, 'Vertex AI (Gemini)')
+  assert.equal(res.byokAzure[0].project, 'Azure OpenAI (GPT)')
+})

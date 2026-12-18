@@ -19,7 +19,7 @@ from ai_subscriptions import CURRENCIES, Currency, _iso_date, _money, _month, _n
 from chat_time import api_time, now
 from models import Base
 
-API_PROVIDERS = ['OpenRouter', 'Google Vertex AI', 'Google AI Studio', 'OpenAI API', 'Anthropic API', 'xAI API', 'DeepSeek', '中转站']
+API_PROVIDERS = ['OpenRouter', 'Google Vertex AI', 'Azure OpenAI', 'Google AI Studio', 'OpenAI API', 'Anthropic API', 'xAI API', 'DeepSeek', '中转站']
 USAGE_SOURCES = ['手动', '粘贴', 'CSV']
 
 

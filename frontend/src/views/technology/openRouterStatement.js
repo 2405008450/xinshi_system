@@ -61,22 +61,61 @@ export function readStatement(files) {
     input: sum('tokens_prompt'), output: sum('tokens_completion'), difference: balance - funded + sum('credits_usage') }
 }
 
-// 把 OpenRouter 对账快照转换成可入库的 API 月度用量与充值记录（费用仅取 Credits Usage，不含 BYOK）。
-export function buildOpenRouterSyncPayload(data, existingTopups = []) {
-  const usage = [...data.rows]
-    .sort((a, b) => a.month.localeCompare(b.month))
-    .map(r => ({
+// 把 OpenRouter 对账快照转换成可入库的 API 月度用量、BYOK 费用与充值记录。
+// Token 仅挂在平台侧（避免翻倍），BYOK 记录费用与 BYOK 请求数，归入后付费接口（不扣 OpenRouter 预充值余额）。
+export function buildOpenRouterSyncPayload(data, existingTopups = [], { vertexRatio = 50 } = {}) {
+  const sorted = [...data.rows].sort((a, b) => a.month.localeCompare(b.month))
+  const usage = sorted.map(r => ({
+    month: r.month,
+    project: 'OpenRouter 平台',
+    model: '',
+    input_tokens: r.tokens_prompt,
+    output_tokens: r.tokens_completion,
+    requests: r.platformRequests,
+    cost: Math.round((r.credits_usage / 1e6) * 10000) / 10000,
+    currency: 'USD',
+    source: 'CSV',
+    note: `OpenRouter 平台扣款（非 BYOK 请求 ${r.platformRequests}，Token 含两类请求）`.slice(0, 255)
+  }))
+
+  const ratio = Math.min(100, Math.max(0, Number(vertexRatio) || 0)) / 100
+  const byokCombined = []
+  const byokVertex = []
+  const byokAzure = []
+  for (const r of sorted) {
+    const totalCost = Math.round((r.byok_usage / 1e6) * 10000) / 10000
+    if (totalCost <= 0 && !r.byok_request_count) continue
+    byokCombined.push({
       month: r.month,
-      project: 'OpenRouter 平台',
-      model: '',
-      input_tokens: r.tokens_prompt,
-      output_tokens: r.tokens_completion,
-      requests: r.platformRequests,
-      cost: Math.round((r.credits_usage / 1e6) * 10000) / 10000,
+      project: 'Vertex (Gemini) / Azure (GPT)',
+      model: 'Gemini / GPT (BYOK)',
+      input_tokens: null,
+      output_tokens: null,
+      requests: r.byok_request_count,
+      cost: totalCost,
       currency: 'USD',
       source: 'CSV',
-      note: `OpenRouter 对账同步（总请求 ${r.requests}，其中 BYOK ${r.byok_request_count}）`.slice(0, 255)
-    }))
+      note: 'OpenRouter BYOK 汇总（含 Vertex Gemini 与 Azure GPT，后付费不扣 OpenRouter 余额）'
+    })
+    const vCost = Math.round(totalCost * ratio * 10000) / 10000
+    const aCost = Math.round((totalCost - vCost) * 10000) / 10000
+    const vReq = Math.round(r.byok_request_count * ratio)
+    const aReq = r.byok_request_count - vReq
+    if (vCost > 0 || vReq > 0) {
+      byokVertex.push({
+        month: r.month, project: 'Vertex AI (Gemini)', model: 'Gemini 系 (BYOK)',
+        input_tokens: null, output_tokens: null, requests: vReq, cost: vCost, currency: 'USD', source: 'CSV',
+        note: `OpenRouter BYOK 按 ${Math.round(ratio * 100)}% 拆分（Google Vertex AI · Gemini 系）`
+      })
+    }
+    if (aCost > 0 || aReq > 0) {
+      byokAzure.push({
+        month: r.month, project: 'Azure OpenAI (GPT)', model: 'GPT 系 (BYOK)',
+        input_tokens: null, output_tokens: null, requests: aReq, cost: aCost, currency: 'USD', source: 'CSV',
+        note: `OpenRouter BYOK 按 ${Math.round((1 - ratio) * 100)}% 拆分（Azure OpenAI · GPT 系）`
+      })
+    }
+  }
 
   const seen = new Set(existingTopups.map(t => `${t.topup_date}|${Number(t.amount).toFixed(2)}|${t.note || ''}`))
   const topups = []
@@ -95,5 +134,5 @@ export function buildOpenRouterSyncPayload(data, existingTopups = []) {
       note
     })
   }
-  return { usage, topups }
+  return { usage, topups, byokCombined, byokVertex, byokAzure }
 }
