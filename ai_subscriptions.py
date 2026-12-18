@@ -16,7 +16,7 @@ from typing import Literal
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, Numeric, String, Text, Uuid, text
 from sqlalchemy.orm import mapped_column
 
@@ -58,6 +58,7 @@ class AiSubscriptionAccount(Base):
     users = mapped_column(Text, nullable=False, default='')
     projects = mapped_column(Text, nullable=False, default='')
     start_date = mapped_column(Date)
+    end_date = mapped_column(Date)
     status = mapped_column(String(4), nullable=False, default='使用中')
     notes = mapped_column(Text, nullable=False, default='')
     revision = mapped_column(Integer, nullable=False, default=1)
@@ -151,13 +152,20 @@ class AccountWrite(BaseModel):
     users: str = Field(default='', max_length=2000)
     projects: str = Field(default='', max_length=2000)
     start_date: str | None = None
+    end_date: str | None = None
     status: Literal['使用中', '已停用'] = '使用中'
     notes: str = Field(default='', max_length=5000)
 
-    @field_validator('start_date')
+    @field_validator('start_date', 'end_date')
     @classmethod
     def _start(cls, value):
         return _iso_date(value)
+
+    @model_validator(mode='after')
+    def _range(self):
+        if self.start_date and self.end_date and self.end_date < self.start_date:
+            raise ValueError('结束订阅日期不能早于开始订阅日期')
+        return self
 
 
 class AccountUpdate(AccountWrite):
@@ -279,6 +287,7 @@ def serialize(account, names=None, with_password=False):
         'payment_method': account.payment_method, 'payer_name': account.payer_name, 'seats': account.seats,
         'users': account.users, 'projects': account.projects,
         'start_date': account.start_date.isoformat() if account.start_date else None,
+        'end_date': account.end_date.isoformat() if account.end_date else None,
         'status': account.status, 'notes': account.notes, 'revision': account.revision,
         'updated_by_name': names.get(account.updated_by, ''),
         'created_at': api_time(account.created_at), 'updated_at': api_time(account.updated_at),
@@ -301,6 +310,7 @@ ACCOUNT_FIELDS = list(AccountWrite.model_fields)
 def _apply(account, data: AccountWrite):
     values = data.model_dump(include=set(ACCOUNT_FIELDS))
     values['start_date'] = date.fromisoformat(values['start_date']) if values['start_date'] else None
+    values['end_date'] = date.fromisoformat(values['end_date']) if values['end_date'] else None
     for key, value in values.items():
         setattr(account, key, value)
 
@@ -329,6 +339,11 @@ def create_account(db, user, data: AccountWrite):
     db.add(AiSubscriptionPlanChange(id=uuid4(), account_id=account.id, event='开始订阅', effective_date=account.start_date or now().date(),
                                     to_plan=account.plan_name, to_fee=account.fee, currency=account.currency,
                                     to_cycle=account.billing_cycle, note='开始订阅', created_by=user.id, created_at=now()))
+    if account.end_date and account.status == '已停用':
+        db.add(AiSubscriptionPlanChange(id=uuid4(), account_id=account.id, event='暂停', effective_date=account.end_date,
+                                        from_plan=account.plan_name, to_plan=account.plan_name, from_fee=account.fee, to_fee=account.fee,
+                                        currency=account.currency, from_cycle=account.billing_cycle, to_cycle=account.billing_cycle,
+                                        note='结束订阅', created_by=user.id, created_at=now()))
     db.commit()
     return serialize(account, _names(db, [user.id]))
 
@@ -344,9 +359,15 @@ def update_account(db, user, account_id, data: AccountUpdate):
     paused = account.status == '使用中' and data.status == '已停用'
     resumed = account.status == '已停用' and data.status == '使用中'
     if changed or paused or resumed:
+        if data.change_effective_date:
+            effective = date.fromisoformat(data.change_effective_date)
+        elif paused and data.end_date:
+            effective = date.fromisoformat(data.end_date)
+        else:
+            effective = now().date()
         db.add(AiSubscriptionPlanChange(
             id=uuid4(), account_id=account.id, event='暂停' if paused else '恢复' if resumed else '调整',
-            effective_date=date.fromisoformat(data.change_effective_date) if data.change_effective_date else now().date(),
+            effective_date=effective,
             from_plan=account.plan_name, to_plan=data.plan_name, from_fee=account.fee, to_fee=data.fee,
             currency=data.currency, from_cycle=account.billing_cycle, to_cycle=data.billing_cycle,
             note=data.change_note, created_by=user.id, created_at=now()))
@@ -540,6 +561,20 @@ def create_tables(engine):
         table.create(bind=engine, checkfirst=True)
     upgrade_charge_table(engine)
     upgrade_plan_change_table(engine)
+    upgrade_account_table(engine)
+    import ai_api_usage
+    ai_api_usage.create_tables(engine)
+
+
+def upgrade_account_table(engine):
+    """补充结束订阅日期列。可重复执行。"""
+    from sqlalchemy import inspect
+    columns = {c['name'] for c in inspect(engine).get_columns('ai_subscription_account')}
+    statements = [] if 'end_date' in columns else ['ALTER TABLE ai_subscription_account ADD COLUMN end_date DATE']
+    with engine.begin() as conn:
+        for sql in statements:
+            conn.execute(text(sql))
+    return statements
 
 
 def upgrade_plan_change_table(engine):

@@ -16,3 +16,16 @@ export const createAiPlanChange = (accountId, data) => api.post(`${root}/account
 export const createAiBills = (accountId, items) => api.post(`${root}/accounts/${accountId}/bills/batch`, { items }, { timeout: 60000 })
 export const createAiPlanChanges = (accountId, items, replace) => api.post(`${root}/accounts/${accountId}/plan-changes/batch`, { items, replace })
 export const deleteAiPlanChange = id => api.delete(`${root}/plan-changes/${id}`)
+
+// LLM API 接口与月度用量
+export const listAiApiEndpoints = () => api.get(`${root}/api-endpoints`)
+export const createAiApiEndpoint = data => api.post(`${root}/api-endpoints`, data)
+export const updateAiApiEndpoint = (id, data) => api.put(`${root}/api-endpoints/${id}`, data)
+export const deleteAiApiEndpoint = (id, revision) => api.delete(`${root}/api-endpoints/${id}`, { params: { revision } })
+export const listAiApiUsage = (start, end, endpointId) => api.get(`${root}/api-usage`, { params: { start, end, endpoint_id: endpointId || undefined } })
+export const saveAiApiUsage = (id, items, replaceMonths = true) => api.post(`${root}/api-endpoints/${id}/usage/batch`, { items, replace_months: replaceMonths }, { timeout: 60000 })
+export const updateAiApiUsage = (id, data) => api.put(`${root}/api-usage/${id}`, data)
+export const deleteAiApiUsage = id => api.delete(`${root}/api-usage/${id}`)
+export const listAiApiTopups = id => api.get(`${root}/api-endpoints/${id}/topups`)
+export const createAiApiTopup = (id, data) => api.post(`${root}/api-endpoints/${id}/topups`, data)
+export const deleteAiApiTopup = id => api.delete(`${root}/api-topups/${id}`)

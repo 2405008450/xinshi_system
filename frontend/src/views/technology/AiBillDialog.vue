@@ -33,7 +33,7 @@ import AppForm from '@/components/common/AppForm.vue'
 import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'
 
 const props = defineProps({ modelValue: Boolean, store: { type: Object, required: true }, account: Object, bill: Object, month: String, plans: { type: Array, default: () => [] } })
-const emit = defineEmits(['update:modelValue', 'saved'])
+const emit = defineEmits(['update:modelValue', 'saved', 'removed'])
 const formRef = ref()
 const saving = ref(false)
 const form = reactive({})
@@ -62,7 +62,7 @@ async function submit() {
 }
 async function remove() {
   try { await ElMessageBox.confirm('删除后不可恢复，是否继续？', '删除账单', { type: 'warning', confirmButtonText: '删除' }) } catch { return }
-  try { await props.store.removeBill(props.bill.id); emit('update:modelValue', false); ElMessage.success('已删除') } catch { ElMessage.error('删除失败') }
+  try { const bill = props.bill; await props.store.removeBill(bill.id); emit('update:modelValue', false); emit('removed', bill); ElMessage.success('已删除') } catch { ElMessage.error('删除失败') }
 }
 </script>
 

@@ -8,39 +8,83 @@
           <div class="views" role="tablist" aria-label="视图">
             <button type="button" role="tab" :aria-selected="view === 'usage'" :class="{ on: view === 'usage' }" @click="view = 'usage'"><i class="pulse"></i>用量分析</button>
             <button type="button" role="tab" :aria-selected="view === 'accounts'" :class="{ on: view === 'accounts' }" @click="view = 'accounts'">订阅账号与月费</button>
+            <button type="button" role="tab" :aria-selected="view === 'apis'" :class="{ on: view === 'apis' }" @click="view = 'apis'">API 接口与用量</button>
           </div>
-          <h1>{{ view === 'usage' ? 'AI 订阅与 Token 用量' : 'AI 订阅账号与月费' }}</h1>
-          <p v-if="view === 'usage'">汇总企业订阅套餐与 API 接口（官方及中转），按月追踪 Token 消耗与项目分摊。</p>
+          <h1>{{ view === 'usage' ? 'AI 订阅与 Token 用量' : view === 'apis' ? 'LLM API 接口与月度用量' : 'AI 订阅账号与月费' }}</h1>
+          <p v-if="view === 'usage'">汇总各项目调用 LLM API 的 Token 与费用（数据来自「API 接口与用量」），按月追踪服务商、接口与项目分摊。</p>
+          <p v-else-if="view === 'apis'">登记 OpenRouter、Vertex AI、官方 API 与中转站等接口，每月导入一次账单，按项目与模型统计费用、Token 和请求数。</p>
           <p v-else>登记每个订阅的登录账号、密码、验证方式、月费与付款人，按月记账统计订阅支出。</p>
         </div>
         <div class="hero-actions">
-          <div class="stepper">
-            <button type="button" aria-label="上个月" @click="month = shiftMonth(month, -1)">‹</button>
-            <el-date-picker v-model="month" class="stepper-picker" type="month" value-format="YYYY-MM" format="YYYY 年 MM 月" :clearable="false" :editable="false" aria-label="统计月份" />
-            <button type="button" aria-label="下个月" @click="month = shiftMonth(month, 1)">›</button>
+          <div class="month-nav" role="group" aria-label="统计月份切换">
+            <button type="button" class="month-step" aria-label="上个月" title="上个月" @click="stepMonth(-1)">‹</button>
+            <el-popover v-model:visible="monthPopOpen" trigger="click" placement="bottom-end" :width="268" popper-class="ai-month-popper" @show="pickerYear = Number(month.slice(0, 4))">
+              <template #reference>
+                <button type="button" class="month-trigger" :class="{ open: monthPopOpen }" aria-label="选择统计月份">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="3" /><path d="M16 2v4M8 2v4M3 10h18" /></svg>
+                  <span>{{ monthLabel }}</span>
+                  <i class="caret" aria-hidden="true">▾</i>
+                </button>
+              </template>
+              <div class="mp">
+                <header class="mp-head">
+                  <button type="button" class="mp-nav" aria-label="上一年" @click="pickerYear -= 1">‹</button>
+                  <strong>{{ pickerYear }} 年</strong>
+                  <button type="button" class="mp-nav" aria-label="下一年" :disabled="pickerYear >= maxYear" @click="pickerYear += 1">›</button>
+                </header>
+                <div class="mp-grid">
+                  <button
+                    v-for="m in 12"
+                    :key="m"
+                    type="button"
+                    class="mp-cell"
+                    :class="{
+                      active: monthKey(pickerYear, m) === month,
+                      today: monthKey(pickerYear, m) === nowMonth
+                    }"
+                    :disabled="monthKey(pickerYear, m) > maxMonth"
+                    @click="selectMonth(monthKey(pickerYear, m))"
+                  >
+                    {{ m }}月
+                  </button>
+                </div>
+                <footer v-if="month !== nowMonth" class="mp-foot">
+                  <button type="button" class="mp-today" @click="selectMonth(nowMonth)">回到本月（{{ shortYearMonth(nowMonth) }}）</button>
+                </footer>
+              </div>
+            </el-popover>
+            <button type="button" class="month-step" aria-label="下个月" title="下个月" :disabled="month >= maxMonth" @click="stepMonth(1)">›</button>
           </div>
+          <button v-if="month !== nowMonth" type="button" class="btn-today" @click="selectMonth(nowMonth)">本月</button>
           <button v-if="view === 'accounts'" type="button" class="btn-light" @click="accountsRef?.openEditor()">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
             新增账号
           </button>
           <button v-if="view === 'accounts'" type="button" class="btn-icon" aria-label="刷新" title="刷新" @click="accounts.loadAccounts()">↻</button>
-          <button v-if="view === 'usage'" type="button" class="btn-light" @click="openImport">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" /></svg>
-            导入月报
+          <button v-if="view === 'apis'" type="button" class="btn-light" @click="apisRef?.openEditor()">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+            登记接口
           </button>
-          <el-dropdown v-if="view === 'usage'" trigger="click" @command="onCommand">
-            <button type="button" class="btn-icon" aria-label="更多操作">⋯</button>
-            <template #dropdown>
-              <el-dropdown-menu>
-                <el-dropdown-item command="sample">加载示例数据</el-dropdown-item>
-                <el-dropdown-item command="clear" :disabled="!rows.length">清空数据</el-dropdown-item>
-              </el-dropdown-menu>
-            </template>
-          </el-dropdown>
+          <button v-if="view === 'apis'" type="button" class="btn-icon" aria-label="刷新" title="刷新" @click="apis.load()">↻</button>
+          <button v-if="view === 'usage'" type="button" class="btn-light" @click="view = 'apis'">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" /></svg>
+            导入 API 用量
+          </button>
         </div>
       </div>
 
-      <div v-if="view === 'accounts'" class="kpis">
+      <div v-if="view === 'apis'" class="kpis">
+        <div class="kpi kpi-main">
+          <span class="kpi-label">{{ monthLabel }} · API 费用</span>
+          <strong class="money" :title="moneyList(apis.stats.value.cost)">{{ moneyList(apis.stats.value.cost) }}</strong>
+          <span class="kpi-sub">{{ apis.stats.value.recorded }} / {{ apis.stats.value.endpoints }} 个使用中接口已录入本月</span>
+        </div>
+        <div class="kpi"><span class="kpi-label">Token</span><strong>{{ compact(apis.stats.value.tokens) }}</strong><span class="kpi-sub">输入 + 输出</span></div>
+        <div class="kpi"><span class="kpi-label">请求数</span><strong>{{ compact(apis.stats.value.requests) }}</strong><span class="kpi-sub">未提供的不计</span></div>
+        <div class="kpi"><span class="kpi-label">调用项目</span><strong>{{ apis.loaded.value ? apis.stats.value.projects : '—' }}</strong><span class="kpi-sub">按用量记录中的项目</span></div>
+        <div class="kpi"><span class="kpi-label">预充值余额</span><strong class="money-sm" :title="prepaidBalance">{{ prepaidBalance }}</strong><span class="kpi-sub">{{ apis.stats.value.prepaid.length }} 个预充值接口</span></div>
+      </div>
+      <div v-else-if="view === 'accounts'" class="kpis">
         <div class="kpi kpi-main">
           <span class="kpi-label">{{ monthLabel }} · 已记账月费</span>
           <strong class="money" :title="moneyList(accounts.stats.value.actual)">{{ moneyList(accounts.stats.value.actual) }}</strong>
@@ -67,9 +111,9 @@
           <span class="kpi-sub">{{ inputShare == null ? '仅有总量或暂无数据' : `输入 ${inputShare.toFixed(0)}% · 输出 ${(100 - inputShare).toFixed(0)}%` }}</span>
         </div>
         <div class="kpi">
-          <span class="kpi-label">订阅套餐</span>
-          <strong>{{ hasMonth ? stats.sub : '—' }}</strong>
-          <span class="kpi-sub">{{ hasMonth ? `${stats.subProviders} 家服务商` : '本月暂无记录' }}</span>
+          <span class="kpi-label">API 费用</span>
+          <strong class="money-sm" :title="moneyList(monthCost)">{{ hasMonth ? moneyList(monthCost) : '—' }}</strong>
+          <span class="kpi-sub">{{ hasMonth ? `${current.length} 条月度记录` : '本月暂无记录' }}</span>
         </div>
         <div class="kpi">
           <span class="kpi-label">API 接口</span>
@@ -87,24 +131,33 @@
     <!-- 服务商筛选 -->
     <nav class="chips" aria-label="服务商筛选">
       <button type="button" class="chip" :class="{ on: !provider }" @click="provider = ''">
-        全部服务商<b>{{ view === 'usage' ? compact(monthTotalAll) : accountChips.all || '' }}</b>
+        全部服务商<b>{{ view === 'usage' ? compact(monthTotalAll) : view === 'apis' ? apiChips.all || '' : accountChips.all || '' }}</b>
       </button>
-      <button v-for="item in providerChips" :key="item.name" type="button" class="chip" :class="{ on: provider === item.name }" :style="{ '--c': providerColor(item.name) }" @click="provider = provider === item.name ? '' : item.name">
+      <button v-for="item in (view === 'accounts' ? providerChips : apiProviderChips)" :key="item.name" type="button" class="chip" :class="{ on: provider === item.name }" :style="{ '--c': providerColor(item.name) }" @click="provider = provider === item.name ? '' : item.name">
         <i class="dot"></i>{{ item.name }}
         <b v-if="view === 'usage' && item.total != null">{{ compact(item.total) }}</b>
         <b v-else-if="view === 'accounts' && accountChips[item.name]">{{ accountChips[item.name] }} 个</b>
+        <b v-else-if="view === 'apis' && apiChips[item.name]">{{ apiChips[item.name] }} 个</b>
       </button>
     </nav>
 
-    <AiAccounts v-if="view === 'accounts'" ref="accountsRef" :store="accounts" :month="month" :provider="provider" @update:month="month = $event" />
+    <AiApis v-if="view === 'apis'" ref="apisRef" :store="apis" :month="apisMonth" :max-month="nowMonth" :provider="apisProvider" @update:month="selectMonth" />
+
+    <AiAccounts
+      v-if="view === 'accounts'"
+      ref="accountsRef"
+      :store="accounts"
+      :month="accountsMonth"
+      :trend-end="accountsTrendEnd"
+      :max-month="nowMonth"
+      :provider="accountsProvider"
+      @update:month="selectAccountsMonth"
+      @shift-window="shiftAccountsWindow"
+    />
 
     <template v-if="view === 'usage'">
-    <div v-if="demo" class="banner demo">
-      <span>正在查看<b>示例数据</b>，仅用于预览界面效果，不代表真实用量。</span>
-      <button type="button" @click="clear">退出示例</button>
-    </div>
     <div v-if="hasMonth && (summary.missing || partialSplit)" class="banner warn">
-      <span v-if="summary.missing">有 {{ summary.missing }} 条记录未提供用量，统计仅包含已知 Token。</span>
+      <span v-if="summary.missing">有 {{ summary.missing }} 条记录未提供 Token（只有费用），Token 统计仅包含已知部分。</span>
       <span v-if="partialSplit">部分记录只有总量，输入 / 输出无法完整拆分。</span>
     </div>
 
@@ -113,16 +166,15 @@
       <div class="onboard-art" aria-hidden="true">
         <span v-for="(p, i) in providers" :key="p" class="orb" :style="{ '--c': providerColor(p), '--i': i }">{{ initials(p) }}</span>
       </div>
-      <h2>还没有用量数据</h2>
-      <p>从 Excel 复制月度账单粘贴进来，即可生成趋势、服务商占比、资源清单和项目排行。</p>
+      <h2>{{ apis.loading.value ? '正在读取…' : '还没有 API 用量数据' }}</h2>
+      <p>先在「API 接口与用量」登记 OpenRouter、Vertex 等接口，再每月导入一次账单，这里会自动生成趋势、服务商占比、接口清单和项目排行。</p>
       <ol class="steps">
-        <li><b>1</b><span>按模板整理每月每个套餐 / 接口在各项目的用量</span></li>
-        <li><b>2</b><span>点击「导入月报」粘贴表格内容</span></li>
+        <li><b>1</b><span>登记接口：一个 Key / GCP 项目 / 中转账号一条</span></li>
+        <li><b>2</b><span>每月导入 CSV 或从 Excel 粘贴用量</span></li>
         <li><b>3</b><span>切换月份、服务商查看分析结果</span></li>
       </ol>
       <div class="onboard-actions">
-        <button type="button" class="btn-dark" @click="openImport">导入月报</button>
-        <button type="button" class="btn-line" @click="loadSample">先看看示例</button>
+        <button type="button" class="btn-dark" @click="view = 'apis'">前往登记接口</button>
       </div>
     </section>
 
@@ -131,11 +183,17 @@
         <!-- 趋势 -->
         <section class="card span-2">
           <header class="card-head">
-            <div><h3>近六个月 Token 趋势</h3><p>点击柱形切换月份{{ trend.some(p => p.missing) ? '，* 表示该月用量未报全' : '' }}</p></div>
-            <div class="legend"><span><i class="lg-in"></i>输入</span><span><i class="lg-out"></i>输出</span><span><i class="lg-total"></i>仅总量</span></div>
+            <div><h3>Token 趋势（{{ trendRangeLabel }}）</h3><p>点击柱形切换当前查看月份，坐标窗口保持稳定{{ trend.some(p => p.missing) ? '，* 表示该月用量未报全' : '' }}</p></div>
+            <div class="trend-tools">
+              <div class="legend"><span><i class="lg-in"></i>输入</span><span><i class="lg-out"></i>输出</span><span><i class="lg-total"></i>仅总量</span></div>
+              <div class="win-nav" aria-label="趋势窗口翻页">
+                <button type="button" title="更早 6 个月" @click="shiftUsageWindow(-6)">‹</button>
+                <button type="button" title="更近 6 个月" :disabled="usageTrendEnd >= maxUsageMonth" @click="shiftUsageWindow(6)">›</button>
+              </div>
+            </div>
           </header>
           <div class="bars">
-            <button v-for="p in trend" :key="p.month" type="button" class="bar-col" :class="{ active: p.month === month }" @click="month = p.month">
+            <button v-for="p in trend" :key="p.month" type="button" class="bar-col" :class="{ active: p.month === usageMonth }" @click="usageMonth = p.month">
               <span class="bar-value">{{ p.total == null ? '—' : compact(p.total) }}{{ p.missing ? '*' : '' }}</span>
               <span class="bar-track">
                 <span class="bar" :class="{ solo: p.input == null }" :style="{ height: barHeight(p.total) }">
@@ -183,6 +241,7 @@
                 <em v-if="g.total != null && summary.total">{{ pct(g.total, summary.total) }}</em>
               </div>
               <div class="meter"><i :style="{ width: share(g.total, resourcePeak) }"></i></div>
+              <div v-if="g.cost.length" class="tile-cost">费用 <b>{{ moneyList(g.cost) }}</b><span v-if="g.requests != null"> · 请求 {{ compact(g.requests) }}</span></div>
               <div class="tile-foot">
                 <span class="channel" :class="isOfficial(g.source.channel) ? 'official' : 'relay'">{{ isOfficial(g.source.channel) ? '官方' : '中转' }}<template v-if="!isOfficial(g.source.channel)"> · {{ g.source.channel }}</template></span>
                 <span v-for="p in g.projectList" :key="p" class="proj">{{ p }}</span>
@@ -202,7 +261,7 @@
               <div class="rank-body">
                 <div class="rank-line"><strong>{{ g.key || '未分配' }}</strong><b>{{ compact(g.total) }}</b></div>
                 <div class="rank-bar"><i :style="{ width: share(g.total, projectGroups[0].total) }"></i></div>
-                <small>{{ g.resourceCount }} 个套餐 / 接口<template v-if="g.total != null && summary.total"> · 占 {{ pct(g.total, summary.total) }}</template></small>
+                <small>{{ g.resourceCount }} 个接口<template v-if="g.total != null && summary.total"> · 占 {{ pct(g.total, summary.total) }}</template><template v-if="g.cost.length"> · {{ moneyList(g.cost) }}</template></small>
               </div>
             </li>
           </ol>
@@ -223,87 +282,124 @@
 
     </template>
 
-    <p v-if="view === 'usage'" class="foot">按香港时间（UTC+8）自然月统计 · Token 数据保存在当前浏览器，未写入企业数据库 · 请勿粘贴 API 密钥</p>
+    <p v-if="view === 'usage'" class="foot">按香港时间（UTC+8）自然月统计 · 数据来自企业数据库中的 API 月度用量 · 不同币种分别汇总</p>
+    <p v-else-if="view === 'apis'" class="foot">用量按「月份 × 项目 × 模型」保存在企业数据库 · 不保存完整 API Key · 时间戳按香港时间归入月份</p>
     <p v-else class="foot">账号与月费保存在企业数据库 · 仅开发／IT 部与系统管理员可见 · 密码按需读取，不随列表下发 · 不同币种分别汇总</p>
-
-    <!-- 导入抽屉 -->
-    <el-drawer v-model="drawer" class="ai-import-drawer" size="min(640px, 100vw)" :with-header="false" append-to-body>
-      <div class="imp">
-        <header class="imp-head">
-          <div><h3>导入月报</h3><p>从 Excel 选中数据区域复制后直接粘贴，导入后会替换当前数据。</p></div>
-          <button type="button" class="btn-icon dark" aria-label="关闭" @click="drawer = false">✕</button>
-        </header>
-        <div class="imp-body">
-          <div class="imp-cols">
-            <div class="imp-cols-head"><span>列顺序（制表符分隔，可带表头）</span><button type="button" @click="copyHeaders">{{ copied ? '已复制' : '复制表头' }}</button></div>
-            <div class="imp-col-list"><span v-for="(h, i) in headers" :key="h"><em>{{ i + 1 }}</em>{{ h }}</span></div>
-          </div>
-          <ul class="imp-tips">
-            <li>每月、每个套餐或接口按项目分行，只填分摊后的用量，不要粘贴汇总行。</li>
-            <li>月份写 <code>YYYY-MM</code>；类型写「订阅」或「API」；渠道写「官方」或中转站名称。</li>
-            <li>可以只填总 Token；用量未知请留空，填 0 表示确实没有用量。</li>
-          </ul>
-          <textarea v-model="draft" class="imp-area" spellcheck="false" aria-label="月报数据" placeholder="在此粘贴从 Excel 复制的内容…"></textarea>
-          <div v-if="draft.trim()" class="imp-check" :class="check.error ? 'bad' : 'good'">
-            <template v-if="check.error">✕ {{ check.error }}</template>
-            <template v-else>✓ 识别 {{ check.rows }} 行 · {{ check.months }} 个月 · {{ check.resources }} 个套餐 / 接口 · {{ check.projects }} 个项目</template>
-          </div>
-        </div>
-        <footer class="imp-foot">
-          <button type="button" class="btn-line" @click="drawer = false">取消</button>
-          <button type="button" class="btn-dark" :disabled="!draft.trim() || !!check.error" @click="applyDraft">导入并查看</button>
-        </footer>
-      </div>
-    </el-drawer>
   </div>
 </template>
 
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
 import { businessDateTimeInputValue } from '@/utils/dateTime'
-import { breakdown, compact, headers, isOfficial, moneyList, parseUsage, providerColor, providers, sampleText, shiftMonth, summarize } from './aiUsage'
+import { breakdown, compact, isOfficial, moneyList, providerColor, providers, shiftMonth, sumByCurrency, summarize, syncTrendWindow } from './aiUsage'
 import { useAiAccounts } from './aiAccounts'
+import { useAiApis } from './aiApis'
 import AiAccounts from './AiAccounts.vue'
+import AiApis from './AiApis.vue'
 
-const STORE_KEY = 'xinshi.aiUsage.draft.v1'
 const thisMonth = () => businessDateTimeInputValue().slice(0, 7)
+const nowMonth = thisMonth()
+// 两个视图各自维护月份、趋势窗口终点和服务商筛选，避免切换 Tab 时互相串扰。
+const usageMonth = ref(nowMonth)
+const usageTrendEnd = ref(nowMonth)
+const usageProvider = ref('')
+const accountsMonth = ref(nowMonth)
+const accountsTrendEnd = ref(nowMonth)
+const accountsProvider = ref('')
+const apisMonth = ref(nowMonth)
+const apisProvider = ref('')
+const monthPopOpen = ref(false)
+const pickerYear = ref(Number(nowMonth.slice(0, 4)))
 
-const rows = ref([])
-const demo = ref(false)
-const month = ref(thisMonth())
-const provider = ref('')
 const type = ref('all')
-const drawer = ref(false)
-const draft = ref('')
-const copied = ref(false)
 const VIEW_KEY = 'xinshi.aiUsage.view'
-const view = ref(localStorage.getItem(VIEW_KEY) === 'accounts' ? 'accounts' : 'usage')
+const view = ref(['accounts', 'apis'].includes(localStorage.getItem(VIEW_KEY)) ? localStorage.getItem(VIEW_KEY) : 'usage')
 const accountsRef = ref()
-const accounts = useAiAccounts(month)
+const apisRef = ref()
+const accounts = useAiAccounts(accountsMonth, accountsTrendEnd)
+const apis = useAiApis(apisMonth)
+// 「用量分析」读取数据库中的 API 月度用量。
+const rows = computed(() => apis.analysisRows.value)
+
+const maxUsageMonth = computed(() => rows.value.reduce((latest, row) => row.month > latest ? row.month : latest, nowMonth))
+const maxMonth = computed(() => view.value === 'usage' ? maxUsageMonth.value : nowMonth)
+const maxYear = computed(() => Number(maxMonth.value.slice(0, 4)))
+
+const month = computed({
+  get: () => view.value === 'usage' ? usageMonth.value : view.value === 'apis' ? apisMonth.value : accountsMonth.value,
+  set: value => selectMonth(value)
+})
+const provider = computed({
+  get: () => view.value === 'usage' ? usageProvider.value : view.value === 'apis' ? apisProvider.value : accountsProvider.value,
+  set: value => {
+    if (view.value === 'usage') usageProvider.value = value
+    else if (view.value === 'apis') apisProvider.value = value
+    else accountsProvider.value = value
+  }
+})
+
+const monthKey = (year, m) => `${year}-${String(m).padStart(2, '0')}`
+const shortYearMonth = m => `${m.slice(0, 4)}年${Number(m.slice(5))}月`
+
+function selectUsageMonth(target) {
+  const capped = target > maxUsageMonth.value ? maxUsageMonth.value : target
+  usageMonth.value = capped
+  usageTrendEnd.value = syncTrendWindow(capped, usageTrendEnd.value, maxUsageMonth.value)
+}
+function selectAccountsMonth(target) {
+  const capped = target > nowMonth ? nowMonth : target
+  accountsMonth.value = capped
+  accountsTrendEnd.value = syncTrendWindow(capped, accountsTrendEnd.value, nowMonth)
+}
+function selectMonth(target) {
+  if (!target) return
+  if (view.value === 'usage') selectUsageMonth(target)
+  else if (view.value === 'apis') apisMonth.value = target > nowMonth ? nowMonth : target
+  else selectAccountsMonth(target)
+  monthPopOpen.value = false
+}
+function stepMonth(offset) {
+  const next = shiftMonth(month.value, offset)
+  if (offset > 0 && next > maxMonth.value) return
+  selectMonth(next)
+}
+function shiftUsageWindow(offset) {
+  const next = shiftMonth(usageTrendEnd.value, offset)
+  usageTrendEnd.value = next > maxUsageMonth.value ? maxUsageMonth.value : next
+}
+function shiftAccountsWindow(offset) {
+  const next = shiftMonth(accountsTrendEnd.value, offset)
+  accountsTrendEnd.value = next > nowMonth ? nowMonth : next
+}
+
 watch(view, value => {
   localStorage.setItem(VIEW_KEY, value)
+  monthPopOpen.value = false
   if (value === 'accounts' && !accounts.loaded.value && !accounts.loading.value) accounts.loadAccounts()
+  if (value !== 'accounts' && !apis.loaded.value && !apis.loading.value) apis.load()
 }, { immediate: true })
+const apiChips = computed(() => {
+  const counts = { all: apis.endpoints.value.filter(e => e.status === '使用中').length }
+  for (const e of apis.endpoints.value) if (e.status === '使用中') counts[e.provider] = (counts[e.provider] || 0) + 1
+  return counts
+})
+const apiProviderChips = computed(() => {
+  const names = [...new Set([...apis.endpoints.value.map(e => e.provider), ...rows.value.map(r => r.provider)])]
+  return names.map(name => ({ name, total: summarize(monthAll.value.filter(r => r.provider === name)).total }))
+})
+const prepaidBalance = computed(() => moneyList(sumByCurrency(apis.stats.value.prepaid.flatMap(e => e.balance || []))))
+const monthCost = computed(() => sumByCurrency(current.value.filter(r => r.cost != null), r => r.cost))
+// 有数据后把用量分析定位到最近有记录的月份。
+watch(() => apis.loaded.value, ok => {
+  if (!ok || !rows.value.length || rows.value.some(r => r.month === usageMonth.value)) return
+  const latest = rows.value.reduce((acc, r) => r.month > acc ? r.month : acc, '')
+  if (latest && latest <= nowMonth) { usageMonth.value = latest; usageTrendEnd.value = latest }
+})
 const accountChips = computed(() => {
   const counts = { all: accounts.accounts.value.filter(a => a.status === '使用中').length }
   for (const a of accounts.accounts.value) if (a.status === '使用中') counts[a.provider] = (counts[a.provider] || 0) + 1
   return counts
 })
-
-// 恢复上次导入（示例数据不保存）
-try {
-  const saved = localStorage.getItem(STORE_KEY)
-  if (saved) load(saved, false)
-} catch { localStorage.removeItem(STORE_KEY) }
-
-function load(text, isDemo) {
-  rows.value = parseUsage(text)
-  demo.value = isDemo
-  month.value = rows.value.reduce((latest, row) => row.month > latest ? row.month : latest, '')
-  provider.value = ''
-  type.value = 'all'
-}
 
 const exact = v => v == null ? '未提供' : v.toLocaleString('zh-CN') + ' Token'
 const pct = (v, base) => base ? (100 * (v || 0) / base).toFixed(1) + '%' : '—'
@@ -312,16 +408,16 @@ const initials = name => name.split(/\s+/).map(w => w[0]).join('').slice(0, 2).t
 const shortMonth = m => { const [y, mm] = m.split('-'); return mm === '01' ? `${y.slice(2)}年1月` : `${Number(mm)}月` }
 const monthLabel = computed(() => { const [y, m] = month.value.split('-'); return `${y} 年 ${Number(m)} 月` })
 
-const byProvider = computed(() => rows.value.filter(r => !provider.value || r.provider === provider.value))
-const monthAll = computed(() => rows.value.filter(r => r.month === month.value))
-const current = computed(() => byProvider.value.filter(r => r.month === month.value))
+const byProvider = computed(() => rows.value.filter(r => !usageProvider.value || r.provider === usageProvider.value))
+const monthAll = computed(() => rows.value.filter(r => r.month === usageMonth.value))
+const current = computed(() => byProvider.value.filter(r => r.month === usageMonth.value))
 const hasMonth = computed(() => current.value.length > 0)
 const summary = computed(() => summarize(current.value))
 const monthTotalAll = computed(() => summarize(monthAll.value).total)
 const partialSplit = computed(() => summary.value.total != null && summary.value.input == null)
 
 const delta = computed(() => {
-  const prev = summarize(byProvider.value.filter(r => r.month === shiftMonth(month.value, -1))).total
+  const prev = summarize(byProvider.value.filter(r => r.month === shiftMonth(usageMonth.value, -1))).total
   return prev && summary.value.total != null ? 100 * (summary.value.total - prev) / prev : null
 })
 const inputShare = computed(() => {
@@ -348,9 +444,10 @@ const providerChips = computed(() => {
 })
 
 const trend = computed(() => Array.from({ length: 6 }, (_, i) => {
-  const key = shiftMonth(month.value, i - 5)
+  const key = shiftMonth(usageTrendEnd.value, i - 5)
   return { month: key, ...summarize(byProvider.value.filter(r => r.month === key)) }
 }))
+const trendRangeLabel = computed(() => `${shiftMonth(usageTrendEnd.value, -5)} ~ ${usageTrendEnd.value}`)
 const peak = computed(() => Math.max(0, ...trend.value.map(p => p.total ?? 0)))
 const barHeight = v => (v == null || !peak.value) ? '0%' : Math.max(3, 100 * v / peak.value) + '%'
 
@@ -376,44 +473,6 @@ const resourcePeak = computed(() => Math.max(0, ...resources.value.map(g => g.to
 const projectGroups = computed(() => breakdown(current.value, 'project'))
 const topProject = computed(() => projectGroups.value[0]?.total ? (projectGroups.value[0].key || '未分配') : '')
 const channelGroups = computed(() => breakdown(current.value, 'channel').filter(g => g.total))
-
-// 导入
-const check = computed(() => {
-  if (!draft.value.trim()) return {}
-  try {
-    const list = parseUsage(draft.value)
-    const n = fn => new Set(list.map(fn)).size
-    return { rows: list.length, months: n(r => r.month), resources: n(r => r.resource), projects: n(r => r.project || '未分配') }
-  } catch (e) { return { error: e.message } }
-})
-watch(drawer, open => { if (!open) copied.value = false })
-
-function openImport() {
-  if (demo.value) draft.value = ''
-  drawer.value = true
-}
-function applyDraft() {
-  load(draft.value, false)
-  localStorage.setItem(STORE_KEY, draft.value)
-  drawer.value = false
-  ElMessage.success(`已导入 ${rows.value.length} 条记录`)
-}
-async function copyHeaders() {
-  try { await navigator.clipboard.writeText(headers.join('\t')); copied.value = true } catch { ElMessage.warning('复制失败，请手动输入表头') }
-}
-function loadSample() { load(sampleText(thisMonth()), true) }
-async function clear() {
-  if (!demo.value) {
-    try { await ElMessageBox.confirm('将清空当前浏览器中保存的月报数据，是否继续？', '清空数据', { type: 'warning' }) } catch { return }
-    localStorage.removeItem(STORE_KEY)
-    draft.value = ''
-  }
-  rows.value = []
-  demo.value = false
-  provider.value = ''
-  month.value = thisMonth()
-}
-function onCommand(cmd) { cmd === 'sample' ? loadSample() : clear() }
 </script>
 
 <style scoped>
@@ -438,6 +497,9 @@ h1, h2, h3, h4, p { margin: 0; }
 .views button.on { color: #fff; background: rgba(99,102,241,.35); box-shadow: inset 0 0 0 1px rgba(165,180,252,.4); }
 .views button:not(.on) .pulse { display: none; }
 .kpi strong.money { font-size: 30px; }
+.kpi strong.money-sm { font-size: 22px; }
+.tile-cost { font-size: 12px; color: var(--mute); }
+.tile-cost b { color: var(--ink); }
 .kpi strong.warn { color: #fcd34d; }
 .eyebrow { display: inline-flex; align-items: center; gap: 8px; padding: 4px 10px; border-radius: 999px; font-size: 12px; letter-spacing: .08em;
   color: #c7d2fe; background: rgba(99,102,241,.16); border: 1px solid rgba(129,140,248,.3); }
@@ -445,14 +507,23 @@ h1, h2, h3, h4, p { margin: 0; }
 @keyframes pulse { 70% { box-shadow: 0 0 0 8px rgba(34,211,238,0) } 100% { box-shadow: 0 0 0 0 rgba(34,211,238,0) } }
 .hero-title h1 { margin-top: 12px; font-size: 28px; font-weight: 700; letter-spacing: -.01em; color: #fff; }
 .hero-title p { margin-top: 6px; font-size: 14px; color: #94a3b8; }
-.hero-actions { display: flex; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
-.stepper { display: flex; align-items: center; height: 40px; border-radius: 12px; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.12); }
-.stepper > button { width: 36px; height: 100%; border: 0; background: transparent; color: #cbd5e1; font-size: 20px; line-height: 1; }
-.stepper > button:hover { color: #fff; background: rgba(255,255,255,.06); }
-.stepper-picker { width: 136px !important; }
-.stepper-picker :deep(.el-input__wrapper) { background: transparent; box-shadow: none !important; padding: 0 4px; }
-.stepper-picker :deep(.el-input__inner) { color: #fff; font-weight: 600; text-align: center; cursor: pointer; }
-.stepper-picker :deep(.el-input__prefix) { display: none; }
+.hero-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.month-nav { display: inline-flex; align-items: center; height: 40px; padding: 3px; border-radius: 12px; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.15); backdrop-filter: blur(8px); }
+.month-step { width: 32px; height: 32px; border: 0; border-radius: 9px; background: transparent; color: #cbd5e1; font-size: 18px; line-height: 1; display: grid; place-items: center; transition: background .15s, color .15s; }
+.month-step:hover:not(:disabled) { color: #fff; background: rgba(255,255,255,.12); }
+.month-step:disabled { opacity: .3; cursor: not-allowed; }
+.month-trigger { display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px; border: 0; border-radius: 9px; background: transparent; color: #fff; font-size: 14px; font-weight: 600; letter-spacing: .01em; transition: background .15s; }
+.month-trigger:hover, .month-trigger.open { background: rgba(255,255,255,.12); }
+.month-trigger svg { width: 15px; height: 15px; fill: none; stroke: #a5b4fc; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.month-trigger .caret { font-style: normal; font-size: 11px; color: #94a3b8; margin-left: -2px; transition: transform .15s; }
+.month-trigger.open .caret { transform: rotate(180deg); color: #fff; }
+.btn-today { height: 40px; padding: 0 14px; border-radius: 12px; border: 1px solid rgba(165,180,252,.4); background: rgba(99,102,241,.22); color: #e0e7ff; font-size: 13px; font-weight: 600; transition: background .15s, color .15s; }
+.btn-today:hover { background: rgba(99,102,241,.38); color: #fff; }
+.trend-tools { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.win-nav { display: inline-flex; gap: 4px; }
+.win-nav button { width: 28px; height: 28px; border-radius: 8px; border: 1px solid var(--line); background: #fff; color: var(--ink-2); font-size: 16px; line-height: 1; display: grid; place-items: center; transition: border-color .15s, color .15s; }
+.win-nav button:hover:not(:disabled) { border-color: #a5b4fc; color: #4f46e5; }
+.win-nav button:disabled { opacity: .35; cursor: not-allowed; }
 .btn-light, .btn-dark, .btn-line { display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 18px; border-radius: 12px; font-weight: 600; font-size: 14px; transition: transform .15s, box-shadow .15s, background .15s; }
 .btn-light { border: 0; color: var(--ink); background: #fff; box-shadow: 0 6px 20px rgba(99,102,241,.35); }
 .btn-light:hover { transform: translateY(-1px); }
@@ -646,4 +717,21 @@ h1, h2, h3, h4, p { margin: 0; }
 
 <style>
 .ai-import-drawer .el-drawer__body { padding: 0; }
+.ai-month-popper.el-popover.el-popper { padding: 12px; border-radius: 14px; border: 1px solid #e2e8f0; box-shadow: 0 16px 36px rgba(15, 23, 42, .16); }
+.ai-month-popper .mp-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.ai-month-popper .mp-head strong { font-size: 14px; font-weight: 700; color: #0b1020; }
+.ai-month-popper .mp-nav { width: 28px; height: 28px; border: 1px solid #e7eaf0; border-radius: 8px; background: #fff; color: #334155; font-size: 16px; line-height: 1; display: grid; place-items: center; cursor: pointer; }
+.ai-month-popper .mp-nav:hover:not(:disabled) { border-color: #a5b4fc; color: #4f46e5; }
+.ai-month-popper .mp-nav:disabled { opacity: .35; cursor: not-allowed; }
+.ai-month-popper .mp-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.ai-month-popper .mp-cell { position: relative; height: 34px; border: 1px solid transparent; border-radius: 9px; background: #f8fafc; color: #334155; font-size: 13px; font-weight: 500; cursor: pointer; transition: background .12s, color .12s, border-color .12s; }
+.ai-month-popper .mp-cell:hover:not(:disabled) { background: #eef2ff; color: #4f46e5; }
+.ai-month-popper .mp-cell.today { border-color: #a5b4fc; color: #4338ca; font-weight: 600; }
+.ai-month-popper .mp-cell.today::after { content: ''; position: absolute; top: 5px; right: 6px; width: 5px; height: 5px; border-radius: 50%; background: #4f46e5; }
+.ai-month-popper .mp-cell.active { background: linear-gradient(135deg, #4f46e5, #6366f1); color: #fff; border-color: transparent; font-weight: 600; }
+.ai-month-popper .mp-cell.active.today::after { background: #fff; }
+.ai-month-popper .mp-cell:disabled { opacity: .35; cursor: not-allowed; background: #f8fafc; }
+.ai-month-popper .mp-foot { margin-top: 10px; padding-top: 10px; border-top: 1px solid #f1f5f9; display: flex; }
+.ai-month-popper .mp-today { width: 100%; height: 32px; border: 1px solid #c7d2fe; border-radius: 8px; background: #eef2ff; color: #4338ca; font-size: 12px; font-weight: 600; cursor: pointer; }
+.ai-month-popper .mp-today:hover { background: #e0e7ff; }
 </style>

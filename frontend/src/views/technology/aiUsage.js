@@ -57,6 +57,8 @@ export function breakdown(rows, field) {
   }
   return Array.from(groups, ([key, items]) => ({
     key, ...summarize(items), source: items[0], count: items.length,
+    cost: sumByCurrency(items.filter(row => row.cost != null), row => row.cost),
+    requests: items.some(row => row.requests != null) ? items.reduce((n, row) => n + (row.requests || 0), 0) : null,
     projectList: [...new Set(items.map(row => row.project || '未分配'))],
     resourceCount: new Set(items.map(row => row.resource)).size,
     projects: [...new Set(items.map(row => row.project || '未分配'))].join('、')
@@ -91,6 +93,18 @@ export function shiftMonth(month, offset) {
   const [y, m] = month.split('-').map(Number)
   const n = y * 12 + m - 1 + offset
   return Math.floor(n / 12) + '-' + String(n % 12 + 1).padStart(2, '0')
+}
+
+// 保持 6 个月趋势窗口稳定：选中月份仍在当前窗口内时不移动窗口，超出窗口时再平移并限制不超过 maxMonth。
+export function syncTrendWindow(selectedMonth, currentEnd, maxMonth) {
+  const cap = maxMonth && selectedMonth > maxMonth ? selectedMonth : maxMonth
+  const end = currentEnd || cap || selectedMonth
+  const start = shiftMonth(end, -5)
+  if (selectedMonth >= start && selectedMonth <= end) return end
+  if (selectedMonth > end) return cap && selectedMonth > cap ? selectedMonth : selectedMonth
+  // 选中了早于窗口起点的月份：将窗口左端对齐到 selectedMonth，但不超过 cap
+  const candidate = shiftMonth(selectedMonth, 5)
+  return cap && candidate > cap ? cap : candidate
 }
 
 // 仅用于展示界面效果的示例数据，页面会明确标注“示例”。
@@ -202,7 +216,10 @@ export function guessKind(title) {
 }
 
 // 解析从服务商账单页面复制的文本（如 Cursor、OpenAI 的历史账单），按原顺序返回。
+// 带日期列的表格（如「账单日期 / 订阅套餐 / 扣款金额 / 订单号 / 变更性质」）优先按表格解析，并保留日期。
 export function parseBillText(text) {
+  const table = parseBillTable(text)
+  if (table) return table
   const tokens = text.split(/\r?\n|\t/).map(s => s.replace(/\s+/g, ' ').trim()).filter(Boolean)
   const rows = []
   let cur = null
@@ -249,42 +266,146 @@ export function scheduleBills(rows, index, isoDate) {
   return out
 }
 
-// 根据账单推导套餐历史：开始订阅、套餐调整、断订（暂停）与恢复。gapMonths 为允许的最大账单间隔。
+// 根据账单推导套餐历史：开始订阅、套餐调整、断订（暂停）与恢复。
+// 逐笔比较：同月内的升降档也能保留；下一笔晚于上一笔的有效期（月付 1 个月 / 年付 12 个月）超过 3 天即视为断订。
 export function deriveTimeline(bills, { cycle = '月付', today } = {}) {
-  const gap = cycle === '年付' ? 12 : 1
-  const byMonth = new Map()
-  const sorted = [...bills].filter(b => PLAN_KINDS.includes(b.kind) && b.plan_name)
-    .sort((a, b) => (a.bill_date || a.month + '-01').localeCompare(b.bill_date || b.month + '-01'))
-  for (const b of sorted) {
-    const entry = byMonth.get(b.month) || { month: b.month, date: b.bill_date || b.month + '-01', plan: b.plan_name, fee: null, currency: b.currency }
-    entry.plan = b.plan_name
-    if (b.kind === '订阅') { entry.fee = b.amount; entry.currency = b.currency }
-    byMonth.set(b.month, entry)
-  }
-  const months = [...byMonth.values()]
+  const span = cycle === '年付' ? 12 : 1
+  const dateOf = b => b.bill_date || b.month + '-01'
+  const sorted = [...bills].filter(b => PLAN_KINDS.includes(b.kind) && b.plan_name).sort((a, b) => dateOf(a).localeCompare(dateOf(b)))
   const events = []
+  const base = { from_cycle: cycle, to_cycle: cycle }
+  const why = b => b.note ? `按账单：${b.note}`.slice(0, 500) : '按账单推算'
   let prev = null
-  for (const m of months) {
+  for (const b of sorted) {
+    const date = dateOf(b)
+    const fee = b.kind === '订阅' ? b.amount : prev?.fee ?? null
     if (!prev) {
-      events.push({ event: '开始订阅', effective_date: m.date, from_plan: '', to_plan: m.plan, from_fee: null, to_fee: m.fee, currency: m.currency, from_cycle: '', to_cycle: cycle, note: '按账单推算' })
+      events.push({ ...base, event: '开始订阅', effective_date: date, from_plan: '', to_plan: b.plan_name, from_fee: null, to_fee: fee, currency: b.currency, from_cycle: '', note: why(b) })
     } else {
-      const missing = monthsBetween(prev.month, m.month) - 1
-      if (missing >= gap) {
-        events.push({ event: '暂停', effective_date: addMonths(prev.month + '-01', gap), from_plan: prev.plan, to_plan: prev.plan, from_fee: prev.fee, to_fee: prev.fee, currency: prev.currency, from_cycle: cycle, to_cycle: cycle, note: `按账单推算，断订 ${missing} 个月` })
-        events.push({ event: '恢复', effective_date: m.date, from_plan: prev.plan, to_plan: m.plan, from_fee: prev.fee, to_fee: m.fee, currency: m.currency, from_cycle: cycle, to_cycle: cycle, note: '按账单推算' })
-      } else if (m.plan !== prev.plan) {
-        events.push({ event: '调整', effective_date: m.date, from_plan: prev.plan, to_plan: m.plan, from_fee: prev.fee, to_fee: m.fee ?? prev.fee, currency: m.currency, from_cycle: cycle, to_cycle: cycle, note: '按账单推算' })
+      const paidThrough = addMonths(prev.date, span)
+      if (date > addDays(paidThrough, 3)) {
+        events.push({ ...base, event: '暂停', effective_date: paidThrough, from_plan: prev.plan, to_plan: prev.plan, from_fee: prev.fee, to_fee: prev.fee, currency: prev.currency, note: `按账单推算，${prev.date} 的账单到期后未续费` })
+        events.push({ ...base, event: '恢复', effective_date: date, from_plan: prev.plan, to_plan: b.plan_name, from_fee: prev.fee, to_fee: fee, currency: b.currency, note: why(b) })
+      } else if (b.plan_name !== prev.plan) {
+        events.push({ ...base, event: '调整', effective_date: date, from_plan: prev.plan, to_plan: b.plan_name, from_fee: prev.fee, to_fee: fee, currency: b.currency, note: why(b) })
       }
     }
-    prev = { ...m, fee: m.fee ?? prev?.fee ?? null }
+    prev = { date, plan: b.plan_name, fee, currency: b.currency }
   }
-  if (prev && today && monthsBetween(prev.month, today) - 1 >= gap) {
-    events.push({ event: '暂停', effective_date: addMonths(prev.month + '-01', gap), from_plan: prev.plan, to_plan: prev.plan, from_fee: prev.fee, to_fee: prev.fee, currency: prev.currency, from_cycle: cycle, to_cycle: cycle, note: '按账单推算，之后未再扣费' })
+  if (prev && today) {
+    const end = today.length === 7 ? today + '-31' : today
+    const paidThrough = addMonths(prev.date, span)
+    if (end > addDays(paidThrough, 3)) {
+      events.push({ ...base, event: '暂停', effective_date: paidThrough, from_plan: prev.plan, to_plan: prev.plan, from_fee: prev.fee, to_fee: prev.fee, currency: prev.currency, note: '按账单推算，之后未再扣费' })
+    }
   }
   return events
 }
 
-function monthsBetween(a, b) {
-  const [y1, m1] = a.split('-').map(Number), [y2, m2] = b.split('-').map(Number)
-  return (y2 * 12 + m2) - (y1 * 12 + m1)
+export function addDays(isoDate, n) {
+  const d = new Date(isoDate + 'T00:00:00Z')
+  d.setUTCDate(d.getUTCDate() + n)
+  return d.toISOString().slice(0, 10)
+}
+
+const DATE_CELL = /^(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?$/
+const CITATION = /^(\+\s*\d+|[A-Za-z][A-Za-z0-9 .&-]{0,24})$/
+const normDate = s => { const m = s.trim().match(DATE_CELL); return m ? `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}` : null }
+
+// 解析带表头的消费明细表：每行以日期开头、制表符分隔；单元格换行的内容并入备注，引用来源标记（如 Apple、+ 1）忽略。
+export function parseBillTable(text) {
+  const lines = text.split(/\r?\n/)
+  const headerIndex = lines.findIndex(l => l.includes('\t') && /日期|date/i.test(l) && /金额|amount|扣款|费用/i.test(l))
+  if (headerIndex < 0) return null
+  const head = lines[headerIndex].split('\t').map(s => s.trim())
+  const find = re => head.findIndex(h => re.test(h))
+  const col = {
+    date: find(/账单日期|扣款日期|支付日期|^日期$|date/i),
+    plan: find(/套餐|套件|项目|商品|plan|product|description/i),
+    amount: find(/金额|amount|扣款|费用|total/i),
+    invoice: find(/订单号|发票|账单号|单号|invoice|order/i),
+    status: find(/状态|status/i),
+    note: find(/性质|备注|说明|变更|note|remark/i)
+  }
+  if (col.date < 0 || col.amount < 0) return null
+  const rows = []
+  let cur = null
+  let closed = false
+  for (const raw of lines.slice(headerIndex + 1)) {
+    const line = raw.trim()
+    const cells = raw.split('\t')
+    const date = cells.length > 2 ? normDate(cells[col.date] || '') : null
+    if (date) {
+      const pick = i => i >= 0 ? (cells[i] || '').trim() : ''
+      const amountText = pick(col.amount)
+      const am = amountText.match(/(US\$|HK\$|\$|¥|￥|€)?\s*([\d,]+(?:\.\d+)?)\s*(USD|CNY|RMB|HKD|EUR|JPY)?/i)
+      if (!am) continue
+      const extra = amountText.replace(am[0], '').replace(/^[\s（(]+|[\s）)]+$/g, '')
+      cur = {
+        title: pick(col.plan), bill_date: date, month: date.slice(0, 7), status: STATUS[pick(col.status).toLowerCase()] || '已付',
+        invoice_no: pick(col.invoice).slice(0, 100), amount: Number(am[2].replace(/,/g, '')),
+        currency: (am[3] || SYMBOL_CURRENCY[am[1]] || 'USD').toUpperCase().replace('RMB', 'CNY'),
+        notes: [extra, pick(col.note)].filter(Boolean)
+      }
+      rows.push(cur)
+      closed = false
+      continue
+    }
+    if (!cur || closed || !line) continue
+    if (CITATION.test(line)) { closed = true; continue }
+    cur.notes.push(line)
+  }
+  if (!rows.length) return null
+  return rows.map(({ notes, ...r }) => {
+    const kind = guessKind(r.title)
+    const plan = r.title.replace(/\s*[（(](月度|年度|月付|年付|monthly|annual|yearly)[）)]\s*$/i, '')
+    return { ...r, kind, plan_name: plan.slice(0, 100), note: notes.join('；').slice(0, 255) }
+  })
+}
+
+// 按香港时间取当前月份。
+export const currentMonth = () => new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 7)
+
+// 判断账号在某个月是否处于订阅期间：开始日期所在月 ~ 结束日期所在月（未填结束日期表示仍在订阅）。
+// 未填开始日期的只按当前月计；已停用但没有结束日期的，当前月及以后不计。
+export function activeInMonth(account, month, now = currentMonth()) {
+  if (month > now) return false
+  const start = account.start_date?.slice(0, 7)
+  const end = account.end_date?.slice(0, 7)
+  if (end && month > end) return false
+  if (start) {
+    if (month < start) return false
+    return account.status === '使用中' || !!end || month < now
+  }
+  return account.status === '使用中' && month === now
+}
+
+const dayDiff = (a, b) => Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 86400e3)
+
+// 升级折算退款：周期内升到更贵的套餐时，原套餐按未使用天数平均折算退回（Apple / OpenAI 的升级规则）。
+// 只看「订阅」账单：下一笔套餐不同、金额更高、且发生在上一笔的有效期内。降级或续期不退款。
+// existing 为已有账单，用于跳过已经登记过的折算退款（同一扣费日、备注里带原单号或同金额）。
+export function prorationRefunds(bills, { cycle = '月付', existing = bills } = {}) {
+  const span = cycle === '年付' ? 12 : 1
+  const subs = bills.filter(b => b.kind === '订阅' && b.bill_date && b.amount > 0).sort((a, b) => a.bill_date.localeCompare(b.bill_date))
+  const refunds = []
+  for (let i = 1; i < subs.length; i++) {
+    const prev = subs[i - 1], next = subs[i]
+    if (next.plan_name === prev.plan_name || next.amount <= prev.amount) continue
+    const end = addMonths(prev.bill_date, span)
+    const total = dayDiff(prev.bill_date, end)
+    const used = dayDiff(prev.bill_date, next.bill_date)
+    if (used >= total || total <= 0) continue
+    const amount = Math.round(prev.amount * (total - used) / total * 100) / 100
+    if (amount <= 0) continue
+    const ref = prev.invoice_no ? `原单 ${prev.invoice_no}` : `原扣费 ${prev.bill_date}`
+    const duplicate = existing.some(b => b.kind === '退款' && b.bill_date === next.bill_date && ((prev.invoice_no && (b.note || '').includes(prev.invoice_no)) || Math.abs(b.amount - amount) < 0.01))
+    refunds.push({
+      bill_date: next.bill_date, month: next.bill_date.slice(0, 7), plan_name: prev.plan_name, kind: '退款', status: '已付',
+      invoice_no: '', amount, currency: prev.currency,
+      note: `升级至 ${next.plan_name} 折算退款：${prev.plan_name} 已用 ${used}/${total} 天，按${ref} ${prev.amount} ${prev.currency} 折算`.slice(0, 255),
+      used, total, from: prev, to: next, duplicate
+    })
+  }
+  return refunds
 }

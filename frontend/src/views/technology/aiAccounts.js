@@ -1,10 +1,10 @@
 import { computed, reactive, ref, watch } from 'vue'
 import * as api from '@/api/aiSubscriptions'
-import { shiftMonth, signedAmount, sumByCurrency } from './aiUsage'
+import { activeInMonth, shiftMonth, signedAmount, sumByCurrency } from './aiUsage'
 
 export { money, moneyList, sumByCurrency, signedAmount, monthlyPlans } from './aiUsage'
 
-export function useAiAccounts(month) {
+export function useAiAccounts(month, trendEnd = month) {
   const accounts = ref([])
   const charges = ref([])
   const options = reactive({ providers: [], login_methods: [], payment_methods: [], currencies: ['USD', 'CNY'], bill_kinds: ['订阅'] })
@@ -14,7 +14,11 @@ export function useAiAccounts(month) {
   const passwords = reactive({})
   const historyVersion = ref(0)
 
-  const range = computed(() => ({ start: shiftMonth(month.value, -5), end: month.value }))
+  const range = computed(() => {
+    const end = trendEnd.value >= month.value ? trendEnd.value : month.value
+    const start = shiftMonth(end, -5)
+    return { start: month.value < start ? month.value : start, end }
+  })
 
   async function loadAccounts() {
     loading.value = true
@@ -78,10 +82,16 @@ export function useAiAccounts(month) {
   const monthCharges = computed(() => charges.value.filter(c => c.month === month.value))
   const billsOf = id => monthCharges.value.filter(c => c.account_id === id)
   const hasSubscriptionBill = id => billsOf(id).some(c => c.kind === '订阅')
-  const pending = computed(() => active.value.filter(a => a.monthly_fee != null && !hasSubscriptionBill(a.id)))
+  const hasSubscriptionBillIn = (id, m) => charges.value.some(c => c.account_id === id && c.month === m && c.kind === '订阅')
+  const inPeriod = computed(() => accounts.value.filter(a => activeInMonth(a, month.value)))
+  const inPeriodIds = computed(() => new Set(inPeriod.value.map(a => a.id)))
+  const isInPeriod = id => inPeriodIds.value.has(id)
+  const pending = computed(() => inPeriod.value.filter(a => a.monthly_fee != null && !hasSubscriptionBill(a.id)))
+  const pendingIds = computed(() => new Set(pending.value.map(a => a.id)))
+  const isPending = id => pendingIds.value.has(id)
   const stats = computed(() => ({
     actual: sumByCurrency(monthCharges.value, signedAmount),
-    expected: sumByCurrency(active.value, a => a.monthly_fee),
+    expected: sumByCurrency(inPeriod.value, a => a.monthly_fee),
     unpaid: monthCharges.value.filter(c => c.status === '未结').length,
     active: active.value.length,
     stopped: accounts.value.length - active.value.length,
@@ -90,8 +100,8 @@ export function useAiAccounts(month) {
     pending: pending.value.length
   }))
 
-  return { accounts, charges, options, loading, loaded, error, passwords, range, active, monthCharges, billsOf, hasSubscriptionBill,
-    pending, stats, historyVersion, loadAccounts, reveal, save, remove, saveBill, removeBill, recordExpected,
+  return { accounts, charges, options, loading, loaded, error, passwords, range, active, monthCharges, billsOf, hasSubscriptionBill, hasSubscriptionBillIn,
+    inPeriod, isInPeriod, pending, isPending, stats, historyVersion, loadAccounts, reveal, save, remove, saveBill, removeBill, recordExpected,
     history: id => api.getAiAccountHistory(id),
     addPlanChange: async (id, data) => { const r = await api.createAiPlanChange(id, data); historyVersion.value++; return r },
     importBills: async (id, items) => { const r = await api.createAiBills(id, items); charges.value = [...charges.value, ...r.items.filter(inRange)]; historyVersion.value++; return r },

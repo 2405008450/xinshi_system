@@ -123,3 +123,16 @@ def test_pause_resume_and_batch_import(setup):
     assert rebuilt['created'] == 2 and len(service.history(db, it_user, a['id'])['changes']) == 2
     with pytest.raises(ValidationError):
         service.PlanChangeWrite(event='乱填', effective_date='2026-01-01', to_plan='x')
+
+
+def test_subscription_period_start_and_end(setup):
+    db, (it_user, *_) = setup
+    with pytest.raises(ValidationError):
+        payload(start_date='2026-05-01', end_date='2026-04-30')
+    ended = service.create_account(db, it_user, payload(start_date='2025-12-31', end_date='2026-06-30', status='已停用'))
+    assert ended['end_date'] == '2026-06-30'
+    assert [(c['event'], c['effective_date']) for c in service.history(db, it_user, ended['id'])['changes']] == [('暂停', '2026-06-30'), ('开始订阅', '2025-12-31')]
+    live = service.create_account(db, it_user, payload(account='live@example.com', start_date='2026-01-01'))
+    data = payload(account='live@example.com', start_date='2026-01-01').model_dump()
+    service.update_account(db, it_user, live['id'], service.AccountUpdate(**{**data, 'end_date': '2026-11-15', 'status': '已停用'}, revision=1))
+    assert service.history(db, it_user, live['id'])['changes'][0]['effective_date'] == '2026-11-15'

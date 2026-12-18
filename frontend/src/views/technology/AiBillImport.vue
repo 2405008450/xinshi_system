@@ -14,7 +14,8 @@
     </template>
 
     <template v-else>
-      <div class="anchor">
+      <div v-if="datedImport" class="anchor dated">已从表格读取每笔账单的日期，并按时间从早到晚排列；「变更性质」等说明已写入备注。如有出入可直接修改。</div>
+      <div v-else class="anchor">
         <div class="anchor-main">
           <span>最早一笔<b>订阅</b>账单的扣费日期</span>
           <el-date-picker v-model="anchorDate" type="date" value-format="YYYY-MM-DD" placeholder="如 2025-12-31" :clearable="false" />
@@ -92,19 +93,22 @@ watch(() => props.modelValue, open => { if (open) { step.value = 1; text.value =
 function parse() {
   const parsed = parseBillText(text.value)
   if (!parsed.length) { ElMessage.warning('没有识别到账单，请确认复制内容包含金额，例如 $20.00 USD'); return }
-  const list = order.value === 'newest' ? parsed.reverse() : parsed
+  const dated = parsed.every(r => r.bill_date)
+  const list = dated ? [...parsed].sort((a, b) => a.bill_date.localeCompare(b.bill_date)) : order.value === 'newest' ? parsed.reverse() : parsed
   const existing = new Set(props.existingInvoices)
   let lastPlan = props.account?.plan_name || ''
   rows.value = list.map(r => {
-    const row = { ...r, month: '', bill_date: null, duplicate: !!r.invoice_no && existing.has(r.invoice_no) }
+    const row = { ...r, month: r.month || '', bill_date: r.bill_date || null, duplicate: !!r.invoice_no && existing.has(r.invoice_no) }
     if (PLAN_KINDS.includes(row.kind)) lastPlan = row.plan_name
-    else { row.note = r.title.slice(0, 255); row.plan_name = lastPlan }
+    else { row.note = [r.title, r.note].filter(Boolean).join('；').slice(0, 255); row.plan_name = lastPlan }
     row.checked = !row.duplicate
     return row
   })
   step.value = 2
-  if (anchorDate.value) scheduleAll()
+  datedImport.value = dated
+  if (!dated && anchorDate.value) scheduleAll()
 }
+const datedImport = ref(false)
 
 function scheduleAll() {
   const first = rows.value.findIndex(r => r.kind === '订阅')
@@ -148,6 +152,7 @@ async function submit() {
 .anchor { margin-bottom: 12px; padding: 12px 14px; border-radius: 12px; background: #eef2ff; }
 .anchor-main { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13px; color: #312e81; }
 .anchor p { margin: 8px 0 0; font-size: 12px; color: #4b5563; }
+.anchor.dated { font-size: 13px; color: #065f46; background: #ecfdf5; }
 .sub { display: block; margin-top: 2px; font-size: 11px; color: #94a3b8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dup { display: block; font-size: 11px; color: #b45309; }
 .amt { display: flex; align-items: center; gap: 4px; }

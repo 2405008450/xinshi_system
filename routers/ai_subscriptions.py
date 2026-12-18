@@ -3,6 +3,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends
 
 import ai_subscriptions as service
+import ai_api_usage as apis
 from database import get_db
 from routers.auth import get_current_user
 
@@ -82,3 +83,60 @@ def create_plan_change(account_id: UUID, data: service.PlanChangeWrite, db=Depen
 @router.delete('/plan-changes/{change_id}')
 def delete_plan_change(change_id: UUID, db=Depends(get_db), user=Depends(get_current_user)):
     return service.delete_plan_change(db, user, change_id)
+
+
+# ---------- LLM API 接口与月度用量 ----------
+
+@router.get('/api-endpoints')
+def api_endpoints(db=Depends(get_db), user=Depends(get_current_user)):
+    return apis.list_endpoints(db, user)
+
+
+@router.post('/api-endpoints')
+def create_api_endpoint(data: apis.EndpointWrite, db=Depends(get_db), user=Depends(get_current_user)):
+    return apis.create_endpoint(db, user, data)
+
+
+@router.put('/api-endpoints/{endpoint_id}')
+def update_api_endpoint(endpoint_id: UUID, data: apis.EndpointUpdate, db=Depends(get_db), user=Depends(get_current_user)):
+    return apis.update_endpoint(db, user, endpoint_id, data)
+
+
+@router.delete('/api-endpoints/{endpoint_id}')
+def delete_api_endpoint(endpoint_id: UUID, revision: int, db=Depends(get_db), user=Depends(get_current_user)):
+    return apis.delete_endpoint(db, user, endpoint_id, revision)
+
+
+@router.get('/api-usage')
+def api_usage(start: str, end: str, endpoint_id: UUID | None = None, db=Depends(get_db), user=Depends(get_current_user)):
+    return apis.list_usage(db, user, start, end, endpoint_id)
+
+
+@router.post('/api-endpoints/{endpoint_id}/usage/batch')
+def save_api_usage(endpoint_id: UUID, data: apis.UsageBatch, db=Depends(get_db), user=Depends(get_current_user)):
+    return apis.save_usage_batch(db, user, endpoint_id, data)
+
+
+@router.put('/api-usage/{usage_id}')
+def update_api_usage(usage_id: UUID, data: apis.UsageWrite, db=Depends(get_db), user=Depends(get_current_user)):
+    return apis.update_usage(db, user, usage_id, data)
+
+
+@router.delete('/api-usage/{usage_id}')
+def delete_api_usage(usage_id: UUID, db=Depends(get_db), user=Depends(get_current_user)):
+    return apis.delete_usage(db, user, usage_id)
+
+
+@router.get('/api-endpoints/{endpoint_id}/topups')
+def api_topups(endpoint_id: UUID, db=Depends(get_db), user=Depends(get_current_user)):
+    return apis.list_topups(db, user, endpoint_id)
+
+
+@router.post('/api-endpoints/{endpoint_id}/topups')
+def create_api_topup(endpoint_id: UUID, data: apis.TopupWrite, db=Depends(get_db), user=Depends(get_current_user)):
+    return apis.create_topup(db, user, endpoint_id, data)
+
+
+@router.delete('/api-topups/{topup_id}')
+def delete_api_topup(topup_id: UUID, db=Depends(get_db), user=Depends(get_current_user)):
+    return apis.delete_topup(db, user, topup_id)

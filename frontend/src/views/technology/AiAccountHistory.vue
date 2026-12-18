@@ -17,6 +17,7 @@
       <nav class="hd-tabs">
         <button v-for="t in tabs" :key="t.value" type="button" :class="{ on: tab === t.value }" @click="tab = t.value">{{ t.label }}</button>
         <span class="grow"></span>
+        <button v-if="tab === 'bills'" type="button" class="add ghost" title="周期内升到更贵的套餐时，原套餐按未使用天数折算退款" @click="openRefunds">升级折算退款</button>
         <button v-if="tab === 'bills'" type="button" class="add ghost" @click="importOpen = true">粘贴导入</button>
         <button v-if="tab !== 'changes'" type="button" class="add" @click="openBill()">＋ 新增账单</button>
         <template v-else>
@@ -51,6 +52,27 @@
 
         <!-- 账单记录 -->
         <template v-else-if="tab === 'bills'">
+          <div v-if="refund.open" class="rebuild refund">
+            <div class="rb-head">
+              <b>升级折算退款 {{ refund.items.length ? `${refund.items.length} 笔` : '' }}</b>
+              <span>周期内升到更贵的套餐时，原套餐按「未使用天数 ÷ 周期天数」退回；降级和续期不退款。保存后记为「退款」账单，从当月合计中扣除。</span>
+            </div>
+            <div v-if="!refund.items.length" class="empty">没有找到周期内升档的记录（需要订阅账单填了扣费日期）</div>
+            <ol v-else class="rb-list">
+              <li v-for="(r, i) in refund.items" :key="i" :class="{ dup: r.duplicate }">
+                <el-checkbox v-model="r.checked" :disabled="r.duplicate" />
+                <b>{{ r.bill_date }}</b>
+                <span>{{ r.from.plan_name }} → {{ r.to.plan_name }}，已用 {{ r.used }}/{{ r.total }} 天</span>
+                <em>{{ r.duplicate ? '已登记' : `-${money(r.amount, r.currency)}` }}</em>
+              </li>
+            </ol>
+            <div class="rb-foot">
+              <span v-if="refund.items.length" class="rf-sum">合计退款 <b>{{ moneyList(refundTotal) }}</b></span>
+              <span class="grow"></span>
+              <el-button size="small" @click="refund.open = false">关闭</el-button>
+              <el-button size="small" type="primary" :loading="refund.saving" :disabled="!refundSelected.length" @click="submitRefunds">登记 {{ refundSelected.length }} 笔退款</el-button>
+            </div>
+          </div>
           <div class="bill-tools">
             <div class="seg"><button type="button" :class="{ on: billFilter === 'all' }" @click="billFilter = 'all'">全部</button><button type="button" :class="{ on: billFilter === 'unpaid' }" @click="billFilter = 'unpaid'">未结</button></div>
             <el-input v-model="billKeyword" clearable placeholder="搜索套餐、账单号、备注" class="bill-search" />
@@ -137,7 +159,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import AppForm from '@/components/common/AppForm.vue'
 import AiBillDialog from './AiBillDialog.vue'
 import AiBillImport from './AiBillImport.vue'
-import { deriveTimeline, money, moneyList, monthlyPlans, providerColor, signedAmount, sumByCurrency } from './aiUsage'
+import { deriveTimeline, money, moneyList, monthlyPlans, providerColor, prorationRefunds, signedAmount, sumByCurrency } from './aiUsage'
 
 const props = defineProps({ modelValue: Boolean, store: { type: Object, required: true }, account: Object, month: String, initialTab: { type: String, default: 'months' } })
 defineEmits(['update:modelValue'])
@@ -158,7 +180,7 @@ async function load() {
     changes.value = data.changes
   } catch (e) { ElMessage.error(e?.response?.data?.detail || '读取历史失败') } finally { loading.value = false }
 }
-watch(() => [props.modelValue, props.account?.id], ([open]) => { if (open) { tab.value = props.initialTab; rebuild.open = false; changeFormOpen.value = false; load() } }, { immediate: true })
+watch(() => [props.modelValue, props.account?.id], ([open]) => { if (open) { tab.value = props.initialTab; rebuild.open = false; refund.open = false; changeFormOpen.value = false; load() } }, { immediate: true })
 watch(() => props.store.historyVersion.value, () => { if (props.modelValue) load() })
 
 const total = computed(() => sumByCurrency(bills.value, signedAmount))
@@ -190,6 +212,24 @@ const eventLabel = c => c.event === '调整' ? trendLabel(c) : c.event === '暂�
 const eventIcon = c => ({ 开始订阅: '▶', 暂停: '⏸', 恢复: '⏵' })[c.event] || '⇄'
 const eventText = c => c.event === '开始订阅' ? `开始订阅 ${c.to_plan}` : c.event === '暂停' ? `断订（原 ${c.to_plan}）`
   : c.event === '恢复' ? `恢复订阅 ${c.from_plan && c.from_plan !== c.to_plan ? `${c.from_plan} → ` : ''}${c.to_plan}` : `${c.from_plan} → ${c.to_plan}`
+
+// 升级折算退款
+const refund = reactive({ open: false, items: [], saving: false })
+const refundSelected = computed(() => refund.items.filter(r => r.checked && !r.duplicate))
+const refundTotal = computed(() => sumByCurrency(refundSelected.value, r => r.amount))
+function openRefunds() {
+  refund.items = prorationRefunds(bills.value, { cycle: props.account.billing_cycle }).map(r => ({ ...r, checked: !r.duplicate }))
+  refund.open = true
+}
+async function submitRefunds() {
+  refund.saving = true
+  try {
+    const items = refundSelected.value.map(({ bill_date, month, plan_name, kind, status, invoice_no, amount, currency, note }) => ({ bill_date, month, plan_name, kind, status, invoice_no, amount, currency, note }))
+    const r = await props.store.importBills(props.account.id, items)
+    refund.open = false
+    ElMessage.success(`已登记 ${r.created} 笔折算退款`)
+  } catch (e) { ElMessage.error(e?.response?.data?.detail?.toString?.() || '保存失败') } finally { refund.saving = false }
+}
 
 // 导入与重建
 const importOpen = ref(false)
@@ -281,6 +321,11 @@ h3, p { margin: 0; }
 .rb-list li { display: flex; align-items: center; gap: 8px; font-size: 13px; padding: 6px 8px; border-radius: 8px; background: #fff; }
 .rb-list em { margin-left: auto; font-style: normal; font-size: 11px; color: #94a3b8; }
 .rb-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.rebuild.refund { background: #f0fdf4; border-color: #86efac; }
+.rebuild.refund .rb-list em { color: #047857; font-weight: 600; font-size: 13px; }
+.rebuild.refund .rb-list li.dup { opacity: .55; }
+.rebuild.refund .empty { padding: 16px 0; }
+.rf-sum { font-size: 13px; color: #065f46; }
 .hd-body { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 24px 24px; }
 .empty { padding: 48px 0; text-align: center; color: #94a3b8; font-size: 13px; }
 .muted { font-size: 12px; color: #94a3b8; }
