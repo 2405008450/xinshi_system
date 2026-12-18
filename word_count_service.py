@@ -569,6 +569,7 @@ def save_created_entity_matrix(
     matrix: Optional[WordCountCreateMatrix],
     *,
     updated_by: Optional[UUID],
+    new_batch: bool = False,
 ) -> None:
     if matrix is None:
         return
@@ -577,6 +578,14 @@ def save_created_entity_matrix(
         values = getattr(matrix, dimension)
         for metric_type, value in values.model_dump().items():
             if value is None:
+                continue
+            if new_batch and dimension != 'preliminary' and metric_type not in {'minutes', 'hours'}:
+                # 新建子单没有历史单元格，仍沿用矩阵校验和特殊口径存储。
+                from annotation_progress_time import business_now
+                created = business_now().replace(tzinfo=None)
+                db.add(WordCountMetric(id=uuid4(), created_at=created, updated_at=created,
+                       **_owner_filters(entity_type, entity_id),
+                       dimension=dimension, metric_type=metric_type, count_value=value, updated_by=updated_by))
                 continue
             _apply_cell(
                 db,

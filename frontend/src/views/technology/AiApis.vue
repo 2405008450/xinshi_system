@@ -2,11 +2,46 @@
   <div class="apis">
     <div v-if="store.error.value" class="err"><span>{{ store.error.value }}</span><button type="button" @click="store.load()">重试</button></div>
 
+    <div v-if="hasApiFocus" class="focus-bar" role="region" aria-label="当前聚焦筛选">
+      <span class="focus-tag">已聚焦</span>
+      <button v-if="focusedEndpoint" type="button" class="focus-pill" @click="toggleApiFocus('endpoint', focusedEndpoint.id)">
+        <em>API 接口</em><b>{{ focusedEndpoint.name }}（{{ focusedEndpoint.provider }}）</b><i aria-hidden="true">×</i>
+      </button>
+      <button v-if="apiFocus.project" type="button" class="focus-pill" @click="toggleApiFocus('project', apiFocus.project)">
+        <em>项目</em><b>{{ apiFocus.project }}</b><i aria-hidden="true">×</i>
+      </button>
+      <button type="button" class="focus-clear" @click="clearApiFocus">恢复全部视角 <em>Esc</em></button>
+    </div>
+
+    <section v-if="hasApiFocus" class="focus-summary">
+      <div class="fs-item">
+        <span>全期累计费用</span>
+        <strong :title="moneyList(focusApiStats.cost)">{{ focusApiStats.cost.length ? showMoney(focusApiStats.cost) : '—' }}</strong>
+      </div>
+      <div class="fs-item">
+        <span>全期累计 Token</span>
+        <strong>{{ compact(focusApiStats.tokens) }}</strong>
+      </div>
+      <div class="fs-item">
+        <span>活跃月份</span>
+        <strong>{{ focusApiStats.monthCount }} 个月</strong>
+        <small v-if="focusApiStats.range">{{ focusApiStats.range }}</small>
+      </div>
+      <div class="fs-item">
+        <span>累计请求</span>
+        <strong>{{ compact(focusApiStats.requests) }}</strong>
+        <small>{{ focusApiStats.records }} 条月度记录</small>
+      </div>
+    </section>
+
     <div class="grid">
       <!-- 费用趋势 -->
       <section class="card span-2">
         <header class="card-head">
-          <div><h3>近六个月 API 费用</h3><p>按接口堆叠；点击柱形切换月份</p></div>
+          <div>
+            <h3>近六个月 API 费用<span v-if="hasApiFocus" class="title-focus"> · {{ focusApiTitle }}</span></h3>
+            <p>按接口堆叠；点击柱形切换月份，点击下方接口卡片或右侧项目可单独聚焦</p>
+          </div>
           <div v-if="!displayCurrency && currencies.length > 1" class="seg"><button v-for="c in currencies" :key="c" type="button" :class="{ on: currency === c }" @click="currency = c">{{ c }}</button></div>
         </header>
         <div class="bars">
@@ -21,9 +56,15 @@
 
       <!-- 项目费用排行 -->
       <section class="card">
-        <header class="card-head"><div><h3>{{ monthLabel }} 项目费用</h3><p>按接口用量中的「项目」汇总</p></div></header>
+        <header class="card-head"><div><h3>{{ monthLabel }} 项目费用</h3><p>点击项目可单独聚焦 · 按接口用量中的「项目」汇总</p></div></header>
         <ol v-if="projectRank.length" class="rank">
-          <li v-for="(g, i) in projectRank" :key="g.name">
+          <li
+            v-for="(g, i) in projectRank"
+            :key="g.name"
+            class="clickable-row"
+            :class="{ focused: apiFocus.project === g.name, dimmed: apiFocus.project && apiFocus.project !== g.name }"
+            @click="toggleApiFocus('project', g.name)"
+          >
             <span class="no" :class="'r' + (i + 1)">{{ i + 1 }}</span>
             <div class="rb">
               <div class="rl"><strong>{{ g.name }}</strong><b>{{ showMoney(g.cost) }}</b></div>
@@ -38,7 +79,7 @@
       <!-- 接口列表 -->
       <section class="card span-3">
         <header class="card-head">
-          <div><h3>API 接口</h3><p>共 {{ filtered.length }} 个 · 卡片中为 {{ monthLabel }} 的用量</p></div>
+          <div><h3>API 接口</h3><p>共 {{ filtered.length }} 个 · 点击卡片可单独聚焦各月费用与累计，再点恢复</p></div>
           <div class="tools">
             <el-input v-model="keyword" clearable placeholder="搜索接口、账号、项目" class="search" />
             <div class="seg"><button v-for="s in statusTabs" :key="s.value" type="button" :class="{ on: status === s.value }" @click="status = s.value">{{ s.label }}<span>{{ s.count }}</span></button></div>
@@ -53,12 +94,20 @@
         </div>
         <div v-else-if="!filtered.length" class="mini-empty">没有符合条件的接口</div>
         <div v-else class="tiles">
-          <article v-for="e in filtered" :key="e.id" class="tile" :class="{ off: e.status !== '使用中' }" :style="{ '--c': providerColor(e.provider) }">
+          <article
+            v-for="e in filtered"
+            :key="e.id"
+            class="tile clickable-card"
+            :class="{ off: e.status !== '使用中', focused: apiFocus.endpoint === e.id, dimmed: apiFocus.endpoint && apiFocus.endpoint !== e.id }"
+            :style="{ '--c': providerColor(e.provider) }"
+            @click="toggleApiFocus('endpoint', e.id)"
+          >
             <header>
               <span class="logo">{{ initials(e.provider) }}</span>
               <div class="name"><strong :title="e.name">{{ e.name }}</strong><small>{{ e.provider }}</small></div>
-              <span class="tag" :class="isOfficial(e.channel) ? 'official' : 'relay'">{{ isOfficial(e.channel) ? '官方' : e.channel }}</span>
-              <button v-if="!e.sourceEndpoint" type="button" class="icon" title="编辑" @click="openEditor(e)">✎</button>
+              <span v-if="apiFocus.endpoint === e.id" class="tag tag-focus">已聚焦</span>
+              <span v-else class="tag" :class="isOfficial(e.channel) ? 'official' : 'relay'">{{ isOfficial(e.channel) ? '官方' : e.channel }}</span>
+              <button v-if="!e.sourceEndpoint" type="button" class="icon" title="编辑" @click.stop="openEditor(e)">✎</button>
             </header>
             <dl class="meta">
               <div v-if="e.account"><dt>账号/项目</dt><dd class="mono" :title="e.account">{{ e.account }}</dd></div>
@@ -83,10 +132,10 @@
             <footer v-if="e.sourceEndpoint">
               <span class="muted">{{ knownZero(e) ? '本月无调用' : '按 BYOK 模型统计' }}</span>
             </footer>
-            <footer v-else>
-              <button type="button" class="mini strong" @click="openImport(e)">导入账单</button>
-              <button type="button" class="mini" @click="openMonth(e)">录入本月</button>
-              <button v-if="e.billing_mode === '预充值'" type="button" class="mini" @click="openTopups(e)">充值</button>
+            <footer v-else @click.stop>
+              <button type="button" class="mini strong" @click.stop="openImport(e)">导入账单</button>
+              <button type="button" class="mini" @click.stop="openMonth(e)">录入本月</button>
+              <button v-if="e.billing_mode === '预充值'" type="button" class="mini" @click.stop="openTopups(e)">充值</button>
             </footer>
           </article>
         </div>
@@ -160,7 +209,7 @@
 </template>
 
 <script setup>
-import { computed, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import AppForm from '@/components/common/AppForm.vue'
 import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'
@@ -187,6 +236,41 @@ const share = (v, base) => base ? Math.max(2, 100 * (v || 0) / base) + '%' : '0%
 
 const byProvider = computed(() => store.cards.value.filter(e => !props.provider || e.provider === props.provider))
 const visibleIds = computed(() => new Set(byProvider.value.map(e => e.id)))
+
+// 联动聚焦：点击接口卡片或项目排行可单独查看其趋势与累计，再点或按 Esc 恢复。
+const apiFocus = reactive({ endpoint: '', project: '' })
+const focusedEndpoint = computed(() => apiFocus.endpoint ? byProvider.value.find(e => e.id === apiFocus.endpoint) || null : null)
+const hasApiFocus = computed(() => Boolean(focusedEndpoint.value || apiFocus.project))
+const focusApiTitle = computed(() => [focusedEndpoint.value?.name, apiFocus.project].filter(Boolean).join(' · '))
+function toggleApiFocus(key, val) { apiFocus[key] = apiFocus[key] === val ? '' : val }
+function clearApiFocus() { apiFocus.endpoint = ''; apiFocus.project = '' }
+function onApiKeydown(e) { if (e.key === 'Escape' && hasApiFocus.value) clearApiFocus() }
+onMounted(() => window.addEventListener('keydown', onApiKeydown))
+onUnmounted(() => window.removeEventListener('keydown', onApiKeydown))
+watch(() => props.provider, () => {
+  if (apiFocus.endpoint && !byProvider.value.some(e => e.id === apiFocus.endpoint)) apiFocus.endpoint = ''
+})
+
+const scopedCards = computed(() => focusedEndpoint.value ? [focusedEndpoint.value] : byProvider.value)
+const focusedUsageAll = computed(() => store.cardUsage.value.filter(u => {
+  if (!visibleIds.value.has(u.endpoint_id)) return false
+  if (apiFocus.endpoint && u.endpoint_id !== apiFocus.endpoint) return false
+  if (apiFocus.project && (u.project || '未分配') !== apiFocus.project) return false
+  return true
+}))
+const focusApiStats = computed(() => {
+  const list = focusedUsageAll.value
+  const months = [...new Set(list.map(u => u.month))].sort()
+  const reqRows = list.filter(u => u.requests != null)
+  return {
+    cost: sumByCurrency(list, u => u.cost),
+    tokens: store.tokens(list),
+    monthCount: months.length,
+    range: months.length ? `${months[0]} ~ ${months.at(-1)}` : '',
+    requests: reqRows.length ? reqRows.reduce((n, u) => n + (u.requests || 0), 0) : null,
+    records: list.length
+  }
+})
 const keyword = ref('')
 const status = ref('使用中')
 const statusTabs = computed(() => [
@@ -228,9 +312,11 @@ const trend = computed(() => {
   const convertAll = !!props.displayCurrency
   return Array.from({ length: 6 }, (_, i) => {
     const m = shiftMonth(props.month, i - 5)
-    const parts = byProvider.value.map(e => ({
+    const parts = scopedCards.value.map(e => ({
       id: e.id, name: e.name, provider: e.provider,
-      cost: cardRows(e.id, m).filter(u => convertAll || u.currency === currency.value).reduce((n, u) => n + convertAmount(u.cost || 0, u.currency, currency.value, props.fxRates), 0)
+      cost: cardRows(e.id, m)
+        .filter(u => (!apiFocus.project || (u.project || '未分配') === apiFocus.project) && (convertAll || u.currency === currency.value))
+        .reduce((n, u) => n + convertAmount(u.cost || 0, u.currency, currency.value, props.fxRates), 0)
     })).filter(x => x.cost > 0)
     return { month: m, parts, total: Math.round(parts.reduce((n, x) => n + x.cost, 0) * 100) / 100 }
   })
@@ -240,7 +326,7 @@ const barHeight = v => !v || !peak.value ? '0%' : Math.max(3, 100 * v / peak.val
 
 const projectRank = computed(() => {
   const map = new Map()
-  for (const u of store.cardUsage.value.filter(x => x.month === props.month && visibleIds.value.has(x.endpoint_id))) {
+  for (const u of store.cardUsage.value.filter(x => x.month === props.month && visibleIds.value.has(x.endpoint_id) && (!apiFocus.endpoint || x.endpoint_id === apiFocus.endpoint))) {
     const name = u.project || '未分配'
     if (!map.has(name)) map.set(name, [])
     map.get(name).push(u)
@@ -420,8 +506,35 @@ h3, h4, p { margin: 0; }
 .topups { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .topups li { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; background: #fafbfd; font-size: 13px; }
 .topups li span:nth-child(3) { flex: 1; color: #64748b; font-size: 12px; }
+.title-focus { color: #4f46e5; font-weight: 600; }
+.focus-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 14px; border-radius: 14px; background: #eef2ff; border: 1px solid #c7d2fe; font-size: 13px; }
+.focus-tag { font-size: 12px; font-weight: 700; color: #4338ca; padding: 2px 8px; border-radius: 6px; background: #e0e7ff; }
+.focus-pill { display: inline-flex; align-items: center; gap: 6px; border: 1px solid #a5b4fc; background: #fff; color: #1e1b4b; padding: 4px 10px; border-radius: 999px; font-size: 12px; transition: all .15s; }
+.focus-pill:hover { border-color: #6366f1; background: #f5f3ff; }
+.focus-pill em { font-style: normal; color: #64748b; }
+.focus-pill b { font-weight: 600; }
+.focus-pill i { font-style: normal; color: #94a3b8; font-size: 14px; line-height: 1; }
+.focus-pill:hover i { color: #ef4444; }
+.focus-clear { margin-left: auto; border: 1px solid #c7d2fe; background: #fff; color: #4338ca; padding: 4px 12px; border-radius: 8px; font-size: 12px; font-weight: 600; transition: all .15s; }
+.focus-clear:hover { background: #4f46e5; border-color: #4f46e5; color: #fff; }
+.focus-clear em { font-style: normal; opacity: .65; margin-left: 4px; font-size: 11px; }
+.focus-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; padding: 14px 18px; border-radius: 16px; background: linear-gradient(135deg, #f8fafc, #eef2ff); border: 1px solid #dbe4ff; }
+.fs-item { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.fs-item span { font-size: 12px; color: var(--mute); }
+.fs-item strong { font-size: 19px; font-weight: 700; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fs-item small { font-size: 11px; color: #64748b; }
+.clickable-card { cursor: pointer; }
+.clickable-card.focused { border-color: var(--c); box-shadow: 0 0 0 2px color-mix(in srgb, var(--c) 25%, transparent), 0 10px 24px rgba(15,23,42,.08); }
+.clickable-card.dimmed { opacity: .48; }
+.clickable-card.dimmed:hover { opacity: .88; }
+.tag-focus { color: #fff; background: #4f46e5; }
+.rank li.clickable-row { cursor: pointer; padding: 6px 8px; margin: -6px -8px; border-radius: 10px; transition: background .15s, opacity .15s, box-shadow .15s; }
+.rank li.clickable-row:hover { background: var(--bg); }
+.rank li.clickable-row.focused { background: #eef2ff; box-shadow: inset 0 0 0 1px #c7d2fe; }
+.rank li.clickable-row.dimmed { opacity: .45; }
+.rank li.clickable-row.dimmed:hover { opacity: .85; }
 @media (max-width: 1100px) { .grid { grid-template-columns: minmax(0, 1fr); } .span-2 { grid-column: auto; } }
-@media (max-width: 640px) { .row, .row.four { grid-template-columns: minmax(0, 1fr); } .row .wide { grid-column: auto; } .search { width: 100%; } .tiles { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 640px) { .row, .row.four { grid-template-columns: minmax(0, 1fr); } .row .wide { grid-column: auto; } .search { width: 100%; } .tiles { grid-template-columns: minmax(0, 1fr); } .focus-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 </style>
 
 <style>

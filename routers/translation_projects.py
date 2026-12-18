@@ -7,6 +7,7 @@ from io import BytesIO
 from urllib.parse import quote
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError, DatabaseError
 
@@ -245,6 +246,24 @@ def get_language_variants():
     return get_searchable_language_variants()
 
 
+def _creation_result(db, user_id, key):
+    existing = db.query(TranslationProject).filter_by(idempotency_key=key).first()
+    if not existing:
+        return None
+    if existing.created_by != user_id:
+        raise HTTPException(409, '该创建请求不属于当前账号')
+    return get_translation_project(db, existing.id)
+
+
+@router.get('/creation-result', response_model=Optional[TranslationProjectResponse])
+def creation_result(
+    idempotency_key: str = Header(..., alias='X-Idempotency-Key', min_length=8, max_length=128),
+    db: Session = Depends(get_db),
+    current_user: AppUser = Depends(get_current_user),
+):
+    return _creation_result(db, current_user.id, idempotency_key)
+
+
 @router.post("/", response_model=TranslationProjectResponse, status_code=status.HTTP_201_CREATED)
 def create_project_endpoint(
     project: TranslationProjectCreate,
@@ -254,27 +273,30 @@ def create_project_endpoint(
         default=None, alias="X-Idempotency-Key", min_length=8, max_length=128,
     ),
 ):
-    if idempotency_key:
-        existing = db.query(TranslationProject).filter(
-            TranslationProject.idempotency_key == idempotency_key
-        ).first()
-        if existing:
-            return get_translation_project(db, existing.id)
-    try:
+    def save_once():
+        if idempotency_key:
+            # 每次事务重试都重新检查。并发请求不能再次进入子单创建流程。
+            if db.get_bind().dialect.name == 'postgresql':
+                acquired = db.scalar(text("SELECT pg_try_advisory_xact_lock(hashtextextended(:key, 0))"),
+                                     {'key': 'translation-create:' + idempotency_key})
+                if not acquired:
+                    raise HTTPException(409, '同一次项目创建仍在处理中，请保留草稿稍后核对')
+            existing = _creation_result(db, current_user.id, idempotency_key)
+            if existing:
+                return existing
         project_to_create = project.model_copy(update={"created_by": current_user.id})
-        return _save_with_lock_retry(db, lambda: create_translation_project(
-            db=db, project=project_to_create, idempotency_key=idempotency_key,
-        ))
+        return create_translation_project(db=db, project=project_to_create, idempotency_key=idempotency_key)
+
+    try:
+        return _save_with_lock_retry(db, save_once)
     except HTTPException:
         raise
     except IntegrityError as e:
         db.rollback()
         if idempotency_key:
-            existing = db.query(TranslationProject).filter(
-                TranslationProject.idempotency_key == idempotency_key
-            ).first()
+            existing = _creation_result(db, current_user.id, idempotency_key)
             if existing:
-                return get_translation_project(db, existing.id)
+                return existing
         logger.exception("创建笔译项目时触发数据库约束")
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

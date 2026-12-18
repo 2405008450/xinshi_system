@@ -28,7 +28,15 @@ export function useBusinessNumber(options) {
     timer=setInterval(()=>{void renew()},60000)
     return pending
   }
+  // 提交事务已经锁定编号。仅暂停后台续期，保留凭证供请求拦截器使用。
+  let pausedLease = null
+  function pauseRenewal(){
+    const item = lease
+    pausedLease = item
+    return () => { if(pausedLease === item) pausedLease = null }
+  }
   async function renew(){
+    if(lease && pausedLease === lease)return false
     if(!options.active()||!options.kind()||!localStorage.getItem('user_id'))return false
     if(request)return request
     if(!lease)return acquire()
@@ -109,5 +117,5 @@ export function useBusinessNumber(options) {
   window.addEventListener('storage',accountChanged)
   onBeforeUnmount(()=>{release();window.removeEventListener('pagehide',release);window.removeEventListener('auth-session-clearing',logout);window.removeEventListener('storage',accountChanged);window.removeEventListener('focus',resume);window.removeEventListener('online',resume);document.removeEventListener('visibilitychange',resume)})
   async function ensure(){if(!options.active()||!options.kind())return true;const valid=await renew();return Boolean(valid&&lease)&&lease.owner===localStorage.getItem('user_id')&&!error.value}
-  return {error,ensure,skip,headers:()=>lease?{'X-Business-Number-Leases':JSON.stringify([lease.token])}:{}}
+  return {error,ensure,skip,pauseRenewal,headers:()=>lease?{'X-Business-Number-Leases':JSON.stringify([lease.token])}:{}}
 }

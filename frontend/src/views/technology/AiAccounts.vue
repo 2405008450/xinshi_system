@@ -4,11 +4,44 @@
       <span>{{ store.error.value }}</span><button type="button" @click="store.loadAccounts()">重试</button>
     </div>
 
+    <div v-if="hasAccountFocus" class="focus-bar" role="region" aria-label="当前聚焦筛选">
+      <span class="focus-tag">已聚焦</span>
+      <button v-if="focusedAccount" type="button" class="focus-pill" @click="toggleAccountFocus(focusedAccount.id)">
+        <em>订阅账号</em><b>{{ focusedAccount.plan_name }}（{{ focusedAccount.provider }}）</b><i aria-hidden="true">×</i>
+      </button>
+      <button v-if="focusedPayer" type="button" class="focus-pill" @click="togglePayerFocus(focusedPayer)">
+        <em>付款人</em><b>{{ focusedPayer }}</b><i aria-hidden="true">×</i>
+      </button>
+      <button type="button" class="focus-clear" @click="clearAccountFocus">恢复全部视角 <em>Esc</em></button>
+    </div>
+
+    <section v-if="hasAccountFocus" class="focus-summary">
+      <div class="fs-item">
+        <span>窗口累计已记账</span>
+        <strong :title="moneyList(focusAccountStats.billed)">{{ focusAccountStats.billed.length ? showMoney(focusAccountStats.billed) : '—' }}</strong>
+        <small>{{ focusAccountStats.billCount }} 笔账单{{ focusAccountStats.range ? ` · ${focusAccountStats.range}` : '' }}</small>
+      </div>
+      <div class="fs-item">
+        <span>当前预估月费</span>
+        <strong>{{ focusAccountStats.monthly.length ? showMoney(focusAccountStats.monthly) : '—' }}</strong>
+        <small>{{ scopedAccounts.filter(a => a.status === '使用中').length }} 个使用中账号</small>
+      </div>
+      <div class="fs-item">
+        <span>{{ focusedAccount ? '订阅期间' : '涉及账号' }}</span>
+        <strong>{{ focusedAccount ? (focusedAccount.start_date || '未填') : `${scopedAccounts.length} 个` }}</strong>
+        <small v-if="focusedAccount">{{ focusedAccount.end_date ? `至 ${focusedAccount.end_date}` : '至今' }} {{ periodLength(focusedAccount) }}</small>
+        <small v-else>{{ [...new Set(scopedAccounts.map(a => a.provider))].join('、') }}</small>
+      </div>
+    </section>
+
     <div class="grid">
       <!-- 月费趋势 -->
       <section class="card span-2">
         <header class="card-head">
-          <div><h3>月费趋势（{{ feeTrendRangeLabel }}）</h3><p>点击柱形切换当前查看月份，坐标窗口保持稳定；实色为已录入账单，斜纹为预估月费</p></div>
+          <div>
+            <h3>月费趋势（{{ feeTrendRangeLabel }}）<span v-if="hasAccountFocus" class="title-focus">· {{ focusAccountTitle }}</span></h3>
+            <p>点击柱形切换查看月份，点击下方账号卡片或右侧付款人可单独聚焦该项；实色为已录入账单，斜纹为预估月费</p>
+          </div>
           <div class="head-tools">
             <div class="legend"><span><i class="lg-act"></i>已记账</span><button type="button" class="lg-toggle" :class="{ off: !showEstimate }" :title="showEstimate ? '点击隐藏预估，只看已录入的账单' : '点击显示预估月费'" @click="toggleEstimate"><i class="lg-est"></i>预估</button></div>
             <div v-if="!displayCurrency && currencies.length > 1" class="seg">
@@ -68,9 +101,15 @@
 
       <!-- 付款人 -->
       <section class="card">
-        <header class="card-head"><div><h3>付款人与支付方式</h3><p>按当前使用中账号的预估月费折算（不随月份变化）</p></div></header>
+        <header class="card-head"><div><h3>付款人与支付方式</h3><p>点击付款人可单独聚焦 · 按当前使用中账号折算</p></div></header>
         <ul v-if="payers.length" class="payers">
-          <li v-for="p in payers" :key="p.name">
+          <li
+            v-for="p in payers"
+            :key="p.name"
+            class="clickable-row"
+            :class="{ focused: focusedPayer === p.name, dimmed: focusedPayer && focusedPayer !== p.name }"
+            @click="togglePayerFocus(p.name)"
+          >
             <span class="avatar" :style="{ background: avatarColor(p.name) }">{{ p.name === '未登记' ? '?' : p.name.slice(-2) }}</span>
             <div class="payer-body">
               <div class="payer-line"><strong>{{ p.name }}</strong><b>{{ showMoney(p.totals) }}</b></div>
@@ -89,7 +128,7 @@
               <button type="button" role="tab" :aria-selected="listMode === 'accounts'" :class="{ on: listMode === 'accounts' }" @click="listMode = 'accounts'">订阅账号<span>{{ filtered.length }}</span></button>
               <button type="button" role="tab" :aria-selected="listMode === 'bills'" :class="{ on: listMode === 'bills' }" @click="listMode = 'bills'">{{ monthLabel }}账单明细<span>{{ monthBillRows.length }}</span></button>
             </div>
-            <p v-if="listMode === 'accounts'">当前查看 {{ fullMonthLabel }} 记账状态（卡片底部）</p>
+            <p v-if="listMode === 'accounts'">当前查看 {{ fullMonthLabel }} 记账状态 · 点击账号卡片可单独聚焦月费趋势，再点恢复</p>
             <p v-else>{{ fullMonthLabel }}已录入 {{ monthBillRows.length }} 笔账单 · 合计 {{ showMoney(monthBillsTotal) }}（点击任意行可编辑）</p>
           </div>
           <div class="tools">
@@ -154,21 +193,29 @@
         </div>
         <div v-else-if="!filtered.length" class="mini-empty">没有符合条件的账号</div>
         <div v-else class="tiles">
-          <article v-for="a in filtered" :key="a.id" class="tile" :class="{ off: a.status !== '使用中' }" :style="{ '--c': providerColor(a.provider) }">
+          <article
+            v-for="a in filtered"
+            :key="a.id"
+            class="tile clickable-card"
+            :class="{ off: a.status !== '使用中', focused: focusedAccountId === a.id, dimmed: (focusedAccountId && focusedAccountId !== a.id) || (focusedPayer && (a.payer_name || '未登记') !== focusedPayer) }"
+            :style="{ '--c': providerColor(a.provider) }"
+            @click="toggleAccountFocus(a.id)"
+          >
             <header>
               <span class="logo">{{ initials(a.provider) }}</span>
               <div class="tile-name"><strong :title="a.plan_name">{{ a.plan_name }}</strong><small>{{ a.provider }}{{ a.seats > 1 ? ` · ${a.seats} 席` : '' }}</small></div>
+              <span v-if="focusedAccountId === a.id" class="tag tag-focus">已聚焦</span>
               <span class="tag" :class="a.status === '使用中' ? 'tag-on' : 'tag-off'">{{ a.status }}</span>
-              <button type="button" class="icon-btn" title="编辑" @click="openEditor(a)">✎</button>
+              <button type="button" class="icon-btn" title="编辑" @click.stop="openEditor(a)">✎</button>
             </header>
 
-            <dl class="cred">
-              <div><dt>账号</dt><dd><span class="mono" :title="a.account">{{ a.account }}</span><button type="button" class="mini" @click="copy(a.account, '账号')">复制</button></dd></div>
+            <dl class="cred" @click.stop>
+              <div><dt>账号</dt><dd><span class="mono" :title="a.account">{{ a.account }}</span><button type="button" class="mini" @click.stop="copy(a.account, '账号')">复制</button></dd></div>
               <div><dt>密码</dt><dd>
                 <span class="mono">{{ shown[a.id] ? store.passwords[a.id] || '（未填写）' : (a.has_password ? '••••••••••' : '（未填写）') }}</span>
                 <template v-if="a.has_password">
-                  <button type="button" class="mini" @click="toggle(a)">{{ shown[a.id] ? '隐藏' : '显示' }}</button>
-                  <button type="button" class="mini" @click="copyPassword(a)">复制</button>
+                  <button type="button" class="mini" @click.stop="toggle(a)">{{ shown[a.id] ? '隐藏' : '显示' }}</button>
+                  <button type="button" class="mini" @click.stop="copyPassword(a)">复制</button>
                 </template>
               </dd></div>
               <div><dt>登录</dt><dd><span class="pill">{{ a.login_method }}</span><span v-if="a.verification" class="pill pill-2fa" :title="a.verification">🔐 {{ a.verification }}</span></dd></div>
@@ -209,10 +256,10 @@
               <span v-else-if="store.isPending(a.id)">{{ monthLabel }}待记账，预估 {{ showSingle(a.monthly_fee, a.currency) }}</span>
               <span v-else-if="store.isInPeriod(a.id)">{{ monthLabel }}未填预估月费</span>
               <span v-else>{{ a.status === '已停用' ? '已停用' : `${monthLabel}不在订阅期内` }}</span>
-              <span class="charge-actions">
-                <button type="button" class="mini" @click="openHistory(a)">套餐与账单</button>
-                <button v-if="store.billsOf(a.id).length === 1" type="button" class="mini" @click="openBill(a, store.billsOf(a.id)[0])">改账</button>
-                <button v-if="store.isInPeriod(a.id) || store.billsOf(a.id).length" type="button" class="mini" :class="{ strong: chargeState(a) === 'todo' }" @click="openBill(a)">{{ store.billsOf(a.id).length && !store.isPending(a.id) ? '＋记账' : '记账' }}</button>
+              <span class="charge-actions" @click.stop>
+                <button type="button" class="mini" @click.stop="openHistory(a)">套餐与账单</button>
+                <button v-if="store.billsOf(a.id).length === 1" type="button" class="mini" @click.stop="openBill(a, store.billsOf(a.id)[0])">改账</button>
+                <button v-if="store.isInPeriod(a.id) || store.billsOf(a.id).length" type="button" class="mini" :class="{ strong: chargeState(a) === 'todo' }" @click.stop="openBill(a)">{{ store.billsOf(a.id).length && !store.isPending(a.id) ? '＋记账' : '记账' }}</button>
               </span>
             </footer>
           </article>
@@ -285,7 +332,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import AppForm from '@/components/common/AppForm.vue'
 import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'
@@ -320,6 +367,42 @@ const keyword = ref('')
 const status = ref('使用中')
 const byProvider = computed(() => store.accounts.value.filter(a => !props.provider || a.provider === props.provider))
 const accountMap = computed(() => new Map(store.accounts.value.map(a => [a.id, a])))
+
+// 联动聚焦：点击账号卡片或付款人可单独查看其月费趋势与明细，再点或按 Esc 恢复。
+const focusedAccountId = ref('')
+const focusedPayer = ref('')
+const focusedAccount = computed(() => focusedAccountId.value ? accountMap.value.get(focusedAccountId.value) || null : null)
+const hasAccountFocus = computed(() => Boolean(focusedAccount.value || focusedPayer.value))
+const focusAccountTitle = computed(() => [
+  focusedAccount.value ? focusedAccount.value.plan_name : '',
+  focusedPayer.value ? `付款人 ${focusedPayer.value}` : ''
+].filter(Boolean).join(' · '))
+function toggleAccountFocus(id) { focusedAccountId.value = focusedAccountId.value === id ? '' : id }
+function togglePayerFocus(name) { focusedPayer.value = focusedPayer.value === name ? '' : name }
+function clearAccountFocus() { focusedAccountId.value = ''; focusedPayer.value = '' }
+function onAccountKeydown(e) { if (e.key === 'Escape' && hasAccountFocus.value) clearAccountFocus() }
+onMounted(() => window.addEventListener('keydown', onAccountKeydown))
+onUnmounted(() => window.removeEventListener('keydown', onAccountKeydown))
+watch(() => props.provider, () => {
+  if (focusedAccount.value && props.provider && focusedAccount.value.provider !== props.provider) focusedAccountId.value = ''
+})
+
+const scopedAccounts = computed(() => byProvider.value.filter(a => {
+  if (focusedAccountId.value && a.id !== focusedAccountId.value) return false
+  if (focusedPayer.value && (a.payer_name || '未登记') !== focusedPayer.value) return false
+  return true
+}))
+const scopedAccountIds = computed(() => new Set(scopedAccounts.value.map(a => a.id)))
+const focusAccountStats = computed(() => {
+  const charges = store.charges.value.filter(c => scopedAccountIds.value.has(c.account_id))
+  const months = [...new Set(charges.map(c => c.month))].sort()
+  return {
+    billed: sumByCurrency(charges, signedAmount),
+    billCount: charges.length,
+    range: months.length ? `${months[0]} ~ ${months.at(-1)}` : '',
+    monthly: sumByCurrency(scopedAccounts.value.filter(a => a.status === '使用中' && a.monthly_fee != null), a => a.monthly_fee)
+  }
+})
 const statusTabs = computed(() => [
   { value: '使用中', label: '使用中', count: byProvider.value.filter(a => a.status === '使用中').length },
   { value: '已停用', label: '已停用', count: byProvider.value.filter(a => a.status === '已停用').length },
@@ -340,7 +423,7 @@ const chargeState = a => {
 }
 const monthBillRows = computed(() => {
   return store.monthCharges.value
-    .filter(c => accountIds.value.has(c.account_id))
+    .filter(c => scopedAccountIds.value.has(c.account_id))
     .map(bill => ({ bill, account: accountMap.value.get(bill.account_id) }))
     .sort((a, b) => (b.bill.bill_date || b.bill.month).localeCompare(a.bill.bill_date || a.bill.month) || b.bill.id - a.bill.id)
 })
@@ -362,16 +445,15 @@ const currency = computed({
   get: () => props.displayCurrency || (currencies.value.includes(currencyPick.value) ? currencyPick.value : currencies.value[0]),
   set: v => { currencyPick.value = v }
 })
-const accountIds = computed(() => new Set(byProvider.value.map(a => a.id)))
 const feeTrend = computed(() => {
   const now = currentMonth()
   const convertAll = !!props.displayCurrency
   return Array.from({ length: 6 }, (_, i) => {
     const m = shiftMonth(effectiveTrendEnd.value, i - 5)
-    const list = store.charges.value.filter(c => c.month === m && accountIds.value.has(c.account_id) && (convertAll || c.currency === currency.value))
+    const list = store.charges.value.filter(c => c.month === m && scopedAccountIds.value.has(c.account_id) && (convertAll || c.currency === currency.value))
     const actual = list.reduce((n, c) => n + convertAmount(signedAmount(c), c.currency, currency.value, props.fxRates), 0)
     // 订阅期间内、当月还没有「订阅」账单的账号，按月费预估。
-    const estimated = showEstimate.value ? byProvider.value.filter(a => (convertAll || a.currency === currency.value) && a.monthly_fee != null && activeInMonth(a, m, now) && !store.hasSubscriptionBillIn(a.id, m)) : []
+    const estimated = showEstimate.value ? scopedAccounts.value.filter(a => (convertAll || a.currency === currency.value) && a.monthly_fee != null && activeInMonth(a, m, now) && !store.hasSubscriptionBillIn(a.id, m)) : []
     const expected = estimated.reduce((n, a) => n + convertAmount(a.monthly_fee, a.currency, currency.value, props.fxRates), 0)
     return { month: m, future: m > now, actual: Math.round(actual * 100) / 100, expected: Math.round(expected * 100) / 100, bills: list.length, estimated: estimated.length }
   })
@@ -398,7 +480,7 @@ function afterBillRemoved(bill) {
 const detailExpanded = ref(false)
 const monthDetail = computed(() => {
   const now = currentMonth()
-  const rows = byProvider.value.map(account => {
+  const rows = scopedAccounts.value.map(account => {
     const bills = store.charges.value.filter(c => c.account_id === account.id && c.month === props.month)
     const hasSub = bills.some(c => c.kind === '订阅')
     const estimate = showEstimate.value && !hasSub && account.monthly_fee != null && activeInMonth(account, props.month, now) ? account.monthly_fee : null
@@ -751,8 +833,36 @@ h3, h4, h5, p { margin: 0; }
 .charge-head { display: flex; flex-direction: column; gap: 2px; margin-bottom: 12px; padding: 10px 12px; border-radius: 10px; background: #f6f7fb; }
 .charge-head span { font-size: 12px; color: #64748b; }
 
+.title-focus { color: #4f46e5; font-weight: 600; }
+.focus-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 14px; border-radius: 14px; background: #eef2ff; border: 1px solid #c7d2fe; font-size: 13px; }
+.focus-tag { font-size: 12px; font-weight: 700; color: #4338ca; padding: 2px 8px; border-radius: 6px; background: #e0e7ff; }
+.focus-pill { display: inline-flex; align-items: center; gap: 6px; border: 1px solid #a5b4fc; background: #fff; color: #1e1b4b; padding: 4px 10px; border-radius: 999px; font-size: 12px; transition: all .15s; }
+.focus-pill:hover { border-color: #6366f1; background: #f5f3ff; }
+.focus-pill em { font-style: normal; color: #64748b; }
+.focus-pill b { font-weight: 600; }
+.focus-pill i { font-style: normal; color: #94a3b8; font-size: 14px; line-height: 1; }
+.focus-pill:hover i { color: #ef4444; }
+.focus-clear { margin-left: auto; border: 1px solid #c7d2fe; background: #fff; color: #4338ca; padding: 4px 12px; border-radius: 8px; font-size: 12px; font-weight: 600; transition: all .15s; }
+.focus-clear:hover { background: #4f46e5; border-color: #4f46e5; color: #fff; }
+.focus-clear em { font-style: normal; opacity: .65; margin-left: 4px; font-size: 11px; }
+.focus-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding: 14px 18px; border-radius: 16px; background: linear-gradient(135deg, #f8fafc, #eef2ff); border: 1px solid #dbe4ff; }
+.fs-item { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.fs-item span { font-size: 12px; color: var(--mute); }
+.fs-item strong { font-size: 19px; font-weight: 700; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fs-item small { font-size: 11px; color: #64748b; }
+.clickable-card { cursor: pointer; }
+.clickable-card.focused { border-color: var(--c); box-shadow: 0 0 0 2px color-mix(in srgb, var(--c) 25%, transparent), 0 10px 24px rgba(15,23,42,.08); }
+.clickable-card.dimmed { opacity: .48; }
+.clickable-card.dimmed:hover { opacity: .88; }
+.tag-focus { color: #fff; background: #4f46e5; }
+.payers li.clickable-row { cursor: pointer; padding: 6px 8px; margin: -6px -8px; border-radius: 10px; transition: background .15s, opacity .15s, box-shadow .15s; }
+.payers li.clickable-row:hover { background: var(--bg); }
+.payers li.clickable-row.focused { background: #eef2ff; box-shadow: inset 0 0 0 1px #c7d2fe; }
+.payers li.clickable-row.dimmed { opacity: .45; }
+.payers li.clickable-row.dimmed:hover { opacity: .85; }
+
 @media (max-width: 1100px) { .grid { grid-template-columns: minmax(0, 1fr); } .span-2 { grid-column: auto; } }
-@media (max-width: 640px) { .row { grid-template-columns: minmax(0, 1fr); } .search { width: 100%; } .tiles { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 640px) { .row { grid-template-columns: minmax(0, 1fr); } .search { width: 100%; } .tiles { grid-template-columns: minmax(0, 1fr); } .focus-summary { grid-template-columns: minmax(0, 1fr); } }
 </style>
 
 <style>

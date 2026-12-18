@@ -21,5 +21,22 @@ test('笔译保存独立等待120秒；创建超时重试沿用同一个幂等�
   await api.updateProject('p1',{projectName:'更新.docx',optionalField:undefined,initialSubOrderDetails:{'001':{translatorId:undefined,languagePair:'中文→韩语'}}})
   assert.equal(calls[2][2].timeout,120000);assert.equal(calls[2][1].project_name,'更新.docx')
   assert.equal(calls[2][1].initial_sub_order_details['001'].language_pair,'中文→韩语')
+  for (const failure of [{code:'ECONNABORTED'}, {response:{status:504}}]) {
+    let writes=0, checks=0
+    const key='restored-creation-key'
+    harness.api.post=async()=>{writes++;throw failure}
+    harness.api.get=async(url,config)=>{
+      checks++
+      assert.equal(url,'/projects/translation/creation-result')
+      assert.equal(config.headers['X-Idempotency-Key'],key)
+      return {id:'original', order_no:'TP-261217-017'}
+    }
+    let checking=false
+    const recovered=await api.createWithRecovery(payload,key,()=>{checking=true})
+    assert.equal(recovered.orderNo,'TP-261217-017')
+    assert.equal(checking,true)
+    assert.equal(writes,1)
+    assert.equal(checks,1)
+  }
  }finally{delete globalThis.__translationSaveHarness}
 })

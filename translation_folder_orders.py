@@ -184,7 +184,7 @@ def inspect_tree(root_path):
     except OSError as exc:raise ValueError('无法读取共享目录，请核对路径和访问权限') from exc
     return {'storage_path':normalized,'folder_entries':entries}
 
-def import_folders(db,payload,actor,idempotency_key=None,*,commit=True,update_root=True):
+def import_folders(db,payload,actor,idempotency_key=None,*,commit=True,update_root=True,pending_details=None):
     from schemas import TranslationSubOrderCreate
     from crud import _create_sub_order_in_transaction
     from translation_direction_service import next_number
@@ -243,20 +243,33 @@ def import_folders(db,payload,actor,idempotency_key=None,*,commit=True,update_ro
                 owners[relative]=owner;created.append(owner)
         parent=owners[relative]
         parent_number=parent.sub_order_no if isinstance(parent,TranslationSubOrder) else root.order_no
+        orders = []
+        seen_files = {row.sub_project_name.casefold() for row in existing
+                      if row.sub_order_no.rsplit('.', 1)[0] == parent_number and row.sub_project_name}
         for name in files:
             path=ntpath.join(payload.root_path,*relative.split('/')[1:],name)
             if payload.source_kind=='manifest':path=validate_managed_path(path)
-            if any(row.sub_order_no.rsplit('.',1)[0]==parent_number and row.sub_project_name.casefold()==name.casefold() for row in existing):
+            if name.casefold() in seen_files:
                 skipped.append({'name':path,'reason':'该层已有同名文件订单'});continue
+            seen_files.add(name.casefold())
             counted = file_counts.get((relative, name))
             values = counted.values if counted else None
             order = TranslationSubOrderCreate(
-                parent_project_id=root.id, sub_order_no=next_number(db, root, parent),
+                parent_project_id=root.id,
                 sub_project_name=name, network_file_path=path, created_by=actor,
                 certificate=counted.certificate if counted else None,
                 word_count_matrix={'company': values} if values is not None else {},
             )
-            owner = _create_sub_order_in_transaction(db, order)
+            orders.append((order, values))
+        from crud import _new_file_batch
+        batch = (_new_file_batch(db, root, parent, [o for o, _ in orders], pending_details)
+                 if pending_details is not None else None)
+        for index, (order, values) in enumerate(orders):
+            if batch:
+                owner = batch[index]
+            else:
+                order.sub_order_no = next_number(db, root, parent)
+                owner = _create_sub_order_in_transaction(db, order)
             if order.certificate and order.certificate.identity_split:
                 pending_certificates.append((owner, order.certificate))
             if values is not None:

@@ -2861,12 +2861,21 @@ def create_translation_project(
     inherit_translation(db,db_project,project.created_by)
     _append_selected_source_files(db, db_project, project.selected_source_files, project.created_by)
     auto_created = 0
+    pending_details = dict(project.initial_sub_order_details)
     if project.initial_folder_import:
         from translation_folder_orders import FolderImport, import_folders
-        import_folders(db, FolderImport(parent_project_id=db_project.id, **project.initial_folder_import.model_dump()), project.created_by, commit=False, update_root=False)
+        import_folders(db, FolderImport(parent_project_id=db_project.id, **project.initial_folder_import.model_dump()), project.created_by, commit=False, update_root=False, pending_details=pending_details)
         db.expire(db_project, ["sub_orders"])
     initial_offset = max((int(row.sub_order_no.rsplit(".",1)[-1]) for row in db_project.sub_orders if row.sub_order_no.count(".")==1), default=0) if project.initial_folder_import else 0
-    for index, name in enumerate(project.initial_sub_order_names, initial_offset+1):
+    names = project.initial_sub_order_names
+    if names and not initial_offset and not project.selected_source_files:
+        orders = [TranslationSubOrderCreate(parent_project_id=db_project.id, sub_project_name=name,
+                  created_by=project.created_by, language_pair=db_project.language_pair,
+                  priority=db_project.priority, customer_deadline_time=db_project.customer_deadline_time)
+                  for name in names]
+        if _new_file_batch(db, db_project, db_project, orders, pending_details):
+            names = []
+    for index, name in enumerate(names, initial_offset+1):
         initial_values = dict(project.initial_sub_order_details.get(f'{index:03d}', {}))
         initial_values.pop('sub_project_name', None)
         initial_child = _create_sub_order_in_transaction(db, TranslationSubOrderCreate(
@@ -2879,7 +2888,7 @@ def create_translation_project(
     if not project.initial_folder_import:
         auto_created += len(ensure_direction_children(db, db_project, project.created_by))
     from translation_project_submission import apply as apply_submission, apply_initial_details
-    auto_created += apply_initial_details(db, db_project, project.initial_sub_order_details,
+    auto_created += apply_initial_details(db, db_project, pending_details,
                                           split_imported_files=bool(project.initial_folder_import))
     from translation_identity_split import apply_initial
     auto_created += apply_initial(db, db_project, project.identity_certificate, initial_details, project.created_by)
@@ -4282,6 +4291,87 @@ def get_all_sub_orders(db: Session, skip: int = 0, limit: int = 200, sub_order_n
     sub_orders = q.offset(skip).limit(limit).all()
     _attach_manuscript_assignees(db, sub_orders=sub_orders)
     return sub_orders
+
+
+def _new_file_batch(db, root, parent, orders, pending):
+    """锁定母单后的空目录批量建单。复杂拆分、收费及旧编号池交给原流程。"""
+    from uuid import uuid4
+    from business_numbering import fresh_file_numbers
+    from translation_direction_service import directions
+    from translation_file_name_rules import normalize_single_file_name
+    from translation_order_inheritance import attach_creation_parent, initial_state
+    from translation_page_split import active_role
+    from word_count_service import save_created_entity_matrix
+    from workflow_crud import init_new_sub_order_workflows
+
+    if len(orders) < 2 or active_role(db, parent) or root.customer_charge_items or parent.customer_charge_items:
+        return None
+    if any(o.certificate or o.customer_charge_items or o.translator_id or o.folder_info
+           or o.sub_order_no or o.parent_sub_order_id for o in orders):
+        return None
+    attach_creation_parent(db, parent)
+    base = root.order_no if parent is root else parent.sub_order_no
+    if base.count('.') >= 4 or len(directions(parent.language_pair)) > 1:
+        return None
+    # 上级有继承字段改动时，仍由原流程按层级顺序应用覆盖项。
+    from translation_order_inheritance import FIELDS
+    ancestors = base[len(root.order_no)+1:].split('.')
+    if any(set(pending.get('.'.join(ancestors[:n]), {})).intersection(FIELDS)
+           for n in range(1, len(ancestors)+1)):
+        return None
+    prefix = base + '.'
+    prepared = []
+    consumed = []
+    for i, order in enumerate(orders, 1):
+        suffix = f'{prefix}{i:03d}'[len(root.order_no)+1:]
+        details = pending.get(suffix, {})
+        if (details.get('certificate') or details.get('translator_id') or details.get('customer_charge_items')
+                or 'sub_project_name' in details or 'language_pair' in details
+                or not details.keys() <= TranslationSubOrderCreate.model_fields.keys()):
+            return None
+        if details:
+            merged = {**order.model_dump(exclude_unset=True), **details}
+            for key in ('word_count_matrix', 'customer_charge_items'):
+                if merged.get(key) is None:
+                    merged[key] = getattr(order, key)
+            order = TranslationSubOrderCreate(**merged)
+            consumed.append(suffix)
+        if len(directions(order.language_pair)) > 1:
+            return None
+        prepared.append(order)
+    numbers = fresh_file_numbers(db, parent, prefix, len(orders))
+    if not numbers:
+        return None
+    from annotation_progress_time import business_now
+    created = business_now().replace(tzinfo=None)
+    languages = {}
+    rows = []
+    states = []
+    with db.no_autoflush:
+        for number, order in zip(numbers, prepared):
+            data = order.model_dump(exclude={'certificate', 'preserve_original_file', 'sub_order_no',
+                'word_count_matrix', 'customer_charge_items', 'folder_info', 'parent_sub_order_id',
+                'service_content', 'customer_requirement_professional', 'customer_requirement_special'})
+            data['sub_project_name'] = normalize_single_file_name(order.sub_project_name)
+            if order.language_pair not in languages:
+                languages[order.language_pair] = _normalize_catalog_language_pairs(db, order.language_pair)
+            data['language_pair'] = languages[order.language_pair]
+            row = TranslationSubOrder(id=uuid4(), sub_order_no=number, customer_charge_items=[],
+                                      created_at=created, updated_at=created, **data)
+            states.append(initial_state(db, row, parent, order))
+            rows.append(row)
+        db.add_all(rows)
+        db.flush()
+        db.add_all(states)
+        for row, order in zip(rows, prepared):
+            save_created_entity_matrix(db, 'suborder', row.id, order.word_count_matrix,
+                                       updated_by=order.created_by, new_batch=True)
+        db.flush()
+    init_new_sub_order_workflows(db, rows)
+    for suffix in consumed:
+        del pending[suffix]
+    db.expire(root, ['sub_orders'])
+    return rows
 
 
 def _create_sub_order_in_transaction(

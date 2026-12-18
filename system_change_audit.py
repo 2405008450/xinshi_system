@@ -65,6 +65,20 @@ def _insert_parameters(statement,parameters):
     if multi:return [{getattr(key,'name',str(key)):getattr(value,'value',value) for key,value in values.items()} for group in multi for values in group]
     return parameters
 
+def _snapshots(conn, table, columns, values):
+    """同一批单主键快照分块读取；复合键保持逐组精确匹配。"""
+    if len(columns) == 1 and len(values) > 1:
+        column = columns[0]
+        for offset in range(0, len(values), 500):
+            ids = [row[column.name] for row in values[offset:offset+500]]
+            result = conn.execute(select(table).where(column.in_(ids)))
+            yield from (dict(row) for row in result.mappings())
+    else:
+        for row in values:
+            query = select(table).where(and_(*(col == row[col.name] for col in columns)))
+            yield from (dict(item) for item in conn.execute(query).mappings())
+
+
 @event.listens_for(Engine,'before_execute')
 def capture_before(conn,statement,multiparams,params,execution_options):
     if conn.info.get('_change_audit_internal') or not isinstance(statement,(Insert,Update,Delete)):return
@@ -94,10 +108,13 @@ def capture_before(conn,statement,multiparams,params,execution_options):
                 target=list(matched.columns) if matched is not None else list(table.primary_key.columns)
             names=[getattr(column,'name',str(column)) for column in target]
             bound={getattr(key,'name',str(key)):getattr(value,'value',value) for key,value in (getattr(statement,'_values',None) or {}).items()}
+            candidates = []
             for parameters in _insert_parameters(statement,_parameters(multiparams,params)):
                 values={**bound,**parameters}
                 if names and all(values.get(name) is not None and name in table.c for name in names):
-                    previous.extend(dict(row) for row in conn.execute(select(table).where(and_(*(table.c[name]==values[name] for name in names)))).mappings())
+                    candidates.append(values)
+            if candidates:
+                previous.extend(_snapshots(conn, table, [table.c[name] for name in names], candidates))
         else:
             criteria=list(getattr(statement,'_where_criteria',()))
             for values in _parameters(multiparams,params):
@@ -128,10 +145,13 @@ def capture_after(conn,statement,multiparams,params,execution_options,result):
             except Exception:pass
             candidates=[*previous,*parameters]
         if not isinstance(statement,Delete):
+            identified = []
             for values in candidates:
                 if keys and all(values.get(key.name) is not None for key in keys):
-                    following.extend(dict(row) for row in conn.execute(select(table).where(and_(*(key==values[key.name] for key in keys)))).mappings())
+                    identified.append(values)
                 elif isinstance(statement,Insert):following.append(dict(values))
+            following.extend(_snapshots(conn, table, keys, identified))
+        audits = []
         def identity(value):return str(clean({key.name:value.get(key.name) for key in keys}))
         old={identity(value):value for value in previous};new={identity(value):value for value in following}
         for identity_key in old.keys()|new.keys():
@@ -139,7 +159,9 @@ def capture_after(conn,statement,multiparams,params,execution_options,result):
             if old.get(identity_key)==new.get(identity_key):continue
             fields=[key for key in (old.get(identity_key) or {}).keys()|(new.get(identity_key) or {}).keys() if (old.get(identity_key) or {}).get(key)!=(new.get(identity_key) or {}).get(key)]
             row_operation='update' if before is not None and after is not None else operation
-            conn.execute(SystemChangeAudit.__table__.insert().values(id=uuid4(),resource=table.name,record_key=identity_key,operation=row_operation,actor_id=actor['id'],actor_name=actor['name'],before=before,after=after,changed_fields=fields,occurred_at=now()))
+            audits.append(dict(id=uuid4(),resource=table.name,record_key=identity_key,operation=row_operation,actor_id=actor['id'],actor_name=actor['name'],before=before,after=after,changed_fields=fields,occurred_at=now()))
+        if audits:
+            conn.execute(SystemChangeAudit.__table__.insert(), audits)
     finally:conn.info['_change_audit_internal']=False
 
 @event.listens_for(Engine,'rollback')

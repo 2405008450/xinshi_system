@@ -266,3 +266,36 @@ test('汇率换算：同币种不折算，支持手动微调汇率后合并多�
   assert.equal(convertedMoneyList([{ amount: 10, currency: 'USD' }, { amount: 28, currency: 'CNY' }], 'CNY', rates), '¥100.00')
   assert.equal(convertedMoneyList([{ amount: 10, currency: 'USD' }, { amount: 28, currency: 'CNY' }], '', rates), '$10.00 + ¥28.00')
 })
+
+import { applyFocus, toggleFocus, hasFocus, metricOf, sumMetric, focusSummary } from '../src/views/technology/aiUsage.js'
+
+test('联动聚焦：多维度 AND、同值再点取消、except 保持自身列表完整', () => {
+  const rows = [
+    { month: '2026-11', provider: 'OpenRouter', resource: 'r1', project: 'A', channel: '官方', total: 100, cost: 1, currency: 'USD', requests: 5 },
+    { month: '2026-12', provider: 'Azure', resource: 'r2', project: 'A', channel: '中转', total: null, cost: 10, currency: 'USD', requests: 2 },
+    { month: '2026-12', provider: 'Azure', resource: 'r2', project: 'B', channel: '中转', total: null, cost: 4, currency: 'USD', requests: null }
+  ]
+  let focus = { provider: '', resource: '', project: '', channel: '' }
+  assert.ok(!hasFocus(focus))
+  assert.equal(applyFocus(rows, focus).length, 3)
+  focus = toggleFocus(focus, 'resource', 'r2')
+  assert.equal(applyFocus(rows, focus).length, 2)
+  focus = toggleFocus(focus, 'project', 'A')
+  assert.deepEqual(applyFocus(rows, focus).map(r => r.project), ['A'])
+  assert.equal(applyFocus(rows, focus, ['resource']).length, 2)
+  focus = toggleFocus(focus, 'resource', 'r2')
+  assert.equal(focus.resource, '')
+  assert.equal(metricOf(rows[1], 'token'), null)
+  assert.equal(metricOf(rows[1], 'cost', 'CNY', { CNY: 1, USD: 7 }), 70)
+  assert.equal(sumMetric(rows, 'token'), 100)
+  assert.equal(sumMetric(rows.slice(1), 'token'), null)
+  const s = focusSummary(rows.slice(1), { currency: 'USD', rates: { CNY: 1, USD: 7 } })
+  assert.equal(s.tokens, null)
+  assert.deepEqual(s.costs, [{ currency: 'USD', amount: 14 }])
+  assert.equal(s.requests, 2)
+  assert.equal(s.span, 1)
+  const all = focusSummary(rows, {})
+  assert.equal(all.first, '2026-11')
+  assert.equal(all.span, 2)
+  assert.equal(all.avgTokens, 50)
+})

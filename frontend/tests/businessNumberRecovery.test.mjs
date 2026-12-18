@@ -77,3 +77,17 @@ test('焦点/联网恢复共用续期请求，退出账号忽略迟到响应',as
 test('重新申请遇到暂时故障后仍会继续重试',async()=>{
  const h=await opened();h.tick();h.requests[1].reject({response:{status:409}});await flush();h.requests[2].reject(Error('数据库繁忙'));await flush();h.tick();assert.equal(h.requests[3].url,'/business-numbers/reserve');h.requests[3].resolve({token:'lease-c',number:'TP-261109-002'});await flush();assert.equal(h.result.error.value,'');assert.equal(h.model.projectName,'未保存内容')
 })
+
+test('保存时暂停定时和焦点续期，保留占用凭证，失败后恢复',async()=>{
+  const h=await opened()
+  const resume=h.result.pauseRenewal()
+  h.tick()
+  h.events.get('focus')()
+  await flush()
+  assert.equal(h.requests.length,1)
+  assert.equal(h.result.headers()['X-Business-Number-Leases'],'["lease-a"]')
+  resume()
+  h.tick()
+  assert.equal(h.requests[1].url,'/business-numbers/lease-a/heartbeat')
+  h.unmount()
+})

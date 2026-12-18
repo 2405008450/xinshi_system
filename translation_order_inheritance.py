@@ -111,6 +111,11 @@ def synchronize(db, context):
 
 
 def create_state(db, row, parent, payload):
+    db.add(initial_state(db, row, parent, payload))
+    db.flush()
+
+
+def initial_state(db, row, parent, payload):
     if not ready(db):
         raise ValueError('笔译订单继承表尚未初始化，请联系管理员')
     parent_values = values(parent) if isinstance(parent, TranslationProject) else {
@@ -122,10 +127,9 @@ def create_state(db, row, parent, payload):
         from translation_certificate_review import save_certificate
         own['certificate'] = save_certificate(db, 'suborder', row, supplied['certificate'])
         row.certificate = own['certificate']
-    db.add(TranslationOrderInheritance(sub_order_id=row.id, overrides=own))
     for field, value in {**parent_values, **own}.items():
         setattr(row, field, native(field, value))
-    db.flush()
+    return TranslationOrderInheritance(sub_order_id=row.id, overrides=own)
 
 
 def update_state(context, row, supplied, inherit_fields=()):

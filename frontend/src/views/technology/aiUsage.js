@@ -443,3 +443,56 @@ export function convertedMoneyList(list, targetCurrency, rates = DEFAULT_FX_RATE
   if (!targetCurrency) return moneyList(list)
   return moneyList(sumConverted(list, targetCurrency, rates))
 }
+
+// ---------- 联动聚焦（点击即筛选，再点恢复） ----------
+export const FOCUS_KEYS = ['provider', 'resource', 'project', 'channel']
+
+// focus 中非空的维度按 AND 组合；except 指定的维度不参与（用于让被聚焦的列表自身保持完整）。
+export function applyFocus(rows, focus, except = []) {
+  const active = Object.entries(focus || {}).filter(([k, v]) => v && !except.includes(k))
+  if (!active.length) return rows
+  return rows.filter(r => active.every(([k, v]) => (r[k] || '') === v))
+}
+
+export function toggleFocus(focus, key, value) {
+  return { ...focus, [key]: focus[key] === value ? '' : value }
+}
+
+export const hasFocus = focus => Object.values(focus || {}).some(Boolean)
+
+// 按指标取值：token 取 total（无则 null）；cost 取费用并折算到目标币种（无目标币种时按原币）。
+export function metricOf(row, metric, currency, rates = DEFAULT_FX_RATES) {
+  if (metric === 'cost') {
+    if (row.cost == null) return null
+    return currency ? convertAmount(row.cost, row.currency, currency, rates) : row.cost
+  }
+  return row.total ?? null
+}
+
+export function sumMetric(rows, metric, currency, rates) {
+  let total = 0, has = false
+  for (const r of rows) {
+    const v = metricOf(r, metric, currency, rates)
+    if (v == null) continue
+    total += v
+    has = true
+  }
+  return has ? Math.round(total * 100) / 100 : null
+}
+
+// 某个聚焦范围在全部月份上的累计统计。
+export function focusSummary(rows, { currency, rates } = {}) {
+  const months = [...new Set(rows.map(r => r.month))].sort()
+  const tokenRows = rows.filter(r => r.total != null)
+  const tokens = tokenRows.length ? tokenRows.reduce((n, r) => n + r.total, 0) : null
+  const costs = currency ? sumConverted(rows.filter(r => r.cost != null), currency, rates, r => r.cost) : sumByCurrency(rows.filter(r => r.cost != null), r => r.cost)
+  const reqRows = rows.filter(r => r.requests != null)
+  const first = months[0] || '', last = months.at(-1) || ''
+  const span = first ? (Number(last.slice(0, 4)) * 12 + Number(last.slice(5))) - (Number(first.slice(0, 4)) * 12 + Number(first.slice(5))) + 1 : 0
+  return {
+    tokens, costs, first, last, span, monthCount: months.length,
+    requests: reqRows.length ? reqRows.reduce((n, r) => n + r.requests, 0) : null,
+    avgTokens: tokens != null && span ? Math.round(tokens / span) : null,
+    avgCosts: costs.map(c => ({ currency: c.currency, amount: span ? Math.round(c.amount / span * 100) / 100 : 0 }))
+  }
+}

@@ -52,6 +52,34 @@ export const getProject = (id, config = {}) => {
     return api.get(`/projects/translation/${id}`, config).then(res => convertKeys(res, toCamelCase))
 }
 
+export async function findCreatedProject(key) {
+    const result = await api.get('/projects/translation/creation-result', {
+        headers: { 'X-Idempotency-Key': key, 'Cache-Control': 'no-cache' },
+        timeout: 5000,
+    })
+    return result?.id ? convertKeys(result, toCamelCase) : null
+}
+
+export async function createWithRecovery(payload, key, onChecking) {
+    try {
+        return await createProject(payload, key)
+    } catch (error) {
+        const status = error?.response?.status
+        if (status && status < 500 && status !== 408) throw error
+        onChecking()
+        // 只读核对。请求断开时原事务仍可能执行，不能自动再发一次 POST。
+        for (const delay of [0, 2000, 5000]) {
+            if (delay) await new Promise(resolve => setTimeout(resolve, delay))
+            const saved = await findCreatedProject(key).catch(() => null)
+            if (saved) {
+                invalidateOptionCache('source-projects:translation:')
+                return saved
+            }
+        }
+        throw error
+    }
+}
+
 export const createProject = async (data, idempotencyKey) => {
     const payload = convertKeys(data, toSnakeCase)
     const key = resolveIdempotencyKey(projectCreateState, payload, idempotencyKey)

@@ -132,6 +132,28 @@ def check_number_length(scope, number):
         raise HTTPException(422, '子客户编号过长，无法继续分配，请检查上级编号')
 
 
+def fresh_file_numbers(db, owner, prefix, count):
+    """仅为空的同级编号池批量分配。已有占用、历史或回收号时走普通分配。"""
+    from models import TranslationSubOrder
+    if not ready(db) or db.info.get('number_reserve'):
+        return None
+    scope = f'translation_suborder:{owner.id}'
+    lock_scope(db, scope)
+    validate_tokens(db)
+    if (db.query(TranslationSubOrder.id).filter(
+            TranslationSubOrder.sub_order_no.startswith(prefix, autoescape=True)).first()
+            or db.query(BusinessNumberLease.id).filter_by(scope=scope).first()
+            or history_ready(db) and db.query(BusinessNumberDeletionHistory.id).filter_by(scope=scope).first()):
+        return None
+    numbers = [f'{prefix}{i:03d}' for i in range(1, count + 1)]
+    actor = db.info.get('number_actor')
+    if actor:
+        expiry = now() + timedelta(minutes=15)
+        db.add_all(BusinessNumberLease(id=uuid4(), owner_id=actor, window_id=uuid4(),
+                   scope=scope, number=number, state='used', expires_at=expiry) for number in numbers)
+    return numbers
+
+
 def allocate(db, scope, prefix, minimum=1, width=3):
     """先回收未落库的已释放/过期编号，再追加流水；每次占用使用新凭证。"""
     if scope in ('translation', 'interpretation', 'annotation', 'recruitment') and not getattr(db, 'info', {}).get('number_reserve'):

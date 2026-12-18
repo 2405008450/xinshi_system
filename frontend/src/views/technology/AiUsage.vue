@@ -137,12 +137,13 @@
       </div>
       <div v-else class="kpis">
         <div class="kpi kpi-main">
-          <span class="kpi-label">{{ monthLabel }} · 总 Token</span>
-          <strong :title="exact(summary.total)">{{ compact(summary.total) }}</strong>
+          <span class="kpi-label">{{ monthLabel }} · {{ usageMetric === 'cost' ? 'API 费用' : '总 Token' }}<template v-if="usageFocused"> · {{ focusTitle }}</template></span>
+          <strong v-if="usageMetric === 'cost'" class="money" :title="moneyList(monthCost)">{{ hasMonth ? showMoney(monthCost) : '—' }}</strong>
+          <strong v-else :title="exact(summary.total)">{{ compact(summary.total) }}</strong>
           <span v-if="delta != null" class="delta" :class="delta >= 0 ? 'up' : 'down'">
             {{ delta >= 0 ? '▲' : '▼' }} {{ Math.abs(delta).toFixed(1) }}% <em>较上月</em>
           </span>
-          <span v-else class="kpi-sub">暂无上月对比</span>
+          <span v-else class="kpi-sub">{{ usageFocused && focusStats.monthCount ? `全期累计 ${usageMetric === 'cost' ? showMoney(focusStats.costs) : compact(focusStats.tokens)}` : '暂无上月对比' }}</span>
         </div>
         <div class="kpi">
           <span class="kpi-label">输入 / 输出</span>
@@ -201,8 +202,42 @@
     />
 
     <template v-if="view === 'usage'">
-    <div v-if="hasMonth && (summary.missing || partialSplit)" class="banner warn">
-      <span v-if="summary.missing">有 {{ summary.missing }} 条记录未提供 Token（只有费用），Token 统计仅包含已知部分。</span>
+    <div v-if="usageFocused" class="focus-bar" role="region" aria-label="当前聚焦筛选">
+      <span class="focus-tag">已聚焦</span>
+      <button v-for="pill in focusPills" :key="pill.key" type="button" class="focus-pill" @click="focusOn(pill.key, pill.value)">
+        <em>{{ pill.label }}</em><b>{{ pill.display }}</b><i aria-hidden="true">×</i>
+      </button>
+      <span v-if="autoMetricNotice" class="focus-hint">{{ autoMetricNotice }}</span>
+      <button type="button" class="focus-clear" @click="clearUsageFocus">恢复全部视角 <em>Esc</em></button>
+    </div>
+
+    <section v-if="usageFocused && rows.length" class="focus-summary">
+      <div class="fs-item">
+        <span>全期累计费用</span>
+        <strong :title="moneyList(focusStats.costs)">{{ focusStats.costs.length ? moneyList(focusStats.costs) : '—' }}</strong>
+      </div>
+      <div class="fs-item">
+        <span>全期累计 Token</span>
+        <strong :title="exact(focusStats.tokens)">{{ compact(focusStats.tokens) }}</strong>
+      </div>
+      <div class="fs-item">
+        <span>活跃月份</span>
+        <strong>{{ focusStats.monthCount ? `${focusStats.monthCount} 个月` : '0 个月' }}</strong>
+        <small v-if="focusStats.first">{{ focusStats.first }} ~ {{ focusStats.last }}</small>
+      </div>
+      <div class="fs-item">
+        <span>{{ usageMetric === 'cost' ? '月均费用' : '月均 Token' }}</span>
+        <strong>{{ usageMetric === 'cost' ? (focusStats.avgCosts.length ? moneyList(focusStats.avgCosts) : '—') : compact(focusStats.avgTokens) }}</strong>
+      </div>
+      <div class="fs-item">
+        <span>累计请求</span>
+        <strong>{{ compact(focusStats.requests) }}</strong>
+        <small>{{ focusedAll.length }} 条月度记录</small>
+      </div>
+    </section>
+
+    <div v-if="hasMonth && usageMetric === 'token' && (summary.missing || partialSplit)" class="banner warn">
+      <span v-if="summary.missing">有 {{ summary.missing }} 条记录未提供 Token（只有费用），Token 统计仅包含已知部分；可切换至「按费用」查看完整支出。</span>
       <span v-if="partialSplit">部分记录只有总量，输入 / 输出无法完整拆分。</span>
     </div>
 
@@ -228,9 +263,17 @@
         <!-- 趋势 -->
         <section class="card span-2">
           <header class="card-head">
-            <div><h3>Token 趋势（{{ trendRangeLabel }}）</h3><p>点击柱形切换当前查看月份，坐标窗口保持稳定{{ trend.some(p => p.missing) ? '，* 表示该月用量未报全' : '' }}</p></div>
+            <div>
+              <h3>{{ usageMetric === 'cost' ? '费用趋势' : 'Token 趋势' }}（{{ trendRangeLabel }}）<span v-if="usageFocused" class="title-focus">· {{ focusTitle }}</span></h3>
+              <p>点击柱形切换查看月份，点击下方卡片/排行可单独聚焦该项{{ usageMetric === 'token' && trend.some(p => p.missing) ? '，* 表示该月 Token 未报全' : '' }}</p>
+            </div>
             <div class="trend-tools">
-              <div class="legend"><span><i class="lg-in"></i>输入</span><span><i class="lg-out"></i>输出</span><span><i class="lg-total"></i>仅总量</span></div>
+              <div class="seg seg-sm" role="tablist" aria-label="统计指标">
+                <button type="button" role="tab" :aria-selected="usageMetric === 'token'" :class="{ on: usageMetric === 'token' }" @click="setUsageMetric('token')">Token</button>
+                <button type="button" role="tab" :aria-selected="usageMetric === 'cost'" :class="{ on: usageMetric === 'cost' }" @click="setUsageMetric('cost')">费用</button>
+              </div>
+              <div v-if="usageMetric === 'token'" class="legend"><span><i class="lg-in"></i>输入</span><span><i class="lg-out"></i>输出</span><span><i class="lg-total"></i>仅总量</span></div>
+              <div v-else class="legend"><span><i class="lg-cost"></i>月度费用（{{ chartCurrency }}）</span></div>
               <div class="win-nav" aria-label="趋势窗口翻页">
                 <button type="button" title="更早 6 个月" @click="shiftUsageWindow(-6)">‹</button>
                 <button type="button" title="更近 6 个月" :disabled="usageTrendEnd >= maxUsageMonth" @click="shiftUsageWindow(6)">›</button>
@@ -239,9 +282,10 @@
           </header>
           <div class="bars">
             <button v-for="p in trend" :key="p.month" type="button" class="bar-col" :class="{ active: p.month === usageMonth }" @click="usageMonth = p.month">
-              <span class="bar-value">{{ p.total == null ? '—' : compact(p.total) }}{{ p.missing ? '*' : '' }}</span>
+              <span class="bar-value">{{ fmtTrendValue(p) }}</span>
               <span class="bar-track">
-                <span class="bar" :class="{ solo: p.input == null }" :style="{ height: barHeight(p.total) }">
+                <span v-if="usageMetric === 'cost'" class="bar cost-bar" :style="{ height: barHeight(p.costVal) }"></span>
+                <span v-else class="bar" :class="{ solo: p.input == null }" :style="{ height: barHeight(p.total) }">
                   <i v-if="p.input != null && p.total" class="bar-out" :style="{ height: (100 * p.output / p.total) + '%' }"></i>
                 </span>
               </span>
@@ -252,46 +296,80 @@
 
         <!-- 服务商占比 -->
         <section class="card">
-          <header class="card-head"><div><h3>服务商占比</h3><p>{{ monthLabel }}{{ provider ? ` · 已筛选 ${provider}` : '' }}</p></div></header>
-          <div v-if="providerGroups.length && summary.total" class="donut-wrap">
+          <header class="card-head"><div><h3>服务商占比</h3><p>{{ monthLabel }} · 点击服务商聚焦 / 取消</p></div></header>
+          <div v-if="providerGroups.length && donutTotal" class="donut-wrap">
             <div class="donut" :style="{ background: donutBg }">
-              <div class="donut-hole"><b>{{ compact(summary.total) }}</b><span>Token</span></div>
+              <div class="donut-hole"><b>{{ fmtMetric(donutTotal) }}</b><span>{{ usageMetric === 'cost' ? chartCurrency : 'Token' }}</span></div>
             </div>
             <ul class="donut-legend">
-              <li v-for="g in providerGroups" :key="g.key" :style="{ '--c': providerColor(g.key) }">
-                <i></i><span>{{ g.key }}</span><b>{{ compact(g.total) }}</b><em>{{ pct(g.total, summary.total) }}</em>
+              <li
+                v-for="g in providerGroups"
+                :key="g.key"
+                class="clickable-row"
+                :class="{ focused: usageFocus.provider === g.key, dimmed: usageFocus.provider && usageFocus.provider !== g.key }"
+                :style="{ '--c': providerColor(g.key) }"
+                @click="focusOn('provider', g.key)"
+              >
+                <i></i><span>{{ g.key }}</span><b>{{ fmtMetric(g.metricVal) }}</b><em>{{ pct(g.metricVal, donutTotal) }}</em>
               </li>
             </ul>
           </div>
-          <div v-else class="mini-empty">本月暂无可统计的用量</div>
+          <div v-else class="mini-empty">本月暂无可统计的{{ usageMetric === 'cost' ? '费用' : '用量' }}</div>
         </section>
 
         <!-- 资源清单 -->
         <section class="card span-2">
           <header class="card-head">
-            <div><h3>套餐与接口</h3><p>共 {{ resources.length }} 项 · 按本月用量排序</p></div>
+            <div><h3>套餐与接口</h3><p>共 {{ resources.length }} 项 · 点击卡片单独查看该接口各月趋势与累计</p></div>
             <div class="seg" role="tablist" aria-label="资源类型">
               <button v-for="t in typeTabs" :key="t.value" type="button" role="tab" :aria-selected="type === t.value" :class="{ on: type === t.value }" @click="type = t.value">{{ t.label }}<span>{{ t.count }}</span></button>
             </div>
           </header>
           <div v-if="resources.length" class="tiles">
-            <article v-for="g in resources" :key="g.key" class="tile" :style="{ '--c': providerColor(g.source.provider) }">
+            <article
+              v-for="g in resources"
+              :key="g.key"
+              class="tile clickable-card"
+              :class="{ focused: usageFocus.resource === g.key, dimmed: usageFocus.resource && usageFocus.resource !== g.key }"
+              :style="{ '--c': providerColor(g.source.provider) }"
+              tabindex="0"
+              role="button"
+              :aria-pressed="usageFocus.resource === g.key"
+              @click="focusOn('resource', g.key)"
+              @keydown.enter.prevent="focusOn('resource', g.key)"
+              @keydown.space.prevent="focusOn('resource', g.key)"
+            >
               <header>
                 <span class="logo">{{ initials(g.source.provider) }}</span>
                 <div class="tile-name"><strong :title="g.source.name">{{ g.source.name }}</strong><small>{{ g.source.provider }}</small></div>
-                <span class="tag" :class="g.source.type === 'API' ? 'tag-api' : 'tag-sub'">{{ g.source.type === 'API' ? 'API' : '订阅' }}</span>
+                <span v-if="usageFocus.resource === g.key" class="tag tag-focus">已聚焦</span>
+                <span v-else class="tag" :class="g.source.type === 'API' ? 'tag-api' : 'tag-sub'">{{ g.source.type === 'API' ? 'API' : '订阅' }}</span>
               </header>
               <div class="tile-num">
-                <b :title="exact(g.total)">{{ compact(g.total) }}</b><span>Token</span>
-                <em v-if="g.total != null && summary.total">{{ pct(g.total, summary.total) }}</em>
+                <template v-if="usageMetric === 'cost'">
+                  <b :title="moneyList(g.cost)">{{ g.cost.length ? showMoney(g.cost) : '—' }}</b>
+                  <em v-if="g.metricVal != null && resourceTotal">{{ pct(g.metricVal, resourceTotal) }}</em>
+                </template>
+                <template v-else>
+                  <b :title="exact(g.total)">{{ compact(g.total) }}</b><span>Token</span>
+                  <em v-if="g.total != null && resourceTotal">{{ pct(g.total, resourceTotal) }}</em>
+                </template>
               </div>
-              <div class="meter"><i :style="{ width: share(g.total, resourcePeak) }"></i></div>
-              <div v-if="g.cost.length" class="tile-cost">费用 <b :title="moneyList(g.cost)">{{ showMoney(g.cost) }}</b><span v-if="g.requests != null"> · 请求 {{ compact(g.requests) }}</span></div>
+              <div class="meter"><i :style="{ width: share(g.metricVal, resourcePeak) }"></i></div>
+              <div v-if="usageMetric === 'cost' ? (g.total != null || g.requests != null) : g.cost.length" class="tile-cost">
+                <template v-if="usageMetric === 'cost'">
+                  <span v-if="g.total != null">Token <b>{{ compact(g.total) }}</b></span>
+                  <span v-if="g.requests != null">{{ g.total != null ? ' · ' : '' }}请求 <b>{{ compact(g.requests) }}</b></span>
+                </template>
+                <template v-else>
+                  费用 <b :title="moneyList(g.cost)">{{ showMoney(g.cost) }}</b><span v-if="g.requests != null"> · 请求 {{ compact(g.requests) }}</span>
+                </template>
+              </div>
               <div class="tile-foot">
                 <span class="channel" :class="isOfficial(g.source.channel) ? 'official' : 'relay'">{{ isOfficial(g.source.channel) ? '官方' : '中转' }}<template v-if="!isOfficial(g.source.channel)"> · {{ g.source.channel }}</template></span>
                 <span v-for="p in g.projectList" :key="p" class="proj">{{ p }}</span>
               </div>
-              <small v-if="g.missing" class="tile-warn">{{ g.missing }} 条记录用量待补全</small>
+              <small v-if="g.missing && usageMetric === 'token'" class="tile-warn">{{ g.missing }} 条记录用量待补全</small>
             </article>
           </div>
           <div v-else class="mini-empty">{{ hasMonth ? '该类型下暂无记录' : '本月暂无记录，可切换月份查看' }}</div>
@@ -299,26 +377,40 @@
 
         <!-- 项目排行 + 渠道 -->
         <section class="card">
-          <header class="card-head"><div><h3>项目用量排行</h3><p>按分摊后的 Token 统计</p></div></header>
+          <header class="card-head"><div><h3>项目用量排行</h3><p>点击项目可单独聚焦 · 按{{ usageMetric === 'cost' ? '费用' : 'Token' }}统计</p></div></header>
           <ol v-if="projectGroups.length" class="rank">
-            <li v-for="(g, i) in projectGroups" :key="g.key">
+            <li
+              v-for="(g, i) in projectGroups"
+              :key="g.key"
+              class="clickable-row"
+              :class="{ focused: usageFocus.project === g.key, dimmed: usageFocus.project && usageFocus.project !== g.key }"
+              @click="focusOn('project', g.key)"
+            >
               <span class="rank-no" :class="'r' + (i + 1)">{{ i + 1 }}</span>
               <div class="rank-body">
-                <div class="rank-line"><strong>{{ g.key || '未分配' }}</strong><b>{{ compact(g.total) }}</b></div>
-                <div class="rank-bar"><i :style="{ width: share(g.total, projectGroups[0].total) }"></i></div>
-                <small>{{ g.resourceCount }} 个接口<template v-if="g.total != null && summary.total"> · 占 {{ pct(g.total, summary.total) }}</template><template v-if="g.cost.length"> · {{ showMoney(g.cost) }}</template></small>
+                <div class="rank-line"><strong>{{ g.key || '未分配' }}</strong><b>{{ fmtMetric(g.metricVal) }}</b></div>
+                <div class="rank-bar"><i :style="{ width: share(g.metricVal, projectPeak) }"></i></div>
+                <small>{{ g.resourceCount }} 个接口<template v-if="g.metricVal != null && projectTotal"> · 占 {{ pct(g.metricVal, projectTotal) }}</template><template v-if="usageMetric === 'token' && g.cost.length"> · {{ showMoney(g.cost) }}</template><template v-else-if="usageMetric === 'cost' && g.total != null"> · {{ compact(g.total) }} Token</template></small>
               </div>
             </li>
           </ol>
           <div v-else class="mini-empty">本月暂无项目数据</div>
 
           <div v-if="channelGroups.length" class="channels">
-            <h4>渠道分布</h4>
+            <h4>渠道分布 <small>点击可筛选</small></h4>
             <div class="channel-bar">
-              <i v-for="g in channelGroups" :key="g.key" :class="isOfficial(g.key) ? 'official' : 'relay'" :style="{ flexGrow: g.total || 0 }" :title="`${g.key}：${exact(g.total)}`"></i>
+              <i v-for="g in channelGroups" :key="g.key" :class="[isOfficial(g.key) ? 'official' : 'relay', { dimmed: usageFocus.channel && usageFocus.channel !== g.key }]" :style="{ flexGrow: g.metricVal || 0 }" :title="`${g.key}：${fmtMetric(g.metricVal)}`" @click="focusOn('channel', g.key)"></i>
             </div>
             <ul>
-              <li v-for="g in channelGroups" :key="g.key"><i :class="isOfficial(g.key) ? 'official' : 'relay'"></i>{{ g.key }}<b>{{ compact(g.total) }}</b></li>
+              <li
+                v-for="g in channelGroups"
+                :key="g.key"
+                class="clickable-row"
+                :class="{ focused: usageFocus.channel === g.key, dimmed: usageFocus.channel && usageFocus.channel !== g.key }"
+                @click="focusOn('channel', g.key)"
+              >
+                <i :class="isOfficial(g.key) ? 'official' : 'relay'"></i>{{ g.key }}<b>{{ fmtMetric(g.metricVal) }}</b>
+              </li>
             </ul>
           </div>
         </section>
@@ -335,9 +427,9 @@
 </template>
 
 <script setup>
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { businessDateTimeInputValue } from '@/utils/dateTime'
-import { DEFAULT_FX_RATES, FX_CURRENCIES, breakdown, compact, convertedMoneyList, isOfficial, money, moneyList, providerColor, providers, shiftMonth, sumByCurrency, summarize, syncTrendWindow } from './aiUsage'
+import { DEFAULT_FX_RATES, FX_CURRENCIES, applyFocus, breakdown, compact, convertAmount, convertedMoneyList, focusSummary, hasFocus, isOfficial, money, moneyList, providerColor, providers, shiftMonth, sumByCurrency, sumMetric, summarize, syncTrendWindow, toggleFocus } from './aiUsage'
 import { useAiAccounts } from './aiAccounts'
 import { useAiApis } from './aiApis'
 import { useAiReport } from './aiReportStore'
@@ -352,7 +444,14 @@ const nowMonth = thisMonth()
 // 两个视图各自维护月份、趋势窗口终点和服务商筛选，避免切换 Tab 时互相串扰。
 const usageMonth = ref(nowMonth)
 const usageTrendEnd = ref(nowMonth)
-const usageProvider = ref('')
+const usageFocus = reactive({ provider: '', resource: '', project: '', channel: '' })
+const usageMetric = ref('token')
+const autoMetric = ref(false)
+const autoMetricNotice = ref('')
+const usageProvider = computed({
+  get: () => usageFocus.provider,
+  set: v => { usageFocus.provider = v || '' }
+})
 const accountsMonth = ref(nowMonth)
 const accountsTrendEnd = ref(nowMonth)
 const accountsProvider = ref('')
@@ -479,16 +578,82 @@ const initials = name => name.split(/\s+/).map(w => w[0]).join('').slice(0, 2).t
 const shortMonth = m => { const [y, mm] = m.split('-'); return mm === '01' ? `${y.slice(2)}年1月` : `${Number(mm)}月` }
 const monthLabel = computed(() => { const [y, m] = month.value.split('-'); return `${y} 年 ${Number(m)} 月` })
 
-const byProvider = computed(() => rows.value.filter(r => !usageProvider.value || r.provider === usageProvider.value))
+const FOCUS_LABELS = { provider: '服务商', resource: '套餐/接口', project: '项目', channel: '渠道' }
+const usageFocused = computed(() => hasFocus(usageFocus))
+const resourceNameMap = computed(() => {
+  const map = new Map()
+  for (const r of rows.value) if (r.resource && r.name && !map.has(r.resource)) map.set(r.resource, r.name)
+  return map
+})
+const focusPills = computed(() => Object.entries(FOCUS_LABELS)
+  .filter(([k]) => usageFocus[k])
+  .map(([key, label]) => {
+    const value = usageFocus[key]
+    const display = key === 'resource' ? (resourceNameMap.value.get(value) || value) : value
+    return { key, label, value, display }
+  }))
+const focusTitle = computed(() => focusPills.value.map(p => p.display).join(' · '))
+const chartCurrency = computed(() => fx.displayCurrency.value || 'USD')
+
+function focusOn(key, value) {
+  const next = toggleFocus(usageFocus, key, value)
+  Object.assign(usageFocus, next)
+}
+function clearUsageFocus() {
+  Object.assign(usageFocus, { provider: '', resource: '', project: '', channel: '' })
+  if (autoMetric.value) {
+    usageMetric.value = 'token'
+    autoMetric.value = false
+    autoMetricNotice.value = ''
+  }
+}
+function setUsageMetric(m) {
+  usageMetric.value = m
+  autoMetric.value = false
+  autoMetricNotice.value = ''
+}
+function onUsageKeydown(e) {
+  if (e.key === 'Escape' && view.value === 'usage' && usageFocused.value) clearUsageFocus()
+}
+onMounted(() => window.addEventListener('keydown', onUsageKeydown))
+onUnmounted(() => window.removeEventListener('keydown', onUsageKeydown))
+
+const focusedAll = computed(() => applyFocus(rows.value, usageFocus))
 const monthAll = computed(() => rows.value.filter(r => r.month === usageMonth.value))
-const current = computed(() => byProvider.value.filter(r => r.month === usageMonth.value))
+const current = computed(() => focusedAll.value.filter(r => r.month === usageMonth.value))
 const hasMonth = computed(() => current.value.length > 0)
 const summary = computed(() => summarize(current.value))
+const focusStats = computed(() => focusSummary(focusedAll.value, { currency: fx.displayCurrency.value, rates: fx.rates }))
 const monthTotalAll = computed(() => summarize(monthAll.value).total)
 const partialSplit = computed(() => summary.value.total != null && summary.value.input == null)
 
+// 聚焦对象没有 Token（如 BYOK）但有费用时，自动切换到按费用统计；清除聚焦时恢复。
+watch([focusedAll, usageFocused], ([list, focused]) => {
+  if (focused && list.length && list.every(r => r.total == null) && list.some(r => r.cost != null)) {
+    if (usageMetric.value === 'token') {
+      usageMetric.value = 'cost'
+      autoMetric.value = true
+      autoMetricNotice.value = '所选对象未记录 Token（如 BYOK），已自动切换为按费用统计'
+    }
+  } else if (!focused && autoMetric.value) {
+    usageMetric.value = 'token'
+    autoMetric.value = false
+    autoMetricNotice.value = ''
+  } else if (focused && list.some(r => r.total != null) && autoMetric.value) {
+    usageMetric.value = 'token'
+    autoMetric.value = false
+    autoMetricNotice.value = ''
+  }
+})
+
 const delta = computed(() => {
-  const prev = summarize(byProvider.value.filter(r => r.month === shiftMonth(usageMonth.value, -1))).total
+  const prevRows = focusedAll.value.filter(r => r.month === shiftMonth(usageMonth.value, -1))
+  if (usageMetric.value === 'cost') {
+    const prev = sumMetric(prevRows, 'cost', chartCurrency.value, fx.rates)
+    const cur = sumMetric(current.value, 'cost', chartCurrency.value, fx.rates)
+    return prev && cur != null ? 100 * (cur - prev) / prev : null
+  }
+  const prev = summarize(prevRows).total
   return prev && summary.value.total != null ? 100 * (summary.value.total - prev) / prev : null
 })
 const inputShare = computed(() => {
@@ -516,34 +681,58 @@ const providerChips = computed(() => {
 
 const trend = computed(() => Array.from({ length: 6 }, (_, i) => {
   const key = shiftMonth(usageTrendEnd.value, i - 5)
-  return { month: key, ...summarize(byProvider.value.filter(r => r.month === key)) }
+  const list = focusedAll.value.filter(r => r.month === key)
+  return {
+    month: key,
+    ...summarize(list),
+    costVal: sumMetric(list, 'cost', chartCurrency.value, fx.rates)
+  }
 }))
 const trendRangeLabel = computed(() => `${shiftMonth(usageTrendEnd.value, -5)} ~ ${usageTrendEnd.value}`)
-const peak = computed(() => Math.max(0, ...trend.value.map(p => p.total ?? 0)))
+const peak = computed(() => Math.max(0, ...trend.value.map(p => (usageMetric.value === 'cost' ? p.costVal : p.total) ?? 0)))
 const barHeight = v => (v == null || !peak.value) ? '0%' : Math.max(3, 100 * v / peak.value) + '%'
+const fmtMetric = v => usageMetric.value === 'cost' ? (v == null ? '—' : money(v, chartCurrency.value)) : compact(v)
+const fmtTrendValue = p => usageMetric.value === 'cost'
+  ? (p.costVal == null ? '—' : money(p.costVal, chartCurrency.value))
+  : `${p.total == null ? '—' : compact(p.total)}${p.missing ? '*' : ''}`
 
-const providerGroups = computed(() => breakdown(current.value, 'provider').filter(g => g.total))
+function enrichGroups(list) {
+  const isCost = usageMetric.value === 'cost'
+  const cur = chartCurrency.value
+  return list.map(g => {
+    const costVal = g.cost.length
+      ? Math.round(g.cost.reduce((n, c) => n + convertAmount(c.amount, c.currency, cur, fx.rates), 0) * 100) / 100
+      : null
+    return { ...g, costVal, metricVal: isCost ? costVal : g.total }
+  }).sort((a, b) => (b.metricVal ?? -1) - (a.metricVal ?? -1))
+}
+
+const providerGroups = computed(() => enrichGroups(breakdown(applyFocus(monthAll.value, usageFocus, ['provider']), 'provider')).filter(g => g.metricVal))
+const donutTotal = computed(() => providerGroups.value.reduce((n, g) => n + (g.metricVal || 0), 0))
 const donutBg = computed(() => {
   let acc = 0
-  const total = summary.value.total || 1
+  const total = donutTotal.value || 1
   const stops = providerGroups.value.map(g => {
-    const start = acc; acc += 100 * g.total / total
+    const start = acc; acc += 100 * g.metricVal / total
     return `${providerColor(g.key)} ${start}% ${acc}%`
   })
   return `conic-gradient(${stops.join(', ')})`
 })
 
-const allResources = computed(() => breakdown(current.value, 'resource'))
+const allResources = computed(() => enrichGroups(breakdown(applyFocus(monthAll.value, usageFocus, ['resource']), 'resource')))
 const typeTabs = computed(() => [
   { value: 'all', label: '全部', count: allResources.value.length },
   { value: '订阅', label: '订阅', count: allResources.value.filter(g => g.source.type === '订阅').length },
   { value: 'API', label: 'API', count: allResources.value.filter(g => g.source.type === 'API').length }
 ])
 const resources = computed(() => allResources.value.filter(g => type.value === 'all' || g.source.type === type.value))
-const resourcePeak = computed(() => Math.max(0, ...resources.value.map(g => g.total ?? 0)))
-const projectGroups = computed(() => breakdown(current.value, 'project'))
-const topProject = computed(() => projectGroups.value[0]?.total ? (projectGroups.value[0].key || '未分配') : '')
-const channelGroups = computed(() => breakdown(current.value, 'channel').filter(g => g.total))
+const resourcePeak = computed(() => Math.max(0, ...resources.value.map(g => g.metricVal ?? 0)))
+const resourceTotal = computed(() => resources.value.reduce((n, g) => n + (g.metricVal || 0), 0))
+const projectGroups = computed(() => enrichGroups(breakdown(applyFocus(monthAll.value, usageFocus, ['project']), 'project')))
+const projectPeak = computed(() => Math.max(0, ...projectGroups.value.map(g => g.metricVal ?? 0)))
+const projectTotal = computed(() => projectGroups.value.reduce((n, g) => n + (g.metricVal || 0), 0))
+const topProject = computed(() => projectGroups.value[0]?.metricVal ? (projectGroups.value[0].key || '未分配') : '')
+const channelGroups = computed(() => enrichGroups(breakdown(applyFocus(monthAll.value, usageFocus, ['channel']), 'channel')).filter(g => g.metricVal))
 </script>
 
 <style scoped>
@@ -687,7 +876,49 @@ h1, h2, h3, h4, p { margin: 0; }
 .legend { display: flex; gap: 14px; font-size: 12px; color: var(--mute); }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
 .legend i { width: 10px; height: 10px; border-radius: 3px; }
-.lg-in { background: var(--in); } .lg-out { background: var(--out); } .lg-total { background: #a5b4fc; }
+.lg-in { background: var(--in); } .lg-out { background: var(--out); } .lg-total { background: #a5b4fc; } .lg-cost { background: #10b981; }
+.bar.cost-bar { background: linear-gradient(180deg, #10b981, #059669); }
+.seg.seg-sm { padding: 2px; }
+.seg.seg-sm button { padding: 3px 10px; font-size: 12px; }
+.title-focus { color: #4f46e5; font-weight: 600; }
+
+/* focus bar & summary */
+.focus-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 14px; border-radius: 14px; background: #eef2ff; border: 1px solid #c7d2fe; font-size: 13px; }
+.focus-tag { font-size: 12px; font-weight: 700; color: #4338ca; padding: 2px 8px; border-radius: 6px; background: #e0e7ff; }
+.focus-pill { display: inline-flex; align-items: center; gap: 6px; border: 1px solid #a5b4fc; background: #fff; color: #1e1b4b; padding: 4px 10px; border-radius: 999px; font-size: 12px; transition: all .15s; }
+.focus-pill:hover { border-color: #6366f1; background: #f5f3ff; }
+.focus-pill em { font-style: normal; color: #64748b; }
+.focus-pill b { font-weight: 600; }
+.focus-pill i { font-style: normal; color: #94a3b8; font-size: 14px; line-height: 1; }
+.focus-pill:hover i { color: #ef4444; }
+.focus-hint { font-size: 12px; color: #4338ca; }
+.focus-clear { margin-left: auto; border: 1px solid #c7d2fe; background: #fff; color: #4338ca; padding: 4px 12px; border-radius: 8px; font-size: 12px; font-weight: 600; transition: all .15s; }
+.focus-clear:hover { background: #4f46e5; border-color: #4f46e5; color: #fff; }
+.focus-clear em { font-style: normal; opacity: .65; margin-left: 4px; font-size: 11px; }
+
+.focus-summary { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; padding: 14px 18px; border-radius: 16px; background: linear-gradient(135deg, #f8fafc, #eef2ff); border: 1px solid #dbe4ff; }
+.fs-item { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.fs-item span { font-size: 12px; color: var(--mute); }
+.fs-item strong { font-size: 19px; font-weight: 700; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fs-item small { font-size: 11px; color: #64748b; }
+
+.clickable-card { cursor: pointer; }
+.clickable-card.focused { border-color: var(--c); box-shadow: 0 0 0 2px color-mix(in srgb, var(--c) 25%, transparent), 0 10px 24px rgba(15,23,42,.08); }
+.clickable-card.dimmed { opacity: .48; }
+.clickable-card.dimmed:hover { opacity: .88; }
+.tag-focus { color: #fff; background: #4f46e5; }
+.clickable-row { cursor: pointer; border-radius: 10px; transition: background .15s, opacity .15s, box-shadow .15s; }
+.rank li.clickable-row { padding: 6px 8px; margin: -6px -8px; }
+.rank li.clickable-row:hover { background: var(--bg); }
+.clickable-row.focused { background: #eef2ff; box-shadow: inset 0 0 0 1px #c7d2fe; }
+.clickable-row.dimmed { opacity: .45; }
+.clickable-row.dimmed:hover { opacity: .85; }
+.channels h4 small { font-weight: 400; color: var(--mute); margin-left: 6px; font-size: 11px; }
+.channel-bar i { cursor: pointer; transition: opacity .15s; }
+.channel-bar i.dimmed { opacity: .35; }
+.channels li.clickable-row { padding: 5px 8px; margin: 0 -8px; }
+.channels li.clickable-row:hover { background: var(--bg); }
+@media (max-width: 960px) { .focus-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 .bars { display: grid; grid-template-columns: repeat(6, 1fr); gap: 12px; height: 248px; }
 .bar-col { display: flex; flex-direction: column; align-items: center; gap: 8px; min-width: 0; padding: 10px 0 8px; border: 0; border-radius: 14px; background: transparent; transition: background .15s; }

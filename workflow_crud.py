@@ -2951,6 +2951,47 @@ def _notify_assignment(
     _push_notifications(notifications)
 
 
+def _initial_instance(project_id, sub_order_id):
+    return WorkflowInstance(
+        translation_project_id=project_id,
+        sub_order_id=sub_order_id,
+        current_stage_key='reception',
+        project_status='pending',
+        stage_notes={},
+        stage_data={},
+    )
+
+
+def _initial_log(instance):
+    return WorkflowLog(
+        workflow_instance_id=instance.id,
+        from_stage='',
+        to_stage='reception',
+        direction='forward',
+        description='Workflow initialized at reception stage.',
+        note='System initialization',
+    )
+
+
+def init_new_sub_order_workflows(db, rows):
+    # 仅接收本事务中新建、尚无工作流的子单。
+    from uuid import uuid4
+    from annotation_progress_time import business_now
+    created = business_now().replace(tzinfo=None)
+    instances = [_initial_instance(None, row.id) for row in rows]
+    for instance in instances:
+        instance.id = uuid4()
+        instance.created_at = instance.updated_at = created
+    db.add_all(instances)
+    db.flush()
+    for instance in instances:
+        log = _initial_log(instance)
+        log.id = uuid4()
+        log.created_at = created
+        db.add(log)
+    db.flush()
+
+
 def init_workflow(
     db: Session,
     project_id: Optional[UUID] = None,
@@ -2964,25 +3005,10 @@ def init_workflow(
     if existing:
         return existing
 
-    instance = WorkflowInstance(
-        translation_project_id=project_id,
-        sub_order_id=sub_order_id,
-        current_stage_key='reception',
-        project_status='pending',
-        stage_notes={},
-        stage_data={},
-    )
+    instance = _initial_instance(project_id, sub_order_id)
     db.add(instance)
     db.flush()
-
-    log = WorkflowLog(
-        workflow_instance_id=instance.id,
-        from_stage='',
-        to_stage='reception',
-        direction='forward',
-        description='Workflow initialized at reception stage.',
-        note='System initialization',
-    )
+    log = _initial_log(instance)
     db.add(log)
     if commit:
         db.commit()

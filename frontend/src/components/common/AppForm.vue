@@ -152,6 +152,10 @@ const applyServerErrors = async (error, aliases = {}, options = {}) => {
 
 defineExpose({
   openNumberHistory:()=>{numberHistoryVisible.value=true},
+  pauseNumberRenewal(){
+    const resume = [numbering.pauseRenewal(), clientNumbering.pauseRenewal()]
+    return () => resume.forEach(fn => fn())
+  },
   numberLeaseHeaders: numbering.headers,
   skipNumber: numbering.skip,
   validate,

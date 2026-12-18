@@ -867,6 +867,7 @@
         </AppForm>
       </div>
       <template #footer>
+        <span v-if="creationProgress" role="status">{{ creationProgress }}</span>
         <el-alert v-if="conversationError" :title="conversationError" type="error" :closable="false" show-icon />
         <el-button v-if="conversationError" type="primary" :loading="submitLoading" @click="retrySavedConversation">重试发送会话（无需再次保存）</el-button>
         <el-button @click="dialogVisible = false">取消</el-button>
@@ -1119,7 +1120,7 @@ import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import ConsultationWorkReportDialog from '@/views/client/components/ConsultationWorkReportDialog.vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Check, MagicStick } from '@element-plus/icons-vue'
-import { getProjectPage, getProjectListChildren, getProject, createProject, updateProject, updateProjectTextField, deleteProject } from '@/api/projects'
+import { getProjectPage, getProjectListChildren, getProject, createWithRecovery, findCreatedProject, updateProject, updateProjectTextField, deleteProject } from '@/api/projects'
 import { getProjectFilesByProject } from '@/api/projectFiles'
 import { createSubOrder, deleteSubOrder, getSubOrdersByProject, getSubOrder, updateSubOrder } from '@/api/subOrders'
 import { getProjectEditorOptionsAPI } from '@/api/workflow'
@@ -1393,6 +1394,8 @@ const submitLoading = ref(false)
 const submitAction = ref('')
 let submitLocked = false
 const projectCreateIdempotencyKey = ref('')
+const creationProgress = ref('')
+const pendingCreationKey = ref('')
 const clearedCreateFingerprint=ref('')
 const createClearGeneration=ref(0)
 const createContentFingerprint=()=>draftStringify(withoutBusinessNumbers(form,{...form},true))
@@ -1798,19 +1801,22 @@ const onSimpleRequirementSaved = (data) => {
   if (listed && data.changed_fields?.includes('customer_deadline_time')) listed.customerDeadlineTime = data.customer_deadline_time || ''
 }
 watch(()=>[form.customerType,form.clientShortName],([type,name],previous=[])=>{if(type==='个人客户'&&String(name||'').trim()&&(!form.contactName||form.contactName===previous[1]||previous[0]!=='个人客户'))form.contactName=String(name).trim()},{flush:'sync'})
-const { beginDraft, pauseDraft, clearDraft, startFreshDraft } = useFormDraft({
+const { beginDraft, pauseDraft, clearDraft, startFreshDraft, persistDraft } = useFormDraft({
   namespace: 'translation-project',
   requireUserId: true,
   createDraftVersion: 'translation-create-account-v2',
   retentionMs: null,
   draftComparison: ({ orderNo, ...values }) => values,
   validateDraft: (draft,key) => draft.ownerId === localStorage.getItem('user_id') && (key === 'create' ? !draft.form?.id : String(draft.form?.id || '') === String(key).slice(5)),
-  captureContext:()=>({tab:projectDialogTab.value,folderCreationFlow:folderCreationFlow.value}),
+  canRestoreCloud:()=>!submitLocked && (!pendingCreationKey.value || pendingCreationKey.value !== projectCreateIdempotencyKey.value),
+  captureContext:()=>({tab:projectDialogTab.value,folderCreationFlow:folderCreationFlow.value,
+    creationKey:form.id ? undefined : projectCreateIdempotencyKey.value,
+    pendingCreation:!form.id && pendingCreationKey.value === projectCreateIdempotencyKey.value}),
   restoreContext:(context,key)=>{folderCreationFlow.value=Boolean(context.folderCreationFlow);if(String(key).startsWith('edit:'))projectDialogTab.value='basic';else if(['basic','parentchildren','suborders','files','progress'].includes(context.tab))projectDialogTab.value=context.tab},
   form,
   createDefault: createEmptyProjectForm,
   formRef,
-  applyDraft: (draft, key) => {
+  applyDraft: (draft, key, context) => {
     // 编辑草稿只恢复同一订单的录入内容，订单身份始终来自当前详情接口。
     if (String(key).startsWith('edit:')) {
       if (!form.id || String(form.id) !== String(key).slice(5) || String(draft.id || '') !== String(form.id)) return
@@ -1820,6 +1826,10 @@ const { beginDraft, pauseDraft, clearDraft, startFreshDraft } = useFormDraft({
     if(form.motherSplitReview?.required && draft.sourceFileName===form.motherSplitReview.originalName){draft.sourceFileName=form.sourceFileName;draft.projectName=form.projectName}
     // 新增草稿只恢复录入内容，不能把旧记录 ID 恢复成编辑态。
     if (key === 'create') {
+      if (context?.creationKey) {
+        projectCreateIdempotencyKey.value = context.creationKey
+        pendingCreationKey.value = context.pendingCreation ? context.creationKey : ''
+      }
       draft = { ...draft, id: '', orderNo: form.orderNo, updatedAt: null }
       quotationDraftDirty.value = Boolean(draft.quotationDraft)
       documentNotesDirty.value = Boolean(draft.documentNotes)
@@ -2723,6 +2733,35 @@ const handleSubmit = async (sendAfterSave = false, emergency = false, sendChat =
   if(!submitLocked&&!form.id&&!sendAfterSave&&!emergency&&!sendChat&&clearedCreateFingerprint.value&&clearedCreateFingerprint.value===createContentFingerprint()){
     clearDraft();dialogVisible.value=false;ElMessage.success('清空状态已保存');return
   }
+  if (!form.id && !submitLocked && pendingCreationKey.value && pendingCreationKey.value === projectCreateIdempotencyKey.value) {
+    submitLocked = true
+    submitLoading.value = true
+    creationProgress.value = '正在核对上次保存结果…'
+    const key = pendingCreationKey.value
+    try {
+      const saved = await findCreatedProject(key)
+      if (key !== projectCreateIdempotencyKey.value || !dialogVisible.value) return
+      if (saved) {
+        const close = await ElMessageBox.confirm(
+          '上次已创建 ' + saved.orderNo + '。本次未重复提交，后续改动未写入，请在原项目核对路径和发送状态。',
+          '已找回原项目', {confirmButtonText:'清除新增草稿并关闭', cancelButtonText:'保留草稿'}
+        ).then(() => true, () => false)
+        if (!close || key !== projectCreateIdempotencyKey.value || !dialogVisible.value) return
+        clearDraft()
+        dialogVisible.value = false
+        pendingProjectReportId.value = saved.id
+        await fetchData().catch(() => {})
+        return
+      }
+    } catch {
+      ElMessage.warning('暂时无法核对上次保存结果，请保留草稿稍后重试。')
+      return
+    } finally {
+      submitLoading.value = false
+      submitLocked = false
+      creationProgress.value = ''
+    }
+  }
   if(needsClientFirst()){await remindClientFirst();return}
   if (singleSourceRef.value?.busy && contactFileTypeDefault.value) {
     ElMessage.warning('正在提取工作量和文件类型二级，请完成后再保存')
@@ -2863,7 +2902,22 @@ const handleSubmit = async (sendAfterSave = false, emergency = false, sendChat =
     const isCreate = dialogTitle.value === '新增项目'
     let savedProject
     if (isCreate) {
-      savedProject = await createProject({...payload,project_date_window_order_no:form.orderNo}, projectCreateIdempotencyKey.value)
+      const key = projectCreateIdempotencyKey.value
+      const owner = localStorage.getItem('user_id')
+      pendingCreationKey.value = key
+      persistDraft()
+      const resume = formRef.value.pauseNumberRenewal()
+      creationProgress.value = '正在保存项目及子订单，请稍候…'
+      try {
+        savedProject = await createWithRecovery({...payload,project_date_window_order_no:form.orderNo}, key, () => {
+          creationProgress.value = '正在核对保存结果，请勿重复新增…'
+        })
+      } finally {
+        resume()
+        creationProgress.value = ''
+      }
+      if (key !== projectCreateIdempotencyKey.value || owner !== localStorage.getItem('user_id') || !dialogVisible.value) return
+      pendingCreationKey.value = ''
       // 新项目按创建时间倒序展示；回到第一页并清除可能隐藏新项目的旧筛选条件。
       pagination.page = 1
       clearSearch()
@@ -2932,7 +2986,7 @@ const handleSubmit = async (sendAfterSave = false, emergency = false, sendChat =
     }
   } catch (error) {
     if (!projectSaved) await formRef.value?.applyServerErrors(error)
-    const timedOut = !error?.response && (['ECONNABORTED','ETIMEDOUT'].includes(error?.code) || /timeout/i.test(String(error?.message || '')))
+    const timedOut = [408,502,503,504].includes(error?.response?.status) || !error?.response && (['ECONNABORTED','ETIMEDOUT'].includes(error?.code) || /timeout/i.test(String(error?.message || '')))
     ElMessage.error(
       projectSaved
         ? `项目已保存，但${saveStage}未完成：${getLocalizedErrorMessage(error, '请重新进入项目补充保存')}`

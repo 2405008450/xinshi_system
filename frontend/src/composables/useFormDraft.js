@@ -205,5 +205,5 @@ export const useFormDraft = ({
   document.addEventListener('visibilitychange',hidden)
   onBeforeUnmount(()=>{persist();forgetUnsavedModel(form);generation++;window.removeEventListener('pagehide',persist);window.removeEventListener('auth-session-clearing',pauseForAuthSession);document.removeEventListener('visibilitychange',hidden)})
 
-  return { beginDraft, pauseDraft, clearDraft, flushDraft, removeDraft, startFreshDraft }
+  return { beginDraft, pauseDraft, clearDraft, persistDraft: persist, flushDraft, removeDraft, startFreshDraft }
 }
