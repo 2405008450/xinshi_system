@@ -85,6 +85,7 @@ def statement_root_ids(db,fields,months):
 
 
 def build(db,all_nodes,matched,*,months=None,project_period_months=False):
+    from payment_deposit_refund import refund_fields, statement_member
     from customer_statement_workspace import StatementWorkspace,display_data
     from statement_document_status import normalize,months as board_months
     from translation_statement_number import TranslationStatementNumber as Number,ready as number_ready
@@ -109,7 +110,7 @@ def build(db,all_nodes,matched,*,months=None,project_period_months=False):
             represented.update(roots)
             if not project_period_months and months and not set(months)&set(board_months(payload,board)):continue
             if not roots&wanted:continue
-            members=[by_id[key] for key in sorted(roots) if key in by_id]
+            members=[statement_member(by_id[key], board['id']) for key in sorted(roots) if key in by_id]
             if not members:continue
             data=display_data(payload,board,group_directions=False)
             label=('特殊结算对账单 · ' if board.get('settlement_scope')=='special' else '对账单 · ')+(board_numbers.get((uid,board['id'])) or board['name'])
@@ -145,7 +146,7 @@ def build(db,all_nodes,matched,*,months=None,project_period_months=False):
             'totals_incl_tax':money_sum(node.get('totals_incl_tax') for node in members)})
     client_orders=defaultdict(list)
     for unit in units:
-        members=[by_id[key] for key in unit['ledger_root_ids'] if key in by_id]
+        members=[statement_member(by_id[key], unit.get('ledger_board_id')) for key in unit['ledger_root_ids'] if key in by_id]
         if unit.get('payment_method')=='special' and unit['ledger_kind']!='statement':
             unit.update(ledger_amounts={},ledger_pending=True)
         if any(node.get('page_split') for node in members):
@@ -154,6 +155,10 @@ def build(db,all_nodes,matched,*,months=None,project_period_months=False):
         unit['ledger_notes']=list({entry['id']:entry for node in members for entry in note_details(node)}.values())
         states={node.get('payment_status','unpaid') for node in members}
         unit['ledger_payment_label']='已付全款' if states and states=={'full'} else '部分已付款' if states-{'unpaid'} else '未付款'
+        for node in members:
+            if node.get('possible_deposit_refund'):
+                unit.update(refund_fields(node))
+                break
         paid={node.get('ledger_payment_source_id',node['id']):node.get('payment_received_totals') or
               {node.get('payment_currency') or 'CNY':node.get('payment_actual_total') or '0'} for node in members}
         unit['ledger_received_totals']=money_sum(paid.values())

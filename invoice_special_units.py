@@ -18,9 +18,17 @@ def documents(db,user,module,client_id=None,manager_ids=None,only_mine=False,man
 
 def units(db,user,module,client_id=None,manager_ids=None,only_mine=False,manager_basis='customer',standard=(),excluded_customers=''):
     from models import Client,SubClient,TranslationProject,TranslationSubOrder
+    from incoming_payments import records, possible_deposit_refund, confirmation
+    from payment_deposit_refund import refund_fields, incoming_receipt_total
+    from finance_settlement_ledger import payment_difference
     result=[]
+    refunds=None
     cached={str(row['id']):row for unit in standard for row in unit.get('audit_projects',unit.get('items',[unit]))}
     for doc in documents(db,user,module,client_id,manager_ids,only_mine,manager_basis,excluded_customers=excluded_customers):
+        if refunds is None:
+            refunds={(row['target'].get('client'),row['target'].get('board')):row for row in records(db)
+                     if possible_deposit_refund(row) and row['target'].get('module')==module and row['target'].get('special')}
+        linked=refunds.get((str(doc['client_id']),str(doc['board_id'])))
         client=db.get(Client,UUID(doc['client_id']));members=[]
         lines=doc['statement'].get('rows',[])
         roots=[]
@@ -34,10 +42,14 @@ def units(db,user,module,client_id=None,manager_ids=None,only_mine=False,manager
             entity=db.get(TranslationProject,UUID(root)) if module=='translation' else None
             from finance_audit_presentation import project as project_fields
             member=project_fields(cached[root]) if root in cached else {}
+            for key in ('possible_deposit_refund','deposit_amount','prior_received'):
+                member.pop(key,None)
             if entity:
                 child=db.get(SubClient,entity.sub_client_id) if entity.sub_client_id else None
                 if child:member.update(sub_client_name=child.client_name,sub_client_short_name=child.client_short_name)
-                member.update(order_no=entity.order_no,project_name=entity.project_name,project_status=entity.project_status,client_manager=entity.client_manager,sub_client_id=str(entity.sub_client_id) if entity.sub_client_id else None)
+                member.update(order_no=entity.order_no,project_name=entity.project_name,project_status=entity.project_status,
+                              client_manager=getattr(entity,'client_manager',member.get('client_manager')),
+                              sub_client_id=str(entity.sub_client_id) if entity.sub_client_id else None)
             member.update(dict(id=root,client_id=doc['client_id'],client_short_name=(client.client_short_name or client.client_name) if client else '-',
                 order_no=member.get('order_no') or line.get('order_no') or doc.get('name'),project_name=member.get('project_name') or line.get('project_name') or doc.get('name'),
                 billing_month=(doc['statement'].get('months') or [doc['statement'].get('month')])[0],payment_method='special',settlement_mode='special',
@@ -47,6 +59,15 @@ def units(db,user,module,client_id=None,manager_ids=None,only_mine=False,manager
             ledger_label=doc['statement'].get('statement_number') or doc['name'],ledger_board_id=doc['board_id'],ledger_root_ids=roots,
             ledger_amounts=doc['totals'],ledger_pending=bool(doc['statement'].get('pending')),ledger_months=doc['statement'].get('months') or [doc['statement'].get('month')],
             audit_projects=members,invoice_required=doc['invoice_required'],invoice_scope='special',special_document=doc))
+        if linked:
+            state=confirmation(linked)
+            flags=refund_fields(state)
+            code,amount=incoming_receipt_total(state)
+            received={code:format(amount,'.2f')}
+            result[-1].update(flags,payment_status='full',ledger_payment_label='已付全款',
+                              ledger_received_totals=received,ledger_payment_difference=payment_difference(received,doc['totals']))
+            for member in members:
+                member.update(flags)
         if module == 'translation' and any(line.get('page_split') for line in lines):
             from finance_settlement_ledger import statement_details
             result[-1]['page_split'] = next(line['page_split'] for line in lines if line.get('page_split'))

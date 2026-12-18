@@ -12,7 +12,6 @@ from crud import (
     get_project_files_by_project, get_project_files,
     create_project_file, update_project_file, delete_project_file
 )
-from models import ProjectFile
 from schemas import (
     ProjectFileCreate,
     ProjectFileResponse,
@@ -22,25 +21,19 @@ from schemas import (
 )
 from project_file_service import inspect_project_source_path
 from bounded_file_io import shared_file_io
-from routers.auth import require_module_access
+from routers.auth import get_current_user, require_module_access
 
 router = APIRouter(prefix="/project-files", tags=["project-files"], dependencies=[Depends(require_module_access("project_files:read", "project_files:write"))])
 logger = logging.getLogger(__name__)
 
 
 @router.post("/", response_model=ProjectFileResponse, status_code=status.HTTP_201_CREATED)
-def create_project_file_endpoint(project_file: ProjectFileCreate, db: Session = Depends(get_db)):
-    existing = db.query(ProjectFile).filter(
-        ProjectFile.translation_project_id == project_file.translation_project_id
-    ).first()
-    if existing:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="该项目已存在文件记录，请直接编辑现有记录"
-        )
+def create_project_file_endpoint(project_file: ProjectFileCreate, db: Session = Depends(get_db),
+                                 current_user=Depends(get_current_user)):
     try:
-        return create_project_file(db=db, project_file=project_file)
+        return create_project_file(db=db, project_file=project_file, actor_id=current_user.id)
     except HTTPException:
+        db.rollback()
         raise
     except ValueError as e:
         db.rollback()
@@ -119,14 +112,16 @@ def read_project_file(file_id: UUID, db: Session = Depends(get_db)):
 def update_project_file_endpoint(
     file_id: UUID,
     file_update: ProjectFileUpdate,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
 ):
     try:
-        db_file = update_project_file(db, file_id=file_id, file_update=file_update)
+        db_file = update_project_file(db, file_id=file_id, file_update=file_update, actor_id=current_user.id)
         if db_file is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="文件记录不存在")
         return db_file
     except HTTPException:
+        db.rollback()
         raise
     except ValueError as e:
         db.rollback()

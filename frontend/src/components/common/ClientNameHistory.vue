@@ -9,8 +9,11 @@
       <el-table-column label="操作时间" width="180"><template #default="{row}">{{formatBusinessDateTime(row.occurred_at)}}</template></el-table-column>
       <el-table-column prop="actor_name" label="操作人" width="110" />
       <el-table-column prop="client_code" label="客户编号" width="170" />
-      <el-table-column label="操作" width="110"><template #default="{row}">{{row.sub_client?'子客户':'客户'}}{{row.operation==='delete'?'删除':row.operation==='convert'?'转换':'改名'}}</template></el-table-column>
+      <el-table-column label="操作" width="110"><template #default="{row}">{{row.sub_client?'子客户':'客户'}}{{operationLabels[row.operation] || row.operation}}</template></el-table-column>
       <el-table-column label="名称变更" min-width="350"><template #default="{row}">
+        <div v-if="row.operation==='merge'">
+          {{row.before.client_name}}（{{row.before.client_code}}）合并至 {{row.after.client_name}}（{{row.after.client_code}}）
+        </div>
         <div v-for="(label,field) in fields" :key="field">
           <template v-if="row.operation==='delete' ? row.before[field] : row.before[field]!==row.after[field]">
             {{label}} {{row.before[field] || '空'}} → {{row.operation==='delete'?'已删除':row.after[field] || '空'}}
@@ -38,6 +41,7 @@ useFilterSession("components/common/ClientNameHistory.vue", { keyword, page, pag
 
 const loading=ref(false),error=ref('')
 const fields={client_name:'客户全称',client_short_name:'客户简称',english_name:'英文全称',english_short_name:'英文简称',customer_type:'客户类型'}
+const operationLabels={delete:'删除',rename:'改名',convert:'转换',merge:'合并'}
 let request,timer
 async function load(){
   request?.abort()

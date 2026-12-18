@@ -6,6 +6,7 @@ import translation_quantity_basis as basis
 
 
 def price_rows(node):
+    if node.get('page_split_without_charge'):return []
     if node.get('prices'):return node['prices']
     if node.get('pricing_mode')=='fixed':
         return [dict(id=None,language_pair=node.get('language_pair') or '',currency=node.get('currency') or 'CNY',metric='fixed',pricing_mode='fixed',unit_size='1',amount=None,

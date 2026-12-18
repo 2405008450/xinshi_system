@@ -433,12 +433,14 @@ def other_entries(db, module, client_id, fields, earliest, end, detail_key=None,
                 from business_finance import context as business_context
                 import interpretation_customer_finance as oral
                 contexts={str(project.id):oral.finance_context('project',project,True,records.get(project.id)) if module=='interpretation' else business_context(db,module,project,stored=records[project.id],amounts_only=True) for project in selected}
-                paid_by_board=board_payment_states(db,list(contexts.values()),module)
+                refund_ids=set()
+                paid_by_board=board_payment_states(db,list(contexts.values()),module,refund_ids=refund_ids)
             for project in selected:
                 if payment_status!='all':
                     value=contexts[str(project.id)]
                     state=paid_by_board.get(str(project.id),payment_state(value['payload'],value.get('received_totals')))
-                    if not matches_payment(state,payment_status):continue
+                    refund=str(project.id) in refund_ids if str(project.id) in paid_by_board else value.get('possible_deposit_refund')
+                    if not matches_payment(state,payment_status,refund=refund):continue
                 client = project.client or (project.sub_client.parent_client if project.sub_client else None)
                 uid = str(client.id) if client else None
                 record = records.get(project.id)
@@ -581,7 +583,7 @@ def revenue(period: Literal['week', 'month', 'quarter', 'year', 'all'] = 'month'
             client_id: UUID | None = None, db: Session = Depends(get_db), user=Depends(get_current_user),
             project_type: Literal['all', 'translation', 'interpretation', 'annotation', 'recruitment'] = 'translation',
             detail_client: Annotated[str, Query(max_length=50)] = '',
-            payment_status: Literal['all','paid','full','unpaid'] = 'all', include_trend: bool = True, include_ranking:bool=True,include_tax:bool=True,include_customer_charts:bool=True,include_amount_charts:bool=True,excluded_customers:str='',manager_basis:Literal['customer','project','either']='customer'):
+            payment_status: Literal['all','paid','full','unpaid','full_deposit_refund'] = 'all', include_trend: bool = True, include_ranking:bool=True,include_tax:bool=True,include_customer_charts:bool=True,include_amount_charts:bool=True,excluded_customers:str='',manager_basis:Literal['customer','project','either']='customer'):
     anchor = anchor or business_now().date()
     if not 2000 <= anchor.year <= 2100:
         raise HTTPException(422, '统计年份须为2000至2100年')
@@ -654,11 +656,17 @@ def revenue(period: Literal['week', 'month', 'quarter', 'year', 'all'] = 'month'
             finance.load_finance_details(db, projects, tax_only=True)
             crud._attach_word_count_matrices(db, projects=projects)
             payment_states={}
+            refunds=set()
             if payment_status!='all':
                 from translation_payment_filters import settlement_payment_states
                 payment_states=settlement_payment_states(db,projects)
+                if payment_status=='full_deposit_refund':
+                    from incoming_payments import index,possible_deposit_refund
+                    refunds={uid for uid,row in index(db).items() if possible_deposit_refund(row)}
             for project in projects:
-                if payment_status!='all' and not matches_payment(payment_states[str(project.id)][1],payment_status):continue
+                if payment_status!='all':
+                    source,status,_=payment_states[str(project.id)]
+                    if not matches_payment(status,payment_status,refund=str(source) in refunds):continue
                 parent = project.client or (project.sub_client.parent_client if project.sub_client else None)
                 project.client_name = parent.client_name if parent else None
                 project.client_short_name = parent.client_short_name if parent else None

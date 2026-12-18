@@ -687,11 +687,20 @@ def status(owner, identity):
         result['files'] = [dict(row) for row in job['files']]
     # 兼容旧缓存及未进入解析器的超时/失败结果。B 模式即使页数未知也已提取一份。
     good = []
-    for row in result['files']:
+    for index, row in enumerate(result['files']):
         counted = row['status'] == 'counted'
         row['documents'] = (row.get('certificate') or {}).get('documents', 1) if counted else None
         if counted:
             good.append(row)
+            # 只在返回时生成本次任务引用，不能把任务号写入文件缓存或带到下一次提取。
+            if row.get('identity_groups') and row.get('certificate'):
+                from translation_certificates import classify_pages
+                by_page = {item['page']: item for item in row['page_counts']}
+                groups = [dict(pages=pages, category=classify_pages(
+                    row['name'], [by_page[n] for n in pages])['category']) for pages in row['identity_groups']]
+                reference = dict(job_id=identity, file_index=index,
+                                 file_name=PureWindowsPath(row['name']).name, groups=groups)
+                row['certificate'] = dict(row['certificate'], identity_split=reference)
     for field in STATISTIC_FIELDS:
         # 旧任务缺少某项时不能将未知值当作零回填。
         result[field] = sum(r[field] for r in good) if all(r.get(field) is not None for r in good) else None

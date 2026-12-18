@@ -1,6 +1,7 @@
 """查账展示投影；项目、子客户及单据关联只读计算，不改动账期。"""
 from collections import defaultdict
 from finance_settlement_ledger import money_sum
+from payment_deposit_refund import FILTER as REFUND_FILTER, LABEL as REFUND_LABEL, refund_fields, statement_member
 
 
 def project(row):
@@ -14,6 +15,7 @@ def project(row):
         'currency','totals_excl_tax','totals_incl_tax','calculated_totals_excl_tax','calculated_totals_incl_tax',
         'adjusted_totals','adjusted_total','adjusted_total_incl_tax','discounted_totals',
         'billing_month','first_billing_period','second_billing_period','statement_status','project_status',
+        'possible_deposit_refund','deposit_amount','prior_received','deposit_refund_board',
     )} | dict(first_billing_period=first,client_short_name=row.get('parent_client_short_name') or row.get('client_short_name'),
              payment_method=row.get('payment_method') or row.get('settlement_mode') or setting.get('payment_method') or 'individual',
              invoice_required=row.get('invoice_required',setting.get('invoice_required')),
@@ -46,7 +48,8 @@ def attach(units, rows, db=None):
         from client_primary_managers import attach_finance_manager_roles
         attach_finance_manager_roles(db,list(by_id.values()))
     for unit in units:
-        members=[by_id[str(uid)] for uid in unit.get('ledger_root_ids',[]) if str(uid) in by_id]
+        members=[statement_member(by_id[str(uid)], unit.get('ledger_board_id'))
+                 for uid in unit.get('ledger_root_ids',[]) if str(uid) in by_id]
         unit['audit_projects']=members
         unit['audit_requires_statement']=any(row['statement_required'] or row['payment_method']=='special' for row in members)
     return units
@@ -63,6 +66,10 @@ def business_units(rows, boards, covered):
                        'ledger_months':board['months'],'ledger_amounts':board['billing_totals'],
                        'items':members,'ledger_received_totals':board.get('received_totals',{}),
                        'ledger_payment_difference':board.get('payment_difference',{})})
+        # 同一项目可能关联多张单据，只有实际收到全额的单据显示退定金提示。
+        if not board.get('possible_deposit_refund'):
+            for key in ('possible_deposit_refund','deposit_amount','prior_received'):
+                result[-1].pop(key,None)
     groups=defaultdict(list)
     for row in rows:
         if row.get('billed_by_parent') or row['id'] in covered:continue
@@ -91,6 +98,10 @@ def business_units(rows, boards, covered):
                        'ledger_pending':mode=='special',
                        'ledger_received_totals':money_sum(row.get('received_totals') for row in members),
                        'ledger_payment_difference':money_sum(row.get('payment_difference') for row in members)})
+        for member in members:
+            if member.get('possible_deposit_refund'):
+                result[-1].update(refund_fields(member))
+                break
     return attach(result,rows)
 
 
@@ -100,6 +111,49 @@ def customer_page(units, skip, limit):
         key=unit.get('client_id') or 'unlinked:'+unit['id']
         customers.setdefault(key,[]).append(unit)
     return [unit for group in list(customers.values())[skip:skip+limit] for unit in group],len(customers)
+
+
+PAYMENT_FILTERS = frozenset(('unpaid','deposit','mid','partial','full','full_mismatch','paid',REFUND_FILTER))
+
+
+def payment_filters(unit):
+    """查账列的多选条件使用并集，退定金和全款差额可同时命中。"""
+    from decimal import Decimal
+    label=unit.get('ledger_payment_label')
+    payload=unit.get('payload') or {}
+    state=unit.get('payment_status') or (payload.get('settlement') or {}).get('payment_status')
+    state={'partial':'mid','unrecorded':'unpaid'}.get(state,state)
+    if unit.get('possible_deposit_refund') or label=='已付全款':
+        state='full'
+    elif label=='未付款':
+        state='unpaid'
+    elif label=='部分已付款' and state not in ('deposit','mid'):
+        state='deposit'
+    elif not state:
+        registration=payload.get('payment_registration') or {}
+        confirmation=registration.get('confirmation') or unit.get('payment_confirmation') or {}
+        stages={item.get('stage_type') for item in registration.get('payments',[]) if item.get('actual_amount') is not None}
+        received=unit.get('ledger_received_totals') or unit.get('received_totals') or {}
+        if unit.get('paid_full') or confirmation.get('is_paid') and confirmation.get('payment_option')=='full' or 'final' in stages:
+            state='full'
+        elif 'mid' in stages:
+            state='mid'
+        elif confirmation.get('is_paid') or 'deposit' in stages or any(Decimal(str(v or 0))>0 for v in received.values()):
+            state='deposit'
+        else:
+            state='unpaid'
+    matches={state}
+    if state!='unpaid':
+        matches.add('paid')
+    if state in ('deposit','mid'):
+        matches.add('partial')
+    if state=='full':
+        if unit.get('possible_deposit_refund'):
+            matches.add(REFUND_FILTER)
+        difference=unit.get('ledger_payment_difference') or unit.get('payment_difference') or {}
+        if unit.get('payment_amount_mismatch') or any(Decimal(str(v or 0))!=0 for v in difference.values()):
+            matches.add('full_mismatch')
+    return matches
 
 
 def filter_units(units, raw_filters='{}', sort=''):
@@ -123,7 +177,7 @@ def filter_units(units, raw_filters='{}', sort=''):
             pricing=' '.join(modes.get(row['payment_method'],row['payment_method'])+' · '+prices.get(row['pricing_mode'],row['pricing_mode']) for row in projects),
             settlement=' '.join([unit.get('ledger_label') or '',*[row.get('project_name') or '' for row in projects]]),
             amount=' '.join(money(unit.get(key)) for key in ('ledger_amounts','totals_excl_tax','totals_incl_tax')),
-            paymentStatus=unit.get('ledger_payment_label') or unit.get('payment_status',''),
+            paymentStatus=REFUND_LABEL if unit.get('possible_deposit_refund') else unit.get('ledger_payment_label') or unit.get('payment_status',''),
             received=money(unit.get('ledger_received_totals')),difference=money(unit.get('ledger_payment_difference')),
             manager=' '.join(name for row in projects for name in (row.get('client_primary_manager_names') or []) if name),
             period=' '.join((row.get('second_billing_period') or row.get('first_billing_period') or {}).get('month') or '' for row in projects),
@@ -134,9 +188,15 @@ def filter_units(units, raw_filters='{}', sort=''):
     for key,value in filters.items():
         if key not in (values[0][1] if values else fields({})):raise HTTPException(422,'查账筛选字段无效')
         if isinstance(value,dict) and value.get('op')=='is_empty':values=[pair for pair in values if not str(pair[1][key]).strip()]
+        elif key=='paymentStatus' and isinstance(value,list) and value:
+            if len(value)>len(PAYMENT_FILTERS) or not all(isinstance(v,str) and v in PAYMENT_FILTERS for v in value):
+                raise HTTPException(422,'付款状态筛选值无效')
+            selected=set(value)
+            values=[pair for pair in values if selected & payment_filters(pair[0])]
         elif value not in ('',None,[]):
             if not isinstance(value,(str,int,float)):raise HTTPException(422,'查账筛选值无效')
-            values=[pair for pair in values if matches_keywords(str(pair[1][key]),str(value))]
+            search=REFUND_LABEL if key=='paymentStatus' and value==REFUND_FILTER else str(value)
+            values=[pair for pair in values if matches_keywords(str(pair[1][key]),search)]
     if sort:
         key,_,direction=sort.partition(':')
         if key not in fields({}) or direction not in ('ascending','descending'):raise HTTPException(422,'查账排序字段无效')
@@ -148,7 +208,7 @@ def filter_units(units, raw_filters='{}', sort=''):
 def payment_counts(units):
     """按结算单元分类，各分类内客户和项目分别去重。"""
     from decimal import Decimal
-    groups={key:dict(clients=set(),projects=set(),units=set()) for key in ('total','paid','partial','full_difference','unpaid')}
+    groups={key:dict(clients=set(),projects=set(),units=set()) for key in ('total','paid','partial','full_difference',REFUND_FILTER,'unpaid')}
     for unit in units:
         label=unit.get('ledger_payment_label')
         status=unit.get('payment_status') or (unit.get('payload') or {}).get('settlement',{}).get('payment_status')
@@ -156,6 +216,7 @@ def payment_counts(units):
         paid=label!='未付款' if label else full or status in ('deposit','mid','partial') or any(Decimal(str(value or 0))>0 for value in (unit.get('ledger_received_totals') or unit.get('received_totals') or {}).values())
         keys=['total','paid' if paid else 'unpaid']
         if paid and not full:keys.append('partial')
+        if full and unit.get('possible_deposit_refund'):keys.append(REFUND_FILTER)
         difference=unit.get('ledger_payment_difference') or unit.get('payment_difference') or {}
         if full and any(Decimal(str(value or 0))!=0 for value in difference.values()):keys.append('full_difference')
         for key in keys:

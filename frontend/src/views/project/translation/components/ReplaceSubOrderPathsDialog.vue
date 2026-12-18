@@ -68,7 +68,7 @@ async function run(apply) {
   try {
     const result = await replaceSubOrderPaths(props.projectId, data)
     if (apply) {
-      ElMessage.success(`已替换 ${result.changedCount} 条子订单路径`)
+      ElMessage.success(`已替换 ${result.changedCount} 条子订单路径，原统计已保留，请重新提取工作量。`)
       emit('update:modelValue', false)
       emit('saved')
     } else {

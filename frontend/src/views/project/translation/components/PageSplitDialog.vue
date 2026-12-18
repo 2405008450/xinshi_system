@@ -1,12 +1,13 @@
 <template>
   <DraggableFormDialog :model-value="modelValue" title="逐页字数" help-scope="local" append-to-body
-    destroy-on-close class="page-split-dialog" width="min(1060px, calc(100vw - 32px))" top="5vh"
+    destroy-on-close class="page-split-dialog" :width="certificateClient ? 'min(1260px, calc(100vw - 32px))' : 'min(1060px, calc(100vw - 32px))'" top="5vh"
     :close-on-click-modal="false" :close-on-press-escape="!saving" :before-close="beforeClose"
     @update:model-value="updateVisible">
     <template #usage>
       <ol>
         <li>首次请选择与订单同名的 PDF、PPT、PPTX 或 DPS 原文件，也可直接读取订单的 UNC 共享路径。这里使用 A 模式，扫描件请核对识别结果。</li>
         <li>勾选一页或多页可合成一个子订单，也可将所有未拆页各生成一个子订单。空白页保留页码，字数为 0。已分配的页不能重复拆分。</li>
+        <li v-if="certificateClient">凯琛留学教育会逐页识别文件类型二级，按拆出的每组及剩余页分别判断份数、匹配单价。同一张身份证的正反面请选中两页合为一单。确认拆分前可修改分类和份数，银行流水需手选版本。</li>
         <li>原单保留未拆页的工作量，全部拆完后原单名称去掉扩展名。拆页子单名称会标注页码，实际原文文件不变。</li>
         <li>我司字数按页实计。客户统计等已有数值按相应指标的占比分配，无对应字数时按页数分配，合计不变。</li>
         <li>原单与拆页子单分别计价。固定金额按本次拆分前的剩余页数分摊，保留到分。尾差留在原单，全部拆完时由最后一单补齐。请核对单价和费用。</li>
@@ -17,14 +18,17 @@
       <div class="file-heading">
         <strong>{{ sourceNumber }}</strong>
         <span>{{ fileName }}</span>
-        <el-button link type="primary" :disabled="busy" @click="load">重新加载</el-button>
+        <el-button v-if="!reviewOperation" link type="primary" :disabled="busy" @click="load">重新加载</el-button>
       </div>
       <p v-if="loading" role="status">正在加载逐页字数…</p>
       <el-alert v-if="failure" type="error" :title="failure" :closable="false" show-icon />
-      <template v-if="detail">
+      <PageSplitCertificateReview v-if="reviewOperation" :endpoint="endpoint" :operation="reviewOperation.body"
+        :pages="pages" :saving="saving" @ready="reviewCertificates = $event" />
+      <template v-else-if="detail">
         <p v-if="isChild" class="read-only">正在查看原单全部页码。当前拆页子单 {{ currentNumber }} 只可查看。</p>
         <p v-else-if="detail.reason" class="read-only">{{ detail.reason }}</p>
         <p v-else-if="!editable" class="read-only">当前为只读查看，可核对逐页字数，不能生成或撤销子订单。</p>
+        <p v-if="detail.certificate_note && detail.certificate_note !== detail.reason" class="read-only">{{ detail.certificate_note }}</p>
         <div v-if="canPreview" class="extraction">
           <input ref="chooser" hidden type="file" accept=".pdf,.ppt,.pptx,.dps" @change="chooseLocal" />
           <el-button v-if="uncPath" type="primary" :disabled="busy" :title="uncPath" @click="extract()">读取共享原文</el-button>
@@ -52,6 +56,13 @@
             <strong>原单剩余 {{ available.length }} 页 · {{ format(remainingWords) }} 字</strong>
             <strong v-if="canSplit">已选 {{ selected.length }} 页 · {{ format(sumWords(selected)) }} 字</strong>
           </div>
+          <p v-if="certificateClient && canSplit && available.length" class="certificate-tip">
+            <template v-if="preview?.certificate?.category === '身份证'">身份证按“公民身份号码”出现次数计份。</template>
+            <template v-if="titleRule">按正文中“{{ titleRule.titles.join('”和“') }}”的出现次数合计份数，份数超过页数的两倍时需人工核实。</template>
+            <template v-if="retainedCategory === '毕业证/学位证'">“毕业证书”“学位证书”每次各计一份。</template>
+            拆分前可修改分类、份数并选择银行流水版本。
+            <template v-if="identityGroups.length">点“按证件类型拆分”可保留{{ retainedCategory }}页，将其他页面按类型合为下级子订单。也可以手动选页。</template>
+          </p>
           <div class="page-table" tabindex="0" role="region" aria-label="逐页统计">
             <table>
               <thead>
@@ -62,6 +73,10 @@
                       @change="selectAll($event.target.checked)" />
                   </th>
                   <th>页码</th>
+                  <template v-if="certificateClient">
+                    <th>文件类型二级（逐页识别）</th>
+                    <th class="numeric">单页份数</th>
+                  </template>
                   <th v-for="metric in metrics" :key="metric.key" class="numeric">{{ metric.label }}</th>
                   <th>分配情况</th>
                 </tr>
@@ -75,23 +90,42 @@
                       :disabled="busy || !!item.child_no" @change="selectPage(item.page, $event.target.checked)" />
                   </td>
                   <td>{{ item.page }} <span v-if="item.words === 0" class="empty">空白页</span></td>
+                  <template v-if="certificateClient">
+                    <td class="page-certificate">
+                      {{ item.certificate?.category || '未识别' }}
+                      <CertificateReviewNotice :certificate="item.certificate" />
+                    </td>
+                    <td class="numeric">{{ format(item.certificate?.documents) }}</td>
+                  </template>
                   <td v-for="metric in metrics" :key="metric.key" class="numeric">{{ format(item[metric.key]) }}</td>
-                  <td><span v-if="item.child_no">{{ item.child_no }}</span><span v-else class="remaining">未拆</span></td>
+                  <td>
+                    <span v-if="item.child_no">{{ item.child_no }}</span><span v-else class="remaining">未拆</span>
+                    <div v-if="item.order_certificate" class="order-certificate">
+                      {{ item.child_no ? '子单' : '原单' }} · {{ item.order_certificate.category }}
+                      {{ item.order_certificate.variant || '' }} · {{ item.order_certificate.documents }} 份
+                      <CertificateReviewNotice :certificate="item.order_certificate" />
+                    </div>
+                  </td>
                 </tr>
               </tbody>
             </table>
           </div>
-          <p class="pricing">原单和拆页子单分别计价，请核对费用。</p>
+          <p class="pricing">原单和拆页子单分别计价，请核对费用。<template v-if="certificateClient && persisted">逐页识别保留原始判断，订单分类和整单份数见分配情况。</template></p>
         </template>
       </template>
     </section>
     <template #footer>
       <div class="page-split-actions">
-        <el-button v-if="canUndo" type="danger" plain :disabled="busy" @click="submit('undo')">撤销最近一批</el-button>
+        <el-button v-if="canUndo && !reviewOperation" type="danger" plain :disabled="busy" @click="submit('undo')">撤销最近一批</el-button>
         <el-button :disabled="saving" @click="updateVisible(false)">关闭</el-button>
-        <template v-if="canSplit && pages.length">
+        <template v-if="reviewOperation">
+          <el-button :disabled="saving" @click="backToPages">返回选页</el-button>
+          <el-button type="primary" :disabled="!ready || !reviewCertificates" @click="submit(reviewOperation.action)">确认拆分</el-button>
+        </template>
+        <template v-else-if="canSplit && pages.length">
+          <el-button v-if="identityGroups.length" type="primary" :disabled="!ready" @click="submit('identity')">按证件类型拆分（{{ identityGroups.length }} 单）</el-button>
           <el-button :disabled="!ready || !available.length" @click="submit('all')">剩余页一页一单（{{ available.length }}）</el-button>
-          <el-button type="primary" :disabled="!ready || !selected.length" @click="submit('selected')">选中页合为一单（{{ selected.length }}）</el-button>
+          <el-button :type="identityGroups.length ? 'default' : 'primary'" :disabled="!ready || !selected.length" @click="submit('selected')">选中页合为一单（{{ selected.length }}）</el-button>
         </template>
       </div>
     </template>
@@ -104,7 +138,11 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import api from '@/api'
 import { inspectSingleSharedSource, uploadDocumentCount, waitForDocumentCount } from '@/api/documentWordCounts'
 import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'
+import CertificateReviewNotice from '@/components/common/CertificateReviewNotice.vue'
+import PageSplitCertificateReview from './PageSplitCertificateReview.vue'
 import { getLocalizedErrorMessage } from '@/utils/errorMessages'
+import { pageLabel } from '@/utils/pageSplitCertificates'
+import { certificateTitleRules } from '@/utils/translationCertificate'
 import { documentCountOptions, folderExtractionMetrics } from '@/utils/folderExtraction'
 import { normalizeFolderRootInput } from '@/utils/translationFolderPaths'
 
@@ -118,6 +156,9 @@ const emit = defineEmits(['update:modelValue', 'saved'])
 const endpoint = computed(() => '/sub-orders/page-split/' + props.entityType + '/' + props.row?.id)
 const metrics = folderExtractionMetrics('full').filter(({ key }) => !['documents', 'pages'].includes(key))
 const detail = shallowRef(null)
+const certificateClient = computed(() => !!detail.value?.certificate_client)
+const reviewOperation = shallowRef(null)
+const reviewCertificates = shallowRef(null)
 const preview = shallowRef(null)
 const chooser = ref()
 const includeExtra = ref(false)
@@ -145,6 +186,9 @@ const canUndo = computed(() => canEdit.value && latest.value?.id && (detail.valu
 const persisted = computed(() => !!detail.value?.pages?.length)
 const canPreview = computed(() => !persisted.value && detail.value?.role === 'source' && /\.(pdf|pptx?|dps)$/i.test(fileName.value))
 const pages = computed(() => persisted.value ? detail.value.pages : preview.value?.page_counts || [])
+const identityGroups = computed(() => certificateClient.value && !persisted.value ? preview.value?.identity_groups || [] : [])
+const retainedCategory = computed(() => preview.value?.certificate?.category || '原证件')
+const titleRule = computed(() => certificateTitleRules[retainedCategory.value])
 const available = computed(() => pages.value.filter(item => !item.child_no))
 const selected = computed(() => available.value.filter(item => selectedPages.value.has(item.page)))
 const allSelected = computed(() => !!available.value.length && available.value.length === selected.value.length)
@@ -169,22 +213,18 @@ function selectPage(page, checked) {
 function selectAll(checked) {
   selectedPages.value = new Set(checked ? available.value.map(item => item.page) : [])
 }
-function pageLabel(numbers = []) {
-  const ranges = []
-  for (const n of numbers) {
-    const last = ranges.at(-1)
-    if (last && last[1] === n - 1) last[1] = n
-    else ranges.push([n, n])
-  }
-  return ranges.map(([a, b]) => a === b ? a : a + '–' + b).join('、')
-}
 function beforeClose(done) { if (!saving.value) done() }
 function updateVisible(open) { if (!saving.value) emit('update:modelValue', open) }
+function backToPages() {
+  reviewOperation.value = null
+  reviewCertificates.value = null
+  failure.value = ''
+}
 function clearPreview() {
+  backToPages()
   preview.value = null
   ocrConfirmed.value = false
   selectedPages.value.clear()
-  failure.value = ''
 }
 
 let request
@@ -244,7 +284,7 @@ async function extract(file) {
   const { signal } = request
   extracting.value = true
   try {
-    const options = documentCountOptions('full', { includeExtra: includeExtra.value })
+    const options = documentCountOptions('full', { includeExtra: includeExtra.value }, certificateClient.value)
     const task = file
       ? await uploadDocumentCount([file], signal, options)
       : await inspectSingleSharedSource(uncPath.value, signal, options)
@@ -267,24 +307,39 @@ async function extract(file) {
 async function submit(action) {
   const undo = action === 'undo'
   if (busy.value || (undo ? !canUndo.value : !ready.value)) return
-  const chosen = action === 'all' ? available.value : selected.value
+  const others = new Set(action === 'identity' ? identityGroups.value.flat() : [])
+  const chosen = action === 'identity' ? available.value.filter(item => others.has(item.page))
+    : action === 'all' ? available.value : selected.value
   if (!undo && !chosen.length) return
   const numbers = chosen.map(item => item.page)
-  const groups = action === 'all' ? numbers.map(n => [n]) : [numbers]
+  const groups = action === 'identity' ? identityGroups.value : action === 'all' ? numbers.map(n => [n]) : [numbers]
   const body = { revision: detail.value.revision }
   if (undo) body.undo_id = latest.value.id
   else Object.assign(body, {
     groups, job_id: preview.value?.job_id, ocr_confirmed: ocrConfirmed.value,
     accept_recount: !!difference.value,
   })
+  if (!undo && certificateClient.value) {
+    if (!reviewOperation.value) {
+      failure.value = ''
+      reviewOperation.value = { action, body }
+      return
+    }
+    if (!reviewCertificates.value) return
+    body.certificates = reviewCertificates.value
+  }
   const lines = undo ? [
     '将撤销最近一批拆分，删除子订单 ' + latest.value.order_nos.join('、') + '，第 ' +
       pageLabel(latest.value.pages) + ' 页的工作量退回原单。',
     '请核对已安排的任务及费用。',
   ] : [
     '将原单 ' + sourceNumber.value + ' 的第 ' + pageLabel(numbers) + ' 页（共 ' + format(sumWords(chosen)) +
-      ' 字）' + (action === 'all' ? '按一页一单生成 ' + groups.length + ' 个子订单。' : '合为一个子订单。'),
+      ' 字）' + (action === 'identity' ? '按证件类型生成 ' + groups.length + ' 个下级子订单，' + retainedCategory.value + '页留在原单。'
+        : action === 'all' ? '按一页一单生成 ' + groups.length + ' 个子订单。' : '合为一个子订单。'),
     difference.value,
+    body.certificates?.some(item => item.category === '银行流水' && !item.variant)
+      ? '存在未选择银行流水版本的订单，暂不匹配流水单价。' : '',
+    body.certificates?.some(item => item.review) ? '仍有待核实的证件，拆分后请继续核实。' : '',
     chosen.length === available.value.length ? '本次将拆完所有剩余页，原单名称将去掉扩展名，原文件不变。' : '',
     '客户统计等已有数值按比例分配，固定金额按页数分摊，尾差留给原单或全拆时的最后一单。请核对各单费用。',
   ]
@@ -326,6 +381,9 @@ async function submit(action) {
 .read-only, .pricing, .empty, .extraction span { font-size: 13px; color: var(--el-text-color-secondary); }
 .empty { margin-left: 5px; }
 .remaining, .metrics strong { color: var(--el-color-primary); }
+.certificate-tip { font-size:13px; line-height:1.65; color:var(--el-text-color-regular) }
+.page-certificate, .order-certificate { min-width:180px; max-width:270px; white-space:normal; overflow-wrap:anywhere }
+.order-certificate { margin-top:4px; font-size:13px }
 .ocr-review summary { cursor: pointer; color: var(--el-color-primary); }
 .ocr-review pre { max-height: 20vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .page-table { overflow: auto; max-height: 43vh; border: 1px solid var(--el-border-color); border-radius: 6px; }

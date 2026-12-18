@@ -1,6 +1,7 @@
-import { certificateSelection } from './translationCertificate.js'
+import { savedCertificate, sameCertificate } from './translationCertificate.js'
+import { financePageSplit } from './financePageSplit.js'
 
-// 只传已保存的证件分类和流水版本。按订单 UUID 同步，绝不按项目名称或表格行号匹配。
+// 只传已保存的证件分类、待核实原因和流水版本。按订单 UUID 同步。
 const subscribers = new Set()
 let channel
 const owner = () => localStorage.getItem('user_id') || ''
@@ -28,7 +29,7 @@ export function notifyOrderCertificateSaved(row) {
   const category = row.certificate === undefined ? row.certificateCategory : row.certificate?.category
   const change = {
     id:row.id, rootId:row.rootId || row.parentProjectId,
-    certificate:certificateSelection({...row.certificate, category}),
+    certificate:savedCertificate({...row.certificate, category}),
     certificateCategory:category || null,
     projectFileId:row.projectFileId,
   }
@@ -40,21 +41,21 @@ export function notifyOrderCertificateSaved(row) {
 export function applyOrderCertificate(row, change) {
   if (!row || row.id !== change.id) return
   const category = change.certificateCategory ?? change.certificate?.category ?? null
-  row.certificate = certificateSelection({...change.certificate, category})
+  const split = financePageSplit(row)
+  const grouped = ['source', 'child'].includes(split?.role) && 'certificate' in split
+  // 拆页后只接受当前组内的核实与选版，拒绝迟到的整份文件分类。
+  if (grouped && (split.certificate?.category ?? null) !== category) return
+  row.certificate = savedCertificate({...change.certificate, category})
   row.certificateCategory = category
+  if (grouped) split.certificate = row.certificate
   if (change.projectFileId !== undefined) row.projectFileId = change.projectFileId
-}
-
-function sameCertificate(left, right) {
-  return (left?.category || null) === (right?.category || null) && !!left?.review === !!right?.review
-    && (left?.variant || null) === (right?.variant || null)
 }
 
 // 整单编辑时，仅提交用户实际改动的分类，避免同时打开的旧表单覆盖其它页面的更新。
 export function certificateDraft() {
   let original = null
   return {
-    reset(row) { original = row.certificate ? {...row.certificate} : null },
+    reset(row) { original = savedCertificate(row.certificate) },
     receive(form, change) {
       if (form.id !== change.id) return
       if (sameCertificate(form.certificate, original)) applyOrderCertificate(form, change)
@@ -62,6 +63,12 @@ export function certificateDraft() {
     },
     omitUnchanged(payload) {
       if (sameCertificate(payload.certificate, original)) delete payload.certificate
+    },
+    // 子单和财务分两步保存。子单保存成功即完成本次核实，后续财务重试不重复提交。
+    acceptSaved(form, payload, saved) {
+      if (payload.certificate === undefined) return
+      original = savedCertificate(saved?.certificate === undefined ? payload.certificate : saved.certificate)
+      if (sameCertificate(form.certificate, payload.certificate)) form.certificate = savedCertificate(original)
     },
   }
 }

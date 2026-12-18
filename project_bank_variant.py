@@ -33,11 +33,17 @@ def _applicable(db, project_ids):
 
 
 def attach_variants(db, files):
+    from translation_certificate_review import pending_projects
+    pending = pending_projects(db, [file.translation_project_id for file in files if file.file_type == '证件类'])
     variants = load_variants(db, [file.translation_project_id for file in files if is_bank_file(file)])
     applicable = _applicable(db, variants)
     for file in files:
         key = file.translation_project_id
         file.bank_variant = variants.get(key) if key in applicable and is_bank_file(file) else None
+        review = pending.get(key)
+        file.certificate = None
+        if review and file.file_type == '证件类' and review.get('category') == file.file_type_secondary:
+            file.certificate = dict(review, variant=file.bank_variant)
     return files
 
 

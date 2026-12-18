@@ -988,8 +988,10 @@ class SelectedTranslationSourceFile(BaseModel):
 
 
 from translation_folder_orders import FolderDraft
+from translation_certificates import BankVariant, Certificate
 
 class TranslationProjectCreate(TranslationProjectBase):
+    identity_certificate: Optional[Certificate] = Field(default=None, exclude=True)
     selected_source_files: list[SelectedTranslationSourceFile] = Field(default_factory=list, max_length=100)
     initial_folder_import: Optional[FolderDraft] = None
     submission_mode: Optional[Literal['normal','normal_children','draft','emergency_notice']] = None
@@ -1047,6 +1049,7 @@ class AssignedTranslatorCompletionUpdate(BaseModel):
 
 
 class TranslationProjectUpdate(BaseModel):
+    identity_certificate: Optional[Certificate] = Field(default=None, exclude=True)
     second_sub_client_short_name: Optional[str] = Field(default=None, max_length=100)
     selected_source_files: list[SelectedTranslationSourceFile] = Field(default_factory=list, max_length=100)
     client_contact_method: Optional[str] = Field(default=None, max_length=5000)
@@ -1160,7 +1163,6 @@ class ProjectAssignedTranslatorResponse(BaseModel):
 
 
 # TranslationSubOrderResponse 鍓嶇疆澹版槑锛圱ranslationProjectResponse 渚濊禆瀹冿級
-from translation_certificates import BankVariant, Certificate
 
 
 class TranslationSubOrderResponse(BaseModel):
@@ -1513,6 +1515,7 @@ class ProjectFileBase(BaseModel):
 
 
 class ProjectFileCreate(ProjectFileBase):
+    certificate: Optional[Certificate] = None
     uploaded_by: Optional[UUID] = None
 
     @field_validator(
@@ -1525,6 +1528,7 @@ class ProjectFileCreate(ProjectFileBase):
 
 
 class ProjectFileUpdate(BaseModel):
+    certificate: Optional[Certificate] = None
     bank_variant: Optional[BankVariant] = None
     file_name: Optional[str] = None
     storage_path: Optional[str] = None
@@ -1557,6 +1561,7 @@ class ProjectFileUpdate(BaseModel):
 
 
 class ProjectFileResponse(ProjectFileBase):
+    certificate: Optional[Certificate] = None
     id: UUID
     uploaded_by: Optional[UUID] = None
     created_at: Optional[datetime] = None

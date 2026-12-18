@@ -10,7 +10,7 @@
       <input type="file" webkitdirectory multiple :disabled="busy" aria-label="授权本机文件夹" @change="choose" />
     </p>
     <p class="recount-note">按原路径重新统计，目录包含子文件夹。只覆盖我司统计中成功取得的数值，文件和订单编号保持不变。拆页订单需先撤销拆页。</p>
-    <p v-if="certificate" class="recount-note">{{ mode==='full' ? '自动填入文件类型二级，请核对红字项，点击“确认更新”一并保存。' : 'B 模式保留原文件类型二级。' }}银行流水沿用原版本，可手动改选。</p>
+    <p v-if="certificate" class="recount-note">{{ mode==='full' ? '自动填入文件类型二级，请核对红字项。混合身份证文件会列出待拆页码，点击“确认更新”时生成下级子订单。' : 'B 模式保留原文件类型二级。' }}银行流水沿用原版本，可手动改选。</p>
     <p v-if="notice" class="problem">{{ notice }}</p>
     <el-table :data="rows" border row-key="id" size="small" max-height="50vh">
       <el-table-column width="50" fixed>
@@ -31,7 +31,8 @@
           <details v-if="row.results?.length" :open="row.results.length===1"><summary>{{ row.results.length }} 个文件</summary>
             <div v-for="(file,index) in row.results" :key="index">{{ file.name }} · 字数 {{ file.words ?? '—' }} · 页数 {{ file.pages ?? '—' }}
               <span v-if="certificate && row.results.length>1 && file.certificate"> · {{ file.certificate.category }}
-                <strong v-if="file.certificate.review" class="problem">需人工核实</strong>
+                <CertificateReviewNotice v-if="!row.recognized || row.proposed?.review"
+                  :certificate="extractedCertificate([file]) || file.certificate" />
               </span>
               <EmbeddedImageReport :report="file.embedded_images" />
             </div>
@@ -44,11 +45,12 @@
           <template v-if="row.values && !row.saved && mode==='full'">
             <div v-if="changedCertificate(row)">原值 {{ row.certificate?.category || '未填写' }} {{ row.certificate?.variant }}</div>
             <div v-if="!row.recognized" class="problem">{{ row.results?.length>1 ? '未取得统一类型' : '未取得分类' }}，请人工核实</div>
-            <CertificateField v-model="row.proposed" :clearable="false" :disabled="busy || !row.checked || !!row.error" />
+            <CertificateField v-model="row.proposed" :clearable="false" :disabled="busy || !row.checked || !!row.error"
+              :entity-type="row.type" :entity-id="row.id" confirm-hint="点击「确认更新」后记录核实。" />
           </template>
           <template v-else>
             {{ row.proposed?.category || '—' }}
-            <strong v-if="row.proposed?.review" class="problem">需人工核实</strong>
+            <CertificateReviewNotice :certificate="row.proposed" />
             <BankVariantSelect v-if="row.proposed?.category==='银行流水'" v-model="row.proposed.variant"
               :disabled="busy || !row.checked || row.saved || !!row.blocked" />
           </template>
@@ -85,9 +87,10 @@ import { getWordCountMatrix, patchWordCountMatrix } from '@/api/wordCountMatrice
 import { recountFiles } from '@/api/documentWordCounts'
 import { getLocalizedErrorMessage } from '@/utils/errorMessages'
 import { countPathKey, workloadTotals, recallOrders, hasRecountExtension, isFolderSummaryOrder, recountParentNumbers } from '@/utils/translationFileCounts'
-import { certificateChange, certificateSelection, extractedCertificate, isCertificateClient, projectCertificate } from '@/utils/translationCertificate'
+import { certificateChange, certificateSelection, extractedCertificate, isCertificateClient, projectCertificate, savedCertificate } from '@/utils/translationCertificate'
 import { notifyOrderCertificateSaved } from '@/utils/orderCertificateSync'
 import CertificateField from '@/components/common/CertificateField.vue'
+import CertificateReviewNotice from '@/components/common/CertificateReviewNotice.vue'
 import BankVariantSelect from '@/components/common/BankVariantSelect.vue'
 import { documentCountOptions, folderCountableFile, folderExtractionMetrics } from '@/utils/folderExtraction'
 import { normalizeWordCountMatrix } from '@/utils/wordCountMatrix'
@@ -293,21 +296,26 @@ async function save(){
         const data={changes:changes(row),expected_path:row.path,...changedCertificate(row)}
         const saved=await patchWordCountMatrix(row.type,row.id,data)
         if(data.certificate){
-          row.certificate=data.certificate
+          row.splitApplied = !!data.certificate.identity_split
+          row.certificate=savedCertificate(data.certificate)
+          row.proposed=certificateSelection(row.certificate)
           row.projectFileId=saved?.project_file_id || row.projectFileId
           notifyOrderCertificateSaved(row)
         }
-        row.saved=true; row.checked=false; row.status='已更新'; count++
+        row.saved=true; row.checked=false
+        row.status=row.splitApplied ? '已更新，已按证件类型生成下级子订单' : '已更新'
+        count++
         window.dispatchEvent(new CustomEvent('translation-word-count-saved',{detail:{entityType:row.type,entityId:row.id}}))
       }catch(error){row.error=getLocalizedErrorMessage(error,'保存失败，请重新提取')}
     }
     if (!visible.value || generation!==version) return
     const failed=targets.length-count
-    const onlyType=targets.filter(row=>row.saved && !changes(row).length).length
+    const onlyType=targets.filter(row=>row.saved && !row.splitApplied && !changes(row).length).length
     const success=onlyType===count ? '文件类型二级更新成功' : '工作量更新成功'
     saveResult.value = !failed
       ? {type:'success', title:`${success}，已更新 ${count} 单` + (onlyType && onlyType<count ? `，其中 ${onlyType} 单仅更新文件类型二级` : '')}
       : {type:count?'warning':'error', title:`已更新 ${count} 单，失败 ${failed} 单，请查看失败行的提示`}
+    if(targets.some(row=>row.splitApplied))saveResult.value.title+='，已按证件类型生成下级子订单'
     if(count)emit('saved')
   }finally{saving.value=false}
 }

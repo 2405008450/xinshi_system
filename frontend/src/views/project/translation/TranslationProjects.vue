@@ -257,6 +257,7 @@
       <el-tab-pane label="项目文件" name="files">
         <ProjectFilesTab
           :project-id="fileProjectId"
+          @source-edited="value => remindSourceRecount(value, true)"
           :order-no="fileOrderNo"
           :entity-type="currentEntityType"
           :active="activeTab === 'files'"
@@ -385,6 +386,7 @@ import { useEntityPicker } from '@/composables/useEntityPicker'
 import { buildPreviewEffectiveStages, difficultyLabel, getStatusLabel, getStatusType, useNextStageUsers, useWorkflow } from '@/composables/useWorkflow'
 import MyTasksTab from './components/MyTasksTab.vue'
 import ProjectFilesTab from './components/ProjectFilesTab.vue'
+import { remindSourceRecount } from '@/utils/sourcePathReminder'
 import WorkflowStageCard from './components/WorkflowStageCard.vue'
 
 const route = useRoute()

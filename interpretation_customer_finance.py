@@ -215,6 +215,8 @@ def finance_context(scope, entity, available, row, reference=None, *, include_qu
         for payment in settlement(payload).payments:received[payment.currency]=received.get(payment.currency,Decimal(0))+payment.amount
         result['received_totals']={key:format(value,'.2f') for key,value in received.items()}
         result['payment_difference']={key:format(received.get(key,Decimal(0))-Decimal(str(result['billing_totals'].get(key,0))),'.2f') for key in received.keys()|result['billing_totals'].keys()}
+        from payment_deposit_refund import attach_project
+        attach_project(session,result)
 
         from interpretation_statements import billing_month
         from project_billing_periods import fields,payload_view
@@ -452,11 +454,11 @@ def merged_settlement(target:UUID,db=Depends(get_db),user=Depends(get_current_us
 def page(excluded_customers:str='',manager_basis:Literal['customer','project','either']='customer',keyword: str = '', client_id: UUID | None = None, only_mine: bool = True, client_manager: str = '', skip: int = Query(0, ge=0), limit: int = Query(10, ge=1, le=100), db=Depends(get_db), user=Depends(get_current_user),
          month: str | None = None, pricing_mode: Literal['time', 'fixed'] | None = None,
          payment_method: Literal['individual', 'monthly', 'sub_client', 'special'] | None = None,
-         payment_status: Literal['unrecorded', 'deposit', 'partial', 'full'] | None = None,
+         payment_status: Literal['unrecorded', 'deposit', 'partial', 'full', 'full_deposit_refund', 'paid'] | None = None,
          missing_amount: bool = False, field_filters: str | None = None, customer_options: bool = False,
          client_ids:list[UUID]|None=Query(None,max_length=100),sub_client_ids:list[UUID]|None=Query(None,max_length=100),
          period_number:int|None=Query(None,ge=1),unassigned_period:bool=False,manager_ids:list[UUID]|None=Query(None),summary_only:bool=False):
-    from interpretation_finance_filters import parse_filters, matches
+    from interpretation_finance_filters import parse_filters, matches, payment_values
     column_filters = parse_filters(field_filters)
     # 客户财务页只开放该客户的统计；项目财务页沿用项目权限。
     permission(db, user, 'client' if client_id else 'project')
@@ -483,7 +485,7 @@ def page(excluded_customers:str='',manager_basis:Literal['customer','project','e
              (not month or item['billing_month'] == month)
              and (not pricing_mode or item['pricing_mode'] == pricing_mode)
              and (not payment_method or item['settlement_mode'] == payment_method)
-             and (not payment_status or settlement(item['payload']).payment_status == payment_status)
+             and (not payment_status or payment_status in payment_values(item))
              and (not missing_amount or not item['billing_totals'])
              and matches(item, column_filters)]
     periods=sorted({settlement(item['payload']).period_number for item in items if settlement(item['payload']).period_number is not None})

@@ -217,9 +217,15 @@ def import_folders(db,payload,actor,idempotency_key=None,*,commit=True,update_ro
         if payload.preserve_original_file:
             from translation_mother_split import preserve_original
             preserve_original(db,root,actor)
+        if update_root and any(entries.values()):
+            from translation_suborder_paths import sync_order_source_path
+            sync_order_source_path(db, root, payload.root_path, actor_id=actor, directory=True)
+            # 复用已有目录订单时，下面的查询必须看到新根路径。
+            db.flush()
     existing=db.query(TranslationSubOrder).filter_by(parent_project_id=root.id).all()
     folders={row.relative_path:row for row in db.query(TranslationOrderFolder).filter(TranslationOrderFolder.sub_order_id.in_([row.id for row in existing]),TranslationOrderFolder.root_path==payload.root_path,TranslationOrderFolder.source_kind==payload.source_kind).all()}
     empty=[key for key in entries if not any(files for child,files in entries.items() if child==key or child.startswith(key+'/'))]
+    pending_certificates = []
     owners={root_relative:root};created=[];skipped=[{'name':key,'reason':'空文件夹，已记录，不生成子订单'} for key in empty]
     for relative,files in sorted(entries.items(),key=lambda item:(item[0].count('/'),item[0])):
         if relative in empty:continue
@@ -251,11 +257,16 @@ def import_folders(db,payload,actor,idempotency_key=None,*,commit=True,update_ro
                 word_count_matrix={'company': values} if values is not None else {},
             )
             owner = _create_sub_order_in_transaction(db, order)
+            if order.certificate and order.certificate.identity_split:
+                pending_certificates.append((owner, order.certificate))
             if values is not None:
                 # 创建时统计已写入独立表，直接填充本次响应，避免逐单重新查询。
                 owner.word_count_matrix = order.word_count_matrix.model_dump()
             created.append(owner);existing.append(owner)
-    if update_root and any(entries.values()):root.project_name=root_relative;root.source_file_name=root_relative;root.network_file_path=payload.root_path
+    if update_root and any(entries.values()):root.project_name=root_relative;root.source_file_name=root_relative
+    if pending_certificates:
+        from translation_identity_split import apply_splits
+        created.extend(apply_splits(db, root, pending_certificates, actor))
     db.add(TranslationFolderImportLog(project_id=root.id,actor_id=actor,source_kind=payload.source_kind,root_path=payload.root_path,empty_folders=empty,created_count=len(created),empty_detection_complete=payload.source_kind=='unc' or payload.empty_detection_complete))
     from annotation_progress_time import business_now
     if any(entries.values()):root.updated_at=business_now()

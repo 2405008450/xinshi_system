@@ -3,7 +3,7 @@ import {matchesSearchFields} from './searchMatching.js'
 import {quotationLineCents,quotationMoney} from './quotation.js'
 import {ledgerPaymentState,matchesLedgerPaymentStatus} from './ledgerPaymentStatus.js'
 import {settlementModeLabels} from './settlementModes.js'
-import {paymentStatusLabels} from './paymentConfirmation.js'
+import {paymentStatusLabels,fullDepositRefundOption,possibleDepositRefund} from './paymentConfirmation.js'
 
 export const financeAuditColumns = [
   {key:'manager',label:'客户经理',width:130},{key:'customer',label:'客户简称',width:170},{key:'subClient',label:'子客户',width:170},
@@ -92,7 +92,7 @@ export function buildFinanceAuditRows(units,{months=[],keyword='',statuses=[],mo
         const states=entry.units.map(unit=>{const label=get(unit,'ledgerPaymentLabel');return label==='已付全款'?'full':label==='未付款'?'unpaid':ledgerPaymentState({...unit,payment_status:get(unit,'paymentStatus'),paid_full:get(unit,'paidFull'),received_totals:get(unit,'ledgerReceivedTotals')||get(unit,'receivedTotals')})})
         const full=states.every(state=>state==='full'),unpaid=states.every(state=>state==='unpaid')
         entry.statusLabel=full?'已付全款':unpaid?'未付款':'部分已付款'
-        entry.statusRow={...entry.statusRow,payment_status:full?'full':unpaid?'unpaid':states.includes('mid')?'mid':'deposit',received_totals:entry.received,payment_difference:entry.difference}
+        entry.statusRow={payment_status:full?'full':unpaid?'unpaid':states.includes('mid')?'mid':'deposit',received_totals:entry.received,payment_difference:entry.difference}
       }
       entry.customerSpan=i===0?customer.entries.length:0;entry.customerStart=i===0
       if(i===0||entry.subKey!==customer.entries[i-1].subKey){start=i;entry.subClientSpan=1}else{customer.entries[start].subClientSpan++;entry.subClientSpan=0}
@@ -127,6 +127,18 @@ export function auditSubClientSpans(rows){
   return spans
 }
 
+export function auditPaymentStatus(row){
+  if(row.units?.some(possibleDepositRefund)||possibleDepositRefund(row.statusRow)){
+    return row.statusLabel==='部分已付款'?'部分已付款（可能需退定金）':fullDepositRefundOption.label
+  }
+  return row.statusLabel||get(row.unit,'ledgerPaymentLabel')||paymentStatusLabels[ledgerPaymentState(row.statusRow)]||''
+}
+
+function matchesAuditPayment(row,selected){
+  if(selected.includes(fullDepositRefundOption.value)&&row.units?.some(possibleDepositRefund))return true
+  return matchesLedgerPaymentStatus(row.statusRow,selected)
+}
+
 export function auditFieldValue(row,key){
   const money=value=>Object.entries(value||{}).map(([currency,amount])=>`${currency} ${amount}`).join(' / ')
   const pricing={fixed:'固定收费',metric:row.module==='recruitment'?'按人数':'按工作量',workload:row.module==='recruitment'?'按人数':'按工作量',aggregate:'子订单汇总'}
@@ -136,7 +148,7 @@ export function auditFieldValue(row,key){
     pricing:row.pricingModes.map(mode=>pricing[mode]||mode).join('／')+' · '+row.methods.map(mode=>settlementModeLabels[mode]||mode).join('／'),
     settlement:[row.label,...row.projects.map(project=>project.projectName)].join(' '),
     amount:[row.amounts,row.excl,row.incl].map(money).join(' '),received:money(row.received),difference:money(row.difference),
-    paymentStatus:row.statusLabel||get(row.unit,'ledgerPaymentLabel')||paymentStatusLabels[ledgerPaymentState(row.statusRow)]||'',
+    paymentStatus:auditPaymentStatus(row),
     manager:[...new Set(row.projects.flatMap(project=>project.clientPrimaryManagerNames||[]))].filter(Boolean).join('、'),
     period:row.projects.map(project=>{const period=project.secondBillingPeriod||project.firstBillingPeriod;return period?.month?`${period.month} ${period.number?'第'+period.number+'期':'未分账期'}`:''}).join('、'),
     filled:`${row.module==='recruitment'?'人数':'工作量'}：${row.projects.every(project=>project.wordCountFilled)?'已填':'未填'} 单价：${row.projects.every(project=>project.unitPriceFilled)?'已填':'未填'}`,
@@ -146,7 +158,10 @@ export function auditFieldValue(row,key){
 }
 
 export function arrangeFinanceAuditRows(rows,filters={},sort={}){
-  const values=rows.filter(row=>Object.entries(filters).every(([key,value])=>value?.op==='is_empty'?!String(auditFieldValue(row,key)).trim():matchesSearchFields([auditFieldValue(row,key)],String(value??''))))
+  const values=rows.filter(row=>Object.entries(filters).every(([key,value])=>{
+    if(key==='paymentStatus'&&Array.isArray(value))return matchesAuditPayment(row,value)
+    return value?.op==='is_empty'?!String(auditFieldValue(row,key)).trim():matchesSearchFields([auditFieldValue(row,key)],String(value??''))
+  }))
   const comparator=(a,b)=>String(auditFieldValue(a,sort.prop)).localeCompare(String(auditFieldValue(b,sort.prop)),'zh-CN',{numeric:true})*(sort.order==='descending'?-1:1)
   const customers=new Map()
   for(const row of values){if(!customers.has(row.customerId))customers.set(row.customerId,new Map());const children=customers.get(row.customerId);if(!children.has(row.subKey))children.set(row.subKey,[]);children.get(row.subKey).push({...row})}
@@ -181,6 +196,6 @@ export function financeAuditCounts(rows){
 export function arrangeCollectionRows(rows,filters={},sort={}){
   const {paymentStatus,...otherFilters}=filters
   const selected=Array.isArray(paymentStatus)?paymentStatus:[]
-  const candidates=rows.filter(row=>paymentStatus?.op==='is_empty'?false:selected.length?matchesLedgerPaymentStatus(row.statusRow,selected):ledgerPaymentState(row.statusRow)!=='full'||Object.values(row.difference||{}).some(amount=>Number(amount)<0))
+  const candidates=rows.filter(row=>paymentStatus?.op==='is_empty'?false:selected.length?matchesAuditPayment(row,selected):ledgerPaymentState(row.statusRow)!=='full'||Object.values(row.difference||{}).some(amount=>Number(amount)<0))
   return arrangeFinanceAuditRows(candidates,otherFilters,sort)
 }

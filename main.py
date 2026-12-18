@@ -267,7 +267,8 @@ app.add_middleware(
     allow_origins=_configured_cors_origins(),
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type", "X-Request-ID", "Idempotency-Key", "X-Screenshot-Grants"],
+    allow_headers=["Authorization", "Content-Type", "X-Request-ID", "Idempotency-Key", "X-Idempotency-Key",
+                   "X-Screenshot-Grants", "X-Client-Duplicate-Confirmation"],
     expose_headers=["X-Screenshot-Grant", "X-Screenshot-Grant-Expires"],
 )
 from editor_screenshot_middleware import EditorScreenshotMiddleware
@@ -431,6 +432,8 @@ app.include_router(recruitment_projects.router)
 app.include_router(project_languages.router)
 app.include_router(user_roles.router)
 app.include_router(project_files.router)
+from client_consolidation import router as client_consolidation_router
+app.include_router(client_consolidation_router)
 app.include_router(clients.router)
 from routers.client_management_window import router as client_management_window_router
 app.include_router(client_management_window_router)

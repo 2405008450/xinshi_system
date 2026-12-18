@@ -19,19 +19,23 @@ export const getClient = (id, config = {}) => {
   return api.get(`/clients/${id}`, config)
 }
 
+export const getClientDuplicates = (params, signal) => api.get('/clients/duplicate-check', { params, signal })
+
+const duplicateHeaders = confirmation => confirmation ? { 'X-Client-Duplicate-Confirmation': confirmation } : {}
+
 export const getClientProjects = (id, config = {}) => api.get(`/clients/${id}/projects`, config)
 
-export const createClient = async (data) => {
+export const createClient = async (data, confirmation) => {
   const key = resolveIdempotencyKey(clientCreateState, data)
   const response = await api.post('/clients/', data, {
-    headers: { 'X-Idempotency-Key': key },
+    headers: { 'X-Idempotency-Key': key, ...duplicateHeaders(confirmation) },
   })
   clearIdempotencyKey(clientCreateState, key)
   return response
 }
 
-export const updateClient = (id, data) => {
-  return api.put(`/clients/${id}`, data)
+export const updateClient = (id, data, confirmation) => {
+  return api.put(`/clients/${id}`, data, { headers: duplicateHeaders(confirmation) })
 }
 
 export const deleteClient = (id) => {

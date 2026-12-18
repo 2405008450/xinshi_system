@@ -2,7 +2,7 @@ from search_matching import keyword_ilike, keyword_or
 from form_errors import integrity_error_detail
 import logging
 from datetime import date
-from typing import List, Optional
+from typing import Annotated, List, Optional
 from uuid import UUID
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from sqlalchemy.exc import IntegrityError
@@ -18,6 +18,7 @@ from crud import (
 from schemas import ClientCreate, ClientUpdate, ClientResponse, SubClientCreate, SubClientUpdate, SubClientResponse
 from routers.auth import get_current_user, require_module_access, require_permission, user_has_permission
 from models import Client, SubClient
+from client_duplicate_check import check as check_duplicates, parse_contacts
 from client_registration_source import ClientRegistrationSource
 from field_filtering import ensure_filter_fields, ensure_filter_operators, parse_field_filters
 from pagination_schemas import ClientOptionResponse, PageResponse, resolve_page_total
@@ -92,21 +93,32 @@ def read_client_options(
         for row in rows
     ]
 
+@router.get("/duplicate-check")
+def check_client_duplicates(
+    client_name: str = Query("", max_length=255),
+    client_short_name: str = Query("", max_length=100),
+    exclude_id: Optional[UUID] = None,
+    contact_names: Annotated[Optional[List[str]], Query()] = None,
+    db: Session = Depends(get_db), current_user=Depends(get_current_user),
+):
+    return check_duplicates(db, current_user.id, client_name, client_short_name,
+                            exclude_id=exclude_id, contact_names=parse_contacts(contact_names or []))
+
+
+DuplicateConfirmation = Annotated[Optional[str], Header(alias="X-Client-Duplicate-Confirmation", max_length=128)]
+
+
 @router.post("/", response_model=ClientResponse, status_code=status.HTTP_201_CREATED)
 def create_client_endpoint(
     client: ClientCreate,
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user),
-    idempotency_key: Optional[str] = Header(
-        default=None, alias="X-Idempotency-Key", min_length=8, max_length=128,
-    ),
+    idempotency_key: Annotated[Optional[str], Header(alias="X-Idempotency-Key", min_length=8, max_length=128)] = None,
+    duplicate_confirmation: DuplicateConfirmation = None,
 ):
-    if idempotency_key:
-        existing = db.query(Client).filter(Client.idempotency_key == idempotency_key).first()
-        if existing:
-            return get_client(db, existing.id)
     try:
-        return create_client(db=db, client=client, idempotency_key=idempotency_key, actor=current_user)
+        return create_client(db=db, client=client, idempotency_key=idempotency_key, actor=current_user,
+                             duplicate_confirmation=duplicate_confirmation)
     except IntegrityError as exc:
         db.rollback()
         if idempotency_key:
@@ -310,9 +322,11 @@ def read_client(
     return db_client
 
 @router.put("/{client_id}", response_model=ClientResponse)
-def update_client_endpoint(client_id: UUID, client_update: ClientUpdate, db: Session = Depends(get_db), current_user=Depends(get_current_user)):
+def update_client_endpoint(client_id: UUID, client_update: ClientUpdate, db: Session = Depends(get_db),
+                           current_user=Depends(get_current_user), duplicate_confirmation: DuplicateConfirmation = None):
     try:
-        db_client = update_client(db, client_id=client_id, client_update=client_update, actor_id=current_user.id)
+        db_client = update_client(db, client_id=client_id, client_update=client_update, actor_id=current_user.id,
+                                  duplicate_confirmation=duplicate_confirmation)
     except IntegrityError as exc:
         db.rollback()
         detail = integrity_error_detail(exc, '客户资料不符合保存要求，请检查后重试')

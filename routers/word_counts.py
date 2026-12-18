@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from database import get_db
 from models import AppUser
+from permission_service import user_has_permission
 from routers.auth import get_current_user, require_any_permission, require_permission
 from word_count_schemas import WordCountMatrixPatch, WordCountMatrixResponse
 from word_count_service import get_word_count_matrix, patch_word_count_matrix
@@ -25,8 +26,29 @@ def read_word_count_matrix(
     entity_id: UUID,
     dispatch_id: Optional[UUID] = None,
     db: Session = Depends(get_db),
+    current_user: AppUser = Depends(get_current_user),
 ):
-    return get_word_count_matrix(db, entity_type, entity_id, dispatch_id)
+    read_files = user_has_permission(db, current_user.id, 'project_files:read')
+    write_source = user_has_permission(db, current_user.id, 'projects:write') and (
+        entity_type == 'suborder' or (read_files and user_has_permission(db, current_user.id, 'project_files:write'))
+    )
+    return get_word_count_matrix(db, entity_type, entity_id, dispatch_id,
+                                 read_files=read_files, write_source=write_source)
+
+
+@router.get("/{entity_type}/{entity_id}/certificate-reviews")
+def read_certificate_reviews(
+    entity_type: Literal["project", "suborder"],
+    entity_id: UUID,
+    db: Session = Depends(get_db),
+    current_user: AppUser = Depends(get_current_user),
+):
+    from translation_certificate_review import review_history
+    from word_count_service import _load_entity
+    if entity_type == 'project':
+        require_permission('project_files:read')(current_user, db)
+    _load_entity(db, entity_type, entity_id)
+    return review_history(db, entity_type, entity_id)
 
 
 @router.patch("/{entity_type}/{entity_id}", response_model=WordCountMatrixResponse)
@@ -38,9 +60,11 @@ def update_word_count_matrix(
     db: Session = Depends(get_db),
     current_user: AppUser = Depends(get_current_user),
 ):
-    if 'certificate' in payload.model_fields_set or any('expected_value' in c.model_fields_set for c in payload.changes):
+    if payload.source_path is not None or 'certificate' in payload.model_fields_set or any('expected_value' in c.model_fields_set for c in payload.changes):
         require_permission('projects:write')(current_user, db)
-        if entity_type == 'project' and payload.certificate:
+        if entity_type == 'project' and payload.source_path is not None:
+            require_permission('project_files:read')(current_user, db)
+        if entity_type == 'project' and (payload.source_path is not None or payload.certificate):
             require_permission('project_files:write')(current_user, db)
     return patch_word_count_matrix(
         db,

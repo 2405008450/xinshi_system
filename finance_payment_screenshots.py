@@ -239,7 +239,7 @@ def can_auto_match(key,table):
 
 
 def matching_result(row,image_id,automatic,audit):
-    from incoming_payments import manual_exclusion
+    from incoming_payments import manual_exclusion, possible_deposit_refund
     lines=[r for r in row.results.get('_incoming',[]) if r['image']==str(image_id)]
     return dict(automatic=automatic, at=now().isoformat(),
                 manual_excluded=sum(bool(manual_exclusion(r)) for r in lines),
@@ -248,6 +248,7 @@ def matching_result(row,image_id,automatic,audit):
                 pending=sum(not r.get('excluded') and not r.get('target') for r in lines),
                 unparsed=sum(not r.get('excluded') and not r.get('fingerprint') and not r.get('target') for r in lines),
                 uncertain=sum(bool(r.get('registered_link') and r.get('reason')) for r in lines),
+                deposit_refunds=sum(possible_deposit_refund(r) for r in lines),
                 booked=sum(bool(r.get('target') and not r.get('registered_link')) for r in lines))
 
 

@@ -202,7 +202,7 @@ async function recount(){
     if(signal.aborted)return
     const classification=applyClassification(files)
     if (classification && files[0].status === 'needs_ocr') {
-      publish('已识别文件类型二级为' + classification.category + '，需人工核实。未取得字数，保留原工作量。')
+      publish('已识别文件类型二级为' + classification.category + '。未取得字数，保留原工作量。')
       return
     }
     const values=workloadTotals(files,props.extractionMode)

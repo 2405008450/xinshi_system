@@ -23,6 +23,7 @@
         <el-table-column v-if="certificate" label="文件类型二级" min-width="210">
           <template #default="{row}">
             <CertificateField :model-value="row.certificate" :disabled="disabled || (recount && !row.values && !row.classified)"
+              confirm-hint="订单保存后记录核实。"
               @update:model-value="value=>setCategory(row,value)" />
           </template>
         </el-table-column>
@@ -51,7 +52,7 @@
 <script setup>
 import EmbeddedImageReport from '@/components/common/EmbeddedImageReport.vue'
 import CertificateField from '@/components/common/CertificateField.vue'
-import { extractedCertificate } from '@/utils/translationCertificate'
+import { extractedCertificate, withoutIdentitySplit } from '@/utils/translationCertificate'
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import api from '@/api'
 import { uploadDocumentCount, waitForDocumentCount } from '@/api/documentWordCounts'
@@ -238,7 +239,7 @@ async function start(refresh = props.recount) {
             const { id, orderNo, path, fullPath } = item
             const complete = available === metrics.value.length
             output.set(id, { id, orderNo, path, fullPath, values,
-              certificate: props.certificate ? classification || previousTypes.get(fullPath) : undefined,
+              certificate: props.certificate ? classification || withoutIdentitySplit(previousTypes.get(fullPath)) : undefined,
               images: statistics?.embedded_images,
               status: complete ? 'counted' : 'partial', message: [complete ? '完成' : '部分口径无法统计', statistics?.page_note].filter(Boolean).join('；') })
           } else {
@@ -263,7 +264,7 @@ async function start(refresh = props.recount) {
     if (!signal.aborted) {
       results.value = currentTargets.map(item => output.get(item.id)).filter(Boolean)
       for(const row of results.value){
-        if(!row.values && !row.classified && props.certificate)row.certificate=previousTypes.get(row.fullPath)
+        if(!row.values && !row.classified && props.certificate)row.certificate=withoutIdentitySplit(previousTypes.get(row.fullPath))
       }
       processed.value = results.value.length
       busy.value = false

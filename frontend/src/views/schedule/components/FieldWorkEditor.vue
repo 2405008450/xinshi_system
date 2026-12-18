@@ -60,13 +60,14 @@
     </template>
   </DraggableFormDialog>
 
-  <DraggableFormDialog v-model="newClientVisible" title="新增客户信息" width="min(500px, calc(100vw - 32px))"
+  <DraggableFormDialog v-model="newClientVisible" title="新增客户信息" width="min(500px, calc(100vw - 32px))" append-to-body
     :close-on-click-modal="false" :before-close="closeNewClient">
     <AppForm ref="clientForm" :model="newClient" :rules="clientRules" label-position="top" :disabled="clientSaving" :saved-sync-enabled="false">
       <el-form-item label="客户全称" prop="client_name"><el-input v-model.trim="newClient.client_name" maxlength="255" /></el-form-item>
       <el-form-item label="客户简称" prop="client_short_name"><el-input v-model.trim="newClient.client_short_name" maxlength="100" /></el-form-item>
       <el-alert v-if="clientSaveError" :title="clientSaveError" type="error" :closable="false" />
     </AppForm>
+    <ClientDuplicateCheck v-if="newClientVisible" ref="clientDuplicateCheck" :model="newClient" reuse @select="useExistingClient" />
     <template #footer>
       <el-button :disabled="clientSaving" @click="newClientVisible = false">取消</el-button>
       <el-button type="primary" :loading="clientSaving" @click="saveClient">保存客户</el-button>
@@ -77,6 +78,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef } from 'vue'
 import { createClient, getClientOptions } from '@/api/clients'
+import ClientDuplicateCheck from '@/components/common/ClientDuplicateCheck.vue'
 import { getFieldWorkOptions, getFieldWorkPhoto, saveFieldWork } from '@/api/fieldWork'
 import DialogFieldSearchHeader from '@/components/common/DialogFieldSearchHeader.vue'
 import { useDialogFieldSearch } from '@/composables/useDialogFieldSearch'
@@ -182,6 +184,7 @@ const clientRules = {
   client_short_name: [required('请填写客户简称', 'blur')],
 }
 const clientForm = ref()
+const clientDuplicateCheck = ref()
 const clientSaving = ref(false)
 const clientSaveError = ref('')
 
@@ -198,17 +201,21 @@ function closeNewClient(done) {
   if (!clientSaving.value) done()
 }
 
+function useExistingClient(client) {
+  knownClients.set(client.id, client)
+  clientOptions.value = [client, ...clientOptions.value.filter(option => option.id !== client.id)]
+  draft.customer = client.id
+  newClientVisible.value = false
+}
+
 async function saveClient() {
   if (clientSaving.value) return
   clientSaving.value = true
   clientSaveError.value = ''
   try {
     if (!await clientForm.value.validate().catch(() => false)) return
-    const client = await createClient({ ...newClient })
-    knownClients.set(client.id, client)
-    clientOptions.value = [client, ...clientOptions.value.filter(option => option.id !== client.id)]
-    draft.customer = client.id
-    newClientVisible.value = false
+    const client = await clientDuplicateCheck.value.save(token => createClient({ ...newClient }, token))
+    if (client) useExistingClient(client)
   } catch (reason) {
     clientSaveError.value = reason.detail || '保存客户失败'
   } finally {

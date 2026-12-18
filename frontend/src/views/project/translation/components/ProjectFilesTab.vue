@@ -74,6 +74,7 @@
             <el-form-item label="原文路径" prop="storage_path">
               <el-input
                 v-model="pathGroupForm.storage_path"
+                @change="value => emit('source-edited', value)"
                 placeholder="如 \\win-server\原文"
 
               >
@@ -223,7 +224,7 @@
 
 <script setup>
 import { notifyOrderCertificateSaved, onOrderCertificateSaved } from '@/utils/orderCertificateSync'
-import { certificateSelection } from '@/utils/translationCertificate'
+import { certificateSelection, identitySplit } from '@/utils/translationCertificate'
 import SourceFilePicker from './SourceFilePicker.vue'
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
@@ -239,10 +240,11 @@ import {
 import { hasPermission } from '@/utils/permission'
 import { getLocalizedErrorMessage } from '@/utils/errorMessages'
 
-const emit = defineEmits(['status-change', 'update:referenceFilePathOne', 'update:sourceFileName', 'update:sourcePath', 'files-selected', 'update:draft'])
+const emit = defineEmits(['status-change', 'update:referenceFilePathOne', 'update:sourceFileName', 'update:sourcePath', 'source-edited', 'files-selected', 'update:draft'])
 const props = defineProps({
   contactFileTypeDefault: { type: String, default: '' },
   summary: Boolean,
+  splitSource: Boolean,
   allowMultipleFiles: Boolean,
   existingSubOrders: { type: Array, default: () => [] },
   selectedFiles: { type: Array, default: () => [] },
@@ -301,6 +303,7 @@ const createEmptyPathGroup = () => ({
   translation_domain_level2: '',
   file_type: '',
   file_type_secondary: '',
+  certificate: null,
   bank_variant: null,
   file_format: '',
   file_attribute_level1: '',
@@ -308,7 +311,7 @@ const createEmptyPathGroup = () => ({
   file_attribute_level3: '',
   file_difficulty: ''
 })
-const pathGroupDataKeys = Object.keys(createEmptyPathGroup()).filter((key) => !['id', 'file_name'].includes(key))
+const pathGroupDataKeys = Object.keys(createEmptyPathGroup()).filter((key) => !['id', 'file_name', 'certificate'].includes(key))
 const canWrite = computed(() => hasPermission('project_files:write'))
 const associatedOrderNo = computed(() => props.orderNo || '')
 const fileLoading = ref(false)
@@ -328,21 +331,22 @@ const pathGroupForm = reactive(createEmptyPathGroup())
 let savedCategory = ''
 let savedVariant = null
 onBeforeUnmount(onOrderCertificateSaved(change => {
-  if (!props.contactFileTypeDefault || props.projectId !== change.id || fileSaving.value) return
+  if (props.splitSource || !props.contactFileTypeDefault || props.projectId !== change.id || fileSaving.value) return
   const variant = change.certificate?.variant || null
   if ((pathGroupForm.file_type_secondary || '') === savedCategory && (pathGroupForm.bank_variant || null) === savedVariant) {
     if (change.certificateCategory) pathGroupForm.file_type = props.contactFileTypeDefault
     pathGroupForm.file_type_secondary = change.certificateCategory || ''
     pathGroupForm.bank_variant = variant
+    pathGroupForm.certificate = change.certificate || null
   }
   if (change.projectFileId) pathGroupForm.id = change.projectFileId
   savedCategory = change.certificateCategory || ''
   savedVariant = variant
 }))
 function publishCategory(projectId, file) {
-  if (!props.contactFileTypeDefault || !projectId) return
+  if (props.splitSource || !props.contactFileTypeDefault || !projectId) return
   savedCategory = file?.file_type === props.contactFileTypeDefault ? file.file_type_secondary || '' : ''
-  const certificate = certificateSelection({ category: savedCategory, variant: file?.bank_variant })
+  const certificate = certificateSelection({ ...file?.certificate, category: savedCategory, variant: file?.bank_variant })
   savedVariant = certificate?.variant || null
   notifyOrderCertificateSaved({id:projectId, rootId:projectId, projectFileId:file?.id || null, certificateCategory:savedCategory, certificate})
 }
@@ -351,20 +355,24 @@ const fileTypes = computed({
   get: () => ({
     first: pathGroupForm.file_type || props.contactFileTypeDefault,
     second: pathGroupForm.file_type_secondary || '',
+    certificate: pathGroupForm.certificate,
     variant: pathGroupForm.bank_variant || null,
   }),
-  set: ({ first, second, variant }) => {
+  set: ({ first, second, variant, certificate }) => {
     pathGroupForm.file_type = first
     pathGroupForm.file_type_secondary = second
     pathGroupForm.bank_variant = first === '证件类' && second === '银行流水' ? variant || null : null
+    pathGroupForm.certificate = first === '证件类' && second && certificate?.category === second
+      ? certificateSelection({ ...certificate, variant: pathGroupForm.bank_variant }) : null
   }
 })
 function getPathGroupSnapshot() {
   const { first, second, variant } = fileTypes.value
   if (props.summary && !props.projectId) {
-    return { ...pathGroupForm, file_type: first, file_type_secondary: '', bank_variant: null }
+    return { ...pathGroupForm, file_type: first, file_type_secondary: '', bank_variant: null, certificate: null }
   }
   return { ...pathGroupForm, file_type: first,
+    certificate: props.contactFileTypeDefault && !props.summary ? pathGroupForm.certificate : null,
     bank_variant: props.contactFileTypeDefault && first === '证件类' && second === '银行流水' ? variant : null }
 }
 const pathGroupRules = {
@@ -439,11 +447,18 @@ function applySelectedFiles(files) {
   // 单选和多选均以第一个选中文件命名，重新选择时同步替换旧名称。
   emit('update:sourceFileName', files[0].name)
   if (files.length === 1) {
+    if (files[0].path !== pathGroupForm.storage_path) emit('source-edited', files[0].path)
     pathGroupForm.storage_path = files[0].path
     emit('files-selected', [])
   } else {
     emit('files-selected', files)
   }
+}
+
+function acceptSavedSourcePath(path, fileId) {
+  // 工作量浮层可能首次创建路径组。保留当前未保存的其余路径和文件属性。
+  if (fileId) pathGroupForm.id = fileId
+  pathGroupForm.storage_path = path
 }
 
 function resetPathGroup() {
@@ -520,6 +535,10 @@ function buildPayload(orderNo) {
   pathGroupDataKeys.filter((key) => key !== 'storage_path').forEach((key) => {
     if (!payload[key]) payload[key] = null
   })
+  // 拆页后的核实与选版已按页组单独保存，保存项目路径时保留原文件的分类和核实记录。
+  if (props.splitSource) {
+    for (const key of ['file_type', 'file_type_secondary', 'bank_variant', 'certificate']) delete payload[key]
+  }
   return payload
 }
 
@@ -534,6 +553,10 @@ function getStatusMessage(savedFile, payload) {
 async function savePathGroup(options = {}) {
   if (!canWrite.value) return null
   if (fileSaving.value) return null
+  if (!options.snapshot && identitySplit(pathGroupForm.certificate)) {
+    ElMessage.warning('本文件包含待拆分的证件页，请使用项目窗口底部的“保存”，一并保存工作量和下级子订单。')
+    return null
+  }
   await awaitPathGroupReady()
   // 新项目取得 ID 后文件页会重新挂载，恢复保存前已校验的完整路径组。
   if(options.snapshot)assignPathGroup({...options.snapshot,id:pathGroupForm.id||options.snapshot.id})
@@ -661,6 +684,7 @@ watch(
 )
 
 defineExpose({
+  acceptSavedSourcePath,
   awaitPathGroupReady,
   getPathGroupSnapshot,
   fileTypes,

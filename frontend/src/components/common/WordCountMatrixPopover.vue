@@ -28,12 +28,18 @@
         <el-tag size="small" :type="hasChanges ? 'warning' : 'info'">{{ readOnly ? '只读查看' : hasChanges ? '未保存修改' : (aggregated ? '下级自动汇总' : (localMode ? '随项目保存' : '已保存统计')) }}</el-tag>
       </div>
       <OrderWordCountSource :order="draft" />
+      <IdentitySplitNotice v-if="draft?.pendingSplit" :certificate="draft.pendingSplit.certificate" />
 
       <el-alert v-if="hasDuration" title="本项目可能属于标注项目，请与标注项目部沟通。" type="warning" :closable="false" show-icon />
-      <el-collapse v-if="!readOnly && draft && !splitLocked" class="file-counter-collapse">
+      <el-alert v-if="pathChange" type="warning" :closable="false" show-icon
+        :title="'保存工作量时将同步原文路径至 ' + pathChange.source_path + (entityType === 'project' ? '，并更新原目录下匹配的子订单路径。' : '')" />
+      <small v-if="!readOnly && aggregated">汇总订单请在下级文件订单提取工作量。</small>
+      <el-collapse v-if="!readOnly && draft && !aggregated && !splitLocked && !loading" class="file-counter-collapse">
         <el-collapse-item title="选择文件／UNC 共享路径自动统计" name="files">
           <DocumentWordCounter :certificate="certificateClient || !!savedOrder || !!currentCertificate" :current-certificate="certificateDraft || currentCertificate"
-            @bank-variant="setBankVariant" @certificate="applyCertificate"
+            :source-path="counterPath" :can-sync-source-path="canSyncPath" @update:source-path="selectSourcePath"
+            :registered-path="props.entityId ? (draft.nextSourcePath ?? draft.sourcePath) : undefined"
+            @bank-variant="setBankVariant" @certificate="applyCertificate" @clear-split="clearPendingSplit"
             :key="matrixOwner" :current-matrix="draft" @apply="applyFileCount" />
         </el-collapse-item>
       </el-collapse>
@@ -128,9 +134,11 @@ import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, reactive, re
 import { ElMessage } from 'element-plus'
 import ReadonlyField from './ReadonlyField.vue'
 import DocumentWordCounter from './DocumentWordCounter.vue'
+import IdentitySplitNotice from './IdentitySplitNotice.vue'
 import { getWordCountMatrix, patchWordCountMatrix } from '@/api/wordCountMatrices'
 import { getProjectFilesByProject } from '@/api/projectFiles'
-import { certificateChange, certificateSelection, projectCertificate } from '@/utils/translationCertificate'
+import { sameWorkloadPath } from '@/utils/workloadSourcePath'
+import { certificateChange, certificateSelection, identitySplit, projectCertificate, sameCertificate } from '@/utils/translationCertificate'
 import { notifyOrderCertificateSaved } from '@/utils/orderCertificateSync'
 import { focusFormTarget, scrollFormTarget } from '@/utils/formNavigation'
 import { useFormDraft } from '@/composables/useFormDraft'
@@ -147,6 +155,9 @@ import {
 } from '@/utils/wordCountMatrix'
 
 const props = defineProps({
+  sourcePath: String,
+  canSyncSourcePath: Boolean,
+  sourceIsSummary: Boolean,
   certificateClient:Boolean,
   currentCertificate:Object,
   bankOrder:Object,
@@ -167,6 +178,7 @@ const props = defineProps({
 function applyFileCount({dimension,metric,value,documents,values}) {
   const row=rows.value.find(row=>row.scope==='entity' && row.dimension===dimension)
   if(!row || rowReadonly(row))return
+  draft.value.fromFile = true
   Object.assign(row.values,values || applyFileWordCountValue(row.values,dimension,metric,value,documents))
   ElMessage.success('已回填，请保存工作量统计')
 }
@@ -175,13 +187,22 @@ function applyCertificate(value, sourceKey) {
   if (!draft.value || props.readOnly) return
   if (savedOrder.value) {
     certificateDraft.value = certificateSelection({ ...value, variant: certificateDraft.value?.variant })
+    if (identitySplit(certificateDraft.value)) {
+      draft.value.pendingSplit = { before:savedOrder.value.certificate, certificate:certificateDraft.value }
+    } else delete draft.value.pendingSplit
     return
   }
   if (!props.certificateClient) return
   if(value.documents!=null)draft.value.company.documents=value.documents
   emit('certificate',value,sourceKey)
 }
-const emit = defineEmits(['update:modelValue', 'update:translators', 'saved', 'update:pendingDraft','certificate','bank-variant'])
+function clearPendingSplit() {
+  if (!savedOrder.value && identitySplit(props.currentCertificate)) return emit('clear-split')
+  if (!draft.value?.pendingSplit) return
+  certificateDraft.value = certificateSelection(savedOrder.value?.certificate)
+  delete draft.value.pendingSplit
+}
+const emit = defineEmits(['update:modelValue', 'update:translators', 'saved', 'update:pendingDraft','certificate','bank-variant','update:sourcePath','clear-split'])
 const visible = ref(false)
 const loading = ref(false)
 const saving = ref(false)
@@ -191,6 +212,7 @@ const PageSplitDialog = defineAsyncComponent(() => import('@/views/project/trans
 const pagesOpen = ref(false)
 const pageRow = shallowRef(null)
 const splitLocked = computed(() => ['source', 'child'].includes(draft.value?.pageSplit?.role))
+const aggregated = computed(() => props.sourceIsSummary || draft.value?.sourceIsSummary || draft.value?.source === 'suborder_aggregate')
 function openPages() {
   if (hasChanges.value) return ElMessage.warning('请先保存当前工作量，再查看逐页字数。')
   pageRow.value = { id: props.entityId, orderNo: draft.value.pageOrderNo, projectName: draft.value.pageFileName }
@@ -229,6 +251,31 @@ const {beginDraft,pauseDraft,clearDraft}=useFormDraft({
   },
 })
 const localMode = computed(() => props.local || !props.entityId)
+const counterPath = computed(() => draft.value?.nextSourcePath ?? props.sourcePath ?? draft.value?.sourcePath)
+const canSyncPath = computed(() => !aggregated.value && (props.entityId ? !!draft.value?.canSyncPath : props.canSyncSourcePath))
+const pathChange = computed(() => {
+  const matrix = draft.value
+  if (!props.entityId || !canSyncPath.value || !matrix?.nextSourcePath ||
+      sameWorkloadPath(matrix.sourcePath, matrix.nextSourcePath)) return null
+  return {source_path: matrix.nextSourcePath, expected_path: matrix.sourcePath}
+})
+function selectSourcePath(path) {
+  if (!canSyncPath.value || !draft.value) return
+  if (props.entityId) draft.value.nextSourcePath = path
+  else emit('update:sourcePath', path)
+}
+function sourcePatch() {
+  if (pathChange.value) return pathChange.value
+  if (draft.value.fromFile && canSyncPath.value && props.entityId) return {expected_path: draft.value.sourcePath}
+  return {}
+}
+function publishSource(response) {
+  if (response.source_path == null) return
+  emit('update:sourcePath', response.source_path)
+  if (response.synced_suborder_count) {
+    ElMessage.warning(`已同步 ${response.synced_suborder_count} 条子订单路径，请重新提取子订单工作量。`)
+  }
+}
 const certificateDraft = ref(null)
 const savedOrder = ref(null)
 const classificationChange = computed(() => savedOrder.value && certificateChange(
@@ -258,7 +305,7 @@ async function loadSavedOrder() {
 }
 const hybridMode = computed(() => localMode.value && Boolean(props.entityId))
 const summary = computed(() => formatWordCountMatrix(props.modelValue))
-const hasChanges = computed(() => Boolean(draft.value && original.value && (buildChanges().length || classificationChange.value)))
+const hasChanges = computed(() => Boolean(draft.value && original.value && (buildChanges().length || classificationChange.value || pathChange.value)))
 const regularMetrics=WORD_COUNT_METRICS.filter(item=>!['minutes','hours'].includes(item.key))
 const timeUnits=ref({})
 const hasDuration=computed(()=>rows.value.some(row=>row.values.minutes!=null||row.values.hours!=null))
@@ -278,6 +325,10 @@ const clone = (value) => JSON.parse(JSON.stringify(value))
 
 function normalizeResponse(data = {}) {
   return {
+    sourcePath: data.source_path ?? data.sourcePath,
+    canSyncPath: data.can_sync_source_path ?? data.canSyncPath,
+    sourceIsSummary: data.source_is_summary ?? data.sourceIsSummary,
+    projectFileId: data.project_file_id ?? data.projectFileId,
     simpleRequirementWordCountMatrix:data.simple_requirement_word_count_matrix||data.simpleRequirementWordCountMatrix||{},
     entity_type: data.entity_type || props.entityType,
     entity_id: data.entity_id || props.entityId,
@@ -347,8 +398,12 @@ async function loadMatrix() {
   try {
     if (localMode.value) {
       const local = normalizeWordCountMatrix(props.modelValue)
+      const source = hybridMode.value && !props.readOnly ? await getWordCountMatrix(props.entityType, props.entityId) : {}
+      if (sequence !== loadSequence || !visible.value) return
       draft.value = normalizeResponse({
         ...local,
+        source_path: source.source_path, can_sync_source_path: source.can_sync_source_path,
+        source_is_summary: source.source_is_summary, page_split: source.page_split,
         translator_estimate: local.translatorEstimate,
         translators: normalizeLocalTranslators(props.translators)
       })
@@ -448,6 +503,22 @@ function buildChanges(beforeMatrix = original.value, afterMatrix = draft.value) 
 
 function rebaseDraft(before, edited, current) {
   const result = clone(current)
+  if (edited.fromFile || edited.nextSourcePath) {
+    if (props.entityId && !sameWorkloadPath(before.sourcePath, current.sourcePath)) {
+      ElMessage.warning('原文路径已更改，未恢复旧文件的统计草稿，请重新提取工作量。')
+      return result
+    }
+    result.fromFile = edited.fromFile
+    if (current.canSyncPath) result.nextSourcePath = edited.nextSourcePath
+  }
+  if (edited.pendingSplit) {
+    if (!savedOrder.value || current.pageSplit || !sameCertificate(edited.pendingSplit.before, savedOrder.value.certificate)) {
+      ElMessage.warning('订单分类或拆页状态已变化，未恢复旧统计草稿，请核对后重新提取。')
+      return clone(current)
+    }
+    result.pendingSplit = edited.pendingSplit
+    certificateDraft.value = certificateSelection(edited.pendingSplit.certificate)
+  }
   for (const change of buildChanges(normalizeResponse(before), normalizeResponse(edited))) {
     if (change.scope === 'entity') {
       result[change.dimension][change.metric_type] = change.value
@@ -473,6 +544,15 @@ function clearPending() {
 // 外层保存新项目时，同步提交尚未点击统计弹窗“保存”的本账号输入。
 function prepareSubmit() {
   if (!controlledDraft.value || !validPending(props.pendingDraft)) return true
+  if (props.entityId && props.pendingDraft.matrix.pendingSplit) {
+    ElMessage.warning('请先展开工作量统计并保存待拆分的证件，再保存项目。')
+    return false
+  }
+  if (props.entityId && props.pendingDraft.matrix.nextSourcePath &&
+      !sameWorkloadPath(props.pendingDraft.matrix.nextSourcePath, props.pendingDraft.baseline.sourcePath)) {
+    ElMessage.warning('请先展开工作量统计并保存待同步的原文路径。')
+    return false
+  }
   const matrix = normalizeResponse(props.pendingDraft.matrix)
   publishMatrix(matrix)
   return true
@@ -511,10 +591,10 @@ async function saveMatrix() {
       let saved = clone(draft.value)
       if (hybridMode.value) {
         const entityChanges = buildChanges().filter((change) => change.scope === 'entity')
-        if (entityChanges.length) {
-          saved = normalizeResponse(
-            await patchWordCountMatrix(props.entityType, props.entityId, { changes: entityChanges })
-          )
+        if (entityChanges.length || pathChange.value) {
+          const response = await patchWordCountMatrix(props.entityType, props.entityId, { changes: entityChanges, ...sourcePatch() })
+          publishSource(response)
+          saved = normalizeResponse(response)
           notifySavedCounts(entityChanges)
           saved.translators = clone(draft.value.translators)
         }
@@ -544,7 +624,7 @@ async function saveMatrix() {
   const changes = buildChanges()
   const order = savedOrder.value
   const classification = classificationChange.value
-  if (!changes.length && !classification) {
+  if (!changes.length && !classification && !pathChange.value) {
     clearPending()
     visible.value = false
     return
@@ -553,7 +633,8 @@ async function saveMatrix() {
   saving.value = true
   try {
     const params = props.dispatchId ? { dispatch_id: props.dispatchId } : {}
-    const response = await patchWordCountMatrix(props.entityType, props.entityId, { changes, ...classification }, params)
+    const response = await patchWordCountMatrix(props.entityType, props.entityId, { changes, ...classification, ...sourcePatch() }, params)
+    publishSource(response)
     const saved = normalizeResponse(response)
     if (classification) notifyOrderCertificateSaved({...order, certificate:classification.certificate,
       projectFileId:response.project_file_id || order.projectFileId})
@@ -563,10 +644,12 @@ async function saveMatrix() {
       preliminary: saved.preliminary,
       translatorEstimate: saved.translator_estimate
     })
-    emit('saved', saved)
-    notifySavedCounts(changes)
+    const splitApplied = !!classification?.certificate?.identity_split
+    emit('saved', saved, { sourceChanged: response.source_path != null, pageSplitChanged: splitApplied })
+    notifySavedCounts(splitApplied ? [{scope:'entity'}] : changes)
     clearPending()
-    ElMessage.success('工作量统计已保存')
+    ElMessage.success(splitApplied ? '工作量已保存，已按证件类型生成下级子订单'
+      : response.source_path != null ? '原文路径和工作量统计已同步保存' : '工作量统计已保存')
     visible.value = false
   } catch (error) {
     ElMessage.error(error.detail || '保存工作量统计失败')

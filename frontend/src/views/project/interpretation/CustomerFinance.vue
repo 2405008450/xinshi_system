@@ -89,6 +89,7 @@
 </template>
 <script setup>
 import {discountPreview} from '@/utils/discountPreview'
+import {possibleDepositRefund,fullDepositRefundOption} from '@/utils/paymentConfirmation'
 import IncomingStatus from '@/components/common/IncomingStatus.vue'
 import FinanceManagerFilterButton from '@/components/common/FinanceManagerFilterButton.vue'
 import InterpretationTableDocuments from '@/components/common/InterpretationTableDocuments.vue'
@@ -262,7 +263,7 @@ const enumOptions={
   project_status:PROJECT_STATUS_OPTIONS.interpretation,
   pricing_mode:Object.entries(pricingModes).map(([value,label])=>({value,label})),
   settlement_mode:Object.entries(settlementModeLabels).map(([value,label])=>({value,label})),
-  payment_status:Object.entries(paymentStatus).map(([value,label])=>({value,label})),
+  payment_status:[...Object.entries(paymentStatus).map(([value,label])=>({value,label})),{value:'paid',label:'已付款（含部分）'},fullDepositRefundOption],
   documents:[{value:'quotation',label:'需报价单'},{value:'invoice',label:'需发票'},{value:'none',label:'均未勾选'}],
 }
 const amountFields=new Set(['totals_excl_tax','totals_incl_tax','billing_totals','totals','adjusted_totals','received_totals','payment_difference'])
@@ -285,7 +286,7 @@ function cell(row,key){
   if(key==='directions')return row.directions.map(x=>x.label).join('\n')||'-'
   if(key==='pricing_mode')return pricingModes[row.pricing_mode||'time']
   if(key==='settlement_mode')return settlementModeLabels[row.settlement_mode||'individual']
-  if(key==='payment_status')return paymentStatus[row.payload?.settlement?.payment_status||'unrecorded']
+  if(key==='payment_status')return possibleDepositRefund(row)?fullDepositRefundOption.label:paymentStatus[row.payload?.settlement?.payment_status||'unrecorded']
   if(key==='documents')return ['报价单：'+(row.payload?.settlement?.quotation_required?'需':'无需'),'对账单：'+(row.payload?.settlement?.statement_required===false?'无需':'需'),'发票：'+(row.payload?.settlement?.invoice_requirement_override??(row.payload?.settlement?.tax_basis==='incl_tax')?'需':'无需')].join('；')
   if(key==='rates'||key==='workload'){
     if(row.pricing_mode==='fixed')return '固定收费'

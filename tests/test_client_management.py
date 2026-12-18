@@ -181,7 +181,7 @@ def test_client_number_conflict_identifies_number_field(environment, monkeypatch
     import pytest
     from routers import clients
 
-    db, _ = environment
+    db, users = environment
 
     def duplicate(*args, **kwargs):
         original = Exception('duplicate')
@@ -190,6 +190,6 @@ def test_client_number_conflict_identifies_number_field(environment, monkeypatch
 
     monkeypatch.setattr(clients, 'update_client', duplicate)
     with pytest.raises(HTTPException) as error:
-        clients.update_client_endpoint(uuid4(), ClientUpdate(client_code='CL-261113-015'), db)
+        clients.update_client_endpoint(uuid4(), ClientUpdate(client_code='CL-261113-015'), db, users[0])
     assert error.value.status_code == 409
     assert error.value.detail['fieldErrors'][0]['path'] == 'client_code'

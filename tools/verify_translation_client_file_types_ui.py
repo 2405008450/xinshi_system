@@ -274,7 +274,8 @@ def verify(browser, check_folder=False):
     expect(second).to_contain_text('获奖证书')
     expect(second).to_contain_text('需人工核实')
     assert page.evaluate('window.vm.$.setupState.form.wordCountMatrix.company.documents') == 2
-    counted.update(status='counted', certificate=dict(category='银行流水', documents=2, review=True))
+    counted.update(status='counted', certificate=dict(category='银行流水', documents=2, review=True,
+                                                       review_reasons=['银行流水共 2 页，按页计为 2 份']))
     recount.click()
     expect(second).to_contain_text('银行流水')
     source_variant.click()
@@ -294,12 +295,19 @@ def verify(browser, check_folder=False):
     editor.get_by_role('tab', name='新增母订单', exact=True).click()
     save(('POST', '证件类', '银行流水'))
     assert stored['bank_variant']=='下载版'
+    assert stored['certificate']['review_reasons'] == ['银行流水共 2 页，按页计为 2 份']
     reopen()
     expect(variant).to_contain_text('下载版')
+    expect(second).to_contain_text('银行流水共 2 页')
+    second.get_by_role('button', name='已核实', exact=True).click()
+    expect(second).to_contain_text('保存项目后生成核实记录')
     variant.locator('.el-select').click()
     options.get_by_text('柜台打印版',exact=True).click()
     save(('PUT','证件类','银行流水'))
     assert stored['bank_variant']=='柜台打印版'
+    assert stored['certificate']['review_confirmed'] and stored['certificate']['review_confirmation_id']
+    assert stored['certificate']['review_reasons'] == ['银行流水共 2 页，按页计为 2 份']
+    stored['certificate'] = None
     reopen()
     expect(variant).to_contain_text('柜台打印版')
     second.locator('.el-select').click()

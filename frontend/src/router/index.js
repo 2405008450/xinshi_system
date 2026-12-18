@@ -589,7 +589,7 @@ router.beforeEach(async (to, from, next) => {
 
 router.afterEach((to) => {
   const title = to.meta?.title
-  document.title = title ? `${title} - 综合业务项目管理平台` : '综合业务项目管理平台'
+  document.title = title ? `${title} - 企业一体化运营管理平台` : '企业一体化运营管理平台'
 })
 
 export default router

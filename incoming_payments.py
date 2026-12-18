@@ -152,6 +152,7 @@ def records(db):
     if inspect(db.connection()).has_table(Receipt.__tablename__):
         for uid, key, entries in db.query(Receipt.id, Receipt.account, Receipt.results[KEY]):
             rows.extend(dict(entry, receipt=str(uid), account=key) for entry in entries or [])
+    _refresh_deposit_amounts(rows)
     db.info.update(incoming_tx=db.get_transaction(),incoming_rows=rows)
     return rows
 
@@ -183,7 +184,55 @@ def parts(row):
 
 def grouped(rows):
     rows = sorted(rows, key=lambda r: r['at'])
-    return {**rows[-1], '_parts': rows} if rows else None
+    if not rows:
+        return None
+    full = next((r for r in rows if possible_deposit_refund(r)), None)
+    result = {**(full or rows[-1]), '_parts': rows}
+    if full:
+        result.update(refund_fields(full))
+    return result
+
+
+def possible_deposit_refund(row):
+    return bool(row and (row.get('target') or {}).get('possible_deposit_refund')
+                and row.get('stage', 'full') == 'full' and not row.get('registered_link'))
+
+
+def _refresh_deposit_amounts(rows):
+    """撤销或改配定金流水时，重算当前提示和累计实收。保留入账时的原始快照。"""
+    affected = [r for r in rows if possible_deposit_refund(r)
+                and Decimal(r['target'].get('incoming_deposit_amount') or 0)]
+    if not affected:
+        return
+    deposits = defaultdict(Decimal)
+    for r in rows:
+        target = r.get('target')
+        if target and target.get('key') and r.get('stage') == 'deposit' and not r.get('registered_link'):
+            deposits[target['key'], r.get('currency') or 'CNY'] += Decimal(r['amount'])
+    for r in affected:
+        target = r['target']
+        active = deposits[target['key'], r.get('currency') or 'CNY']
+        original = Decimal(target['incoming_deposit_amount'])
+        if active == original:
+            continue
+        actual = Decimal(target['deposit_amount']) - original + active
+        value = format(actual, '.2f')
+        r['target'] = dict(target, deposit_amount=value, prior_received=value,
+                           incoming_deposit_amount=format(active, '.2f'), received=value,
+                           remaining=format(max(0, Decimal(target['amount']) - actual), '.2f'))
+        if actual <= 0:
+            r['target'].pop('possible_deposit_refund', None)
+
+
+def refund_fields(row):
+    if not possible_deposit_refund(row):
+        return {}
+    from payment_deposit_refund import refund_fields as fields
+    target = row['target']
+    flags = fields(target)
+    if target.get('board'):
+        flags['deposit_refund_board'] = target['board']
+    return flags
 
 
 def account(row):
@@ -213,6 +262,8 @@ def memo(row):
         check += ' · 仅金额匹配 · 原对方户名 '+row['payer']
     if row.get('match_note'):
         check += ' · 匹配说明 '+row['match_note']
+    if possible_deposit_refund(row):
+        check += ' · 可能需退定金 '+(row.get('currency') or 'CNY')+' '+row['target']['deposit_amount']
     return f"{account(row)} · 交易时间 {at} · {row['target']['period']}账期款项 · {stage} {row.get('currency') or 'CNY'} {row['amount']} · {check}" + reason + (' · 需人工核对' if row.get('reason') else '')
 
 
@@ -226,7 +277,7 @@ def confirmation(row):
     return dict(incoming_matched=True,is_paid=True,payment_option='full' if full else 'deposit',
                 full_payment_amount=full['amount'] if full else None,
                 full_payment_currency=payment.get('currency') or 'CNY',payment_account=payment_method(payment),mismatch_reason=payment.get('difference_reason',''),
-                receipt_proofs='\n'.join(map(memo,parts(row))),payment_timing=timing(payment))
+                receipt_proofs='\n'.join(map(memo,parts(row))),payment_timing=timing(payment),**refund_fields(payment))
 
 
 def registration(row, base=None):
@@ -489,20 +540,26 @@ def _translation_plans(db, projects):
 
     plans = defaultdict(list)
     rows = (db.query(FinanceRecord.project_id, FinancePayment.id, FinancePayment.stage_type,
-                     FinancePayment.stage_no, FinancePayment.planned_amount, FinancePayment.actual_amount)
+                     FinancePayment.stage_no, FinancePayment.planned_amount, FinancePayment.actual_amount,
+                     FinancePayment.payment_time)
             .join(FinancePayment, FinancePayment.finance_id == FinanceRecord.id)
             .filter(FinanceRecord.project_id.in_([p.id for p in projects.values()]))
             .order_by(FinanceRecord.project_id, FinancePayment.stage_no, FinancePayment.id))
-    for root, uid, stage, number, planned, actual in rows:
+    for root, uid, stage, number, planned, actual, payment_time in rows:
         plans[str(root)].append(dict(id=str(uid), stage_type=stage, stage_no=number,
-                                     planned_amount=planned, actual_amount=actual))
+                                     planned_amount=planned, actual_amount=actual, payment_time=payment_time))
     # 多期付款可自定义顺序；旧数据也可能按阶段各自从 1 编号。
-    multiple = [projects[root] for root, items in plans.items() if len(items) > 1]
-    if multiple:
-        attach(db, multiple)
+    with_details = [projects[root] for root, items in plans.items()
+                    if len(items) > 1 or any(p['actual_amount'] and not p['payment_time'] for p in items)]
+    if with_details:
+        attach(db, with_details)
         stages = {'deposit': 0, 'mid': 1, 'final': 2}
-        for project in multiple:
+        for project in with_details:
             items = plans[str(project.id)]
+            timings = project.payment_confirmation.get('payment_details_timing') or {}
+            for item in items:
+                if item['id'] in timings:
+                    item['payment_timing'] = timings[item['id']]
             if any(p['stage_no'] != i for i, p in enumerate(items, 1)):
                 items.sort(key=lambda p: (stages.get(p['stage_type'], 3), p['stage_no'], p['id']))
             order = {uid: i for i, uid in enumerate(project.payment_confirmation.get('payment_detail_order', []))}
@@ -535,6 +592,74 @@ def _board_plans(db, module, units):
     return plans
 
 
+def _prior_payments(plans):
+    """只采纳原币实付。合并订单的同一笔进账会映射到多个根项目，按明细 ID 只计一次。"""
+    from annotation_progress_time import business_datetime
+    deposits = Decimal(0)
+    incoming_deposits = Decimal(0)
+    paid = Decimal(0)
+    progress = False
+    seen, currencies, times = set(), set(), []
+    for p in plans:
+        value = Decimal(str(p.get('actual_amount') or 0))
+        if not value:
+            continue
+        key = p.get('id')
+        if key and key in seen:
+            continue
+        if key:
+            seen.add(key)
+        stage = p.get('stage_type')
+        if value < 0 or stage not in ('deposit','mid'):
+            return {}
+        currencies.add(p.get('currency') or 'CNY')
+        paid += value
+        if stage == 'mid':
+            progress = True
+        else:
+            deposits += value
+            if p.get('incoming_matched'):
+                incoming_deposits += value
+        timing = p.get('payment_timing') or {}
+        stamp = p.get('payment_time')
+        if timing.get('date'):
+            stamp = timing['date'] + 'T' + (timing.get('time') or '00:00:00')
+        elif timing.get('end'):
+            stamp = timing['end']
+        if stamp:
+            try:
+                times.append(business_datetime(stamp if isinstance(stamp, datetime) else datetime.fromisoformat(stamp)))
+            except (TypeError, ValueError):
+                return {}
+    if not paid or len(currencies) != 1:
+        return {}
+    return dict(deposit_currency=currencies.pop(),deposit_amount=format(deposits,'.2f'),
+                prior_received=format(paid,'.2f'),has_progress=progress,prior_at=max(times).isoformat() if times else '',
+                incoming_deposit_amount=format(incoming_deposits,'.2f'))
+
+
+PROGRESS_REVIEW = '该结算单元已有进度款，收到整笔应收金额，请人工核实'
+
+
+def prior_match(row, unit, occupied):
+    """同客户、同一个结算单元且实收均为定金时，才允许再按应收全额登记。"""
+    if (unit.get('full') or unit.get('deposit_currency') != (row.get('currency') or 'CNY')
+            or Decimal(unit['amount']) != Decimal(row['amount'])):
+        return None
+    if any(p['target']['key']!=unit['key'] or p.get('stage','full') not in ('deposit','mid')
+           or (p.get('currency') or 'CNY') != unit['deposit_currency'] for p in occupied):
+        return None
+    if unit['has_progress'] or any(p.get('stage')=='mid' for p in occupied):
+        return 'progress'
+    if unit.get('prior_at') and datetime.fromisoformat(unit['prior_at']) > datetime.fromisoformat(row['at']):
+        return None
+    if (Decimal(unit['deposit_amount']) > 0
+            and Decimal(unit['received']) == Decimal(unit['deposit_amount'])
+            and Decimal(unit['received']) < Decimal(unit['amount'])):
+        return 'deposit'
+    return None
+
+
 def candidates(db,user,client_id=None,details=False,*,summary=False,on_unit=None):
     from invoice_settlement_units import ledger
     from annotation_progress_time import business_datetime
@@ -548,8 +673,15 @@ def candidates(db,user,client_id=None,details=False,*,summary=False,on_unit=None
             continue
         model = models[module]
         projects = {str(p.id):p for p in db.query(model).filter(model.id.in_(ids))}
-        translation_plans = _translation_plans(db, projects) if details and module == 'translation' else {}
-        board_plans = _board_plans(db, module, units) if details and module != 'translation' else {}
+        # 自动核对也要查到已登记的定金与进度款，付款状态本身可能只代表预定。
+        check_units = units if details else [u for u in units if u.get('invoice_scope')=='special'
+            or u.get('payment_status') not in (None,'unpaid','unrecorded')
+            or u.get('ledger_payment_label') not in (None,'未付款') or any(
+                Decimal(str(v or 0)) for v in (u.get('ledger_received_totals') or {}).values())]
+        check_roots = {str(k) for u in check_units for k in u['ledger_root_ids']}
+        translation_plans = (_translation_plans(db, {k:projects[k] for k in check_roots if k in projects})
+                             if check_roots and module == 'translation' else {})
+        board_plans = _board_plans(db, module, check_units) if module != 'translation' else {}
         special_payments = {}
         special_boards = {}
         if module != 'translation':
@@ -594,6 +726,8 @@ def candidates(db,user,client_id=None,details=False,*,summary=False,on_unit=None
             plans = []
             if special and module=='translation':
                 from customer_statement_workspace import workspace
+                # 特殊结算的收款按工作区和本单进账计算，不能再叠加台账投影。
+                receipts = {}
                 if client not in special_payments:
                     owner = workspace(db,UUID(str(client)))
                     special_payments[client] = (owner.payload.get('special_payments') or {}) if owner else {}
@@ -616,6 +750,7 @@ def candidates(db,user,client_id=None,details=False,*,summary=False,on_unit=None
                     receipts[code]=Decimal(str(receipts.get(code) or 0))+Decimal(str(p.get('actual_amount') or 0))
                 linked = board_entry(db,unit['ledger_board_id'])
                 if linked:
+                    plans = registration(linked, {'payments':plans})['payments']
                     for r in parts(linked):
                         code=r.get('currency') or 'CNY'
                         receipts[code]=Decimal(str(receipts.get(code) or 0))+Decimal(r['amount'])
@@ -630,12 +765,13 @@ def candidates(db,user,client_id=None,details=False,*,summary=False,on_unit=None
                     receipts = dict(board['received_totals'])
                     received = Decimal(str(receipts.get('CNY') or 0))
                 plans = board_plans.get(key, [])
-            elif details and module=='translation':
+            elif module=='translation':
                 for root in roots:
                     plans.extend(translation_plans.get(root, []))
-            elif details:
+            elif details or paid:
+                from business_finance_payment import registration as original_registration
                 for item in unit.get('items') or [unit]:
-                    plans.extend(((item.get('payload') or {}).get('payment_registration') or {}).get('payments',[]))
+                    plans.extend(original_registration(item.get('payload') or {}).get('payments',[]))
             full |= any(p.get('stage_type')=='final' and p.get('actual_amount') is not None for p in plans)
             name=first.get('client_name') or unit.get('client_name') or first.get('client_short_name')
             mode='special' if special else unit.get('mode') or first.get('payment_method') or 'individual'
@@ -649,6 +785,8 @@ def candidates(db,user,client_id=None,details=False,*,summary=False,on_unit=None
                 settlementPeriodNumber=int(next(iter(numbers))) if len(numbers)==1 else None,
                 paymentMethod=mode,auditStatementMode=mode,statementBoardId=unit.get('ledger_board_id'),subClientId=first.get('sub_client_id'),
                 label=label+' · '+str(unit.get('ledger_label') or projects[roots[0]].order_no)+' · '+projects[roots[0]].order_no)
+            if not full and plans:
+                target.update(_prior_payments(plans))
             if summary:
                 if received:receipts['CNY']=str(received)
                 target['balances']=[]
@@ -777,11 +915,24 @@ def match(row, options, previous, choice=None):
         return dict(reason='重复流水，未重复登记',options=[])
     possible = [o for o in options if Decimal(o['amount'])==Decimal(row['amount'])
                 and (o['date'] < row['at'][:10] if row.get('date_only') else o['date'] <= row['at'][:10]) and (not o['created'] or datetime.fromisoformat(o['created'])<=datetime.fromisoformat(row['at']))]
-    occupied = {key for p in previous if p.get('target') for key in p['target']['roots']}
-    available = sorted([o for o in possible if not o['paid'] and not occupied.intersection(o['roots'])],
-                       key=lambda o:(o['date'],o['created'],o['key']),reverse=True)
+    available, deposits = [], []
+    progress = False
+    for option in possible:
+        roots = set(option['roots'])
+        occupied = [p for p in previous if p.get('target') and roots.intersection(p['target']['roots'])]
+        prior = prior_match(row, option, occupied)
+        if prior=='deposit':
+            deposits.append(dict(option,possible_deposit_refund=True))
+        elif prior=='progress':
+            progress = True
+        elif not option['paid'] and not occupied:
+            available.append(option)
+    # 同额多单沿用未付款优先和交易日期最近优先，保留原有多单复核提示。
+    available = sorted(available or deposits,key=lambda o:(o['date'],o['created'],o['key']),reverse=True)
     if not available:
         result = dict(reason='已有付款登记，保留原记录' if possible else NO_AMOUNT_MATCH, options=[])
+        if progress:
+            result.update(reason=PROGRESS_REVIEW, progress_review=True)
         if possible:
             result['possible_duplicates']=[payment_notice(row,o) for o in possible]
         return result
@@ -1170,7 +1321,11 @@ def options_for(db,user,row,previous,*,include_paid=False,offer_amount=False):
             ref['gap']=format(diff(ref),'.2f')
         o['references'].sort(key=diff)
         o['gap']=format(abs(Decimal(o['remaining'])-Decimal(row['amount'])),'.2f')
-        o['signature']=sha256(str((o['key'],o['roots'],o['client'],o['period'],o['amount'],o['received'])).encode()).hexdigest()
+        occupied = [p for p in previous if p.get('target') and set(o['roots']).intersection(p['target']['roots'])]
+        if prior_match(row,o,occupied)=='deposit':
+            o['possible_deposit_refund']=True
+        o['signature']=sha256(str((o['key'],o['roots'],o['client'],o['period'],o['amount'],o['received'],
+                                   o.get('possible_deposit_refund'),o.get('has_progress'))).encode()).hexdigest()
         result.append(o)
     if not result and not paid and not clients_with_projects(db,ids):
         raise HTTPException(422,NO_PROJECTS)
@@ -1216,6 +1371,7 @@ def review(db,user,receipt,image,line,choice,version,action='review',stage='full
     db.info['incoming_rows']=previous
     db.info.pop('incoming_index',None)
     row = {**before,'account':receipt.account}
+    row.pop('progress_review', None)
     result = dict(target=None,reason='',options=[],resolution='已取消核对',stage=stage,difference_reason='')
     if action=='cancel' or (action=='review' and not choice):
         if not row.get('target'):
@@ -1268,12 +1424,15 @@ def review(db,user,receipt,image,line,choice,version,action='review',stage='full
             raise HTTPException(409,'结算单元或付款金额已变化，请重新匹配')
         amount=Decimal(row['amount'])
         remaining=Decimal(target['amount'])-Decimal(target['received'])
-        if stage not in STAGES or stage in ('deposit','full') and target['paid']:
+        if stage not in STAGES or stage in ('deposit','full') and target['paid'] and not (
+                stage=='full' and target.get('possible_deposit_refund')):
             raise HTTPException(422,'已有付款记录，请选择进度款或尾款')
         if stage in ('deposit','mid') and amount>=remaining:
             raise HTTPException(422,'达到或超过待收金额，请选择全款或尾款')
         if stage in ('full','final') and amount!=remaining and not difference_reason.strip():
             raise HTTPException(422,'请填写付款差额原因')
+        if stage != 'full':
+            target.pop('possible_deposit_refund', None)
         target.pop('references',None)
         result.update(target=target,matched_client=True,resolution='人工核对',difference_reason=difference_reason.strip())
         if amount_only:

@@ -58,7 +58,10 @@
         <template #reference><el-button>高级筛选（{{(summary?[stage]:[bank,kind,stage]).filter(Boolean).length}}）</el-button></template>
         <el-select v-if="!summary&&keys.length>1" v-model="bank" clearable placeholder="收款账户"><el-option v-for="k in keys" :key="k" :label="accounts[k]?.name" :value="k"/></el-select>
         <el-select v-if="!summary" v-model="kind" clearable placeholder="已匹配项目类型"><el-option v-for="(v,k) in modules" :key="k" :label="v" :value="k"/></el-select>
-        <el-select v-model="stage" clearable placeholder="付款阶段"><el-option v-for="(v,k) in stages" :key="k" :label="v" :value="k"/></el-select>
+        <el-select v-model="stage" clearable placeholder="付款阶段">
+          <el-option v-for="(v,k) in stages" :key="k" :label="v" :value="k"/>
+          <el-option label="已付全款（可能需退定金）" value="full_deposit_refund"/>
+        </el-select>
         <el-button @click="clearAdvanced">清空高级条件</el-button><el-button @click="advanced=false">关闭</el-button>
       </el-popover>
       <el-button link @click="emit('refresh');load()">刷新</el-button>
@@ -97,8 +100,8 @@
             <span v-if="event.cancelled">已撤销原匹配</span>
           </div>
         </details>
-        <div v-if="row.amount">{{currency(row)}} {{row.amount}}</div>
-        <div v-if="row.boc_evidence&&!row.amount">{{row.boc_evidence.title}} {{row.boc_evidence.amount}}</div>
+        <div v-if="row.amount" data-field-copy="true" data-field-copy-label="金额">{{currency(row)}} {{row.amount}}</div>
+        <div v-if="row.boc_evidence&&!row.amount" data-field-copy="true" data-field-copy-label="金额">{{row.boc_evidence.title}} {{row.boc_evidence.amount}}</div>
         <div v-if="row.shop_evidence&&!row.fingerprint" class="warning">
           支付金额 {{row.shop_payment_amount||'未识别'}}<br/>用户实付金额 {{row.shop_actual_amount||'未识别'}}
         </div>
@@ -115,6 +118,10 @@
           <div v-else>重新提取后未识别到该行</div>
         </template>
         <b v-else :class="{warning:row.reason===reviewPending}">{{category(row)}}</b>
+        <div v-if="row.target?.possible_deposit_refund" class="warning">
+          <el-tag type="danger" size="small">可能需退定金</el-tag>
+          已收定金 {{currency(row)}} {{row.target.deposit_amount}}，本次已收全款
+        </div>
         <div v-if="summary&&row.removed_target&&!row.target">原匹配 · {{row.removed_target.clientName}} {{row.removed_target.label}}</div>
         <div v-if="row.target">{{row.target.clientName}} · {{row.target.label}} · {{row.target.period}} · {{row.registered_link?.stage_label||stages[row.stage||'full']}}</div>
         <div v-if="row.registered_link">已关联原付款 {{row.registered_link.currency}} {{row.registered_link.amount}} · {{paymentDate(row.registered_link)}}</div>
@@ -132,6 +139,7 @@
           <p v-for="(r,i) in row.history" :key="i">
             {{(r.target||r.removed_target)?.label}} {{(r.target||r.removed_target)?.period}} {{r.amount?currency(r)+' '+r.amount:''}} {{actionLabel(r)}} {{r.reviewer}} {{r.difference_reason}} {{r.reviewed_at||r.processed_at?formatBusinessDateTime(r.reviewed_at||r.processed_at):''}}
             <span v-if="r.match_note" class="match-note">匹配说明：{{r.match_note}}</span>
+            <span v-if="r.target?.possible_deposit_refund" class="warning">{{refundMessage(r.target)}}</span>
             <IncomingPartyDetails :row="r"/>
             <span v-if="r.registered_link?.conversion">{{r.registered_link.currency}} {{r.registered_link.amount}} · {{conversionText(r.registered_link,r)}}</span>
           </p>
@@ -183,6 +191,7 @@
       <div v-if="active.target">当前匹配 · {{active.target.clientName}} · {{active.target.period}} ·
         <el-button link type="primary" @click="emit('statement',active.target)">{{active.target.label}}</el-button> · {{stages[active.stage||'full']}}
         <div v-if="active.match_note" class="match-note">原匹配说明：{{active.match_note}}</div>
+        <div v-if="active.target.possible_deposit_refund" class="warning">{{refundMessage(active.target)}}</div>
       </div>
       <el-alert v-if="error" :title="error" type="error" :closable="false"/>
       <p v-else-if="looking" role="status">正在查询结算单元…</p>
@@ -215,7 +224,9 @@
             <el-table-column label="结算单元" min-width="180"><template #default="{row}">
               <el-button link type="primary" @click="emit('statement',row)">{{row.label}}</el-button>
             </template></el-table-column>
-            <el-table-column label="应收"><template #default="{row}">{{row.currency}} {{row.amount}}</template></el-table-column>
+            <el-table-column label="应收"><template #default="{row}">{{row.currency}} {{row.amount}}
+              <div v-if="row.possible_deposit_refund" class="warning">{{refundMessage(row)}}</div>
+            </template></el-table-column>
             <el-table-column label="操作" width="120"><template #default="{row}">
               <el-button link type="primary" @click="choose(row)">{{row===selected?'已选择':'选择登记全款'}}</el-button>
             </template></el-table-column>
@@ -255,6 +266,7 @@
           </template></el-table-column>
           <el-table-column v-if="!registrationMode" :label="'应收 / 实收 / 待收（'+activeCurrency+'）'" min-width="195"><template #default="{row}">
             {{row.amount}} / {{row.received}} / {{row.remaining}}<br/>{{row.paid?'已有付款':'未登记'}} · 与待收相差 {{row.gap}}
+            <div v-if="row.possible_deposit_refund" class="warning">{{refundMessage(row)}}</div>
           </template></el-table-column>
           <el-table-column v-if="!amountOnly&&!registrationMode" label="参考金额（按差距排序）" min-width="228"><template #default="{row}">
             <details v-if="row.references?.length"><summary>{{row.references[0].label}} {{row.references[0].amount}} · 差 {{row.references[0].gap}}</summary>
@@ -292,8 +304,9 @@
             <strong v-if="selected.registration">{{selected.clientName}} · {{selected.registration.stage_label}} · {{selected.registration.currency}} {{selected.registration.amount}} · {{paymentDate(selected.registration)}}</strong>
             <strong v-else-if="registrationMode">{{selected.clientName}} · 登记全款 {{activeCurrency}} {{selected.amount}}</strong>
             <strong v-else-if="amountOnly" class="warning">{{selected.clientName}} · 全款 CNY {{selected.amount}}</strong>
-            <el-select v-else v-model="draft.stage" aria-label="付款阶段"><el-option v-for="(v,k) in stages" :key="k" :label="v" :value="k" :disabled="selected.paid&&['full','deposit'].includes(k)"/></el-select>
+            <el-select v-else v-model="draft.stage" aria-label="付款阶段"><el-option v-for="(v,k) in stages" :key="k" :label="v" :value="k" :disabled="selected.paid&&(k==='deposit'||k==='full'&&!selected.possible_deposit_refund)"/></el-select>
           </div>
+          <p v-if="selected.possible_deposit_refund" class="warning">{{refundMessage(selected)}}。请核实原定金，系统不会自动退款。</p>
           <p v-if="selected.registration?.conversion" class="warning">{{conversionText(selected.registration,active)}}。确认后保留原币实付，不新增收款。</p>
           <el-form-item label="匹配说明" prop="match_note">
             <el-input v-model="draft.match_note" type="textarea" :rows="2" maxlength="1000" show-word-limit
@@ -381,6 +394,7 @@ const activeCurrency=computed(()=>draft.value.currency||currency(active.value))
 const paymentDate=p=>p.is_range?p.start_date+' 至 '+p.end_date:[p.start_date,p.time].filter(Boolean).join(' ')
 const modules={translation:'笔译',interpretation:'口译',annotation:'标注',recruitment:'招聘'}
 const stages={deposit:'定金',mid:'进度款',final:'尾款',full:'全款'}
+const refundMessage=target=>'可能需退定金 · 已收定金 '+(target.deposit_currency||'CNY')+' '+target.deposit_amount
 const liveStates=['系统已成功核对','人工已核对','需人工核对','未匹配客户','未匹配结算单元','待录入','已取消','已剔除','客户无项目']
 const states=computed(()=>{
  const list=[...liveStates]
@@ -395,7 +409,7 @@ function originalCategory(r){
  if(r.resolution==='已取消核对')return '已取消'
  if(isPersonal(r)&&(r.fingerprint||r.icbc_evidence||r.boc_evidence||r.abc_evidence||r.cmb_evidence||r.alipay_evidence||r.wechat_evidence||r.shop_evidence))return '需人工核对'
  if(!r.fingerprint)return '待录入'
- if(r.similar?.length||r.recheck_conflict||amountCount(r))return '需人工核对'
+ if(r.progress_review||r.similar?.length||r.recheck_conflict||amountCount(r))return '需人工核对'
  if(r.no_projects||r.reason?.includes('系统中没有该客户的项目'))return '客户无项目'
  return r.matched_client||r.reason?.includes('结算')?'未匹配结算单元':'未匹配客户'
 }
@@ -434,6 +448,7 @@ function matchesEntry(r){
  const target=r.target||r.removed_target
  const fields=[r.payer,...(r.similar||[]).map(hit=>hit.name),r.amount,target?.period,target?.label,target?.clientName,r.reviewer,r.reason,r.serial,
    r.match_name,r.match_note,props.accounts[r.account]?.name,r.image,modules[matchModule(r)],target?.projectName,target?.orderNo,
+   r.target?.possible_deposit_refund?refundMessage(r.target):'',
    ...receiptDetails(r).flatMap(item=>[item.label,item.value]),r.overwritten_by,...(r.original_cells||[])]
  return matchesSearchFields(fields.map(v=>String(v??'').normalize('NFKC').replace(/\s/g,'')),keyword.value.normalize('NFKC'))
 }
@@ -441,7 +456,8 @@ const scope=computed(()=>displayedEntries.value.filter(r=>summaryKeys.value.incl
  &&(!origin.value||origin.value===matchOrigin(r))&&(!imageKey.value||imageKey.value===imageId(r))
  &&(!extractionDay.value||r.extracted_at&&businessDateTimeInputValue(r.extracted_at).slice(0,10)===extractionDay.value)
  &&(!dates.value?.length||r.at&&r.at.slice(0,10)>=dates.value[0]&&r.at.slice(0,10)<=dates.value[1])
- &&(!kind.value||kind.value===matchModule(r))&&(!stage.value||(r.target||r.removed_target)&&stage.value===(r.stage||'full'))
+ &&(!kind.value||kind.value===matchModule(r))
+ &&(!stage.value||(stage.value==='full_deposit_refund'?r.target?.possible_deposit_refund:(r.target||r.removed_target)&&stage.value===(r.stage||'full')))
  &&matchesEntry(r)))
 const priority=(a,b)=>Number(!!b.mask_priority&&!b.archived_override)-Number(!!a.mask_priority&&!a.archived_override)
 const rows=computed(()=>scope.value.filter(r=>state.value.length?state.value.includes(category(r)):props.summary||r.archived_override||!r.excluded)
@@ -465,6 +481,7 @@ const notices=computed(()=>{
    const name=r.match_name||r.payer
    const label=[r.payer||r.target?.clientName||'原表第 '+r.line+' 行',r.at?.slice(0,10),r.amount?currency(r)+' '+r.amount:''].filter(Boolean).join(' · ')
    if(r.reason)add(r.reason,label)
+   if(r.target?.possible_deposit_refund)add('可能需退定金',label+' · '+r.target.period+' · 已收定金 '+currency(r)+' '+r.target.deposit_amount)
    if(amountCount(r))add(amountWarning,label+' · '+amountCount(r)+' 个候选，需人工确认')
    if(r.difference_reason)add('付款差额',label+' · '+r.difference_reason)
    if(!r.fingerprint||!Object.hasOwn(props.paidNotices,name))continue
@@ -674,19 +691,19 @@ function choose(r){
  if(selected.value===r)return
  selected.value=r
  draft.value.match_note=''
- draft.value.stage=registrationMode.value?(r.registration?.stage||'full'):(Number(r.gap)===0?(r.paid?'final':'full'):(r.paid?'mid':'deposit'))
+ draft.value.stage=r.possible_deposit_refund?'full':registrationMode.value?(r.registration?.stage||'full'):(Number(r.gap)===0?(r.paid?'final':'full'):(r.paid?'mid':'deposit'))
  draft.value.difference_reason=''
  nextTick(()=>matchForm.value?.$el?.scrollIntoView({block:'nearest'}))
 }
 function notifyRetry(result){
  const unit=result.target
  const detail=result.registered_link?[unit.period,unit.label,'已关联原付款',result.reason]:unit
-   ? [unit.period,unit.label,result.reason?'已入账，需人工核对':'已入账',result.reason]
+   ? [unit.period,unit.label,result.reason?'已入账，需人工核对':'已入账',result.reason,unit.possible_deposit_refund&&refundMessage(unit)]
    : ['本次未入账',result.reason,isPersonal(result)?'请在人工匹配中核实付款登记':!result.matched_client?'同额候选须人工确认才能入账':'']
  ElNotification({
    title:'再次核对已结束',
    message:[result.payer,currency(result)+' '+result.amount,...detail].filter(Boolean).join(' · '),
-   type:unit&&!result.reason?'success':'warning',duration:8000,showClose:true
+   type:unit&&!result.reason&&!unit.possible_deposit_refund?'success':'warning',duration:8000,showClose:true
  })
 }
 async function save(row,action){
@@ -700,6 +717,7 @@ async function save(row,action){
  }
  const data=manual?{...draft.value,match_note:draft.value.match_note.trim(),signature:unit.signature,choice:unit.key}:{version:reviewVersion(row),choice:action==='review'?row.target.key:null}
  const text=manual?[unit.clientName,unit.label,unit.registration?.stage_label||stages[data.stage],
+      unit.possible_deposit_refund&&refundMessage(unit),
     unit.registration&&[unit.registration.method,paymentDate(unit.registration),unit.registration.currency+' '+unit.registration.amount,
       unit.registration.conversion&&conversionText(unit.registration,row),'只关联，不重复入账'].filter(Boolean).join(' · ')].filter(Boolean).join(' · ')
    :{exclude:'剔除本行，原图仍保留',restore:'恢复本行到待核对列表',cancel:row.registered_link?'删除与 '+row.target.label+' 的关联，保留价格窗口的原付款和核对历史。':'删除与 '+row.target?.label+' 的匹配并撤销本次付款。保留原流水及删除记录，可再次核对。',retry:'按该收款账户的规则重新核对',review:row.target?.label}[action]
@@ -731,6 +749,7 @@ async function save(row,action){
    closePanel()
    emit('saved')
    if(action==='retry')notifyRetry(result)
+   else if(result.target?.possible_deposit_refund)ElMessage.warning(refundMessage(result.target))
  }catch(e){
    error.value=getLocalizedErrorMessage(e,'核对失败，请刷新后重试')
    if(action==='retry')ElNotification({title:'再次核对失败',message:error.value,type:'error',duration:8000,showClose:true})

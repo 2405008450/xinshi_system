@@ -327,8 +327,11 @@ def generate_client_code(db: Session) -> str:
     return allocate(db, 'client', prefix, new_seq)
 
 
-def get_client(db: Session, client_id: UUID) -> Optional[Client]:
-    client = db.query(Client).options(selectinload(Client.sub_clients)).filter(Client.id == client_id).first()
+def get_client(db: Session, client_id: UUID, *, lock=False) -> Optional[Client]:
+    query = db.query(Client).options(selectinload(Client.sub_clients)).filter(Client.id == client_id)
+    if lock:
+        query = query.populate_existing().with_for_update(of=Client)
+    client = query.first()
     if client:
         from translation_customer_type import attach_clients
         attach_clients(db, [client])
@@ -640,8 +643,16 @@ def count_clients(
 
 def create_client(
     db: Session, client: ClientCreate, idempotency_key: Optional[str] = None,
-    *, actor=None,
+    *, actor=None, duplicate_confirmation=None,
 ) -> Client:
+    from client_duplicate_check import lock_names, require_confirmation
+    lock_names(db, client.client_name, client.client_short_name)
+    if idempotency_key:
+        existing = db.query(Client.id).filter(Client.idempotency_key == idempotency_key).first()
+        if existing:
+            return get_client(db, existing.id)
+    require_confirmation(db, actor.id if actor else None, client.client_name, client.client_short_name,
+                         duplicate_confirmation)
     data = client.model_dump(exclude={'customer_type','contact_names','contact_people','client_source'})
     if client.contact_people is not None:
         data.pop('manager_contact', None)
@@ -668,8 +679,9 @@ def create_client(
     db.refresh(db_client)
     return get_client(db,db_client.id)
 
-def update_client(db: Session, client_id: UUID, client_update: ClientUpdate, *, actor_id=None) -> Optional[Client]:
-    db_client = get_client(db, client_id)
+def update_client(db: Session, client_id: UUID, client_update: ClientUpdate, *, actor_id=None,
+                  duplicate_confirmation=None) -> Optional[Client]:
+    db_client = get_client(db, client_id, lock=True)
     if not db_client:
         return None
     from client_name_history import names, record
@@ -679,6 +691,12 @@ def update_client(db: Session, client_id: UUID, client_update: ClientUpdate, *, 
         update_data.pop('manager_contact', None)
     if not getattr(db,'info',{}).get('client_contacts_visible',True):update_data.pop('manager_contact',None)
     assert_fresh(db_client, client_update.expected_updated_at)
+    full = update_data.get("client_name", db_client.client_name)
+    short = update_data.get("client_short_name", db_client.client_short_name)
+    if (full, short) != (db_client.client_name, db_client.client_short_name):
+        from client_duplicate_check import lock_names, require_confirmation
+        lock_names(db, full, short)
+        require_confirmation(db, actor_id, full, short, duplicate_confirmation, exclude_id=client_id)
     if 'client_source' in client_update.model_fields_set:
         from client_acquisition_source import save_manual as save_acquisition_source
         save_acquisition_source(db, db_client.id, client_update.client_source, actor_id)
@@ -2744,7 +2762,7 @@ def create_translation_project(
     folder_root: bool = False,
 ) -> TranslationProject:
     from translation_project_submission import validate_initial_details
-    validate_initial_details(project.initial_sub_order_details)
+    initial_details = validate_initial_details(project.initial_sub_order_details)
     order_no = order_no or generate_order_no(db)
     role_assignments = project.role_assignments
     project_data = project.model_dump(exclude={
@@ -2863,6 +2881,8 @@ def create_translation_project(
     from translation_project_submission import apply as apply_submission, apply_initial_details
     auto_created += apply_initial_details(db, db_project, project.initial_sub_order_details,
                                           split_imported_files=bool(project.initial_folder_import))
+    from translation_identity_split import apply_initial
+    auto_created += apply_initial(db, db_project, project.identity_certificate, initial_details, project.created_by)
     db_project.auto_created_child_count = auto_created
     apply_submission(db, db_project, project.submission_mode, project.sub_orders_reviewed)
     if project.initial_sub_order_names or project.initial_folder_import:
@@ -2925,6 +2945,9 @@ def update_translation_project(db: Session, project_id: UUID, project_update: Tr
     assert_fresh(db_project, project_update.expected_updated_at)
     from translation_page_split import guard_identity
     guard_identity(db, db_project, update_data)
+    if update_data.get('network_file_path') and update_data['network_file_path'] != db_project.network_file_path:
+        from translation_suborder_paths import sync_order_source_path
+        sync_order_source_path(db, db_project, update_data.pop('network_file_path'), actor_id=actor_user_id)
     if charge_updates is not None or matrix_update is not None or {'client_manager_id', 'customer_reception_time'} & project_update.model_fields_set:
         from translation_entry_deadlines import project_status
         project_status(db, project_id)
@@ -3058,6 +3081,10 @@ def update_translation_project(db: Session, project_id: UUID, project_update: Tr
         synchronize_inheritance(db, inheritance_context)
     from translation_project_submission import apply as apply_submission
     db_project.auto_created_child_count = len(ensure_direction_children(db, db_project, actor_user_id)) if 'language_pair' in update_data else 0
+    if project_update.identity_certificate:
+        from translation_identity_split import apply_splits
+        db_project.auto_created_child_count += len(apply_splits(
+            db, db_project, [(db_project, project_update.identity_certificate)], actor_user_id))
     apply_submission(db, db_project, project_update.submission_mode, project_update.sub_orders_reviewed)
     from annotation_progress_time import business_now
     db_project.updated_at = business_now()
@@ -3574,12 +3601,22 @@ def count_project_files(db: Session, order_no: Optional[str] = None) -> int:
     return q.count()
 
 
-def create_project_file(db: Session, project_file: ProjectFileCreate) -> ProjectFile:
+def _lock_source_project(db: Session, project_id: UUID) -> TranslationProject:
+    project = db.query(TranslationProject).filter_by(id=project_id).with_for_update().populate_existing().first()
+    if not project:
+        raise HTTPException(404, '母订单不存在')
+    return project
+
+
+def create_project_file(db: Session, project_file: ProjectFileCreate, *, actor_id: Optional[UUID] = None) -> ProjectFile:
     from project_bank_variant import attach_variants, save_file_variant
+    from translation_suborder_paths import sync_project_source_path
+    project = _lock_source_project(db, project_file.translation_project_id)
+    if db.query(ProjectFile.id).filter_by(translation_project_id=project.id).first():
+        raise HTTPException(409, '该项目已存在文件记录，请直接编辑现有记录')
     db_file = ProjectFile(
         translation_project_id=project_file.translation_project_id,
         file_name=project_file.file_name,
-        storage_path=project_file.storage_path,
         dispatch_path=project_file.dispatch_path,
         translation_path=project_file.translation_path,
         translator_return_path=project_file.translator_return_path,
@@ -3600,22 +3637,39 @@ def create_project_file(db: Session, project_file: ProjectFileCreate) -> Project
         storage_type=project_file.storage_type,
         uploaded_by=project_file.uploaded_by
     )
-    db.add(db_file)
     _validate_project_file_details(db_file)
+    sync_project_source_path(db, project, db_file, project_file.storage_path, actor_id=actor_id)
+    db.add(db_file)
     save_file_variant(db, db_file, project_file.bank_variant)
+    if project_file.certificate:
+        from translation_certificate_review import save_project_review
+        save_project_review(db, project, db_file, project_file.certificate, actor_id)
     _sync_project_status_from_file_paths(db, db_file)
     db.commit()
     db.refresh(db_file)
     return attach_variants(db, [db_file])[0]
 
 
-def update_project_file(db: Session, file_id: UUID, file_update: ProjectFileUpdate) -> Optional[ProjectFile]:
+def update_project_file(db: Session, file_id: UUID, file_update: ProjectFileUpdate, *, actor_id: Optional[UUID] = None) -> Optional[ProjectFile]:
     from project_bank_variant import attach_variants, is_bank_file, save_file_variant
-    db_file = get_project_file(db, file_id)
+    update_data = file_update.model_dump(exclude_unset=True, exclude={'bank_variant', 'certificate'})
+    review_change = file_update.certificate or {'file_type', 'file_type_secondary'}.intersection(update_data)
+    if 'storage_path' in update_data or review_change:
+        # 与工作量回填使用相同的加锁顺序，避免两个入口同时修改路径时读到过期前缀。
+        project_id = db.query(ProjectFile.translation_project_id).filter_by(id=file_id).scalar()
+        if not project_id:
+            return None
+        project = _lock_source_project(db, project_id)
+        db_file = db.query(ProjectFile).filter_by(id=file_id, translation_project_id=project_id).with_for_update().populate_existing().first()
+        if db_file:
+            attach_variants(db, [db_file])
+            if 'storage_path' in update_data and db_file.storage_path != update_data['storage_path']:
+                from translation_suborder_paths import sync_project_source_path
+                sync_project_source_path(db, project, db_file, update_data.pop('storage_path'), actor_id=actor_id)
+    else:
+        db_file = get_project_file(db, file_id)
     if not db_file:
         return None
-    
-    update_data = file_update.model_dump(exclude_unset=True, exclude={'bank_variant'})
     path_fields = {
         'translator_return_path',
         'client_delivery_path',
@@ -3634,6 +3688,9 @@ def update_project_file(db: Session, file_id: UUID, file_update: ProjectFileUpda
     _validate_project_file_details(db_file)
     if 'bank_variant' in file_update.model_fields_set or not is_bank_file(db_file):
         save_file_variant(db, db_file, file_update.bank_variant)
+    if review_change:
+        from translation_certificate_review import save_project_review
+        save_project_review(db, project, db_file, file_update.certificate, actor_id)
     _sync_project_status_from_file_paths(db, db_file, changed_paths)
     db.commit()
     db.refresh(db_file)
@@ -3646,6 +3703,9 @@ def delete_project_file(db: Session, file_id: UUID) -> bool:
     if not db_file:
         return False
     save_file_variant(db, db_file, None)
+    from translation_certificate_review import RESOURCE
+    import pricing_scope_metadata
+    pricing_scope_metadata.write(db, RESOURCE, db_file.translation_project_id, {})
     db.delete(db_file)
     db.commit()
     return True
@@ -4319,6 +4379,11 @@ def create_sub_order(
             original=preserve_original(db,root,sub_order.created_by)
         if original:sub_order=sub_order.model_copy(update={'sub_order_no':None})
     db_sub = _create_sub_order_in_transaction(db, sub_order, idempotency_key=idempotency_key)
+    if sub_order.certificate and sub_order.certificate.identity_split:
+        from translation_identity_split import apply_splits
+        db_sub.auto_created_child_count += len(apply_splits(
+            db, db.get(TranslationProject, db_sub.parent_project_id),
+            [(db_sub, sub_order.certificate)], sub_order.created_by))
     db.commit()
     result = get_sub_order(db, db_sub.id)
     if parent_split_notice:
@@ -4415,7 +4480,8 @@ def create_sub_orders_bulk(
     return created, skipped
 
 
-def update_sub_order(db: Session, sub_order_id: UUID, sub_order_update: TranslationSubOrderUpdate, *, commit: bool = True) -> Optional[TranslationSubOrder]:
+def update_sub_order(db: Session, sub_order_id: UUID, sub_order_update: TranslationSubOrderUpdate, *,
+                     commit: bool = True, actor_user_id: Optional[UUID] = None) -> Optional[TranslationSubOrder]:
     db_sub = get_sub_order(db, sub_order_id)
     if not db_sub:
         return None
@@ -4446,6 +4512,17 @@ def update_sub_order(db: Session, sub_order_id: UUID, sub_order_update: Translat
     guard_identity(db, db_sub, update_data)
     if 'translator_id' in update_data:
         _validate_written_translator(db, update_data.get('translator_id'))
+    if 'certificate' in update_data and 'certificate' in (getattr(db_sub, 'page_split', None) or {}):
+        # 整单编辑不得将旧分类写回拆页结果。选版和核实由工作量接口同步更新页组。
+        old = (inheritance_context[2][db_sub.id].overrides or {}).get('certificate')
+        current = sub_order_update.certificate
+        if (current.model_dump() if current else None) != old:
+            raise HTTPException(409, '已拆页，不能从整单编辑修改证件信息。请在工作量区域核实或选择流水版本。')
+        update_data.pop('certificate')
+    if update_data.get('certificate'):
+        from translation_certificate_review import save_certificate
+        old = (inheritance_context[2][db_sub.id].overrides or {}).get('certificate')
+        update_data['certificate'] = save_certificate(db, 'suborder', db_sub, update_data['certificate'], old)
     update_state(inheritance_context, db_sub, update_data, sub_order_update.inherit_fields)
     for field, value in update_data.items():
         setattr(db_sub, field, value)
@@ -4475,6 +4552,12 @@ def update_sub_order(db: Session, sub_order_id: UUID, sub_order_update: Translat
         _validate_charge_metric_values(db_sub.customer_charge_items, customer_values)
     synchronize_inheritance(db, inheritance_context)
     db_sub.auto_created_child_count = len(ensure_direction_children(db, db_sub, db.info.get('number_actor'))) if 'language_pair' in update_data else 0
+    # 新增母子订单要等全部预填资料就绪后统一拆页，避免预填过程再次覆盖工作量。
+    if commit and sub_order_update.certificate and sub_order_update.certificate.identity_split:
+        from translation_identity_split import apply_splits
+        db_sub.auto_created_child_count += len(apply_splits(
+            db, inheritance_context[0], [(db_sub, sub_order_update.certificate)],
+            actor_user_id or db.info.get('number_actor')))
     from annotation_progress_time import business_now
     db_sub.updated_at = business_now()
     if commit:

@@ -222,6 +222,7 @@ def records(db,module,projects):
 
 
 def context(db,module,project,payload=None,stored=None,*,_ancestors=None,amounts_only=False):
+    from payment_deposit_refund import attach_project
     stored=stored or record(db,module,project.id)
     payload=payload or stored.payload
     from project_billing_periods import legacy_payload
@@ -250,7 +251,7 @@ def context(db,module,project,payload=None,stored=None,*,_ancestors=None,amounts
         if module=='annotation':
             from business_finance_hierarchy import attach
             attach(db,project,value,_ancestors or set(),amounts_only=True)
-        return value
+        return attach_project(db,value)
     value=dict(id=str(project.id),module=module,order_no=project.order_no,project_name=project.project_name,
                 client_id=str(client.id) if client else None,sub_client_id=str(project.sub_client_id) if project.sub_client_id else None,
                 client_name=(client.client_short_name or client.client_name) if client else '-',client_full_name=client.client_name if client else '',client_short_name=client.client_short_name if client else '',client_code=client.client_code if client else '',sub_client_full_name=project.sub_client.client_name if project.sub_client else '',sub_client_short_name=project.sub_client.client_short_name if project.sub_client else '',sub_client_code=project.sub_client.sub_client_code if project.sub_client else '',sub_client_name=(project.sub_client.client_short_name or project.sub_client.client_name) if project.sub_client else '',client_manager_name=project.client_manager_name,
@@ -279,7 +280,7 @@ def context(db,module,project,payload=None,stored=None,*,_ancestors=None,amounts
         value['candidate_salaries']=candidates(db,[project.id])[project.id]
         value['language_directions']=[{'id':str(item.id),'direction_type':item.direction_type,'source_language_id':str(item.source_language_id),'target_language_id':str(item.target_language_id) if item.target_language_id else None,'source_language_label':item.source_language_label,'target_language_label':item.target_language_label,'label':item.label} for item in project.language_directions]
         value['language_items_display']='；'.join(item.label for item in project.language_directions)
-    return value
+    return attach_project(db,value)
 
 
 def append(db,module,project,payload,user,*,prior_payload=None):
@@ -301,7 +302,8 @@ def append(db,module,project,payload,user,*,prior_payload=None):
 
 @router.get('/{module}/page')
 def page(module:Module,keyword:str='',client_id:UUID|None=None,only_mine:bool=False,client_manager:str='',excluded_customers:str='',manager_basis:Literal['customer','project','either']='customer',
-         skip:int=Query(0,ge=0),limit:int=Query(20,ge=1,le=1000),db=Depends(get_db),user=Depends(source.access),manager_ids:list[UUID]|None=Query(None),summary_only:bool=False):
+         skip:int=Query(0,ge=0),limit:int=Query(20,ge=1,le=1000),db=Depends(get_db),user=Depends(source.access),manager_ids:list[UUID]|None=Query(None),summary_only:bool=False,
+         payment_status:Literal['unrecorded','deposit','partial','full','paid','full_deposit_refund']|None=None):
     from search_matching import keyword_any
     model=source.MODELS[module]
     query=source.project_query(db,module).outerjoin(SubClient,model.sub_client_id==SubClient.id).outerjoin(Client,func.coalesce(model.client_id,SubClient.parent_client_id)==Client.id)
@@ -313,18 +315,30 @@ def page(module:Module,keyword:str='',client_id:UUID|None=None,only_mine:bool=Fa
     if module=='annotation':
         from business_finance_hierarchy import display_roots,preload
         projects=display_roots(db,projects)
-        selected=projects[skip:skip+limit]
+    if payment_status=='full_deposit_refund':
+        from incoming_payments import index,possible_deposit_refund
+        linked=index(db)
+        projects=[project for project in projects if possible_deposit_refund(linked.get(str(project.id)))]
+    filter_after=payment_status and payment_status!='full_deposit_refund'
+    selected=projects if filter_after else projects[skip:skip+limit]
+    if module=='annotation':
         with preload(db,selected) as saved:
             items=[context(db,module,project,stored=saved[project.id]) for project in selected]
     else:
-        selected=projects[skip:skip+limit];saved=records(db,module,selected)
+        saved=records(db,module,selected)
         items=[context(db,module,project,stored=saved[project.id]) for project in selected]
+    total=len(projects)
+    if filter_after:
+        from interpretation_finance_filters import payment_values
+        items=[row for row in items if payment_status in payment_values(row)]
+        total=len(items)
+        items=items[skip:skip+limit]
     from client_primary_managers import attach_finance_manager_roles
     attach_finance_manager_roles(db,items)
     if summary_only:
         from finance_disclosure_summary import finance_disclosure_summary
         items = [finance_disclosure_summary(item) for item in items]
-    return dict(items=items,total=len(projects))
+    return dict(items=items,total=total)
 
 
 @router.get('/{module}/project/{uid}')

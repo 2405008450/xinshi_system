@@ -2,15 +2,43 @@ import {paymentTimingLabel} from './paymentTiming.js'
 export const paymentOptions=[{value:'deposit',label:'已付定金'},{value:'full',label:'已付全款'}]
 export const paymentStatusLabels={unpaid:'未付款',deposit:'已付定金',mid:'已付进度款',full:'已付全款'}
 export const fullPaymentMismatchOption={value:'full_mismatch',label:'已付全款（仅有差额）'}
-export const paymentStatusFilterOptions=[{value:'unpaid',label:'未付款'},{value:'deposit',label:'已付定金'},{value:'mid',label:'已付进度款'},{value:'partial',label:'已部分付款'},{value:'paid',label:'已付款（含部分）'},fullPaymentMismatchOption,{value:'full',label:'已付全款（含有差额）'}]
+export const fullDepositRefundOption={value:'full_deposit_refund',label:'已付全款（可能需退定金）'}
+
+export function isIncomingMatched(row){
+  const match=row?.incoming_matched??row?.incomingMatched
+  return match===true||!!(match&&typeof match==='object'&&!Array.isArray(match))||possibleDepositRefund(row)
+}
+
+function refundInfo(item){
+  if(!item||(item.stage&&item.stage!=='full')||item.registered_link||item.registeredLink)return
+  if(item.possible_deposit_refund===true||item.possibleDepositRefund===true)return item
+  if(item.target?.possible_deposit_refund===true||item.target?.possibleDepositRefund===true)return item.target
+}
+
+function refundMatch(item){
+  return refundInfo(item)||refundInfo(item?.incoming_matched??item?.incomingMatched)
+}
+
+function depositRefundDetails(row){
+  if(!row)return
+  const registration=row.payment_registration??row.paymentRegistration??row.payload?.payment_registration??row.payload?.paymentRegistration
+  const confirmation=row.payment_confirmation??row.paymentConfirmation??registration?.confirmation??row.confirmation
+  return refundMatch(row)||refundMatch(registration)||refundMatch(confirmation)||
+    refundMatch((registration?.payments??row.payments)?.find?.(refundMatch))
+}
+export const possibleDepositRefund=row=>Boolean(depositRefundDetails(row))
+
+export const paymentStatusFilterOptions=[{value:'unpaid',label:'未付款'},{value:'deposit',label:'已付定金'},{value:'mid',label:'已付进度款'},{value:'partial',label:'已部分付款'},{value:'paid',label:'已付款（含部分）'},fullPaymentMismatchOption,fullDepositRefundOption,{value:'full',label:'已付全款（含有差额）'}]
 export function paymentStatusLabel(row){
-  return row.paymentStatus==='full'&&row.paymentAmountMismatch===true
+  if(possibleDepositRefund(row))return fullDepositRefundOption.label
+  const status=row.paymentStatus??row.payment_status
+  return status==='full'&&(row.paymentAmountMismatch===true||row.payment_amount_mismatch===true)
     ?fullPaymentMismatchOption.label
-    :paymentStatusLabels[row.paymentStatus]||paymentStatusLabels.unpaid
+    :paymentStatusLabels[status]||paymentStatusLabels.unpaid
 }
 export async function switchPaymentSelection(value,option,{payments=[],confirm}){
   const current=paymentConfirmationForm(value)
-  if(current.incomingMatched||payments.some(row=>row.incoming_matched===true||row.incomingMatched===true))return null
+  if(current.incomingMatched||payments.some(isIncomingMatched))return null
   if(current.isPaid&&current.paymentOption===option)return null
   const hasDetails=payments.some(row=>row.planned_amount!=null||row.actual_amount!=null||row.payment_method||row.payment_timing||row.payment_time||row.proofs)
   const hasFull=current.fullPaymentSource!=='details'&&(current.fullPaymentAmount!=null||current.fullPaymentTotalKey||current.mismatchReason)
@@ -35,12 +63,14 @@ export function preferredPaymentTotalKey(totals,currency,currentKey){
   const priority={excl:1,incl:2,adjusted:3,billing:4}
   return candidates.reduce((selected,item)=>!selected||(priority[item.key.split(':')[0]]||0)>=(priority[selected.key.split(':')[0]]||0)?item:selected,null)?.key||null
 }
-export function paymentConfirmationForm(value){
+export function paymentConfirmationForm(value,registration){
   const isPaid=!!(value?.isPaid??value?.is_paid),paymentOption=value?.paymentOption??value?.payment_option??null
   const amount=value?.fullPaymentAmount??value?.full_payment_amount
   const reviews=value?.incomingReviews??value?.incoming_reviews
+  const refund=refundMatch(value)||depositRefundDetails(registration)
   return {revision:value?.revision||0,clearDetails:!!(value?.clearDetails??value?.clear_details),replaceDetails:!!(value?.replaceDetails??value?.replace_details),isPaid,paymentOption,paymentTiming:value?.paymentTiming??value?.payment_timing??null,paymentAccount:value?.paymentAccount??value?.payment_account??'',proofs:value?.proofs||'',receiptProofs:value?.receiptProofs??value?.receipt_proofs??'',
-    incomingMatched:(value?.incomingMatched??value?.incoming_matched)===true,
+    incomingMatched:Boolean(refund)||isIncomingMatched(value),
+    ...(refund?{possibleDepositRefund:true,depositAmount:refund.depositAmount??refund.deposit_amount,priorReceived:refund.priorReceived??refund.prior_received}:{}),
     incomingReviews:Array.isArray(reviews)?reviews.map(review=>({
       ...review,paymentId:review.paymentId??review.payment_id,stageLabel:review.stageLabel??review.stage_label,
       startDate:review.startDate??review.start_date,endDate:review.endDate??review.end_date,
@@ -60,7 +90,7 @@ export function paymentConfirmationForm(value){
     fullReferenceLabel:value?.fullReferenceLabel??value?.full_reference_label??'',fullReferenceAmount:value?.fullReferenceAmount??value?.full_reference_amount??null}
 }
 export function paymentConfirmationPayload(value){const item=paymentConfirmationForm(value);return {revision:item.revision,clear_details:item.clearDetails,replace_details:item.replaceDetails,is_paid:item.isPaid,payment_option:item.paymentOption,payment_account:item.paymentAccount,payment_timing:item.isPaid&&item.paymentOption==='full'?(item.paymentTiming||{}):null,proofs:item.proofs,receipt_proofs:item.receiptProofs,full_payment_amount:item.fullPaymentAmount,full_payment_currency:item.fullPaymentCurrency,full_payment_total_key:item.fullPaymentTotalKey,matched_order_ids:item.matchedOrderIds,mismatch_reason:item.mismatchReason}}
-export function paymentConfirmationLabel(value){const item=paymentConfirmationForm(value);return (item.isPaid?(paymentOptions.find(option=>option.value===item.paymentOption)?.label||(item.paymentOption==='once'?'已登记分次付款':'已付款')):'未确认付款')+(item.paymentTiming?' · '+paymentTimingLabel(item.paymentTiming):'')+(item.paymentAccount?' · '+item.paymentAccount:'')+((item.paymentOption==='full'||item.fullPaymentSource==='details')&&item.fullPaymentAmount!=null?` · ${item.fullPaymentCurrency} ${item.fullPaymentAmount.toFixed(2)}`:'')+(item.fullMatchStatus==='mismatch'?` · 不匹配：${item.mismatchReason}`:item.fullMatchStatus==='matched'?` · 匹配${item.fullReferenceLabel} ${item.fullReferenceAmount}`:'')}
+export function paymentConfirmationLabel(value){const item=paymentConfirmationForm(value);return (item.possibleDepositRefund?fullDepositRefundOption.label:item.isPaid?(paymentOptions.find(option=>option.value===item.paymentOption)?.label||(item.paymentOption==='once'?'已登记分次付款':'已付款')):'未确认付款')+(item.paymentTiming?' · '+paymentTimingLabel(item.paymentTiming):'')+(item.paymentAccount?' · '+item.paymentAccount:'')+((item.paymentOption==='full'||item.fullPaymentSource==='details')&&item.fullPaymentAmount!=null?` · ${item.fullPaymentCurrency} ${item.fullPaymentAmount.toFixed(2)}`:'')+(item.fullMatchStatus==='mismatch'?` · 不匹配：${item.mismatchReason}`:item.fullMatchStatus==='matched'?` · 匹配${item.fullReferenceLabel} ${item.fullReferenceAmount}`:'')}
 export const paymentChangeEvent='translation-payment-changed'
 let paymentSyncChannel
 export function connectPaymentSync(){

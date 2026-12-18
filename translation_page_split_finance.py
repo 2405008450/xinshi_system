@@ -31,6 +31,72 @@ def billable_children(children):
             yield from child['children']
 
 
+def certificate_preview(db, root, owner, items):
+    """按与财务表相同的客户价目和口径预览。仅计算本次页组，不写收费记录。"""
+    from models import Client
+    import translation_certificate_rates as certificates
+    from translation_customer_finance import fill_certificate_price, statement_client_id
+    from translation_service_content import project_subtypes
+
+    def notes(message):
+        return [dict(prices=[], price_note=message) for _ in items]
+
+    if not items:
+        return []
+    client_id = statement_client_id(root)
+    client = db.get(Client, client_id) if client_id else None
+    catalog = certificates.catalog(db, client) if client else None
+    if not catalog:
+        return notes('未找到客户证件价目')
+    doc = db.get(documents.TranslationProjectDocuments, root.id) if documents.ready(db) else None
+    data = (doc.quotation_data or {}) if doc else {}
+    key = str(owner.id)
+    if key in data.get('_cleared_price_orders', []):
+        return notes('原单已手动清空单价，拆页后仍留空')
+    if (data.get('_order_pricing_modes', {}).get(key) == 'fixed'
+            or key in data.get('_order_total_adjustments', {})
+            or any(row.pricing_mode == 'fixed' or any(getattr(row, field) is not None for field in _AMOUNTS)
+                   for row in owner.customer_charge_items)):
+        return notes('原单有固定收费或调整金额，沿用原拆页分摊规则')
+    if owner is not root and not hasattr(owner, 'service_content'):
+        from translation_order_inheritance import attach
+        attach(db, sub_orders=[owner])
+    direction = owner.language_pair or root.language_pair
+    saved = rates.order_rates(db, owner, direction)
+    subtypes = project_subtypes(getattr(owner, 'service_content', None) or root.service_content)
+    result = []
+    for item in items:
+        matrix = item['word_count_matrix']
+        node = dict(client_short_name=certificates.CLIENT, language_pair=direction, project_subtypes=subtypes,
+                    certificate=item.get('certificate'), word_count_matrix=matrix)
+        prices = deepcopy(saved)
+        if prices:
+            if not all(fill_certificate_price(catalog, node, price) for price in prices):
+                result.append(dict(prices=[], price_note='保留原单已保存的单价和统计口径'))
+                continue
+        else:
+            prices = certificates.automatic_prices(catalog, node)
+        preview = dict(prices=[])
+        if not prices:
+            preview['price_note'] = '未匹配证件单价，请核对翻译方向、项目子类型和我司工作量'
+        for price in prices:
+            count, _, metric, error = basis.resolve(matrix, price['metric'])
+            quantity = Decimal(str(count)) / Decimal(price['unit_size']) if count is not None else None
+            unit = {'pages': '页', 'documents': '份', 'characters_no_spaces': '千字符'}[metric]
+            unit_price = str(price['amount']) if price['amount'] is not None else None
+            amount = None
+            if unit_price is None:
+                preview['price_note'] = '银行流水需选择版本'
+            elif error:
+                preview['price_note'] = error
+            else:
+                amount = str((quantity * Decimal(unit_price)).quantize(Decimal('.01'), rounding=ROUND_HALF_UP))
+            preview['prices'].append(dict(project_subtype=price['project_subtype'], unit_price=unit_price, unit=unit,
+                                          quantity=format(quantity, 'f') if quantity is not None else None, amount=amount))
+        result.append(preview)
+    return result
+
+
 def finish_source(node):
     # 母订单本身是文件时，支付、发票及项目统计仍取整个项目金额；文件行只显示自身金额。
     from translation_price_rollup import sum_child_amounts
@@ -281,6 +347,7 @@ def after_page_split(db, project, owner, children, undo=False, snapshot=None, ac
         snapshot['children'] = _child_finance_digest(db, project, children)
     rates.invalidate_metadata(db)
     basis.invalidate(db)
+    project.__dict__.pop('_certificate_price_context', None)
     db.info.pop('translation_billing_tax_modes', None)
     db.info.pop('translation_monthly_tax_modes', None)
     return snapshot

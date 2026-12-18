@@ -59,6 +59,9 @@ export function hasRecountExtension(order) {
 export function isFolderSummaryOrder(order, hasChildren = false) {
   if (!order) return false
   if (order.folderInfo) return true
+  // 已拆页的证件原单仍有剩余页时独立计价，全拆后才成为汇总行。
+  const split = order.pageSplit ?? order.page_split
+  if (split?.role === 'source' && 'certificate' in split) return !split.certificate
   const parent = hasChildren || order.subOrders?.length || order.children?.length || order.previewChildren?.length ||
     Number(order.subOrderCount) > 0 || Number(order.childCount) > 0 || Number(order.wordCountSubOrderCount) > 0 ||
     order.wordCountMatrixSource === 'suborder_aggregate'

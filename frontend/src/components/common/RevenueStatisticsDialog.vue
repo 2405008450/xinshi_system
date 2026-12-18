@@ -7,7 +7,7 @@
         <el-form-item label="统计周期"><el-select v-model="filters.period" style="width:130px" @change="search"><el-option v-for="item in revenuePeriods" :key="item.value" :value="item.value" :label="item.label" /></el-select></el-form-item>
         <el-form-item label="所属日期"><el-date-picker v-model="filters.anchor" :disabled="filters.period==='all'" type="date" value-format="YYYY-MM-DD" :clearable="false" style="width:150px" @change="search" /></el-form-item>
         <el-form-item label="币种"><el-select v-model="filters.currency" style="width:150px" @change="search"><el-option label="全部货币" value="ALL" /><el-option v-for="currency in currencies" :key="currency" :value="currency" :label="currency" /></el-select></el-form-item>
-        <el-form-item label="收款状态"><el-select v-model="filters.paymentStatus" aria-label="营收收款状态" style="width:200px" @change="search"><el-option label="全部" value="all"/><el-option label="已收款（含部分）" value="paid"/><el-option label="已收款（不含部分）" value="full"/><el-option label="未收款" value="unpaid"/></el-select></el-form-item>
+        <el-form-item label="收款状态"><el-select v-model="filters.paymentStatus" aria-label="营收收款状态" style="width:235px" @change="search"><el-option label="全部" value="all"/><el-option label="已收款（含部分）" value="paid"/><el-option label="已收款（不含部分）" value="full"/><el-option v-bind="fullDepositRefundOption"/><el-option label="未收款" value="unpaid"/></el-select></el-form-item>
         <el-form-item label="客户经理">
           <FinanceManagerFilterButton scope-key="revenue" v-model="filters.managers" @change="changeManagers"/>
         </el-form-item>
@@ -109,6 +109,7 @@
 </template>
 
 <script setup>
+import {fullDepositRefundOption} from '@/utils/paymentConfirmation'
 import {usePrimaryManagerRefresh} from '@/composables/usePrimaryManagerRefresh'
 
 import { useFilterSession } from '@/composables/useFilterSession'

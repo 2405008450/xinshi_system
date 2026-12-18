@@ -8,7 +8,7 @@
       type="info" :closable="false" /></CollapsibleHint>
     <VerticalSplitPanels v-if="modelValue" top-label="工作量统计区" bottom-label="子订单编辑区" :default-ratio=".5" :min-top="140" :min-bottom="140">
     <template #top>
-    <SubOrderStatisticsGrid :certificate-client="isCertificateClient(form)" ref="grid" :rows="rows" :root-path="form.pendingFolderImport?.rootPath" editable local @saved="persist" />
+    <SubOrderStatisticsGrid :certificate-client="isCertificateClient(form)" ref="grid" :rows="rows" :root-path="form.originalStoragePath || form.pendingFolderImport?.rootPath || form.networkFilePath" editable local @saved="persist" />
     </template>
     <template #bottom>
     <div class="pending-suborder-editor">
@@ -22,7 +22,7 @@
       <OrderInheritedExtras :model="selected" />
       <el-form-item label="翻译方向" prop="languagePair"><LanguagePairSelect :certificate-client="isCertificateClient(form)" allow-quick-input :hint-reset-key="modelValue+':'+selected.id" v-model="selected.languagePair" :single="selected.id.split('.').length>=5" :show-hint="false" /><CollapsibleHint><div class="pending-language-hint">文件订单可多选方向，拆出的子订单共用原文路径。文件夹保留原层级。</div></CollapsibleHint></el-form-item>
       <el-form-item label="文本类型"><el-input v-model="selected.fileTypeSecondary" /></el-form-item>
-      <el-form-item label="原文路径"><el-input v-model="selected.networkFilePath" clearable placeholder="自动填写“同上一级订单”，可单独修改" /></el-form-item>
+      <el-form-item label="原文路径"><el-input v-model="selected.networkFilePath" clearable placeholder="自动填写“同上一级订单”，可单独修改" @change="remindSourceRecount" /></el-form-item>
       <el-form-item label="客户交稿时间"><el-date-picker v-model="selected.customerDeadlineTime" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" format="YYYY-MM-DD HH:mm" /></el-form-item>
     </AppForm></div>
     </template>
@@ -36,6 +36,7 @@ import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import {computed,ref,watch} from 'vue'
 import {ElMessage} from 'element-plus'
+import { remindSourceRecount } from '@/utils/sourcePathReminder'
 import SubOrderStatisticsGrid from './SubOrderStatisticsGrid.vue'
 import VerticalSplitPanels from '@/components/common/VerticalSplitPanels.vue'
 import OrderInheritedExtras from './OrderInheritedExtras.vue'

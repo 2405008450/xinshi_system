@@ -566,7 +566,7 @@
                 </template>
               </el-table-column>
               <el-table-column label="总价／项目计费金额" min-width="230"><template #default="{row}"><FinanceAmountCell :excl="pricingAmounts(row).totalsExclTax" :incl="pricingAmounts(row).totalsInclTax" :project="pricingAmounts(row).billingTotals"/></template></el-table-column>
-              <el-table-column label="付款状态" min-width="105"><template #default="{row}">{{row.id===row.rootId ? paymentStatusLabel(row) : '—'}}</template></el-table-column>
+              <el-table-column label="付款状态" min-width="105"><template #default="{row}"><IncomingStatus v-if="row.id===row.rootId" :row="row">{{paymentStatusLabel(row)}}</IncomingStatus><template v-else>—</template></template></el-table-column>
               <el-table-column label="实收金额" min-width="130">
                 <template #default="{row}">{{row.id!==row.rootId||row.paymentStatus==='unpaid'||row.paymentActualTotal==null?'—':row.paymentReceivedTotals?Object.entries(row.paymentReceivedTotals).map(([code,value])=>code+' '+value).join(' / '):`${row.paymentCurrency} ${row.paymentActualTotal}`}}</template>
               </el-table-column>
@@ -2004,7 +2004,7 @@ async function onTablePriceSaved(result){
 function onSameMonthSynced(){emit('saved')}
 function paymentConfirmationInput(value){
   if(!value)return null
-  const {revision,incomingMatched,fullPaymentTotalKey,fullReferenceLabel,fullReferenceAmount,fullMatchStatus,fullPaymentConfirmedByName,fullPaymentConfirmedAt,...input}=value
+  const {revision,incomingMatched,possibleDepositRefund,depositAmount,priorReceived,fullPaymentTotalKey,fullReferenceLabel,fullReferenceAmount,fullMatchStatus,fullPaymentConfirmedByName,fullPaymentConfirmedAt,...input}=value
   return input
 }
 function editorSignature(){return JSON.stringify([editor.value.pricingMode,editor.value.currency,(editor.value.prices||[]).map(ratePayload),editor.value.adjustedTotal,editor.value.adjustedTotalInclTax,editor.value.explanation,editor.value.billingMonth,null,paymentConfirmationInput(editor.value.paymentConfirmation),editor.value.customerExplanation||'',editor.value.quotationRequired,editor.value.statementRequired,editor.value.quotationDraft,editor.value.statementRequiredDirty,editor.value.quotationDraftDirty,editor.value.billingTaxMode||null,paymentDetailsPayload(editor.value.paymentDraft),editor.value.documentNotes,editor.value.documentNotesDirty,editor.value.statementSync||null,editor.value.statementCustomerSync||null,editor.value.paymentMethod,editor.value.invoiceRequirementOverride??null,editor.value.unifiedBillingTaxMode??null,editor.value.documentReviewReason||'',...Object.keys(totalAdjustmentPatchKeys).map(key=>editor.value[key]??null),editor.value.additionalFees||{}])}

@@ -55,7 +55,7 @@ def read_history(client_id: UUID | None = None, keyword: str = Query('', max_len
                  db=Depends(get_db), user=Depends(get_current_user)):
     # 转换记录另存有完整的联系人与地址，仅在客户转换详情中按权限提供。
     def public_names(snapshot):
-        return {key: snapshot[key] for key in (*NAME_FIELDS, 'customer_type') if key in snapshot}
+        return {key: snapshot[key] for key in (*NAME_FIELDS, 'customer_type', 'client_code') if key in snapshot}
 
     query = db.query(ClientNameHistory).filter(ClientNameHistory.operation != 'convert_sync')
     if client_id:
@@ -66,7 +66,7 @@ def read_history(client_id: UUID | None = None, keyword: str = Query('', max_len
             keyword_ilike(ClientNameHistory.client_code, part),
             *(keyword_ilike(snapshot[field].as_string(), part)
               for snapshot in (ClientNameHistory.before_names, ClientNameHistory.after_names)
-              for field in NAME_FIELDS),
+              for field in (*NAME_FIELDS, 'client_code')),
         ), '%' + keyword.strip() + '%'))
     total = query.count()
     rows = query.order_by(ClientNameHistory.occurred_at.desc(), ClientNameHistory.id.desc()).offset(

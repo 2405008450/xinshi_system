@@ -43,19 +43,23 @@ test('凯琛单文件或同类文件可回填，混合类型和未识别文件�
   const award={status:'counted',certificate:{category:'获奖证书',review:false,documents:2}}
   const scan={...award,status:'needs_ocr'}
   assert.deepEqual(extractedCertificate([award]),{category:'获奖证书',review:false})
-  assert.deepEqual(extractedCertificate([award,scan]),{category:'获奖证书',review:true})
+  assert.deepEqual(extractedCertificate([award,scan]),{
+    category:'获奖证书',review:true,review_reasons:['未识别到正文，请核对原件或重新进行 OCR 识别'],
+  })
   for(const other of [{status:'counted'}, {...award,status:'failed'}, {status:'counted',certificate:{category:'成绩单'}}]){
     assert.equal(extractedCertificate([award,other]),null)
   }
   assert.equal(extractedCertificate([]),null)
 })
 
-test('仅更新分类时也保护原类型和版本，母单按原文件校验，子单可单改核实标记',()=>{
+test('仅更新分类时也保护原类型和版本，母单和子单均可单改核实标记',()=>{
   const bank=projectCertificate({}, {file_type_secondary:'银行流水',bank_variant:'下载版'})
   const file={status:'counted',certificate:{category:'银行流水',review:true}}
   const next=extractedCertificate([file],bank)
   assert.equal(next.variant,'下载版')
-  assert.equal(certificateChange(bank,next,'file',true),null)
+  assert.deepEqual(certificateChange(bank,next,'file',true),{
+    certificate:next,expected_category:'银行流水',expected_variant:'下载版',project_file_id:'file',
+  })
   assert.deepEqual(certificateChange(bank,next),{certificate:next,expected_category:'银行流水',expected_variant:'下载版'})
   const award={category:'获奖证书',review:true}
   assert.deepEqual(certificateChange(bank,award,'f',true),{certificate:award,expected_category:'银行流水',expected_variant:'下载版',project_file_id:'f'})
@@ -63,4 +67,22 @@ test('仅更新分类时也保护原类型和版本，母单按原文件校验�
   assert.equal(certificateChange(bank,null),null)
   assert.equal(projectCertificate({fileTypeSecondary:'科技'}),null)
   assert.equal(projectCertificate({fileTypeSecondary:'身份证'}).category,'身份证')
+})
+
+test('同类重提按本次识别结果替换原因，单页成绩单不沿用上次核实提示',()=>{
+  const previous=projectCertificate({},{
+    file_type_secondary:'成绩单',
+    certificate:{category:'成绩单',review:true,review_reasons:['成绩单共 2 页，按页计为 2 份']},
+  })
+  assert.deepEqual(previous.review_reasons,['成绩单共 2 页，按页计为 2 份'])
+  const counted=certificate=>({status:'counted',certificate:{category:'成绩单',...certificate}})
+  const next=extractedCertificate([
+    counted({review:true,reviewReasons:['未取得页数']}),
+    counted({review:true,review_reasons:['未取得页数','其他原因']}),
+  ],previous)
+  assert.deepEqual(next.review_reasons,['未取得页数','其他原因'])
+  assert.deepEqual(certificateChange(previous,next,'file').certificate,next)
+  const clear=extractedCertificate([counted({review:false,documents:1})],previous)
+  assert.deepEqual(certificateChange(previous,clear,'file').certificate,{category:'成绩单',review:false})
+  assert.equal(certificateChange(clear,clear,'file'),null)
 })

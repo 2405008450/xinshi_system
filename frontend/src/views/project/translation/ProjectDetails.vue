@@ -366,7 +366,7 @@
                 </div>
                 <el-alert v-if="form.id" :title="batchChildOrderHint" type="info" :closable="false" show-icon />
                 <DraftFolderRecount v-if="!form.id && form.pendingFolderImport" :form="form" :options="fileCountOptions"
-                  :certificate="!!contactFileTypeDefault" :disabled="submitLoading || !canWriteProjectFiles"
+                  :certificate="!!contactFileTypeDefault" :disabled="submitLoading || !canWriteProjectFiles || !form.originalStoragePath || pendingFolderPathComparison?.nameMismatch"
                   @updated="pendingReviewedKey=''" />
                 <FolderRootComparison v-if="pendingFolderPathComparison" :comparison="pendingFolderPathComparison" />
               </template>
@@ -386,7 +386,7 @@
                     <el-col v-if="!form.id && motherTab.name === 'basic' && canReadProjectFiles" :xs="24" :md="12">
                       <el-form-item label="原文路径" prop="originalStoragePath" data-field-key="originalStoragePath">
                         <el-input v-model="form.originalStoragePath" clearable :disabled="!canWriteProjectFiles || form.pageSplit?.role === 'source'"
-                          placeholder="填写本地或 UNC 的文件或文件夹完整路径" />
+                          placeholder="填写本地或 UNC 的文件或文件夹完整路径" @change="onSourceEdited" />
                         <SingleSourceExtraction v-if="dialogVisible" :ref="setSingleSourceRef" :certificate="!!contactFileTypeDefault && !summaryMother" @certificate="applyMotherCertificate" :path="form.originalStoragePath"
                           :current-certificate="motherCounterCertificate" @bank-variant="setMotherBankVariant"
                           :extraction-mode="form.fileExtractionMode" :count-options="fileCountOptions"
@@ -425,8 +425,14 @@
 <ProjectSubClientFields :project="form" @change="values=>Object.assign(form,values)" :active="dialogVisible" />
 <ProjectClientContactFields :key="contactFormRevision" v-model:contact-edits="form.clientContactEdits" :active="dialogVisible" v-model:contact-job-title="form.clientContactJobTitle" v-model:contact-department="form.clientContactDepartment" v-model:contact-company="form.clientContactCompany" :client-id="form.clientId" :sub-client-id="form.secondSubClientId || form.subClientId" v-model:contact-name="form.contactName" v-model:contact-method="form.clientContactMethod" v-model:contact-description="form.clientContactDescription" v-model:contact-version="form.clientContactVersion" v-model:contacts-visible="form.clientContactsVisible">
   <template v-if="contactFileTypeDefault && projectFilesTabRef" #afterName>
-    <TranslationContactFileTypes :summary="summaryMother" :review="motherCertificate?.review && motherCertificate.category === projectFilesTabRef.fileTypes.second" v-model="projectFilesTabRef.fileTypes" :default-type="contactFileTypeDefault"
-      :disabled="!canWriteProjectFiles || projectFilesTabRef.fileLoading || !!projectFilesTabRef.fileLoadError || submitLoading" />
+    <TranslationContactFileTypes :summary="summaryMother || !!splitMother" :project-id="form.id" v-model="projectFilesTabRef.fileTypes" :default-type="contactFileTypeDefault"
+      :disabled="!!splitMother || !canWriteProjectFiles || projectFilesTabRef.fileLoading || !!projectFilesTabRef.fileLoadError || submitLoading" />
+    <el-col v-if="splitMother?.certificate" :xs="24" :md="8">
+      <el-form-item label="文件类型二级" data-dialog-field-search-aliases="银行流水版本 原单剩余" data-field-key="projectFileTypeLevel2">
+        <OrderCertificateField :row="splitMother" :disabled="!canWriteProjects || !canWriteProjectFiles || submitLoading" />
+        <small>仅对应原单剩余页，选版及核实后立即保存。</small>
+      </el-form-item>
+    </el-col>
   </template>
 </ProjectClientContactFields>
 
@@ -457,7 +463,12 @@
                           </div>
                           <OrderWordCountSource :order="form" />
                           <WordCountMatrixPopover
+                            :source-path="canReadProjectFiles ? form.originalStoragePath : undefined"
+                            :source-is-summary="summaryMother"
+                            :can-sync-source-path="canRecount" @update:source-path="form.originalStoragePath = $event"
                             :ref="setProjectWordCountRef" :certificate-client="!form.id && !!contactFileTypeDefault && !summaryMother" @certificate="applyMotherCertificate"
+                            :bank-order="form.id && canRecount && contactFileTypeDefault && !summaryMother && !splitMother ? form : null"
+                            @clear-split="clearMotherSplit"
                             :current-certificate="motherCounterCertificate" @bank-variant="setMotherBankVariant"
                             :model-value="form.wordCountMatrix"
                             @update:model-value="setProjectWordCountMatrix"
@@ -494,7 +505,7 @@
                     <el-col :xs="24" :md="12"><el-form-item label="客户交稿时间" prop="customerDeadlineTime" data-field-key="customerDeadlineTime"><el-date-picker v-model="form.customerDeadlineTime" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" style="width: 100%" format="YYYY-MM-DD HH:mm" time-format="HH:mm" :show-now="true" :show-confirm="true" :show-footer="true" /><OrderFieldHint :order="form" field="customerDeadlineTime" /></el-form-item></el-col>
                   </el-row>
                   <el-row v-if="canReadProjectFiles && (form.id || motherTab.name !== 'basic')" :gutter="16" justify="end">
-                    <el-col :xs="24" :md="12"><el-form-item label="原文路径" prop="originalStoragePath" data-field-key="originalStoragePath"><el-input v-model="form.originalStoragePath" clearable :disabled="!canWriteProjectFiles || projectFilesTabRef?.fileLoading || !!projectFilesTabRef?.fileLoadError" placeholder="与项目文件中的原文路径同步" /></el-form-item></el-col>
+                    <el-col :xs="24" :md="12"><el-form-item label="原文路径" prop="originalStoragePath" data-field-key="originalStoragePath"><el-input v-model="form.originalStoragePath" clearable :disabled="!canWriteProjectFiles || projectFilesTabRef?.fileLoading || !!projectFilesTabRef?.fileLoadError" placeholder="与项目文件中的原文路径同步" @change="onSourceEdited" /></el-form-item></el-col>
                   </el-row>
                 <ProjectCustomerRequirements module="translation" :project="form" @apply="values => Object.assign(form, values)" />
                 <el-form-item label="客户专业要求" prop="customerRequirementProfessional" data-field-key="customerRequirementProfessional">
@@ -806,11 +817,13 @@
                 :key="form.id || 'draft'"
                 ref="projectFilesTabRef"
                 :summary="summaryMother"
+                :split-source="!!splitMother"
                 :contact-file-type-default="contactFileTypeDefault"
                 :project-id="form.id"
                 :order-no="form.orderNo"
                 v-model:source-file-name="form.sourceFileName"
                 v-model:source-path="form.originalStoragePath"
+                @source-edited="onSourceEdited"
                 v-model:draft="form.filePathDraft"
                 :source-file-name-editable="canWriteProjects"
                 :allow-multiple-files="canWriteProjects"
@@ -894,9 +907,14 @@
               <div class="form-section">
                 <OrderWordCountSource :order="subOrderForm" />
                 <WordCountMatrixForm v-if="subOrderDialogVisible" :certificate-client="!!contactFileTypeDefault && !isSummaryChild(subOrderForm)" v-model:certificate="subOrderForm.certificate" v-model="subOrderForm.wordCountMatrix"
+                  entity-type="suborder" :entity-id="form.id ? subOrderForm.id : undefined"
+                  :confirm-hint="form.id ? '点击“保存”后生成核实记录。' : '保存子订单后，还需保存母订单才会生成核实记录。'"
+                  :source-path="subOrderForm.networkFilePath || ''" @update:source-path="subOrderForm.networkFilePath = $event"
+                  :default-source-path="!subOrderForm.id ? form.originalStoragePath || form.networkFilePath : undefined"
+                  :inherited-path="inheritedSourcePath(subOrderForm, editorChildRows, form.originalStoragePath || form.networkFilePath)"
                   :disabled="['source', 'child'].includes(subOrderForm.pageSplit?.role)"
-                  :file-name="subOrderForm.id ? undefined : subOrderForm.subProjectName" @update:file-name="subOrderForm.subProjectName = $event"
-                  :aggregated="subOrderForm.wordCountMatrixSource === 'suborder_aggregate'" />
+                  v-model:file-name="subOrderForm.subProjectName"
+                  :source-is-summary="isSummaryChild(subOrderForm)" :aggregated="subOrderForm.wordCountMatrixSource === 'suborder_aggregate'" />
                 <OriginalProjectInformation :value="subOrderForm.originalProjectInformation" />
                 <el-row :gutter="16">
                   <el-col :xs="24" :md="12"><el-form-item label="母订单号"><ReadonlyField :model-value="form.orderNo" source="auto" /></el-form-item></el-col>
@@ -954,7 +972,7 @@
                   </el-col>
                 </el-row>
                 <el-row :gutter="16">
-                  <el-col :xs="24"><el-form-item label="文件路径"><el-input v-model="subOrderForm.networkFilePath" type="textarea" :rows="3" /></el-form-item></el-col>
+                  <el-col :xs="24"><el-form-item label="文件路径"><el-input v-model="subOrderForm.networkFilePath" type="textarea" :rows="3" @change="remindSourceRecount" /></el-form-item></el-col>
                 </el-row>
               </div>
             </el-tab-pane>
@@ -1033,7 +1051,9 @@ import TranslationProjectTypeHint from './components/TranslationProjectTypeHint.
 import TranslationProjectProgressDialog from '@/components/common/TranslationProjectProgressDialog.vue'
 import { listResultTicket } from '@/utils/listResultCache'
 const listRefreshing = ref(false)
-import {applyFolderRootPath,restoreFolderRootPath,compareFolderRoot} from '@/utils/translationFolderPaths'
+import {applyFolderRootPath,restoreFolderRootPath,compareFolderRoot,syncDraftFolderPath,inheritedSourcePath} from '@/utils/translationFolderPaths'
+import {remindSourceRecount} from '@/utils/sourcePathReminder'
+import {hasActualWordCounts} from '@/utils/translationChildSubmission'
 import FolderRootComparison from './components/FolderRootComparison.vue'
 import ConversationAudiencePicker from '@/components/common/ConversationAudiencePicker.vue'
 import BusinessNumberDeletionHistory from '@/components/common/BusinessNumberDeletionHistory.vue'
@@ -1152,7 +1172,7 @@ import { createEmptyWordCountMatrix, formatWordCountMatrix, getWordCountMatrixLi
 import CertificateField from '@/components/common/CertificateField.vue'
 import { applyOrderCertificate, onOrderCertificateSaved, readCertificateRows, certificateDraft } from '@/utils/orderCertificateSync'
 import OrderCertificateField from '@/components/common/OrderCertificateField.vue'
-import { certificateDirection, isCertificateClient } from '@/utils/translationCertificate'
+import { certificateDirection, identitySplit, isCertificateClient, savedCertificate, withoutIdentitySplit } from '@/utils/translationCertificate'
 import { isFolderSummaryOrder, recountParentNumbers } from '@/utils/translationFileCounts'
 import { getLanguagePairSummary } from '@/utils/languagePair'
 import { COMMON_SUBJECT_PREFIX_OPTIONS } from '@/utils/emailSubject'
@@ -1697,39 +1717,66 @@ watch(()=>arrangementMode.value?arrangementColumnKeys.value:visibleColumnKeys.va
   }
 })
 const form = reactive(createEmptyProjectForm())
+function onSourceEdited(path) {
+  if (form.id || form.pendingFolderImport || hasActualWordCounts(form.wordCountMatrix)) {
+    remindSourceRecount(path, !!form.pendingFolderImport || currentProjectSubOrders.value.length > 0)
+  }
+}
+watch(() => form.originalStoragePath, () => syncDraftFolderPath(form))
 const contactFormRevision = ref(0)
 const contactFileTypeDefault = computed(() =>
   canReadProjectFiles && form.clientShortName?.trim() === '凯琛留学教育' ? '证件类' : ''
 )
+// 拆页后原单剩余部分独立计价。原文件的证件属性仍留作撤销时恢复。
+const splitMother = computed(() => contactFileTypeDefault.value && form.id && form.pageSplit?.role === 'source'
+  ? { id:form.id, rootId:form.id, pageSplit:form.pageSplit, certificate:form.pageSplit.certificate }
+  : null)
 const motherCertificate = ref(null)
 let motherCertificateSource
 const motherCounterCertificate = computed(() => {
-  if (summaryMother.value) return null
+  if (summaryMother.value || splitMother.value) return null
   const tab = projectFilesTabRef.value
   if (!contactFileTypeDefault.value || !canWriteProjectFiles || !tab || tab.fileLoading || tab.fileLoadError || submitLoading.value) return null
+  if (!form.id && identitySplit(tab.fileTypes.certificate)) return tab.fileTypes.certificate
   if (tab.fileTypes.first !== '证件类' || tab.fileTypes.second !== '银行流水') return null
-  return {category:'银行流水',variant:tab.fileTypes.variant,review:motherCertificate.value?.category==='银行流水' && motherCertificate.value.review}
+  return {...tab.fileTypes.certificate, category:'银行流水',variant:tab.fileTypes.variant}
 })
 function setMotherBankVariant(variant) {
   const tab = projectFilesTabRef.value
-  if (motherCounterCertificate.value) tab.fileTypes = {...tab.fileTypes, variant}
+  if (motherCounterCertificate.value?.category === '银行流水') tab.fileTypes = {...tab.fileTypes, variant}
+}
+function clearMotherSplit() {
+  const tab = projectFilesTabRef.value
+  if (!identitySplit(tab?.fileTypes?.certificate)) return
+  tab.fileTypes = { ...tab.fileTypes, certificate:withoutIdentitySplit(tab.fileTypes.certificate) }
 }
 function applyMotherCertificate(value, sourceKey) {
-  if (summaryMother.value) return
+  if (summaryMother.value || splitMother.value) return
   const tab = projectFilesTabRef.value
   if (!value || !contactFileTypeDefault.value || !tab || !canWriteProjectFiles || tab.fileTypes.first !== '证件类') return
+  const split = identitySplit(value)
+  if (split?.file_name && !form.id && !form.sourceFileName?.trim()) form.sourceFileName = split.file_name
   const variant = motherCertificateSource === sourceKey ? tab.fileTypes.variant : (motherCertificateSource ? null : value.variant)
   motherCertificateSource = sourceKey
   motherCertificate.value = value
-  tab.fileTypes = {first:'证件类', second:value.category, variant}
+  tab.fileTypes = {first:'证件类', second:value.category, variant, certificate:value}
 }
 // 简称匹配后即可统计，同一客户随后补齐 ID 时要保留已经识别出的证件类型。
 watch([dialogVisible, contactFileTypeDefault, () => form.originalStoragePath], () => {
   const tab = projectFilesTabRef.value
   if (motherCertificate.value && !form.id && tab?.fileTypes.second === motherCertificate.value.category)
     tab.fileTypes = {first:contactFileTypeDefault.value, second:''}
+  else clearMotherSplit()
   motherCertificate.value = null
   motherCertificateSource = undefined
+})
+watch(() => form.sourceFileName, name => {
+  const tab = projectFilesTabRef.value
+  const current = tab?.fileTypes?.certificate
+  const split = identitySplit(current)
+  if (split && name?.trim().toLowerCase() !== split.file_name?.trim().toLowerCase()) {
+    clearMotherSplit()
+  }
 })
 function onStatementRequiredSaved(data){
   if(String(data.id)===String(form.id))applyStatementRequirementResult(form,data)
@@ -1867,6 +1914,7 @@ function canApplySingleSourceCounts(values) {
 }
 
 function applySingleSourceCounts(values) {
+  if (form.fileExtractionMode === 'pages_only') clearMotherSplit()
   const matrix = normalizeWordCountMatrix(form.wordCountMatrix)
   Object.assign(matrix.company, values)
   form.wordCountMatrix = matrix
@@ -1900,10 +1948,20 @@ function setProjectWordCountMatrix(matrix) {
   }
 }
 const handleChildWordCountSaved = async (saved, options) => {
-  if (options?.pageSplitChanged && form.id) await refreshProjectSubOrders(form.id)
+  if ((options?.pageSplitChanged || options?.sourceChanged) && form.id) await refreshProjectSubOrders(form.id)
   await fetchData()
 }
 const handleProjectWordCountSaved = async (saved, options) => {
+  if (options?.sourceChanged && String(saved.entity_id) === String(form.id)) {
+    form.networkFilePath = saved.sourcePath
+    projectFilesTabRef.value?.acceptSavedSourcePath(saved.sourcePath, saved.projectFileId)
+    try {
+      const latest = await getProject(form.id)
+      if (latest.id === form.id) form.updatedAt = latest.updatedAt
+    } catch {
+      ElMessage.warning('路径已保存，未能刷新项目版本，请重新打开项目后再编辑。')
+    }
+  }
   form.wordCountMatrix = toLocalWordCountMatrix(saved)
   formRef.value?.clearValidate('wordCountMatrix')
   await handleChildWordCountSaved(saved, options)
@@ -1981,12 +2039,19 @@ async function ensureListSubOrders(row) {
     try {
       const signal = requestController?.signal
       const children = await readCertificateRows(async () => {
-        const items = await getProjectListChildren(row.id, fields, {signal})
+        // 精简列表仅随工作量返回拆页状态。用户隐藏工作量列后仍须锁定证件分类。
+        const requested = canReadProjectFiles && isCertificateClient(row) && !visibleSubOrderColumnKeys.value.includes('wordCountMatrix')
+          ? [fields, 'wordCountMatrix'].filter(Boolean).join(',') : fields
+        const items = await getProjectListChildren(row.id, requested, {signal})
         // 兼容尚未返回证件字段的精简列表，整单只补查一次，按 UUID 匹配。
         if (canReadProjectFiles && isCertificateClient(row) && items.some(item => !('certificate' in item))) {
           const details = await getSubOrdersByProject(row.id, signal)
-          const byId = new Map(details.map(item => [item.id, item.certificate ?? null]))
-          for (const item of items) if (!('certificate' in item)) item.certificate = byId.get(item.id) ?? null
+          const byId = new Map(details.map(item => [item.id, item]))
+          for (const item of items) {
+            const detail = byId.get(item.id)
+            if (!('certificate' in item)) item.certificate = detail?.certificate ?? null
+            if (detail?.pageSplit) item.pageSplit ??= detail.pageSplit
+          }
         }
         return items
       })
@@ -2453,7 +2518,7 @@ const resetSubOrderForm = () => { assignReactive(subOrderForm, createEmptySubOrd
 const pendingSubOrderManagerVisible=ref(false)
 const pendingFolderPathComparison = computed(() => {
   const plan = form.pendingFolderImport
-  return plan ? compareFolderRoot(plan.entries, plan.rootPath, plan.selectedRootPath) : null
+  return plan ? compareFolderRoot(plan.entries, form.originalStoragePath, plan.selectedRootPath) : null
 })
 const pendingReviewedKey=ref(''),reviewedSubOrderProject=ref('')
 const pendingSubmitAiSync=ref(false)
@@ -2588,6 +2653,7 @@ const handleEdit = async (row,restorePreviousDraft=true) => {
   clearFieldSearch()
   void loadProjectEditorOptions()
   assignReactive(form, createEmptyProjectForm, row)
+  if (canReadProjectFiles && !form.originalStoragePath) form.originalStoragePath = row.networkFilePath || ''
   form.clientManagerId = row.clientManagerId || ''
   form.clientManagerChangeReason = ''
   clientManagerBaseline.value = form.clientManagerId
@@ -2776,6 +2842,8 @@ const handleSubmit = async (sendAfterSave = false, emergency = false, sendChat =
     delete payloadSource.wordCountPendingDraft
     delete payloadSource.filePathDraft
     delete payloadSource.originalStoragePath
+    if (form.id) delete payloadSource.networkFilePath
+    else if (form.originalStoragePath) payloadSource.networkFilePath = form.originalStoragePath
     if(!quotationDraftDirty.value)delete payloadSource.quotationDraft
     if(!documentNotesDirty.value)delete payloadSource.documentNotes
     delete payloadSource.wordCountMatrixSource
@@ -2783,6 +2851,15 @@ const handleSubmit = async (sendAfterSave = false, emergency = false, sendChat =
     delete payloadSource.wordCountSubOrderCount
     const payload = cleanPayload(projectFinanceFields(payloadSource,!!form.id))
     const pathGroupSnapshot=projectFilesTabRef.value?.getPathGroupSnapshot?.()
+    // 由项目保存事务一次完成自动拆页及核实。随后保存路径组时只存原文件的普通属性。
+    const split = identitySplit(pathGroupSnapshot?.certificate)
+    if (split && contactFileTypeDefault.value && !summaryMother.value && !splitMother.value) {
+      payload.identityCertificate = pathGroupSnapshot.certificate
+      // 拆页后原文路径已锁定，已有项目必须在同一事务中先同步本次统计所用路径。
+      const sourcePath = (pathGroupSnapshot.storage_path || form.originalStoragePath || '').trim()
+      if (form.id && canWriteProjectFiles && sourcePath) payload.networkFilePath = sourcePath
+      pathGroupSnapshot.certificate = savedCertificate(pathGroupSnapshot.certificate)
+    }
     const isCreate = dialogTitle.value === '新增项目'
     let savedProject
     if (isCreate) {
@@ -2794,6 +2871,11 @@ const handleSubmit = async (sendAfterSave = false, emergency = false, sendChat =
       savedProject = await updateProject(payload.id, payload)
     }
     projectSaved = true
+    if (payload.identityCertificate) {
+      const tab = projectFilesTabRef.value
+      if (tab) tab.fileTypes = { ...tab.fileTypes, certificate:pathGroupSnapshot.certificate }
+      form.wordCountMatrix = savedProject.wordCountMatrix || form.wordCountMatrix
+    }
     if (isCreate) pendingProjectReportId.value = savedProject.id
     if(isCreate){form.id=savedProject.id;form.orderNo=savedProject.orderNo;dialogTitle.value='编辑项目详情'}
     form.updatedAt=savedProject.updatedAt||form.updatedAt
@@ -2814,7 +2896,9 @@ const handleSubmit = async (sendAfterSave = false, emergency = false, sendChat =
         ? (isCreate ? '项目及路径组创建成功' : '项目及路径组更新成功')
         : (isCreate ? '项目创建成功' : '项目更新成功')
     )
-    if (savedProject?.autoCreatedChildCount) ElMessage.success(`已按翻译方向自动生成 ${savedProject.autoCreatedChildCount} 个子订单`)
+    if (payload.identityCertificate || Object.values(payload.initialSubOrderDetails || {}).some(item => identitySplit(item.certificate))) {
+      ElMessage.success('已按证件类型拆页，生成的下级子订单可在子订单管理中查看')
+    } else if (savedProject?.autoCreatedChildCount) ElMessage.success(`已按翻译方向自动生成 ${savedProject.autoCreatedChildCount} 个子订单`)
     clearDraft()
     if(readCreationResume()?.projectId===String(savedProject.id||form.id))localStorage.removeItem(creationResumeKey())
     form.updatedAt=savedProject.updatedAt||form.updatedAt
@@ -2901,12 +2985,14 @@ const pendingNames=()=>String(form.initialSubOrderNamesText||'').split(/\r?\n/).
 const pendingDetail=(source)=>{const payload=buildSubOrderPayload(source);delete payload.parentProjectId;delete payload.subProjectName;delete payload.assignedTranslators;return payload}
 onBeforeUnmount(onOrderCertificateSaved(change => {
   if (!canReadProjectFiles) return
+  if (splitMother.value?.id === change.id) applyOrderCertificate(splitMother.value, change)
   const child = currentProjectSubOrders.value.find(row => row.id === change.id)
   if (subOrderDialogVisible.value && form.id) editedCertificate.receive(subOrderForm, change)
   applyOrderCertificate(child, change)
   for (const project of tableData.value) {
     if (!isCertificateClient(project) || (change.rootId && project.id !== change.rootId)) continue
     if (project.id === change.id) {
+      if (project.pageSplit?.role === 'source') applyOrderCertificate(project, change)
       project.projectFileTypeLevel2 = change.certificateCategory
       if (change.certificateCategory) project.projectFileTypeLevel1 = '证件类'
     } else {
@@ -2924,7 +3010,7 @@ const savePendingChild=()=>{
   if (!subOrderForm.id && !pendingNames().length && !form.pendingFolderImport && !translationFileNameError(originalName) && originalName.toLowerCase() === subOrderForm.subProjectName.trim().toLowerCase()) {
     ElMessage.warning('原文件将保留为 .001，新增文件名称不能与原文件重复');return
   }
-  const preserved = !subOrderForm.id && preservePendingMotherFile(form, motherCertificate.value)
+  const preserved = !subOrderForm.id && preservePendingMotherFile(form, projectFilesTabRef.value?.fileTypes.certificate)
   const names=pendingNames(),suffix=subOrderForm.id||String(pendingFolderOffset()+names.length+1).padStart(3,'0')
   if(suffix.includes('.')){ElMessage.warning('请在子订单管理中调整自动生成的方向订单');return}
   const index=Number(suffix)-1-pendingFolderOffset(),name=subOrderForm.subProjectName.trim()
@@ -2949,7 +3035,11 @@ const deletePendingChild=async(row)=>{
   }
   form.initialSubOrderNamesText=names.join('\n');form.createWithSubOrders=!!form.pendingFolderImport||!!names.length;form.pendingSubOrderDetails=details;pendingReviewedKey.value=''
 }
-const handleSubmitSubOrder = async () => { if (!subOrderFormRef.value) return; const valid = await subOrderFormRef.value.validate().catch(() => false); if (!valid) return; try { if(!form.id){savePendingChild();return} const payload = projectFinanceFields(buildSubOrderPayload(subOrderForm),!!subOrderForm.id); let savedSubOrder; if (subOrderDialogTitle.value === '小量新增') { savedSubOrder=await createSubOrder({...payload,preserveOriginalFile:true});subOrderForm.id=savedSubOrder.id;subOrderDialogTitle.value='编辑子订单'; ElMessage.success('子订单创建成功') } else { editedCertificate.omitUnchanged(payload); savedSubOrder=await updateSubOrder(subOrderForm.id, payload); ElMessage.success('子订单更新成功') } if (savedSubOrder?.autoCreatedChildCount) ElMessage.success(`已按翻译方向自动生成 ${savedSubOrder.autoCreatedChildCount} 个子订单`); await customerFinanceEditorRef.value?.persistForForm(subOrderForm,savedSubOrder,form); subOrderDialogVisible.value = false; await refreshProjectSubOrders(form.id); if(savedSubOrder?.motherSplitReview?.required){await editMotherAfterSplit()} await fetchData() } catch (error) {
+const handleSubmitSubOrder = async () => { if (!subOrderFormRef.value) return; const valid = await subOrderFormRef.value.validate().catch(() => false); if (!valid) return; try { if(!form.id){savePendingChild();return} const payload = projectFinanceFields(buildSubOrderPayload(subOrderForm),!!subOrderForm.id); let savedSubOrder; if (subOrderDialogTitle.value === '小量新增') { savedSubOrder=await createSubOrder({...payload,preserveOriginalFile:true});subOrderForm.id=savedSubOrder.id;subOrderDialogTitle.value='编辑子订单'; ElMessage.success('子订单创建成功') } else { editedCertificate.omitUnchanged(payload); savedSubOrder=await updateSubOrder(subOrderForm.id, payload); ElMessage.success('子订单更新成功') }
+  editedCertificate.acceptSaved(subOrderForm, payload, savedSubOrder)
+  if (identitySplit(payload.certificate)) ElMessage.success('已按证件类型拆页，生成的下级子订单可在子订单管理中查看')
+  else if (savedSubOrder?.autoCreatedChildCount) ElMessage.success(`已按翻译方向自动生成 ${savedSubOrder.autoCreatedChildCount} 个子订单`)
+  await customerFinanceEditorRef.value?.persistForForm(subOrderForm,savedSubOrder,form); subOrderDialogVisible.value = false; await refreshProjectSubOrders(form.id); if(savedSubOrder?.motherSplitReview?.required){await editMotherAfterSplit()} await fetchData() } catch (error) {
         await subOrderFormRef.value?.applyServerErrors(error)
  ElMessage.error(getLocalizedErrorMessage(error, '子订单保存失败')) } }
 const handleDeleteSubOrder = async (row) => { if(!form.id){await deletePendingChild(row);return} try { await ElMessageBox.confirm(`确认删除子订单 ${row.subOrderNo} 吗？`, '提示', { type: 'warning' }); await deleteSubOrder(row.id); ElMessage.success('子订单删除成功'); if (form.id && row.parentProjectId === form.id) await refreshProjectSubOrders(form.id); await fetchData() } catch (error) { if (error !== 'cancel' && error !== 'close') ElMessage.error(getLocalizedErrorMessage(error, '子订单删除失败')) } }
@@ -3175,7 +3265,7 @@ async function openCustomerFinance(target){
       ElMessage.warning(getLocalizedErrorMessage(error,'客户设置暂未加载'))
     }
   }
-  const fileTypes = projectFilesTabRef.value?.fileTypes
+  const fileTypes = splitMother.value ? null : projectFilesTabRef.value?.fileTypes
   await customerFinanceEditorRef.value?.openForForm(target,form,fileTypes?.second,fileTypes?.variant)
 }
 useProjectStatusSync('translation',tableData,{enabled:()=>!props.editorOnly,onChanged:()=>{if(!loading.value&&!dialogVisible.value&&!subOrderDialogVisible.value&&!expandedInlineSaving.value&&!editorInlineSaving.value)void fetchData()}})

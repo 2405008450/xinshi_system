@@ -2,21 +2,42 @@
 from uuid import uuid4
 import pytest
 from fastapi import HTTPException
-from translation_certificates import classify
+from translation_certificates import Certificate, classify
 from tests.test_chat_participant_access import environment
 from tests.test_translation_direction_children import case
 from tests.test_document_word_counts import count_client, completed_count
 
 
 @pytest.mark.parametrize('name,texts,pages,category,count,review', [
-    ('身份证', ['居民 身份证','公民身份 号码'], 2, '身份证', 1, False),
+    ('身份证', ['居民 身份证','公民身份 号码'], 2, '身份证', 1, True),
     ('无标题', ['公民身份号码','公民身份号码'], 2, '身份证', 2, False),
     ('无标题', ['公民身份号码']*3+['居民身份证'], 4, '身份证', 3, True),
+    ('无标题', ['公民身份号码']*3, 3, '身份证', 3, False),
+    ('无标题', ['公民身份号码、公民身 份号 码'], 1, '身份证', 2, False),
+    ('无标题', ['身份证'], 1, '身份证', 1, True),
+    ('身份证', ['居民身份证'], 1, '身份证', 1, True),
+    ('身份证', ['大学成绩表'], 1, '成绩单', 1, True),
+    ('身份证', ['身份证'], 1, '其余各类证明文件', 1, True),
+    ('身份证', ['申请材料'], 1, '其余各类证明文件', 1, True),
+    ('成绩表', ['大学'], 1, '成绩单', 1, False),
+    ('无标题', ['成 绩\n表'], 1, '成绩单', 1, False),
+    ('无标题', ['成 绩\n表', '成　绩 单'], 2, '成绩单', 2, False),
+    ('成绩表', ['成绩表 流水号', '成绩单'], 2, '成绩单', 2, False),
+    ('成绩单', ['成 绩\n表'], 2, '成绩单', 2, True),
+    ('成绩表', ['成 绩\n表', '附件'], 2, '成绩单', 1, False),
     ('成绩', [''], 1, '成绩单', 1, True),
     ('无标题', ['成 绩\n单'], 1, '成绩单', 1, False),
     ('成绩单', [], 2, '成绩单', 2, True),
-    ('毕业证与学位证', [], 1, '毕业证/学位证', 2, True),
-    ('无标题', ['学 位证 毕业 证'], 1, '毕业证/学位证', 2, True),
+    ('毕业证与学位证', [], 1, '毕业证/学位证', 1, False),
+    ('无标题', ['学 位证 毕业 证'], 1, '毕业证/学位证', 2, False),
+    ('毕业证书与学位证书', ['毕业证书 学位证书', '学位证'], 2, '毕业证/学位证', 3, False),
+    ('本科毕业证书与学位证书', ['毕 业 证 书'], 1, '毕业证/学位证', 1, False),
+    ('本科毕业证书与学位证书', ['毕 业 证 书 学位证书'], 1, '毕业证/学位证', 2, False),
+    ('本科毕业证', ['毕业证书 学位证书 毕业证书'], 1, '毕业证/学位证', 3, True),
+    ('毕业证', ['毕业证、毕业证、学位证'], 1, '毕业证/学位证', 3, True),
+    ('毕业证', ['毕业证书 学位证书', '发票'], 2, '毕业证/学位证', 2, False),
+    ('无标题', ['毕业证书 学位证书', '学位证书 学位证书'], 2, '毕业证/学位证', 4, False),
+    ('无标题', ['毕业证书 学位证书', '学位证书 学位证书 学位证书'], 2, '毕业证/学位证', 5, True),
     ('优秀学生', [], 1, '获奖证书', 1, True),
     ('竞赛', [], 1, '获奖证书', 1, True),
     ('获奖', [], 1, '获奖证书', 1, True),
@@ -25,19 +46,73 @@ from tests.test_document_word_counts import count_client, completed_count
     ('无标题', ['优秀选手参加比赛'], 1, '其余各类证明文件', 1, True),
     ('无标题', ['成绩单 奖学金'], 1, '成绩单', 1, False),
     ('无标题', ['荣誉 证书'], 1, '获奖证书', 1, False),
+    ('无标题', ['聘\n书'], 1, '获奖证书', 1, False),
+    ('专家聘　书', ['说明'], 1, '获奖证书', 1, False),
+    ('专家聘书', ['获奖'], 1, '获奖证书', 1, True),
     ('无标题', ['荣誉证书 一等奖'], 1, '获奖证书', 1, True),
     ('户口资料', [], 5, '户口簿', 1, True),
     ('无标题', ['常驻人口登记卡'], 4, '户口簿', 1, False),
-    ('无标题', ['营业执照'], 3, '营业执照', 3, True),
-    ('无标题', ['结婚证 离婚证'], 1, '结婚证/离婚证', 2, True),
+    ('无标题', ['营业执照'], 3, '营业执照', 1, False),
+    ('无标题', ['结婚证 离婚证'], 1, '结婚证/离婚证', 2, False),
     ('离婚证', [], 1, '结婚证/离婚证', 1, False),
     ('出生证', [], 1, '出生证', 1, False),
     ('无标题', ['银行流水'], 2, '银行流水', 2, True),
-    ('发票', [], 4, '发票', 4, True),
+    ('发票', [], 4, '发票', 1, False),
+    ('发票', ['发票 发票号码'], 1, '发票', 2, False),
+    ('凭证', ['发票 发票号码 发票代码'], 1, '发票', 3, True),
     ('其他', [], 3, '其余各类证明文件', 1, True),
 ])
 def test_classify(name, texts, pages, category, count, review):
-    assert classify(name+'.pdf', texts, pages) == dict(category=category, documents=count, review=review)
+    result = classify(name+'.pdf', texts, pages)
+    reasons = result.pop('review_reasons', None)
+    assert result == dict(category=category, documents=count, review=review)
+    if review:
+        assert reasons and all(reason.strip() for reason in reasons)
+    else:
+        assert reasons is None
+
+
+def test_certificate_review_reasons_and_confirmation():
+    result = classify('隐私姓名成绩单.pdf', ['机密编号 毕 业 证书编号 6222'], 2)
+    assert result['review_reasons'] == [
+        '同时匹配成绩单（文件名含“成绩单”）、毕业证/学位证（正文含“毕业证”）',
+        '成绩单共 2 页，无法逐页确认“成绩单”或“成绩表”标题，请核对原件。',
+    ]
+    assert classify('成绩.pdf', [], None)['review_reasons'] == [
+        '文件名含“成绩”，文件名和正文均未找到“成绩单”或“成绩表”', '未取得页数，暂按 1 份',
+    ]
+    assert Certificate(category='成绩单').model_dump() == {'category': '成绩单', 'review': False}
+    payload = Certificate.model_validate(result).model_dump()
+    assert 'review_confirmed' not in payload
+    payload.update(review=False, review_confirmed=True, review_confirmation_id=str(uuid4()))
+    confirmed = Certificate.model_validate(payload).model_dump()
+    assert confirmed == payload and confirmed['review_reasons'] == result['review_reasons']
+
+
+def test_single_page_transcript_extraction_reasons(tmp_path, monkeypatch):
+    import pymupdf
+    from document_word_count_worker import count_file
+
+    def extract(text):
+        path = tmp_path / '成绩单.pdf'
+        with pymupdf.open() as pdf:
+            page = pdf.new_page()
+            if text:
+                page.insert_text((20, 40), text)
+            pdf.save(path)
+        return count_file(path, certificate_name=path.name)
+
+    assert extract('test')['certificate'] == dict(category='成绩单', review=False, documents=1)
+    blank = extract('')
+    assert blank['status'] == 'needs_ocr' and blank['pages'] == 1
+    assert blank['certificate']['review_reasons'] == ['未识别到正文，请核对原件或重新进行 OCR 识别']
+
+    def failed_images(path, result, *args):
+        result['embedded_images'] = {'error': '隐私详情', 'items': [{'status': 'failed'}, {'status': 'ok'}]}
+        return True
+
+    monkeypatch.setattr('document_embedded_images.inspect_images', failed_images)
+    assert extract('test')['certificate']['review_reasons'] == ['内嵌图片检测未完成', '1 张内嵌图片 OCR 识别失败']
 
 
 def test_filename_and_body_across_sources(count_client, tmp_path):
@@ -51,12 +126,15 @@ def test_filename_and_body_across_sources(count_client, tmp_path):
         return completed_count(count_client, count_client.post('/document-word-count/single-path',
             json={'path':path.name,'certificate':flag}))
     assert run(False)['documents'] == 1
-    assert run(True)['documents'] == 2
+    initial = run(True)
+    assert initial['documents'] == 2
+    assert initial['files'][0]['certificate']['review_reasons'] == ['第 1、2 页未找到“成绩单”或“成绩表”，请核对原件。']
     assert 'certificate' not in run(False)['files'][0]
     result = completed_count(count_client, count_client.post('/document-word-count/upload',
         files={'files':('毕业证.pdf',path.read_bytes())}, data={'certificate':'true'}))
     assert result['files'][0]['certificate']['category'] == '毕业证/学位证'
-    assert result['documents'] == 2 and '_texts' not in result['files'][0]
+    assert not result['files'][0]['certificate']['review']
+    assert result['documents'] == 1 and '_texts' not in result['files'][0]
     (tmp_path/'sample.txt').write_text('公 民 身份 号码',encoding='utf8')
     result = completed_count(count_client, count_client.post('/document-word-count/paths',
         json={'path':'.','relative_paths':['sample.txt'],'certificate':True}))
@@ -80,7 +158,8 @@ def test_award_body_on_initial_count_and_refresh(count_client, tmp_path):
         return completed_count(count_client, count_client.post(
             '/document-word-count/' + endpoint, **payload))['files']
 
-    expected = {'category': '获奖证书', 'review': True, 'documents': 1}
+    expected = {'category': '获奖证书', 'review': True, 'documents': 1,
+                'review_reasons': ['正文含“奖”，请核对是否为获奖证书']}
     assert 'certificate' not in submit('single-path', json={'path': word.name})[0]
     assert submit('single-path', json={'path': word.name, 'certificate': True})[0]['certificate'] == expected
     uploaded = submit('upload', files={'files': (pdf.name, pdf.read_bytes())}, data={'certificate': 'true'})
@@ -108,7 +187,8 @@ def test_original_category_follows_file_when_adding_children(case):
     db.commit()
     file = crud.create_project_file(db, ProjectFileCreate(
         translation_project_id=root.id, file_name=root.order_no, storage_path=r'D:\流水.pdf',
-        file_type='证件类', file_type_secondary='银行流水', bank_variant='下载版', uploaded_by=user.id))
+        file_type='证件类', file_type_secondary='银行流水', bank_variant='下载版', uploaded_by=user.id,
+        certificate=dict(category='银行流水', review=True, review_reasons=['银行流水共 2 页，按页计为 2 份'])))
 
     def add(parent=None):
         return crud.create_sub_order(db, TranslationSubOrderCreate(
@@ -121,6 +201,7 @@ def test_original_category_follows_file_when_adding_children(case):
     project = crud.get_translation_project(db, root_id)
     first = next(row for row in project.sub_orders if row.sub_order_no.endswith('.001'))
     assert first.certificate['variant'] == '下载版' and second.certificate['category'] == '身份证'
+    assert first.certificate['review_reasons'] == ['银行流水共 2 页，按页计为 2 份']
     assert project.project_file_type_level2 is None
     assert crud.get_project_file(db, file_id).file_type_secondary == '银行流水'
     first_id = first.id
@@ -135,6 +216,7 @@ def test_original_category_follows_file_when_adding_children(case):
     by_id = {item['id']: item['certificate'] for item in rows}
     original = next(item['id'] for item in rows if item['sub_order_no'].endswith('.001.001'))
     assert by_id[first_id] is None and by_id[original]['variant'] == '下载版'
+    assert by_id[original]['review_reasons'] == ['银行流水共 2 页，按页计为 2 份']
     db.expunge_all()
     item = read(db, root_id)['item']
     branch = next(row for row in item['children'] if row['id'] == str(first_id))
@@ -166,7 +248,7 @@ def test_standalone_order_without_extension_keeps_legacy_category(case):
 
 
 def test_saved_types_and_conflict(case):
-    from models import Client, TranslationProject, ProjectFile
+    from models import Client, TranslationProject, ProjectFile, RolePermission, UserRole
     from translation_folder_orders import FolderImport, import_folders
     from word_count_schemas import WordCountMatrixPatch
     from word_count_service import patch_word_count_matrix
@@ -175,12 +257,14 @@ def test_saved_types_and_conflict(case):
     root = TranslationProject(id=uuid4(), order_no='TP-261107-971', project_name='演示.pdf',
                               client_id=client.id, created_by=user.id)
     file = ProjectFile(id=uuid4(), translation_project_id=root.id, file_name='演示.pdf', storage_path=r'D:\演示.pdf')
-    db.add_all([client,root,file])
+    role_id = db.query(UserRole.role_id).filter_by(user_id=user.id).scalar()
+    db.add_all([client,root,file,RolePermission(id=uuid4(), role_id=role_id, permission_code='project_files:write')])
     db.commit()
     payload=FolderImport(parent_project_id=root.id,source_kind='local',root_path=r'D:\资料',
         entries=[dict(relative_path='资料',files=['成绩.pdf'])],
         file_counts=[dict(relative_path='成绩.pdf',values={'documents':1},certificate={'category':'成绩单','review':True})])
     row=import_folders(db,payload,user.id)['created'][0]
+    assert root.network_file_path == file.storage_path == payload.root_path
     child_id=row.id
     db.expire_all()
     assert crud.get_sub_order(db,child_id).certificate == {'category':'成绩单','review':True}
