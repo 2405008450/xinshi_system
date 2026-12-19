@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {incomingHistoryView,latestIncomingRows,recognitionIssue,sourceAmount} from '../src/utils/incomingHistory.js'
+import {recentExtractions,extractionKey,incomingAccountBreakdown,incomingHistoryView,latestIncomingRows,recognitionIssue,sourceAmount} from '../src/utils/incomingHistory.js'
 
 const before = Object.freeze({
   payer:'测试股份有限公司', amount:'358.00', at:'2026-12-17T01:00:00+08:00',
@@ -8,6 +8,40 @@ const before = Object.freeze({
 })
 const after = Object.freeze({...before, amount:'+¥358.000', at:'2026-12-17T15:59:59Z',
   extracted_at:'2026-12-18T17:23:12+08:00', image:'B'})
+
+test('同日同户名同金额也保留独立冲突对比入口',()=>{
+  const conflict={...before,recheck_conflict:true}
+  const result=incomingHistoryView([conflict,after])
+  assert.equal(result.rows.length,2)
+  assert.ok(result.rows.includes(conflict))
+})
+
+test('提取选择按银行、截图和原时间去重，分次载入历史覆盖批次',()=>{
+  const rows=[1,4,2,3].map(i=>({...before,receipt:'r',extracted_at:'2026-12-17T14:00:00.00000'+i+'+08:00'}))
+  rows[0].archived_override=true
+  rows.push({...rows[1],line:3},{...after,account:'sh_gf'},{...after,extracted_at:null})
+  const first=recentExtractions(rows,['gz_gf'],3)
+  assert.equal(first.more,true)
+  assert.deepEqual(first.items.map(i=>i.key),[rows[1],rows[3],rows[2]].map(extractionKey))
+  const next=recentExtractions(rows,['gz_gf'],6)
+  assert.equal(next.more,false)
+  assert.equal(next.items.length,4)
+  assert.equal(next.items[3].row.archived_override,true)
+  assert.equal(recentExtractions(rows,['gz_gf','sh_gf'],3).items[0].row.account,'sh_gf')
+  assert.equal(recentExtractions(rows,['gz_gf','sh_gf'],3,'sh_gf/B').items.length,1)
+  assert.deepEqual(recentExtractions(rows,[],3),{items:[],more:false})
+})
+
+test('同名同额同日跨渠道分别汇总，覆盖版本仅增加提取次数',()=>{
+  const entries=[before,{...after,image:'A'},{...before,account:'sh_gf'},{...after,account:'other'}]
+  const rows=latestIncomingRows(entries)
+  assert.equal(rows.length,3)
+  assert.deepEqual(incomingAccountBreakdown(['sz_pa_mobile','gz_gf','sh_gf'],entries,rows),[
+    {key:'sz_pa_mobile',images:0,batches:0,count:0},
+    {key:'gz_gf',images:1,batches:2,count:1},
+    {key:'sh_gf',images:1,batches:1,count:1},
+  ])
+})
 
 test('同一交易日只保留最新提取，旧记录按提取时间逆序归入历史，不改变原流水',()=>{
   const archive = {...before,archived_override:true,extracted_at:'2026-12-18T08:47:47Z'}

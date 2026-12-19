@@ -1,0 +1,217 @@
+<template>
+  <section class="assigned-incoming">
+    <div class="heading">
+      <strong>{{boss?'客户经理待核流水':'我的待核流水'}} · {{items.length}} 笔{{boss?'（按接收人计）':''}}</strong>
+      <el-button link type="primary" :loading="loading" @click="load">刷新</el-button>
+    </div>
+    <IncomingAssignmentHint/>
+    <el-radio-group v-model="showMatched" size="small" aria-label="流水状态">
+      <el-radio-button :value="false">待核流水 {{items.length}}</el-radio-button>
+      <el-radio-button :value="true">已处理 {{matched.length}}</el-radio-button>
+    </el-radio-group>
+    <el-alert v-if="error" type="error" :title="error" :closable="false"/>
+    <p v-else-if="!currentRows.length">{{loading?'正在加载…':showMatched?'暂无已处理流水':'暂无待核流水'}}</p>
+    <p v-if="!showMatched&&matched.some(r=>r.filled_only)">
+      <el-button link type="primary" @click="showMatched=true">{{[...new Set(matched.filter(r=>r.filled_only).map(r=>r.final.actor))].join('、')}} 已填写，查看处理结果</el-button>
+    </p>
+    <p v-if="noticeId&&!loading&&!error&&!showMatched&&!items.some(r=>r.notice_id===noticeId)">该通知下已无待核流水。
+      <el-button v-if="matched.some(r=>r.notice_id===noticeId)" link type="primary" @click="showMatched=true">查看核对结果</el-button>
+    </p>
+    <component :is="boss?'details':'section'" v-for="group in groups" :key="group.id" :open="!boss||opened.has(group.id)"
+      @toggle.self="$event.target.open?opened.add(group.id):opened.delete(group.id)">
+      <summary v-if="boss">{{group.name}} · {{group.count}} 笔{{showMatched?'已处理':'待核流水'}} {{group.focus?'· 本次通知':''}}</summary>
+      <section v-for="bank in group.banks" :key="bank.key">
+        <h4>{{bank.name}} · {{bank.rows.length}} 笔</h4>
+        <el-table :data="bank.rows" max-height="410" border size="small" :row-class-name="highlight">
+          <el-table-column label="截图 / 行号" width="140"><template #default="{row}">
+
+            {{row.image.slice(0,8)}} · 第 {{row.line}} 行
+            <div v-if="row.notice_id===noticeId">本次通知</div>
+          </template></el-table-column>
+          <el-table-column v-if="!boss&&!showMatched" label="通知回执" width="122"><template #default="{row}">
+            <span v-if="row.acknowledged">已确认收到</span>
+            <el-button v-else link type="primary" :disabled="signing" @click="sign(row)">确认收到整图</el-button>
+          </template></el-table-column>
+          <el-table-column label="交易时间" min-width="155"><template #default="{row}">{{formatBusinessDateTime(row.at)}}</template></el-table-column>
+          <el-table-column label="付款户名 / 归属客户" min-width="165"><template #default="{row}">
+            {{row.payer||'户名待核实'}}<div v-if="row.assigned_client!==row.payer">{{row.assigned_client}}</div>
+          </template></el-table-column>
+          <el-table-column v-if="!showMatched" label="核对情况 / 处理提示" min-width="235"><template #default="{row}">
+            <CollapsibleHint :key="rowKey(row)+row.status" :title="row.status||'核对说明'">
+              <p v-for="(hint,index) in [assignmentHints[row.status],row.reason && incomingReason(row)].filter(Boolean)" :key="index">{{hint}}</p>
+            </CollapsibleHint>
+            <div v-if="row.current_label">当前关联 · {{row.current_label}}</div>
+            <div v-if="row.registered_link">{{registrationText(row.registered_link)}}</div>
+          </template></el-table-column>
+          <el-table-column label="进账金额" min-width="120"><template #default="{row}">{{row.currency||'CNY'}} {{row.amount||row.possible_income||'待核实'}}<div v-if="!row.fingerprint">待核实</div></template></el-table-column>
+          <el-table-column v-if="showMatched" label="核对结果" min-width="260"><template #default="{row}">
+            <strong v-if="row.filled_only">{{row.final.actor}} 已填写 · 待核对入账</strong>
+            <strong v-else-if="row.status==='新系统以前的项目'">{{row.label}} · 原表登记</strong>
+            <strong v-else>{{row.label}} · {{stages[row.stage]||'已匹配'}}</strong>
+            <div v-if="row.registration_review&&!row.filled_only">存疑匹配 · {{row.registration_review}}</div>
+            <div>{{row.reviewer}} · {{formatBusinessDateTime(row.matched_at)}}</div>
+            <div class="note">{{row.match_note}}</div>
+          </template></el-table-column>
+          <el-table-column v-else label="行政部补充说明" min-width="220"><template #default="{row}">
+            <div v-for="note in row.notes" :key="note.at" class="note">{{note.text}}<br/><small>{{note.author}} · {{formatBusinessDateTime(note.at)}}</small></div>
+            <span v-if="!row.notes.length">-</span>
+          </template></el-table-column>
+          <el-table-column label="客户经理核对说明" min-width="238"><template #default="{row}">
+            <div v-if="row.final" class="note"><b>{{row.final.actor}} 已填写</b> · {{formatBusinessDateTime(row.final.at)}}<br/>{{row.final.text}}</div>
+            <el-button v-if="row.thread_ref" link type="primary" @click="openThread(row)">打开子会话</el-button>
+            <div v-for="reply in row.replies" :key="reply.at" class="note">{{reply.actor}} · {{formatBusinessDateTime(reply.at)}}<br/>{{reply.result}}</div>
+            <template v-if="!showMatched">
+              <el-input v-model="drafts[rowKey(row)]" type="textarea" :rows="2" maxlength="1000" show-word-limit placeholder="填写核实情况或待确认的问题" :disabled="sending.has(rowKey(row))"/>
+              <div v-if="!boss&&!row.final&&row.thread_ref">请在子会话中沟通，由最终负责人填写。</div>
+              <el-button link type="primary" :disabled="!drafts[rowKey(row)]?.trim()" :loading="sending.has(rowKey(row))" @click="replyTo(row)">提交说明</el-button>
+              <div v-if="!boss&&!row.final">
+                <el-button type="primary" size="small" plain :disabled="!drafts[rowKey(row)]?.trim()||sending.has(rowKey(row))" @click="replyTo(row,true)">确认负责并填写</el-button>
+              </div>
+            </template>
+          </template></el-table-column>
+          <el-table-column v-if="!showMatched" label="操作" fixed="right" :width="bank.rows.some(r=>r.status==='客户无项目')?166:106"><template #default="{row}">
+            <span v-if="row.thread_ref&&!row.final&&!boss">待确认负责人</span>
+            <span v-else-if="row.thread_ref&&!row.assigned_client&&!row.registered_link">待行政部指定客户</span>
+            <template v-else-if="row.registered_link">
+              <div><el-button link type="primary" @click="confirmLink(row)">确认关联</el-button></div>
+              <el-button link type="primary" @click="matcher.start(row)">人工匹配和调整</el-button>
+            </template>
+            <el-button v-else link type="primary" @click="matcher.start(row)">{{boss?'代为匹配':'人工匹配'}}</el-button>
+            <IncomingLegacyProject v-if="(!row.thread_ref||row.final||boss)&&row.status==='客户无项目'" :key="[row.receipt,row.image,row.line,row.manager_id,row.fingerprint].join('/')" :row="row" @saved="saved" @refresh="load"/>
+          </template></el-table-column>
+        </el-table>
+      </section>
+    </component>
+    <IncomingReview ref="matcher" assigned :assigned-rows="items" :entries="empty" :accounts="accounts" :keys="empty" @saved="saved" @refresh="load"/>
+  </section>
+</template>
+<script setup>
+import {computed,onBeforeUnmount,onMounted,reactive,ref} from 'vue'
+import api from '@/api'
+import {ElMessage,ElMessageBox} from 'element-plus'
+import CollapsibleHint from './CollapsibleHint.vue'
+import {incomingReason} from '@/utils/incomingMatchDetails'
+import {assignmentHints} from '@/utils/incomingReviewKinds'
+import {openFinanceThread} from '@/utils/financeThreads'
+import {reviewVersion} from '@/utils/incomingAccounts'
+import {useIncomingSync} from '@/composables/useIncomingSync'
+import {formatBusinessDateTime} from '@/utils/dateTime'
+import {getLocalizedErrorMessage} from '@/utils/errorMessages'
+import IncomingLegacyProject from './IncomingLegacyProject.vue'
+import IncomingReview from './IncomingReview.vue'
+import IncomingAssignmentHint from './IncomingAssignmentHint.vue'
+
+const props=defineProps({noticeId:String})
+const emit=defineEmits(['saved'])
+const items=ref([]),boss=ref(false),opened=reactive(new Set()),matcher=ref(),empty=[]
+const stages={deposit:'定金',mid:'进度款',final:'尾款',full:'全款'}
+const matched=ref([]),showMatched=ref(false)
+const currentRows=computed(()=>showMatched.value?matched.value:items.value)
+const loading=ref(false),error=ref('')
+const accounts=computed(()=>Object.fromEntries(items.value.map(r=>[r.account,{name:r.bank}])))
+const highlight=({row})=>row.notice_id===props.noticeId?'notice-row':''
+const groups=computed(()=>{
+  const grouped=new Map()
+  for(const row of currentRows.value){
+    const id=row.manager_id
+    if(!grouped.has(id))grouped.set(id,{id,name:row.manager,banks:new Map(),count:0,focus:false})
+    const group=grouped.get(id)
+    group.count++
+    if(!group.banks.has(row.account))group.banks.set(row.account,{key:row.account,name:row.bank,rows:[]})
+    const bank=group.banks.get(row.account)
+    bank.rows.push(row)
+    if(row.notice_id===props.noticeId)group.focus=bank.focus=true
+  }
+  const first=(a,b)=>Number(!!b.focus)-Number(!!a.focus)
+  for(const group of grouped.values())for(const bank of group.banks.values()){
+    bank.rows.sort((a,b)=>Number(b.notice_id===props.noticeId)-Number(a.notice_id===props.noticeId))
+  }
+  return [...grouped.values()].sort(first).map(g=>({...g,banks:[...g.banks.values()].sort(first)}))
+})
+const drafts=reactive({}),sending=reactive(new Set())
+const rowKey=row=>[row.receipt,row.image,row.line,row.manager_id,row.assignment_token||row.fingerprint].join('/')
+const endpoint=row=>['/incoming-assignments',row.receipt,row.image,row.line].join('/')
+async function openThread(row){
+  try{await openFinanceThread(await api.get('/incoming-threads/locate/'+row.thread_ref))}
+  catch(e){ElMessage.error(getLocalizedErrorMessage(e,'无法打开子会话'))}
+}
+async function replyTo(row,final=false){
+  const key=rowKey(row),text=drafts[key]?.trim()
+  if(!text||sending.has(key))return
+  sending.add(key)
+  try{
+    if(final)await ElMessageBox.confirm('由你负责这笔进账，其他参与人将看到你已填写。本次仅记录核对结论，不会新增收款。','确认负责并填写')
+    await api.post(endpoint(row)+(final?'/finish':'/reply'),{text,fingerprint:row.assignment_token||row.fingerprint},{params:{manager_id:row.manager_id},retry:false})
+    delete drafts[key]
+    ElMessage.success(final?'已确认负责并同步填写结果':'核对说明已同步')
+    saved()
+  }catch(e){
+    if(e!=='cancel'&&e!=='close')ElMessage.error(getLocalizedErrorMessage(e,'提交失败'))
+    if([403,409].includes(e.response?.status??e.status))void load()
+  }
+  finally{sending.delete(key)}
+}
+function registrationText(link){
+  const date=link.end_date&&link.end_date!==link.start_date?[link.start_date,link.end_date].join(' 至 '):link.start_date
+  return [link.method,link.stage_label,[link.currency,link.amount].filter(Boolean).join(' '),date].filter(Boolean).join(' · ')
+}
+async function confirmLink(row){
+  try{
+    const {value}=await ElMessageBox.prompt([row.current_label,registrationText(row.registered_link),'确认后保留原付款，不重复入账。'].join(' · '),'确认现有关联',{
+      confirmButtonText:'确认关联',cancelButtonText:'取消',inputType:'textarea',inputValue:drafts[rowKey(row)]||row.final?.text||'',inputPlaceholder:'请填写确认原付款登记的依据',
+      inputValidator:v=>!v?.trim()?'请填写人工匹配说明':v.length<=1000||'匹配说明不能超过1000字'
+    })
+    await api.post(endpoint(row)+'/confirm',{version:reviewVersion(row),match_note:value.trim()},{params:{fingerprint:row.assignment_token,manager_id:row.manager_id},retry:false})
+    delete drafts[rowKey(row)]
+    saved()
+  }catch(e){if(e!=='cancel'&&e!=='close')ElMessage.error(getLocalizedErrorMessage(e,'确认失败，请刷新核实'))}
+}
+const signing=ref(false)
+let request,viewed=false
+async function receipt(row,action){
+  return api.post('/incoming-assignments/'+row.receipt+'/'+row.image+'/receipt/'+action,{}, {retry:false})
+}
+async function sign(row){
+  signing.value=true
+  try{
+    const result=await receipt(row,'ack')
+    ElMessage.success('已确认收到该截图下的 '+result.count+' 笔待核流水')
+    await load()
+  }catch(e){ElMessage.error(getLocalizedErrorMessage(e,'回执提交失败'))}
+  finally{signing.value=false}
+}
+async function load(){
+  request?.abort()
+  const current=request=new AbortController()
+  loading.value=true
+  try{
+    const data=await api.get('/incoming-assignments',{signal:current.signal})
+    if(current.signal.aborted)return
+    error.value=''
+    items.value=data.items
+    matched.value=data.matched||[]
+    boss.value=data.supervisor
+    const currentNotice=props.noticeId&&items.value.find(row=>row.notice_id===props.noticeId)
+    if(!boss.value&&currentNotice&&!viewed){
+      viewed=true
+      receipt(currentNotice,'view').catch(()=>{viewed=false})
+    }
+  }catch(e){
+    if(!current.signal.aborted){if([401,403].includes(e.response?.status)){items.value=[];matched.value=[]}error.value=getLocalizedErrorMessage(e,'待核流水加载失败')}
+  }finally{if(!current.signal.aborted)loading.value=false}
+}
+function saved(){void load();emit('saved')}
+onMounted(load)
+useIncomingSync(load)
+onBeforeUnmount(()=>request?.abort())
+</script>
+<style scoped>
+.heading{display:flex;gap:16px;align-items:center}
+.assigned-incoming{padding:8px 0;min-width:0}
+details{margin-top:8px}
+summary,h4{padding:10px;background:#f1f5f9;margin:6px 0}
+summary{cursor:pointer;font-weight:600}
+.note{white-space:pre-wrap;overflow-wrap:anywhere}
+small{color:#64748b}
+:deep(.notice-row){--el-table-tr-bg-color:#eef6ff}
+</style>

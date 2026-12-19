@@ -16,6 +16,30 @@ OLD = '2026-12-17T23:59:00+08:00'
 NEW = '2026-12-18T00:02:00+08:00'
 
 
+def test_incoming_department_and_review_column(environment, monkeypatch):
+    db, (actor, *_) = environment
+    app = FastAPI()
+    app.include_router(api.router)
+    app.dependency_overrides[api.get_db] = lambda: db
+    app.dependency_overrides[api.read] = lambda: actor
+    app.dependency_overrides[api.write] = lambda: actor
+    monkeypatch.setattr(api, 'get_user_permission_codes', lambda *_: ['*'])
+    url = '/finance-payment-screenshots'
+    with TestClient(app) as client:
+        actor.username = 'lulu'
+        db.commit()
+        assert client.get(url).status_code == 403
+        assert client.post(f'{url}/gz_gf/{uuid4()}/confirm?revision=1').status_code == 403
+        actor.department = '行政部'
+        actor.full_name = '赵震锋'
+        for username, visible in [('williamzhao', True), ('Lulu', True), ('Ethan', True), ('other', False)]:
+            actor.username = username
+            db.commit()
+            config = client.get(url).json()
+            assert config['can_confirm'] is True
+            assert config['can_review_line'] is visible
+
+
 def test_refund_warning_has_own_system_status_only():
     row = dict(target=dict(possible_deposit_refund=True), match_origin='system')
     assert api._summary_status(row) == '系统已成功核对（可能需退定金）'
@@ -35,6 +59,58 @@ def save(db, actor, account, image, *, entries=(), events=(), **results):
 def event(image, stamp, **kwargs):
     return dict(image=image, action='提取' if stamp==OLD else '重新提取', at=stamp,
                 table=dict(read_at=stamp, rows=[[dict(text='模拟原表')]]), **kwargs)
+
+
+def test_saved_only_reads_receipts_once_without_live_matching(environment, monkeypatch):
+    import incoming_assignments
+    from sqlalchemy import event as sql_event
+    db, (actor, *_) = environment
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError('打开窗口只能读取已存流水')
+
+    for name in ('client_directory', 'candidates', 'records', 'incoming_display_rows', 'show_duplicate_payments'):
+        monkeypatch.setattr(payments, name, forbidden)
+    monkeypatch.setattr(incoming_assignments, 'recipients', forbidden)
+    monkeypatch.setattr(api, '_event_metadata', forbidden)
+    for account in ('gz_gf', 'zzf_icbc'):
+        image = str(uuid4())
+        entry = dict(image=image, line=1, payer='测试', reason='整百金额须人工核实', amount='300.00',
+                     at=OLD, fingerprint=image, extracted_at=NEW, match_details=['保留原核对依据'],
+                     delivery=dict(client=str(uuid4()), managers={'m':'负责人'}, fingerprint=image, sent_at=OLD))
+        save(db, actor, account, image, entries=[entry])
+    save(db, actor, 'gz_gf', str(uuid4()))
+    db.commit()
+    statements = []
+    conn = db.connection()
+    def capture(conn, cursor, statement, *args):
+        statements.append(statement)
+    sql_event.listen(conn, 'before_cursor_execute', capture)
+    try:
+        rows = api.incoming(db, actor, saved_only=True)
+    finally:
+        sql_event.remove(conn, 'before_cursor_execute', capture)
+    assert len(statements) == 1 and 'finance_payment_screenshot' in statements[0]
+    assert len(rows) == 3 and rows[-1]['line'] == 0
+    assert all(r['notified'] and r['primary_managers'] == {'m':'负责人'} for r in rows[:2])
+    assert all(r['match_details'] == ['保留原核对依据'] for r in rows[:2])
+    assert not db.dirty
+
+
+def test_incoming_list_does_not_build_all_project_ledgers(environment,monkeypatch):
+    db,(actor,*_) = environment
+    def forbidden(*args,**kwargs):
+        raise AssertionError('流水首屏不应计算四类项目的同额候选')
+    monkeypatch.setattr(payments,'candidates',forbidden)
+    for account,reason in [('gz_gf',payments.UNKNOWN_NAME),('zzf_icbc','整百金额须人工核实')]:
+        image=str(uuid4())
+        entry=dict(image=image,line=1,payer='未知户名',reason=reason,amount='300.00',at=OLD,
+                   fingerprint=image,extracted_at=NEW,transaction_fields=[],transaction_remark_items=[])
+        save(db,actor,account,image,entries=[entry])
+    db.commit()
+    rows=api.incoming(db,actor,include_overwritten=True)
+    assert {r['account'] for r in rows}=={'gz_gf','zzf_icbc'}
+    assert next(r for r in rows if r['account']=='zzf_icbc')['review_kind']=='整百金额'
 
 
 def test_summary_route_all_accounts_modules_and_permissions(environment):
@@ -57,6 +133,9 @@ def test_summary_route_all_accounts_modules_and_permissions(environment):
         url = '/finance-payment-screenshots/gz_gf/incoming?include_overwritten=true'
         assert client.get(url).status_code in (401,403)
         app.dependency_overrides[api.read] = lambda:actor
+        assert client.get(url).status_code == 403
+        actor.department = '行政部'
+        db.commit()
         result = client.get(url)
         assert result.status_code==200
         rows = result.json()

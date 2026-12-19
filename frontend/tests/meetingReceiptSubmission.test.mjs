@@ -18,6 +18,18 @@ test('有效回执只提交一次，采用服务端结果并清除未保存标�
   assert.equal(h.saved.length,1);assert.equal(h.saved[0].reason,'无需')
   assert.equal(h.messages[0][0],'success');assert.equal(h.context.responding.value,false)
 })
+test('可以参加时说明选填，空白按未填写处理，补充说明随回执保存并回显',async()=>{
+  for(const [input,expected] of [['',''],['  \n ',''],['  会提前准备资料\n线上参会  ','会提前准备资料\n线上参会']]){
+    const h=harness(undefined,async(id,data)=>({id,my_response:data.response,my_reason:data.reason,my_version:3}))
+    Object.assign(h.context.response,{response:'attending',reason:input})
+    await h.context.submit()
+    assert.equal(h.calls.length,1)
+    assert.deepEqual({...h.calls[0][1]},{response:'attending',reason:expected,version:2})
+    assert.equal(h.context.response.reason,expected)
+    assert.equal(h.context.receiptError.value,'')
+    assert.equal(h.saved[0].reason,expected)
+  }
+})
 test('字段校验失败可见且保留填写内容，不发送请求',async()=>{
   const h=harness(async()=>{throw {reason:[{message:'请说明不能参加的事由'}]}})
   await h.context.submit();assert.equal(h.calls.length,0)

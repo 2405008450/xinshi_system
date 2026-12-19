@@ -227,7 +227,11 @@ def test_ocr_credits_before_archiving(context,monkeypatch):
     previous,=[r for r in version[m.KEY] if r.get('target')]
     assert previous['line']<0 and previous['source_line']==2
     assert f.source_table(receipt,image,db,actor,line=previous['line'])['rows']==version['_events'][0]['table']['rows']
-    assert next(r for r in version[m.KEY] if r['line']==2)['recheck_conflict']
+    conflict = next(r for r in version[m.KEY] if r['line']==2)
+    assert conflict['recheck_conflict']
+    original, = conflict['conflict_originals']
+    assert original['line'] == 2 and original['amount'] == previous['amount']
+    assert original['label'] == previous['target']['label']
     deleted=f.delete_image('gz_gf',receipt,image,2,db,actor)
     assert deleted['results']['_events'][-1]['linked']==1
     assert not deleted['content'] and len(f.incoming(db,actor))==1

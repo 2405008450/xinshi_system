@@ -137,7 +137,8 @@ def _amounts(target, unit, plans):
         add(fee['label'], fee.get('total'), fee.get('currency','CNY'))
     for mid, plan in incoming.numbered_plans(plans):
         stage, code = plan.get('stage_type'), plan.get('currency') or 'CNY'
-        name = f'第{mid}次进度款' if stage=='mid' else incoming.STAGES.get(stage, '付款')
+        name = '尾款（前期款已撤销）' if plan.get('plan_stage') == 'final' else (
+            f'第{mid}次进度款' if stage=='mid' else incoming.STAGES.get(stage, '付款'))
         add(name+' · 预定付款金额', plan.get('planned_amount'), code)
         add(name+' · 实际付款金额', plan.get('actual_amount'), code)
     return list(entries.values())

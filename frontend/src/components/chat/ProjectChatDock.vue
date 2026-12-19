@@ -137,6 +137,7 @@
           <div class="project-chat-window__actions">
             <ChatSessionQuickActions :project-id="chatWindow.projectId" :project-type="chatWindow.projectType" />
             <ChatProjectStatusAction :project-id="chatWindow.projectId" :project-type="chatWindow.projectType" :active="isChatWindowVisible(chatWindow) && timelineReadyWindows.has(chatWindow.key)" @updated="refreshFollowed" />
+            <FinanceThreadList v-if="chatWindow.projectType==='discussion'&&chatWindow.title?.trim()===financeRoom" :key="chatWindow.projectId" :room="chatWindow.projectId"/>
             <ChatWorkReportEntry :project-id="chatWindow.projectId" :project-type="chatWindow.projectType" :title="chatWindow.title" :order-no="chatWindow.subtitle" />
             <ChatTopicNavigation v-if="chatWindow.projectType !== 'discussion'" compact icon-only :project-id="chatWindow.projectId" :project-type="chatWindow.projectType" />
             <ChatConversationMore :title="chatWindow.title" :order-no="chatWindow.subtitle" :project-id="chatWindow.projectId" :project-type="chatWindow.projectType" :can-duplicate="['annotation','translation'].includes(chatWindow.projectType)" @duplicate="duplicateChat(chatWindow.key)" @multiple="multiPicker.open(state.tileMode || 'small')">
@@ -180,6 +181,9 @@
                 :cancel-locate="() => panelRefs.get(chatWindow.key)?.cancelLocate?.()" @activate="focusChat(chatWindow.key)" />
             </template>
           </component>
+          <FinanceThreadPane v-if="chatWindow.projectType==='discussion'&&chatWindow.title?.trim()===financeRoom"
+            :key="chatWindow.projectId" :room="chatWindow.projectId" :target="chatWindow.targetMessageId" :notice-id="chatWindow.threadNoticeId" :seq="chatWindow.targetMessageSeq"
+            :active="isChatWindowVisible(chatWindow)&&!(state.layout==='workspace'&&workspacePane!=='messages')"/>
         </div>
       </section>
       </div>
@@ -223,6 +227,9 @@ import ChatProjectFields from './ChatProjectFields.vue'
 import ChatTechnicalTaskHeading from './ChatTechnicalTaskHeading.vue'
 import DiscussionConversation from './DiscussionConversation.vue'
 import ChatConversationMore from './ChatConversationMore.vue'
+import FinanceThreadList from './FinanceThreadList.vue'
+import FinanceThreadPane from './FinanceThreadPane.vue'
+import {financeRoom} from '@/utils/financeThreads'
 import ChatWorkReportEntry from './ChatWorkReportEntry.vue'
 import ChatProjectStatusAction from './ChatProjectStatusAction.vue'
 import ChatSessionQuickActions from './ChatSessionQuickActions.vue'
@@ -1093,5 +1100,7 @@ onBeforeUnmount(() => {
 .project-chat-window__title-row .el-tag{font-size:10px}
 @media(max-width:600px){.project-chat-window__title-row .el-tag{display:none}.project-chat-window__header{gap:4px;padding:0 5px}}
 .project-chat-window__body{position:relative;display:flex;flex-direction:column;min-height:0}
+.project-chat-window__body:has(> .finance-thread){flex-direction:row}
+.project-chat-window__body:has(> .finance-thread)>:deep(.discussion-chat){min-width:0;overflow:hidden}
 .project-chat-window__body>:deep(.annotation-group),.project-chat-window__body>:deep(.project-chat-panel),.project-chat-window__body>:deep(.project-chat),.project-chat-window__body>:deep(.discussion-chat){flex:1;min-height:0}
 </style>

@@ -11,14 +11,21 @@ errors=[];calls=[];mode='monthly'
 def api(r):
  path=urlsplit(r.request.url).path;calls.append(path)
  if path.endswith('/merged-settlement'):data={'orders':[],'documents':[{'id':'b1','name':'演示对账单','number':'DEMO-001'}],'billing_totals':{'CNY':'200.00'},'totals_excl_tax':{'CNY':'180.00'},'totals_incl_tax':{'CNY':'200.00'},'revision':1,'pending':False}
+ elif path.endswith('/statement-payments/p1/unbilled'):
+  if r.request.method=='PUT':saved.append(r.request.post_data_json['registration'])
+  data={'revision':1+len(saved),'totals':{'CNY':'200.00'},'registration':saved[-1] if saved else {'confirmation':{},'payments':[]},'notice':''}
  elif '/statement-payments/p1/b1/history' in path:data={'items':[],'total':0}
  elif '/statement-payments/p1/b1' in path:data={'revision':1,'totals':{'CNY':'200.00'},'registration':{'confirmation':{'is_paid':False},'payments':[]},'notice':''}
  else:data={'items':[],'total':0,'ready':True,'users':[]}
+ if plan_only and path.endswith('/merged-settlement'):
+  data.update(orders=[{'id':'p1','order_no':'DEMO-001','payload':{'settlement':{}}}],documents=[])
  r.fulfill(json=data)
 with sync_playwright() as p:
  browser=p.chromium.launch(channel='msedge')
  for module in ('annotation','recruitment'):
-  for mode,label in [('monthly','多单合并结算'),('sub_client','子客户合并结算'),('individual',None)]:
+  for mode,label,plan_only in [('monthly','多单合并结算',False),('sub_client','子客户合并结算',False),('individual',None,False),
+                               ('monthly','多单合并结算',True),('sub_client','子客户合并结算',True)]:
+   saved=[]
    page=browser.new_page(viewport={'width':1500,'height':1050});page.set_default_timeout(15000)
    page.add_init_script("localStorage.setItem('user_id','payment-demo');localStorage.setItem('user_permissions',JSON.stringify(['projects:read','projects:write','finance:read','finance:write']));")
    page.route(BASE+'/api/**',api);page.route(BASE+'/payment-region-check',lambda r:r.fulfill(content_type='text/html',body=html.replace('MODULE',json.dumps(module)).replace('MODE',json.dumps(mode))));page.on('pageerror',lambda e:errors.append(str(e)));page.goto(BASE+'/payment-region-check')
@@ -32,8 +39,23 @@ with sync_playwright() as p:
     payment=panel.locator('.payment-registration-fields')
    else:payment=dialog.locator('.payment-registration-fields')
    expect(payment).to_be_visible()
+   expect(payment).not_to_have_attribute('open','')
+   if plan_only:
+    plan=panel.locator('details.settlement-payment-plan')
+    expect(plan).not_to_have_attribute('open','')
+    plan.locator(':scope > summary').click()
+    plan.locator('.el-radio').filter(has_text='一次性付款').click()
+    save=panel.get_by_role('button',name='保存付款计划',exact=True)
+    with page.expect_response(lambda response: response.request.method=='PUT' and '/unbilled' in response.url):
+     save.click()
+    expect(save).to_be_disabled()
+    assert len(saved)==1 and set(saved[0])=={'confirmation'} and set(saved[0]['confirmation'])=={'payment_plan'},saved
+    value=saved[0]['confirmation']['payment_plan']
+    assert value['mode']=='once' and value['total']=='200.00' and value['items']==[{'stage':'full','amount':'200.00'}],value
+    print('PASS',module,mode,'unbilled',flush=True);page.close();continue
+   payment.locator(':scope > summary').click()
    payment.locator('.el-radio').filter(has_text='已付全款').click()
-   expect(payment.get_by_text('付款账户',exact=True)).to_be_visible()
+   expect(payment.get_by_text('付款方式',exact=True).first).to_be_visible()
    payment.locator('.el-radio').filter(has_text='已付定金').click()
    if page.locator('.el-message-box:visible').count():page.get_by_role('button',name='继续并清除',exact=True).click()
    payment.locator('details.payment-details > summary').click()

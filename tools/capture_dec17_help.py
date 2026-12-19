@@ -1,5 +1,6 @@
 """Actual Vue help screenshots, synthetic APIs and receipts; no business DB or messages."""
 import json,re
+from decimal import Decimal
 from pathlib import Path
 from urllib.request import urlopen
 from urllib.parse import urlsplit
@@ -34,8 +35,9 @@ def run():
         nonlocal ocr
         req=route.request;path=urlsplit(req.url).path
         if path=='/api/finance-payment-screenshots':
-            data=dict(groups=GROUPS,can_write=True,can_confirm=True,drafts={'gz_gf':dict(id=RECEIPT,revision=1,content=f'演示进账备注\n![截图](screenshot://{IMAGE})',results={IMAGE:dict(text='旧识别结果') if pending_image else TABLE})})
+            data=dict(groups=GROUPS,can_write=True,can_confirm=True,can_review_line=True,drafts={'gz_gf':dict(id=RECEIPT,revision=1,content=f'演示进账备注\n![截图](screenshot://{IMAGE})',results={IMAGE:dict(text='旧识别结果') if pending_image else TABLE})})
         elif path=='/api/finance-payment-screenshots/gz_gf/incoming':data=entries
+        elif path=='/api/finance-payment-screenshots/gz_gf/files':data=dict(items=[],total=0,latest=None)
         elif path=='/api/finance-payment-screenshots/reconciliation/outstanding':
             data=[dict(**target,balances=[dict(currency='CNY',amount='1000.00',received='0.00',remaining='1000.00')])]
         elif '/incoming/' in path and req.method=='POST':
@@ -79,6 +81,7 @@ def run():
         import '/src/styles/theme.css';import '/src/styles/common.css';import '/src/styles/controlSizing.css';
         import '/src/components/common/DraggableFormDialog.vue';
         localStorage.setItem('user_id','help-demo');localStorage.setItem('user_roles','["admin"]');localStorage.setItem('user_full_name','演示行政');
+        localStorage.setItem('hr_management_user_id','help-demo');localStorage.setItem('hr_management_allowed','1');
         const router=createRouter({history:createMemoryHistory(),routes:[{path:'/:pathMatch(.*)*',component:{render:()=>null}}]});BODY</script>'''.replace('VUE',json.dumps(vue)).replace('ROUTER',json.dumps(router)).replace('BODY',body.replace("'element-plus'",json.dumps(element)))
 
     OUT.mkdir(parents=True,exist_ok=True)
@@ -94,21 +97,79 @@ def run():
         page.on('pageerror',lambda e:(errors.append(str(e)),print('PAGEERROR',str(e),flush=True)))
         def open_demo(name,body):
             url=BASE+'/dec17-help-'+name;page.route(url,lambda r:r.fulfill(body=html(body),content_type='text/html'));page.goto(url)
-        def shot(name,locator=None):
+        def shot(name,locator=None,folder=OUT):
             expect(page.locator('.el-loading-mask:visible')).to_have_count(0)
-            if locator is None:page.screenshot(path=str(OUT/(name+'.png')),full_page=True,animations='disabled')
-            else:locator.screenshot(path=str(OUT/(name+'.png')),animations='disabled')
+            if locator is None:page.screenshot(path=str(folder/(name+'.png')),full_page=True,animations='disabled')
+            else:locator.screenshot(path=str(folder/(name+'.png')),animations='disabled')
             print(name,flush=True)
 
         open_demo('receipt-demo',"""createApp({render:()=>h('section',{class:'receipt-demo'},[h('h2','收款截图演示 · 非真实银行单据'),h('table',[h('tr',['对方户名','交易日期','交易时间','收入金额'].map(v=>h('th',v))),h('tr',['演示客户','2026-12-17','14:30:00','+1,000.00'].map(v=>h('td',v)))])])}).mount('#app');""")
         expect(page.locator('.receipt-demo')).to_be_visible();page.locator('.receipt-demo').screenshot(path=str(original))
+        # 各收款账户放一笔不同的模拟流水，验证三类汇总的范围和独立筛选。
+        for i,key in enumerate(list(accounts)[1:],1):
+            entries.append(dict(entries[0],account=key,receipt=f'demo-{i}',image=f'image-{i}',line=i+2,
+                                fingerprint=f'flow-{i}',payer=f'演示客户{i:02}',amount=f'{i}.00',currency='CNY',
+                                target=dict(target,clientName=f'演示客户{i:02}',label=f'演示订单{i:02}'),reason=''))
+        entries[1]['target'].update(possible_deposit_refund=True,deposit_amount='0.50')
+        entries.append(dict(entries[2],image='repeat',target=None,duplicate_payment=entries[2]['target'],
+                            duplicate_of={k:entries[2][k] for k in ('receipt','image','line')}))
         open_demo('ledger',"""import Page from '/src/components/common/BusinessFinanceLedgerDialog.vue';createApp({render:()=>h(Page,{modelValue:true})}).use(router).mount('#app');""")
         expect(page.get_by_role('tab',name='进账核对',exact=True)).to_have_attribute('aria-selected','true');expect(page.get_by_text('（广州总公司）广发网银',exact=True).first).to_be_visible();shot('incoming-ledger-entry',page.locator('.business-finance-ledger:visible'))
+        tabs=page.locator('.app-secondary-tabs:visible').filter(has=page.locator('.incoming-group-summary'))
+        summary=tabs.locator('.incoming-group-summary:visible')
+        for title,items in GROUPS.items():
+            tabs.get_by_role('tab',name=title,exact=True).click()
+            expect(summary).to_have_count(1)
+            expect(summary).not_to_have_attribute('open','')
+            summary.get_by_text('进账汇总',exact=True).click()
+            expect(summary.locator('.el-table__body tbody tr')).to_have_count(len(items))
+            expect(summary.locator('.incoming-result:not([open]) > summary > b')).to_have_count(len(items))
+            for name in items.values():
+                expect(summary.locator('.el-table__body')).to_contain_text(name)
+            total=sum(Decimal(r['amount']) for r in entries if r['account'] in items and not r.get('duplicate_payment'))
+            expect(summary).to_contain_text(f'进账 {len(items)} 笔 · CNY {total:.2f}')
+            expect(summary.locator('.bank > p button')).to_have_count(0)
+            popup=page.locator('.el-select__popper.incoming-state-dropdown:visible')
+            options=popup.locator('.incoming-state-option')
+            if title=='公司账户':
+                summary.get_by_text('全部核对状态',exact=True).click()
+                counts=options.locator('.state-count')
+                expect(counts).to_have_text(['2','1','0','0','0','0','1','0','1','0','0'])
+                options.nth(1).click()
+                expect(summary.locator('.el-table__body tbody tr')).to_have_count(1)
+                expect(counts.first).to_have_text('2')
+                shot('review-state',popup,OUT.parent/'20261219')
+                options.first.click()
+                expect(summary.locator('.el-table__body tbody tr')).to_have_count(3)
+                popup.get_by_role('button',name='确认').click()
+                summary.get_by_role('button',name='重置',exact=True).click()
+                refund=summary.locator('.incoming-result > summary').filter(has_text='可能需退定金')
+                refund.click()
+                expect(summary.locator('.incoming-result[open]')).to_have_count(1)
+                expect(summary.get_by_text('可能需退定金',exact=True)).to_be_visible()
+                refund.click()
+                expect(summary.locator('.incoming-result[open]')).to_have_count(0)
+            if title=='个人银行':
+                summary.locator('.incoming-search input').fill('演示客户04')
+                expect(summary.locator('.el-table__body tbody tr')).to_have_count(1)
+                summary.get_by_text('全部核对状态',exact=True).click()
+                expect(options.first.locator('.state-count')).to_have_text('1')
+                popup.get_by_role('button',name='确认').click()
+        tabs.get_by_role('tab',name='核对汇总',exact=True).click()
+        expect(tabs.locator('.bank:visible')).to_contain_text('进账 13 笔')
+        expect(tabs.locator('.bank:visible .incoming-result:not([open]) > summary > b')).to_have_count(13)
+        tabs.get_by_role('tab',name='个人银行',exact=True).click()
+        expect(summary.locator('.incoming-search input')).to_have_value('演示客户04')
+        tabs.get_by_role('tab',name='公司账户',exact=True).click()
+        summary.locator('.incoming-result > summary').filter(has_text='未匹配结算单元').click()
+        expect(summary.get_by_role('button',name='查看近似匹配结果',exact=True)).to_be_visible()
+        summary.get_by_text('进账汇总',exact=True).click()
+        del entries[1:]
         gz=page.locator('details').filter(has=page.locator('summary').filter(has_text='（广州总公司）广发网银')).first
         gz.locator('summary').first.click()
         expect(gz.locator('details.receipt-panel:not([open])')).to_have_count(2)
-        expect(page.get_by_role('button',name='查看近似匹配结果',exact=True)).to_be_visible()
         gz.get_by_text('进账核对',exact=True).click()
+        gz.locator('.incoming-result > summary').click()
         expect(gz.get_by_role('button',name='查看近似匹配结果',exact=True)).to_be_visible()
         assert writes.count('options')==1, '进账汇总和银行应共用候选查询'
         gz.get_by_text('进账核对',exact=True).click()
@@ -138,16 +199,23 @@ def run():
         examples=[entries[0],dict(entries[0],line=3,payer='演示客户乙',amount='280.00',fingerprint='demo-2')]
         open_demo('review',"""import Page from '/src/components/common/IncomingReview.vue';const rows=ref(ENTRIES);window.refreshDemo=()=>rows.value=JSON.parse(JSON.stringify(ENTRIES));createApp({render:()=>h('main',[h('h2','查账追账 → 进账核对'),h(Page,{entries:rows.value,accounts:ACCOUNTS,keys:['gz_gf'],admin:true,revision:0,onSaved:()=>window.refreshDemo()})])}).use(router).mount('#app');""".replace('ENTRIES',json.dumps(examples,ensure_ascii=False)).replace('ACCOUNTS',json.dumps(accounts,ensure_ascii=False)))
         results=page.get_by_role('button',name='查看近似匹配结果',exact=True)
-        expect(results).to_have_count(2)
+        statuses=page.locator('.incoming-result > summary')
+        expect(statuses).to_have_count(2)
+        expect(results).to_have_count(0)
+        page.get_by_role('button',name='人工匹配',exact=True).first.click()
+        expect(results).to_have_count(1)
         page.locator('.batch-match .el-checkbox').click()
         shot('incoming-batch-match',page.locator('main'))
         page.get_by_role('button',name=re.compile('批量人工匹配')).click()
-        expect(results).to_have_count(2)
+        expect(results).to_have_count(1)
+        statuses.first.click()
+        expect(results).to_have_count(0)
         page.get_by_role('button',name='编辑',exact=True).click()
         page.get_by_role('button',name='编辑此笔',exact=True).first.click()
         expect(page.locator('.entry-editor')).to_be_visible()
         shot('incoming-edit',page.locator('main'))
         page.get_by_role('button',name='结束编辑',exact=True).click()
+        statuses.first.click()
         results.first.click()
         match_dialog=page.locator('.incoming-match-dialog:visible')
         expect(page.get_by_role('button',name='选择',exact=True)).to_be_visible();shot('incoming-match-options',match_dialog)

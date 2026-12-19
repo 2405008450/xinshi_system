@@ -44,7 +44,7 @@
         <el-empty v-if="!visibleBoards.length&&!historicalBoards.length" description="所选月份／账期尚无有效对账单" />
       </template>
       </details>
-      <section v-if="state&&filters.mode==='special'" class="special-payment-region"><h3>付款情况</h3><div v-for="board in visibleBoards.filter(item=>item.status==='active')" :key="board.id"><h4>{{board.number}} · {{board.name}}</h4><InterpretationBoardPayment :client-id="displayClientId" :module="module" :project-id="filters.id" :board-id="board.id" :mode="filters.mode" :version="state.revision" :can-write="canWrite" @state-change="paymentStates[board.id]=$event" @saved="load" /></div><el-empty v-if="!visibleBoards.some(item=>item.status==='active')" description="生成有效对账单后可登记付款" :image-size="60" /></section>
+      <section v-if="state&&filters.mode==='special'" class="special-payment-region"><h3>付款情况</h3><div v-for="board in visibleBoards.filter(item=>item.status==='active')" :key="board.id"><h4>{{board.number}} · {{board.name}}</h4><InterpretationBoardPayment section-prefix="特殊结算 · " :client-id="displayClientId" :module="module" :project-id="filters.id" :board-id="board.id" :mode="filters.mode" :version="state.revision" :can-write="canWrite" @state-change="paymentStates[board.id]=$event" @saved="load" /></div><el-empty v-if="!visibleBoards.some(item=>item.status==='active')" description="生成有效对账单后可登记付款" :image-size="60" /></section>
     </div>
     <template #footer><el-button @click="requestStatementClose">关闭</el-button></template>
   </component>

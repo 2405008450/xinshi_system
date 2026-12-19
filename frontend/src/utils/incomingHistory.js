@@ -13,7 +13,8 @@ function displayKey(row, price) {
   const amount = String(price).normalize('NFKC').replace(/[\s,]/g, '').replace(/^[+¥]+/, '')
   if (!date || !/^\d+(\.\d+)?$/.test(amount)) return null
   const [whole, fraction = ''] = amount.split('.')
-  return JSON.stringify([name, currency, whole.replace(/^0+(?=\d)/, ''), fraction.replace(/0+$/, ''), date])
+  // 不同收款账户的同日、同名、同额进账必须分别保留。
+  return JSON.stringify([row.account, name, currency, whole.replace(/^0+(?=\d)/, ''), fraction.replace(/0+$/, ''), date])
 }
 
 // 收支冲突的原表收入不是可入账金额，只能凭同银行、对方账号和完整交易时刻归档。
@@ -76,7 +77,8 @@ export function incomingHistoryView(entries) {
   // 保持查询结果的原顺序，未找到同笔完整记录的异常行仍可单独核实。
   for (const {row, key, bankKey, pending} of indexed) {
     if (pending && confirmed.has(bankKey)) anomalies.add(row)
-    const groupKey = (pending && !anomalies.has(row) ? bankKey : key) ?? row
+    // 待核冲突须独立展示，否则同日、同户名、同额的其他流水会遮住冲突入口。
+    const groupKey = row.recheck_conflict && !row.target && !row.archived_override && !row.excluded ? row : (pending && !anomalies.has(row) ? bankKey : key) ?? row
     if (!groups.has(groupKey)) groups.set(groupKey, [])
     groups.get(groupKey).push(row)
     if (activePayment(row) && sourceKey(row)) originals.set(sourceKey(row), {row, groupKey})
@@ -104,4 +106,50 @@ export function incomingHistoryView(entries) {
 
 export function latestIncomingRows(entries) {
   return incomingHistoryView(entries).rows
+}
+
+export const extractionKey = row => [row.account, row.receipt, row.image, row.extracted_at].join('/')
+
+// 接口已返回全部流水和覆盖快照。按需取最近的批次，不为每行创建下拉选项。
+export function recentExtractions(entries, keys, limit, imageKey = '') {
+  const accounts = new Set(keys)
+  const result = []
+  const present = new Set()
+  for (const row of entries) {
+    if (!row.extracted_at || !row.image || !accounts.has(row.account)) continue
+    if (imageKey && row.account + '/' + row.image !== imageKey) continue
+    const key = extractionKey(row)
+    if (present.has(key)) continue
+    // 后端统一输出 +08:00。补齐小数部分，避免同秒的微秒级提取失序。
+    const stamp = row.extracted_at.replace(/(?:\.(\d+))?\+08:00$/, (_, digits = '') => '.' + digits.padEnd(6, '0'))
+    let low = 0, high = result.length
+    while (low < high) {
+      const mid = (low + high) >>> 1
+      const item = result[mid]
+      if (stamp > item.stamp || (stamp === item.stamp && key > item.key)) high = mid
+      else low = mid + 1
+    }
+    if (low > limit) continue
+    result.splice(low, 0, { key, stamp, row })
+    present.add(key)
+    if (result.length > limit + 1) present.delete(result.pop().key)
+  }
+  return { items: result.slice(0, limit), more: result.length > limit }
+}
+
+// 在同一组内按收款渠道展示提取规模。历史覆盖也属于一次提取，只有有效流水计入进账。
+export function incomingAccountBreakdown(keys, entries, income) {
+  const accounts = new Map(keys.map(key => [key, {key, images:new Set(), batches:new Set(), count:0}]))
+  for (const row of entries) {
+    const channel = accounts.get(row.account)
+    if (!channel || !row.image || !row.extracted_at) continue
+    channel.images.add(row.image)
+    channel.batches.add(extractionKey(row))
+  }
+  for (const row of income) {
+    const channel = accounts.get(row.account)
+    if (channel) channel.count++
+  }
+  return [...accounts.values()].map(({key, images, batches, count}) =>
+    ({key, images:images.size, batches:batches.size, count}))
 }

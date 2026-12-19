@@ -14,7 +14,9 @@
     <div v-show="rows.length" ref="scroll" class="table-scroll" tabindex="0">
       <table aria-label="收款截图还原表格">
         <tbody>
-          <tr v-for="{number,cells} in rows" :key="number" :class="{excluded:lineMap.get(number)?.excluded}">
+          <tr v-for="{number,cells} in rows" :key="number"
+            :aria-current="number===focusLine?'true':undefined"
+            :class="{excluded:lineMap.get(number)?.excluded,'source-current':number===focusLine}">
             <td class="line-action">
               第 {{number}} 行
               <template v-if="lineMap.has(number)">
@@ -45,7 +47,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { Search } from '@element-plus/icons-vue'
 import { searchSourceTable } from '@/utils/incomingSourceRow'
 
-const props=defineProps({table:{type:Object,required:true},lineMap:{type:Map,required:true},canConfirm:Boolean,updating:Boolean})
+const props=defineProps({table:{type:Object,required:true},lineMap:{type:Map,required:true},focusLine:Number,canConfirm:Boolean,updating:Boolean})
 const emit=defineEmits(['toggle-line'])
 const keyword=ref(''), applied=ref(''), scroll=ref()
 const rows=computed(()=>searchSourceTable(props.table,applied.value))
@@ -65,7 +67,8 @@ function query(){
   nextTick(()=>{
     const panel=scroll.value
     if(!panel)return
-    panel.scrollTop=0
+    const current=!applied.value&&panel.querySelector('.source-current')
+    panel.scrollTop=current ? current.offsetTop-Math.max(0,(panel.clientHeight-current.offsetHeight)/2) : 0
     const hit=panel.querySelector('.source-hit')
     panel.scrollLeft=hit ? Math.max(0,hit.offsetLeft+Math.min(hit.offsetWidth,panel.clientWidth)-panel.clientWidth) : 0
   })
@@ -74,7 +77,7 @@ function reset(){
   keyword.value=''
   query()
 }
-watch(()=>props.table,reset)
+watch([()=>props.table,()=>props.focusLine],reset,{immediate:true})
 onBeforeUnmount(()=>clearTimeout(timer))
 </script>
 
@@ -95,6 +98,8 @@ details[open]>summary{color:var(--el-color-primary)}
 tr:hover,tr.excluded td{background:var(--el-fill-color-light)}
 tr.excluded td{color:var(--el-text-color-secondary)}
 tr.excluded td:not(.line-action){text-decoration:line-through}
+tr.source-current td{background:var(--el-color-primary-light-9);box-shadow:inset 0 1px var(--el-color-primary-light-5),inset 0 -1px var(--el-color-primary-light-5)}
+tr.source-current .line-action{border-left:4px solid var(--el-color-primary);color:var(--el-color-primary-dark-2);font-weight:600}
 tr td.source-hit{background:var(--el-color-warning-light-8)}
 .line-action{min-width:120px;max-width:200px;white-space:normal;overflow-wrap:anywhere}
 .line-action span{display:block}

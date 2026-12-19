@@ -11,9 +11,22 @@ import {clearFinanceForm,isClearedFinanceForm} from '../src/utils/clearFinanceFo
 import {hasFixedFeeAmount} from '../src/utils/billingTaxMode.js'
 import {paymentConfirmationForm,paymentConfirmationPayload} from '../src/utils/paymentConfirmation.js'
 const source=readFileSync(new URL('../src/views/project/translation/CustomerFinance.vue',import.meta.url),'utf8')
+const paymentWriters=source.slice(source.indexOf('function paymentConfirmationInput('),source.indexOf('function editorSignature()'))
 const ruleStart=source.indexOf('validator:(_rule,_value,callback)=>callback(!editor.fixedPricingFrom')
 const rule=source.slice(ruleStart+'validator:'.length,source.indexOf(",trigger:'change'",ruleStart))
 function validate(order){let error;const ctx={editor:order,isClearedFinanceForm,hasFixedFeeAmount};vm.createContext(ctx);vm.runInContext(`(${rule})`,ctx)(null,null,value=>{error=value});return error}
+
+test('仅编辑计划不会重写原有实收，编辑收款信息时仍保存实收',()=>{
+  const original=paymentConfirmationForm({revision:4,payment_plan_version:'abc',is_paid:true,payment_option:'full',full_payment_amount:'80.00',payment_plan:null})
+  const ctx={paymentConfirmationPayload,paymentDetailsDirty:ref(false),originalPaymentConfirmation:ref(JSON.stringify(original))}
+  vm.runInNewContext(paymentWriters,ctx)
+  const plan={mode:'once',currency:'CNY',total:'80.00',items:[{stage:'full',amount:'80.00'}]}
+  const edited={...original,paymentPlan:plan}
+  assert.deepEqual({...ctx.paymentWritePayload(edited)},{revision:4,payment_plan_version:'abc',payment_plan:plan})
+  assert.equal(ctx.paymentWritePayload({...edited,proofs:'更新凭证'}).proofs,'更新凭证')
+  ctx.paymentDetailsDirty.value=true
+  assert.equal(ctx.paymentWritePayload(edited).full_payment_amount,80)
+})
 
 test('固定收费清空后，打开关联付款但不操作，返回可保存空数据',async()=>{
   const editor=ref(clearFinanceForm({id:'root',rootId:'root',pricingMode:'fixed',adjustedTotal:330,paymentConfirmation:{revision:5,isPaid:false}}))
@@ -30,6 +43,7 @@ test('固定收费清空后，打开关联付款但不操作，返回可保存�
     editorSignature:()=>'',original:ref(''),pricingModeOnlySignature:ref(null),originalPaymentConfirmation:ref(''),notifyPaymentChanged:()=>{},financePaymentSource:'test',editorVisible:ref(true),
     ElMessage:{warning:value=>errors.push(value),success:()=>{}},emit:()=>{},load:async()=>{},getLocalizedErrorMessage:e=>e.message}
   vm.createContext(ctx)
+  vm.runInContext(paymentWriters,ctx)
   vm.runInContext(source.slice(source.indexOf('function findFinanceOrder('),source.indexOf('function updateOrderNavigation(')),ctx)
   vm.runInContext(source.match(/const paymentMethodSignatureIndex=\d+/)[0]+';'+source.slice(source.indexOf('function changedPaymentMethod('),source.indexOf('\n}',source.indexOf('function changedPaymentMethod('))+2),ctx)
   vm.runInContext(source.slice(source.indexOf('async function openLinkedPayment()'),source.indexOf('function onPaymentSaved(')),ctx)

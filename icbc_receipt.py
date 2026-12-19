@@ -67,22 +67,30 @@ def parse_icbc(table):
     payer = ''.join(single(_right(lines, ('对方户名','对方名称','付款人户名','付款人姓名'))).split())
     account = single(_right(lines, ('对方账号','对方卡号')))
     serial = single(_right(lines, ('交易流水号','银行流水号','流水号','交易序号')))
-    first, second = _amount(single(detail)), _amount(single(transaction))
-    if first and not second:
-        second = _amount(single(transaction), check_grouping=True)
-    elif second and not first:
-        first = _amount(single(detail), check_grouping=True)
+    raw_detail, raw_transaction = single(detail), single(transaction)
+    first, second = _amount(raw_detail), _amount(raw_transaction)
+    summaries = _right(lines, ('业务摘要',))
+    outgoing = any(re.search(r'支出|转出|借方|付款成功|汇出', text) for _, text in lines)
+    if (not (first and second) and not outgoing and '+' in raw_detail
+            and single(summaries) in ('他行汇入', '跨行汇入', '本行汇入')):
+        # 仅纠正千分位标点。两处均须完整到分，保留原始 OCR 文本供复核。
+        digits = re.sub(r'[^0-9]', '', raw_detail)
+        if digits == re.sub(r'[^0-9]', '', raw_transaction) and not digits.startswith('0'):
+            left = _amount(raw_detail, check_grouping=True)
+            right = _amount(raw_transaction, check_grouping=True)
+            if left and left == right and digits == left.replace('.', ''):
+                first, second = left, right
     at = _time(single(times))
     result = dict(line=(transaction or detail or times or [(1, '')])[0][0], payer=payer,
                   counterparty=account, serial=serial, date_only=False,
                   icbc_detail_amount=first, icbc_transaction_amount=second,
                   icbc_evidence={key:[dict(line=n, text=t) for n,t in items] for key,items in
-                                 [('detail',detail),('transaction',transaction),('time',times)]})
+                                 [('detail',detail),('transaction',transaction),('time',times),('summary',summaries)]})
     if at:
         result['at'] = at
     if any(len(items) > 1 for items in (titles, transaction, times)):
         issue = '识别到多组收支详情、交易金额或交易时间，请每张截图保留一笔交易'
-    elif (any(re.search(r'支出|转出|借方|付款成功', t) for _,t in lines)
+    elif (outgoing
           or any(t.upper() not in ('人民币','人民币元','CNY','RMB') for _,t in _right(lines, ('币种','交易币种')))):
         issue = '未确认是人民币收入'
     elif not first or not second:

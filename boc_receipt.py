@@ -72,13 +72,31 @@ def _payer(rows):
 def parse_boc(table):
     rows = list(_rows(table))
     headers = [i for i,(_,text,_) in enumerate(rows) if text.startswith('收入金额')]
-    times = [(n,text[4:].lstrip(' :')) for n,text,_ in rows if text.startswith('交易时间')]
+    times = []
+    for i, (n, text, _) in enumerate(rows):
+        if not text.startswith('交易时间'):
+            continue
+        value = text[4:].lstrip(' :')
+        # 页脚的“交易时间”为该笔交易的提交时间，OCR 可能漏掉左引号。
+        # 只排除说明文字，保留无法解析的第二个时间字段供人工核实。
+        description = value
+        if value in ('', '”', '"') and i + 1 < len(rows):
+            description += rows[i+1][1]
+        if re.match(r'^["”’」』]?\s*(?:为|是|指|表示|即|与记账时间|和记账时间)', description):
+            continue
+        times.append((n, value))
     index = headers[0] if len(headers) == 1 else None
     title = rows[index][1] if index is not None else ''
     currency = _currency(title)
     line, raw, _ = rows[index+1] if index is not None and index+1 < len(rows) else (1,'',[])
     amount = _income(raw, currency)
-    at = _time(times[0][1]) if len(times) == 1 else None
+    # 同一笔明细重复读到相同的有效时间，保留首次出现的原表行号。
+    at = _time(times[0][1]) if times else None
+    if len(times) > 1:
+        if at and all(_time(value) == at for _, value in times[1:]):
+            times = times[:1]
+        else:
+            at = None
 
     def right(labels):
         values = [text[len(label):].lstrip(' :') for _, text, _ in rows for label in labels if text.startswith(label)]
@@ -89,11 +107,19 @@ def parse_boc(table):
     serial = right(('交易流水号','银行流水号','流水号','交易序号'))
     result = dict(line=line, payer=payer, currency=currency, date_only=False,
                   counterparty=account if re.search(r'[0-9]', account) else '', serial=serial,
-                  boc_evidence=dict(title=title, amount=raw, time=times[0][1] if len(times)==1 else ''))
+                  boc_evidence=dict(title=title, amount=raw, time=times[0][1] if len(times)==1 else '',
+                                    time_line=times[0][0] if len(times)==1 else None,
+                                    amount_line=line if raw else None))
     if at:
         result['at'] = at
-    if len(headers) > 1 or len(times) > 1 or any(t.startswith('支出金额') for _, t, _ in rows):
-        issue = '请仅保留一笔收入明细'
+    elif len(times)>1:
+        result['ocr_time_text'] = ' / '.join(value for _, value in times if value)
+    if len(headers) > 1:
+        issue = '收入金额标题重复，无法确定金额和币种'
+    elif len(times) > 1:
+        issue = '交易时间识别结果不一致（原表第 ' + '、'.join(str(n) for n, _ in times) + ' 行）'
+    elif any(t.startswith('支出金额') for _, t, _ in rows):
+        issue = '识别到支出金额，无法确认收支方向'
     elif not currency:
         issue = '收入金额标题的币种缺失或无法识别，仅支持人民币、美元和欧元'
     elif not amount:

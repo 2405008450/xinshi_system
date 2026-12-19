@@ -35,10 +35,37 @@ def library(db, module, uid):
     if module == 'annotation':
         from customer_annotation_rate_sync import library as annotation_library
         rows, version = annotation_library(db, uid)
-        return dict(version=version, items=[dict(direction=row.project_type, amount=str(row.amount), currency=row.currency,
-            unit=row.unit, tax_prices=row.tax_prices,source_language_id=str(getattr(row,'source_language_id',None) or '') or None,target_language_id=str(getattr(row,'target_language_id',None) or '') or None) for row in rows])
+        return dict(version=version, items=annotation_items(rows))
     stored = oral.record(db, 'client', uid)
     return deepcopy((stored.payload if stored else {}).get('_recruitment_reference_prices') or {'version': 0, 'items': []})
+
+
+def annotation_items(rows):
+    return [dict(direction=row.project_type, amount=str(row.amount), currency=row.currency,
+        unit=row.unit, tax_prices=row.tax_prices,source_language_id=str(getattr(row,'source_language_id',None) or '') or None,
+        target_language_id=str(getattr(row,'target_language_id',None) or '') or None) for row in rows]
+
+
+def batch_references(db,module,clients,needed):
+    from interpretation_settlement_settings import preload_settings
+    from annotation_scoped_rates import KEY,merge_rows
+    key=KEY if module=='annotation' else '_recruitment_reference_prices'
+    saved=preload_settings(db,module,clients,extra=key if needed else None)
+    if not needed:
+        return {}
+    if module=='recruitment':
+        return {uid:saved.get(uid,{}).get('items',[]) for uid in needed}
+    from customer_annotation_rates import CustomerAnnotationRate
+    base={uid:[] for uid in needed}
+    for row in db.query(CustomerAnnotationRate).filter(CustomerAnnotationRate.client_id.in_(needed)):
+        base[row.client_id].append(row)
+    cache=db.info.setdefault('annotation_scoped_rate_cache',{})
+    result={}
+    for uid in needed:
+        overrides=cache.setdefault(uid,saved.get(uid,{}))
+        rows=merge_rows(uid,base[uid],overrides)
+        result[uid]=annotation_items(sorted(rows,key=lambda r:str(r.id)))
+    return result
 
 
 def apply(module, payload, refs):

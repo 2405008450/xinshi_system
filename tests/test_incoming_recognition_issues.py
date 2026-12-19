@@ -15,6 +15,15 @@ def table(monkeypatch):
     return dict(layout='bank_columns', uncertain=[], rows=[[dict(text=s) for s in r] for r in (header, body)])
 
 
+def test_broken_time_retains_readable_fields_without_auto_booking(table):
+    table['rows'][1][3]['text'] = '-'
+    table['rows'][1][0]['text'] = '2026-12-17 19:29:2?'
+    row, = incoming.parse(table)
+    assert row['ocr_time_text'] == '2026-12-17 19:29:2?'
+    assert row['ocr_income'] == '358.00' and row['payer'] == '示例分行'
+    assert not {'amount','at','fingerprint'} & row.keys()
+
+
 def test_both_columns_nonzero_show_ocr_amount_but_cannot_post(table):
     before = deepcopy(table)
     row, = incoming.parse(table)

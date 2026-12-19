@@ -16,6 +16,7 @@ export function useChatRequestNotifications({ allBusiness = false, channel = 'bu
   useFilterSession(`notification-feed:${channel}:${allBusiness}`, { filters, page, pageSize })
   const hasMore = computed(() => page.value * pageSize.value < total.value)
   let sequence = 0, polling, debounceTimer, controller, unsubscribe, unsubscribeSnapshot, disposed = false
+  let unsubscribeIncoming
   let unreadSequence = 0, optionsSequence = 0
   let applied = buildApplied()
   function buildApplied() {
@@ -111,13 +112,14 @@ export function useChatRequestNotifications({ allBusiness = false, channel = 'bu
       if (relevant) reload()
     })
     unsubscribeSnapshot = subscribe('snapshot', reload)
+    if(channel==='business')unsubscribeIncoming=subscribe('incoming_assignments_changed',reload)
     window.addEventListener('business-notifications-changed', reload)
     window.addEventListener('focus', reload)
   })
   onBeforeUnmount(() => {
     disposed = true; cancelRequest(); clearTimeout(debounceTimer); polling?.stop()
     deferredRefresh.stop()
-    unsubscribe?.(); unsubscribeSnapshot?.()
+    unsubscribe?.(); unsubscribeSnapshot?.(); unsubscribeIncoming?.()
     window.removeEventListener('business-notifications-changed', reload)
     window.removeEventListener('focus', reload)
   })

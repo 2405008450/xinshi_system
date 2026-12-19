@@ -1,5 +1,5 @@
 import {financeDec17Sections,certificateRecheckHelp} from './dec17OperationsHelp.js'
-import {certificateRulesHelp,certificateHelpUpdatedAt} from './translationCertificateHelp.js'
+import {certificateRulesHelp} from './translationCertificateHelp.js'
 import {financeDec16Help,dispatchFlowHelp,paymentDec16Help} from './dec16OperationsHelp.js'
 import {dec10RefinementHelp} from './dec10FinanceRefinementsHelp.js'
 import {financeAuditPeriodHelp} from './financeAuditPeriodHelp.js'
@@ -18,7 +18,7 @@ import {invoiceTaxHelpSection} from './nov30HelpContent.js'
 // 帮助与实际入口共用术语；截图使用系统开发测试客户，不展示真实客户资料。
 import { customerManagementAccess } from './customerManagementHelp.js'
 
-export const financeHelpUpdatedAt = certificateHelpUpdatedAt
+export const financeHelpUpdatedAt = '2026-12-19'
 
 export const financeWorkflowOverview = {
   id: 'workflow-overview',

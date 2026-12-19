@@ -1,11 +1,12 @@
 """进账核对。区分新增收款和关联已登记的实收，改配时不复制、删除人工付款。"""
 import re
 import unicodedata
-from collections import defaultdict, deque
+from collections import Counter, defaultdict, deque
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
-from incoming_layers import pricing, ranked_matches, restrict_payer
-from incoming_installments import numbered_plans, open_installments
+from incoming_layers import eligible_at, pricing, ranked_matches, restrict_payer
+from incoming_installments import (numbered_plans, open_installments, payment_schedule,
+                                   manual_schedule, selected_installment)
 from hashlib import sha256
 from uuid import UUID
 
@@ -20,15 +21,12 @@ from payment_screenshot_table import bank_fields, unclear_income_label
 from payment_receipt_remarks import attach_remarks
 from payment_receipt_accounts import attach_accounts
 from receipt_amount import CURRENCY, amount as receipt_amount
+from receipt_payer import clean, client_key, payer_prefix
 
 ACCOUNT = '（广州总公司）广发网银'
 KEY = '_incoming'
 ZONE = timezone(timedelta(hours=8))
 MODULES = dict(translation='笔译', interpretation='口译', annotation='标注', recruitment='招聘')
-
-
-def clean(value):
-    return ''.join(unicodedata.normalize('NFKC', str(value or '')).split())
 
 
 def _merged_amount_header(fields):
@@ -145,6 +143,12 @@ def parse(table):
             issue = _bank_column_issue(header, row, headers)
             currency = get('币种', '交易币种')
             income = receipt_amount(get(*_INCOME_COLUMNS, money=True))
+            if not timing:
+                # 原文仅供展示，不能用缺字时间补齐 at 或生成指纹。
+                clock = get('交易时间', money=True)
+                pending['ocr_time_text'] = ' '.join(dict.fromkeys(filter(None, (day, clock))))
+            if not issue and raw:
+                pending['ocr_amount_text'] = raw
             if not issue and income and currency in _RMB_VALUES and n not in table.get('uncertain', []):
                 pending['ocr_income'] = income
             if not issue:
@@ -205,7 +209,7 @@ def parse(table):
             reason = ''
             if get('冲正标志') not in ('', '-', '—', '–', '否', '无', '正常', '未冲正', '0'):
                 reason = '存在冲正标志，请核实原交易'
-            elif len(name)<2 or re.search(r'[*•]|\.{2,}|…', name):
+            elif len(name)<2 or re.search(r'[*•]', name) or (re.search(r'\.{2,}|…', name) and not payer_prefix(name)):
                 reason = '对方户名不完整，请核对原图'
             if reason:
                 yield dict(pending,reason=reason,amount=amount)
@@ -251,9 +255,12 @@ def _refresh_automatic_tails(rows):
         target = row.get('target') or {}
         if row.get('stage') != 'final' or not target.get('prior_incoming'):
             continue
-        amount = totals[target['key'],row.get('currency') or 'CNY']
+        amount = sum(totals[key,row.get('currency') or 'CNY']
+                     for key in (target['key'], *target.get('prior_unbilled', [])))
         if amount < Decimal(target['prior_incoming']) + Decimal(row['amount']):
             row.update(stage='mid', reason='前序收款已撤销，当前仅部分收款，请重新核对')
+            if row.get('match_details'):
+                row['match_details'] = [*row['match_details'][:2], '前序收款已撤销，本笔按部分收款展示']
             row['target'] = dict(target, matched_stage='mid',
                                  remaining_after=format(Decimal(target['prior_incoming'])+Decimal(row['amount'])-amount,'.2f'))
 
@@ -422,6 +429,9 @@ def registration(row, base=None):
             payments.append(slot)
         if mid_no:
             slot['mid_no'] = mid_no
+        if target.get('plan_stage') == 'final' and kind == 'mid':
+            # 前期款被撤销的尾款临时算作部分收款，不能抢占被撤销的中期款序号。
+            slot['plan_stage'] = 'final'
         if matched_root:
             slot['matched_order_ids'] = [matched_root]
         slot.update(incoming_matched=True,incoming_fingerprint=r.get('account','gz_gf')+':'+r['fingerprint'],
@@ -493,9 +503,25 @@ DUPLICATE_NAME = '系统中有同名客户，无法唯一确定，请人工核�
 SECOND_LEVEL_REVIEW = '已匹配二级子客户，需人工确认后入账'
 
 
-def client_key(name):
-    """仅匹配时忽略空白和大小写，保留原始流水、客户档案和交易指纹。"""
-    return clean(name).casefold()
+def payer_ids(directory, payer):
+    """精确全称优先。前缀同名保留所有不同客户，后续沿用重名及子客户限制。"""
+    name = client_key(payer)
+    if name in directory and not name.endswith('...'):
+        return directory[name]
+    prefix = payer_prefix(name)
+    if not prefix:
+        return []
+    index = getattr(directory, 'prefixes', None)
+    if index is None:
+        index = defaultdict(dict)
+        # 全称完全一致的母子档案沿用原规则。仅靠前缀匹配时仍要保留每个候选。
+        families = getattr(directory, 'family_names', {})
+        for key, ids in directory.items():
+            if start := payer_prefix(key):
+                index[start].update(dict.fromkeys(families.get(key, ids)))
+        if isinstance(directory, ClientDirectory):
+            directory.prefixes = index
+    return list(index.get(prefix, ()))
 
 
 class ClientDirectory(dict):
@@ -504,7 +530,7 @@ class ClientDirectory(dict):
         super().__init__()
         self.full_names = {}
         self.english_names = {}
-        self.family_names = set()
+        self.family_names = {}
         self.roots = {}
         self.parents = {}
         self.children = defaultdict(set)
@@ -512,6 +538,7 @@ class ClientDirectory(dict):
             self.add(uid, full, english)
 
     def add(self, uid, full, english, root=None, parent=None):
+        self.prefixes = None
         self.full_names[str(uid)] = full or english
         if english:
             self.english_names[str(uid)] = english
@@ -525,6 +552,7 @@ class ClientDirectory(dict):
 
     def group_parent_names(self):
         """母客户的台账已包含子客户。同一全称只查询一次，保留各档案的其他名称。"""
+        self.prefixes = None
         for name, ids in self.items():
             if len(ids) < 2:
                 continue
@@ -537,7 +565,7 @@ class ClientDirectory(dict):
                        for field in (self.full_names, self.english_names)):
                 continue
             self[name] = roots
-            self.family_names.add(name)
+            self.family_names[name] = ids
 
 
 def family_payer(directory, payer):
@@ -565,6 +593,33 @@ def client_level(directory, uid):
     if str(uid) in getattr(directory, 'parents', {}):
         return 2
     return int(str(uid) in getattr(directory, 'roots', {}))
+
+
+def payer_match_details(directory, payer):
+    """核对原始户名，不用人工选择的结算客户或付款登记反推户名命中。"""
+    key = client_key(payer)
+    if not key:
+        return ['客户名：未提供', '流水未提供可核对的对方户名']
+    if '*' in key:
+        return ['客户名：需人工核实', '户名含星号，不能按完整名称自动核对']
+    ids = payer_ids(directory, key)
+    if not ids:
+        return ['客户名：未匹配', '中英文全称及户名前缀均未命中']
+    exact = key in directory and not key.endswith('...')
+    prefix = payer_prefix(key)
+    basis = '全称' if exact else ('前 12 个英文字母' if prefix.isascii() else '前 8 个汉字')
+    if len(ids) > 1:
+        return ['客户名：需人工核实', f'{basis}命中 {len(ids)} 个客户档案，无法唯一确定']
+    uid = ids[0]
+    if exact and key == client_key(getattr(directory, 'english_names', {}).get(str(uid))):
+        basis = '英文全称'
+    level = client_level(directory, uid)
+    owner = ('母客户', '一级子客户', '二级子客户')[level]
+    if family_payer(directory, key):
+        owner = '同名母客户和一级子客户'
+    name = client_full_name(directory, uid, payer)
+    suffix = '，需人工确认' if level == 2 else ''
+    return ['客户名：已匹配', f'{basis}匹配{owner}「{name}」{suffix}']
 
 
 def client_root(directory, uid):
@@ -615,24 +670,72 @@ def similar_names(payer, directory):
 
 def unmatched_name(name, directory):
     name = client_key(name)
-    hits = similar_names(name, directory)
+    ids = payer_ids(directory, name)
+    hits = [] if ids else similar_names(name, directory)
     prefix = name.rstrip('.…')
     suggestions = []
     if not hits and len(prefix) >= 4:
         suggestions = list(dict.fromkeys(client_full_name(directory, uid, full)
                           for full, ids in directory.items() if full.startswith(prefix) for uid in ids))[:10]
     reason = SIMILAR_NAME if hits else UNKNOWN_NAME
-    if len(directory.get(name, [])) > 1:
+    if len(ids) > 1:
         reason = DUPLICATE_NAME
+        if name not in directory:
+            suggestions = [client_full_name(directory, uid, name) for uid in ids][:10]
     elif family_payer(directory, name):
         return dict(reason='已找到同名母客户和一级子客户，请点击“再次核对”', matched_client=True,
                     similar=[], suggestions=[], options=[])
-    elif directory.get(name):
-        if client_level(directory,directory[name][0])==2:
+    elif ids:
+        if client_level(directory,ids[0])==2:
             return second_level_review()
         reason = '客户已找到，请重新核对'
-    return dict(reason=reason, similar=hits,
+    details = payer_match_details(directory, name)
+    if hits:
+        details.append(f'近似户名：找到 {len(hits)} 个候选，需人工确认')
+    details.append('结算单元：未确定唯一客户，未按户名核对应收金额' if not ids or len(ids)>1
+                   else '结算单元：请再次核对')
+    return dict(reason=reason, similar=hits, match_details=details,
                 matched_client=False, options=[], suggestions=suggestions)
+
+
+def _display_details(rows, directory=None, *, db):
+    """存量记录缺少当时的步骤，只读比对当前档案，不重跑核对或修改收款。"""
+    names = {}
+    for i, row in enumerate(rows):
+        if row.get('match_details') or row.get('archived_override'):
+            continue
+        payer = row.get('payer')
+        if row.get('excluded') or row.get('resolution') == '已取消核对':
+            details = ['客户名：未重新核对', '原核对结果请查看核对历史']
+        elif row.get('legacy_project'):
+            details = ['客户名：已人工核实', '已登记为新系统以前的项目']
+        elif row.get('recheck_conflict') or row.get('payer_review'):
+            details = ['客户名：需人工核实', '识别结果有冲突，未按本次识别结果入账']
+        elif row.get('manual_input') and not row.get('target'):
+            details = ['客户名：待人工核实', '补录或订正后尚未完成人工匹配']
+        elif not row.get('fingerprint') and not row.get('target'):
+            details = ['客户名：未核对', '流水信息不完整，未继续核对应收及付款登记']
+        elif row.get('reason') == '重复流水，未重复登记':
+            details = ['客户名：未重复核对', '查重命中已登记的流水，未再次匹配结算单元']
+        elif not client_key(payer):
+            details = ['客户名：未提供', '原流水没有可核对的对方户名']
+        else:
+            key = client_key(payer)
+            if key not in names:
+                if directory is None:
+                    directory = client_directory(db)
+                status, basis = payer_match_details(directory, payer)
+                names[key] = [status + '（当前档案）', '按当前档案比对：' + basis,
+                              '仅查询客户档案，未重新执行自动核对']
+            details = list(names[key])
+        if row.get('amount_only'):
+            details.append('人工仅按金额选定结算单元')
+        elif row.get('registered_link'):
+            details.append('已关联原付款登记，未重复入账')
+        elif '没有同金额的付款登记' in (row.get('reason') or ''):
+            details.append('付款登记：已查到该收款方式和币种，金额未匹配')
+        rows[i] = dict(row, match_details=details)
+    return rows
 
 
 def incoming_display_rows(db):
@@ -644,21 +747,30 @@ def incoming_display_rows(db):
     unresolved = {i:client_key(r.get('payer')) for i,r in enumerate(rows)
                   if not r.get('target') and not r.get('excluded') and r.get('reason') in (UNKNOWN_NAME,LEGACY_UNKNOWN_NAME,SIMILAR_NAME,DUPLICATE_NAME,'客户全称未匹配或重名')}
     if not pending and not unresolved:
-        return rows
+        return _display_details(rows, db=db)
     directory = client_directory(db)
     hints = {name:unmatched_name(name,directory) for name in set(unresolved.values())}
     for i,name in unresolved.items():
-        rows[i] = {**rows[i], **hints[name]}
-    matches = {name:directory[name][0] for name in set(pending.values()) if len(directory.get(name,[]))==1}
+        before = rows[i]
+        rows[i] = {**before, **hints[name]}
+        if before.get('match_details') and before.get('reason') == rows[i].get('reason'):
+            rows[i]['match_details'] = before['match_details']
+        else:
+            rows[i].pop('match_details', None)
+    matches = {name:ids[0] for name in set(pending.values()) if len(ids := payer_ids(directory, name)) == 1}
     found = clients_with_projects(db, {uid for uid in matches.values() if uid}, directory)
     for i,name in pending.items():
         uid = matches.get(name)
         if uid and client_level(directory,uid)==2:
             rows[i] = {**rows[i], **second_level_review()}
+            rows[i].pop('match_details', None)
             continue
         missing = bool(uid and uid not in found)
-        rows[i] = dict(rows[i], no_projects=missing, reason=NO_PROJECTS if missing else NO_AMOUNT_MATCH)
-    return rows
+        reason = NO_PROJECTS if missing else NO_AMOUNT_MATCH
+        if reason != rows[i].get('reason'):
+            rows[i] = {k:v for k,v in rows[i].items() if k != 'match_details'}
+        rows[i] = dict(rows[i], no_projects=missing, reason=reason)
+    return _display_details(rows, directory, db=db)
 
 
 def paid_notice(unit):
@@ -668,7 +780,7 @@ def paid_notice(unit):
 
 def _amount_lookup_allowed(row, directory):
     name = client_key(row.get('payer'))
-    return bool(row.get('account') not in PERSONAL and name and (name.endswith(('...', '…')) or len(directory.get(name, [])) != 1)
+    return bool(row.get('account') not in PERSONAL and name and len(payer_ids(directory, name)) != 1
                 and client_key(row.get('match_name') or name) == name)
 
 
@@ -715,7 +827,7 @@ def paid_notices(db,user,*,include_amount=False):
         if row.get('account') in PERSONAL:
             continue
         name = row.get('match_name') or row['payer']
-        ids = directory.get(client_key(name), [])
+        ids = payer_ids(directory, name)
         if len(ids)==1:
             owners[name] = ids[0]
         if (include_amount and not row.get('target') and _amount_lookup_allowed(row,directory)
@@ -765,8 +877,8 @@ def _translation_plans(db, projects):
         plans[str(root)].append(dict(id=str(uid), stage_type=stage, stage_no=number,
                                      planned_amount=planned, actual_amount=actual, payment_time=payment_time))
     # 多期付款可自定义顺序；旧数据也可能按阶段各自从 1 编号。
-    with_details = [projects[root] for root, items in plans.items()
-                    if len(items) > 1 or any(p['actual_amount'] and not p['payment_time'] for p in items)]
+    # 付款计划只保存在确认资料中，未收款时也要读取。整批一次查完。
+    with_details = list(projects.values())
     if with_details:
         attach(db, with_details)
         stages = {'deposit': 0, 'mid': 1, 'final': 2}
@@ -788,24 +900,54 @@ def _translation_plans(db, projects):
     return plans
 
 
-def _board_plans(db, module, units):
-    """口译、标注、招聘共用客户工作区。按台账的客户、项目类型和有效单号读取。"""
+def _board_plans(db, module, units, check_units, *, include_schedules=False):
+    """口译、标注、招聘共用客户工作区。按有效单号或未出单时完整的母订单集合读取。"""
     from interpretation_board_payments import initial
     from interpretation_customer_finance import InterpretationCustomerFinance as Finance
+    from payment_plan_storage import unbilled_plan
 
-    wanted = {(str(u['client_id']), u['ledger_board_id']) for u in units
+    wanted = {(str(u['client_id']), u['ledger_board_id']): set(map(str,u['ledger_root_ids'])) for u in units
               if u.get('client_id') and u.get('ledger_board_id')}
-    if not wanted:
-        return {}
-    plans = {}
+    needed_details = {(str(u['client_id']), u['ledger_board_id']) for u in check_units
+                      if u.get('client_id') and u.get('ledger_board_id')}
+    plans, schedules, unbilled = {}, defaultdict(list), {}
     clients = {UUID(client) for client, _ in wanted}
-    for client, boards in db.query(Finance.client_id, Finance.payload['_oral_workspace']['boards']).filter(
-            Finance.client_id.in_(clients)):
-        for board in boards or []:
+    if include_schedules:
+        clients.update(UUID(str(u['client_id'])) for u in units if u.get('client_id') and u.get('ledger_kind') == 'merged')
+    if not clients:
+        return plans, schedules, unbilled
+    fallback = defaultdict(set)
+    workspace = Finance.payload['_oral_workspace']
+    for client, boards, pending in db.query(Finance.client_id, workspace['boards'],
+            workspace['unbilled_payment_plans']).filter(Finance.client_id.in_(clients)):
+        unbilled[str(client)] = pending or {}
+        active = [b for b in boards or [] if b['status'] == 'active' and b['group'].startswith(module + ':')]
+        uses = Counter(uid for b in active for uid in {line['root_id'] for line in b['statement']['rows']})
+        for board in active:
             key = (str(client), board['id'])
-            if key in wanted and board['status'] == 'active' and board['group'].startswith(module + ':'):
+            if key not in wanted:
+                continue
+            registered = board.get('payment_registration')
+            if registered is not None or not include_schedules or key in needed_details:
                 plans[key] = initial(db, board, {'boards': boards})['payments']
-    return plans
+            if include_schedules:
+                if registered is not None:
+                    schedules[key].append((registered.get('confirmation') or {}).get('payment_plan'))
+                elif (board.get('mode') in ('monthly', 'sub_client') and all(uses[root] == 1 for root in wanted[key])
+                      and (plan := unbilled_plan(pending or {}, module, wanted[key]))):
+                    schedules[key].append(plan)
+                else:
+                    # 只带入未被多张单据共用的实际计费母订单。
+                    for line in board['statement']['rows']:
+                        root = line['root_id']
+                        if line.get('counted_in_total', True) and uses[root] == 1 and root in wanted[key]:
+                            fallback[UUID(root)].add(key)
+    if fallback:
+        from icbc_payment_plans import project_registrations
+        for root, value in project_registrations(db, module, set(fallback)).items():
+            for key in fallback[root]:
+                schedules[key].append(((value or {}).get('confirmation') or {}).get('payment_plan'))
+    return plans, schedules, unbilled
 
 
 def _prior_payments(plans):
@@ -917,10 +1059,14 @@ def candidates(db,user,client_id=None,details=False,*,summary=False,on_unit=None
             or u.get('payment_status') not in (None,'unpaid','unrecorded')
             or u.get('ledger_payment_label') not in (None,'未付款') or any(
                 Decimal(str(v or 0)) for v in (u.get('ledger_received_totals') or {}).values())]
-        check_roots = {str(k) for u in check_units for k in u['ledger_root_ids']}
+        schedule_units = units if details or layered else check_units
+        check_roots = {str(k) for u in schedule_units for k in u['ledger_root_ids']}
+        root_uses = Counter(str(k) for u in units for k in set(u['ledger_root_ids']))
         translation_plans = (_translation_plans(db, {k:projects[k] for k in check_roots if k in projects})
                              if check_roots and module == 'translation' else {})
-        board_plans = _board_plans(db, module, check_units) if module != 'translation' else {}
+        if module != 'translation':
+            board_plans, board_schedules, unbilled = _board_plans(
+                db, module, schedule_units, check_units, include_schedules=details or layered)
         special_payments = {}
         special_boards = {}
         if module != 'translation':
@@ -966,6 +1112,8 @@ def candidates(db,user,client_id=None,details=False,*,summary=False,on_unit=None
             full = bool(unit.get('paid_full') or unit.get('ledger_payment_label')=='已付全款'
                         or (not unit.get('ledger_payment_label') and unit.get('payment_status')=='full'))
             plans = []
+            schedules = []
+            shared = False
             if special and module=='translation':
                 from customer_statement_workspace import workspace
                 # 特殊结算的收款按工作区和本单进账计算，不能再叠加台账投影。
@@ -979,6 +1127,10 @@ def candidates(db,user,client_id=None,details=False,*,summary=False,on_unit=None
                     if month not in unit['ledger_months'] or (numbers and part!='0' and part not in numbers):
                         continue
                     conf = data.get('confirmation') or {}
+                    # 特殊结算只允许在已出单时设计划。未出单的同月项目不能套用别单计划。
+                    if unit.get('ledger_board_id') and (part == '0' or part in numbers):
+                        schedules.append(conf.get('payment_plan'))
+                        shared |= bool(conf.get('payment_plan') and unit.get('split_special_roots'))
                     group_currency = conf.get('full_payment_currency') if conf.get('full_payment_source')=='details' else None
                     plans.extend(dict(p,currency=p.get('currency') or group_currency or 'CNY')
                                  for p in data.get('payments',[]))
@@ -1007,13 +1159,23 @@ def candidates(db,user,client_id=None,details=False,*,summary=False,on_unit=None
                     receipts = dict(board['received_totals'])
                     received = Decimal(str(receipts.get('CNY') or 0))
                 plans = board_plans.get(key, [])
+                schedules = board_schedules.get(key, [])
             elif module=='translation':
                 for root in roots:
                     plans.extend(translation_plans.get(root, []))
-            elif details or paid:
+                    plan = (getattr(projects[root], 'payment_confirmation', None) or {}).get('payment_plan')
+                    schedules.append(plan)
+                    shared |= bool(plan and root_uses[root] > 1)
+            elif details or layered or paid:
                 from business_finance_payment import registration as original_registration
+                from payment_plan_storage import unbilled_plan
                 for item in unit.get('items') or [unit]:
-                    plans.extend(original_registration(item.get('payload') or {}).get('payments',[]))
+                    registration_data = original_registration(item.get('payload') or {})
+                    plans.extend(registration_data.get('payments',[]))
+                    schedules.append((registration_data.get('confirmation') or {}).get('payment_plan'))
+                if not special and unit.get('ledger_kind') == 'merged' and (plan := unbilled_plan(
+                        unbilled.get(str(client), {}), module, roots)):
+                    schedules = [plan]
             full |= any(p.get('stage_type')=='final' and p.get('actual_amount') is not None for p in plans)
             name=first.get('client_name') or unit.get('client_name') or first.get('client_short_name')
             mode='special' if special else unit.get('mode') or first.get('payment_method') or 'individual'
@@ -1051,10 +1213,20 @@ def candidates(db,user,client_id=None,details=False,*,summary=False,on_unit=None
                     sources = unit['project_amounts']
                     bases = []
                     refs = references(payable, sources, plans, code=code, bases=bases)
+                    schedule = payment_schedule(schedules, plans, payable, code, shared=shared)
                     if details:
+                        if schedule:
+                            target['plan_items'] = schedule['items']
+                            if schedule['warning']:
+                                target['plan_warning'] = schedule['warning']
+                            for item in schedule['items']:
+                                refs.append(dict(label=item['label']+('（已收）' if item['paid'] else ''),
+                                                 amount=item['amount']))
                         target['references'] = refs
                     if layered:
                         target['_pricing'] = pricing(unit, sources, code, bases, projects)
+                        if schedule:
+                            target['_pricing']['schedule'] = schedule
             if on_unit:
                 on_unit(target, unit, plans, projects)
             result.append(target)
@@ -1110,7 +1282,8 @@ def references(target,members,plans,*,code='CNY',bases=None):
     for mid, p in numbered_plans(plans):
         if (p.get('currency') or 'CNY')!=code:continue
         stage=p.get('stage_type')
-        label=f'第{mid}次进度款' if stage=='mid' else STAGES.get(stage,'付款')
+        label='尾款（前期款已撤销）' if p.get('plan_stage') == 'final' else (
+            f'第{mid}次进度款' if stage=='mid' else STAGES.get(stage,'付款'))
         add(label+' · 预定付款金额',p.get('planned_amount'))
         add(label+' · 实际付款金额',p.get('actual_amount'))
     add('实收金额',target['received'])
@@ -1153,6 +1326,7 @@ def show_duplicate_payments(rows, previous):
         if not hit:
             if row.get('reason')=='重复流水，未重复登记':
                 row['reason']='原匹配已撤销，可再次核对'
+                row['match_details'] = ['客户名：待重新核对', '原付款匹配已撤销，本笔尚未重新核对']
             continue
         if any(row.get(k) and hit.get(k) and row[k]!=hit[k] for k in ('serial','counterparty')):
             continue
@@ -1163,6 +1337,7 @@ def show_duplicate_payments(rows, previous):
         if target.get('mid_no'):
             row['duplicate_payment']['mid_no'] = target['mid_no']
         row['reason'] = '重复流水，原付款已保留，本次未重复入账'
+        row['match_details'] = ['客户名：未重复核对', '查重：已找到有效的原付款登记']
 
 
 def payment_notice(row,target):
@@ -1203,11 +1378,52 @@ def second_level_review():
                 similar=[], suggestions=[], options=[])
 
 
+def _company_checks(row, units, result):
+    """说明本次公司账户核对实际使用的时间、应收、付款计划及既有收款条件。"""
+    if units is None:
+        return ['项目：该客户及其下属客户没有可查项目', '应收金额：无结算单元可核对']
+    if not units:
+        return ['结算单元：有项目，未找到可核对的人民币应收金额']
+    eligible = [unit for unit in units if eligible_at(row, unit)]
+    details = [f'交易时间：{len(units)} 个人民币结算单元中，{len(eligible)} 个符合时间条件']
+    if not eligible:
+        details.append('应收金额：没有符合时间条件的结算单元，未继续比对')
+        return details
+    amount = f"{row.get('currency') or 'CNY'} {row['amount']}"
+    target = result.get('target')
+    reason = result.get('reason')
+    if target:
+        basis = target.get('match_basis') or '结算单元应收'
+        details.append(f'金额：{amount} 匹配{basis}')
+        if len(result.get('options') or []) > 1:
+            details.append('同额多单：优先选择无付款登记的结算单元，再按来单时间从近到远选择')
+        if target.get('possible_deposit_refund'):
+            details.append('付款登记：已有定金，本次收到全额，请核实是否退定金')
+        elif target.get('paid'):
+            details.append(f"付款登记：此前已收 {row.get('currency') or 'CNY'} {target.get('received') or '0.00'}")
+        else:
+            details.append('付款登记：所选结算单元此前没有付款记录')
+    elif reason == NO_AMOUNT_MATCH:
+        details.append(f'金额：{amount} 未匹配应收金额、项目金额或待收差额')
+        if all(unit.get('full') for unit in eligible):
+            details.append('付款登记：符合时间条件的结算单元均已付全款')
+    elif result.get('possible_duplicates'):
+        details.append(f'金额：{amount} 命中已有付款的结算单元，未重复入账')
+    elif result.get('amount_review'):
+        details.append(f'金额：{amount} 有候选，未自动入账')
+    plans = [u['_pricing']['schedule'] for u in eligible if (u.get('_pricing') or {}).get('schedule')]
+    if plans and not (target or {}).get('plan_stage'):
+        warnings = list(dict.fromkeys(plan['warning'] for plan in plans if plan.get('warning')))
+        details.append('付款计划：' + ('、'.join(warnings) if warnings else '未按计划期次自动入账'))
+    return details
+
+
 def resolve(db,user,row,previous,cache,choice=None):
     from models import Client
     if row.get('account') in PERSONAL:
         if already_booked(row, previous):
-            return dict(reason='重复流水，未重复登记', options=[])
+            return dict(reason='重复流水，未重复登记', options=[],
+                        match_details=['客户名：未重复核对', '原付款已登记，未再次核对结算单元和付款登记'])
         return resolve_personal(db,user,row,previous,cache)
     name = client_key(row['payer'])
     if name.endswith(('...','…')):
@@ -1215,12 +1431,13 @@ def resolve(db,user,row,previous,cache,choice=None):
     if name not in cache:
         if None not in cache:
             cache[None] = client_directory(db)
-        clients = [] if name.endswith('...') else cache[None].get(name,[])
+        clients = payer_ids(cache[None], name)
         if len(clients)!=1:
             return unmatched_name(name,cache[None])
         directory, uid = cache[None], clients[0]
         if client_level(directory, uid)==2:
-            return second_level_review()
+            return dict(second_level_review(), match_details=[
+                *payer_match_details(directory, row['payer']), '结算单元：二级子客户需人工选择，未自动核对应收'])
         root = client_root(directory, uid)
         db.query(Client.id).filter_by(id=root).with_for_update().one()
         options = [restrict_payer(o,directory,uid) for o in candidates(db,user,root,layered=True)
@@ -1231,7 +1448,9 @@ def resolve(db,user,row,previous,cache,choice=None):
     result = match(row,cache[name] or [],previous,choice,require_unique=family_payer(cache.get(None), name))
     if cache[name] is None and result.get('reason') == NO_AMOUNT_MATCH:
         result['reason'] = NO_PROJECTS
-    return {**result,'matched_client':True,'similar':[],'suggestions':[]}
+    return {**result,'matched_client':True,'similar':[],'suggestions':[],
+            'match_details': [*payer_match_details(cache[None], row['payer']),
+                              *_company_checks(row, cache[name], result)]}
 
 
 def row_signature(cells):
@@ -1291,9 +1510,25 @@ def replacement_sources(db,receipt,image,table,parsed):
     return hits
 
 
+def conflict_candidates(item, originals, account):
+    for old in originals:
+        if ((account in SINGLE_RECEIPT and old.get('target'))
+                or old.get('source_line', old['line']) == item['line']
+                or (item.get('serial') and old.get('serial') == item['serial'])
+                or (old.get('at') == item.get('at') and old.get('payer') == item.get('payer'))):
+            yield old
+
+
+def conflict_snapshot(old):
+    fields = ('payer','at','amount','currency','date_only','counterparty','serial','extracted_at',
+              'reviewer','reviewed_at','resolution','match_note','transaction_remark')
+    return dict({k:old.get(k) for k in fields}, line=old.get('source_line',old['line']),
+                label=(old.get('target') or {}).get('label'))
+
+
 def keep_operation(row):
     """定位有付款或人工操作的旧行，供覆盖留痕。是否沿用其状态另行判断。"""
-    return bool(row.get('target') or row.get('manual_input') or row.get('manual_edit') or manual_exclusion(row)
+    return bool(row.get('legacy_project') or row.get('target') or row.get('manual_input') or row.get('manual_edit') or manual_exclusion(row)
                 or row.get('resolution')=='已取消核对')
 
 
@@ -1336,6 +1571,8 @@ def manual_exclusion(row):
 
 def carry_forward(before, item, match_only):
     """剔除只对当次结果生效。已入账的付款在任何一次提取中都保留。"""
+    if before.get('legacy_project'):
+        return before.get('fingerprint') == item.get('fingerprint')
     if before.get('target') or before.get('manual_edit'):
         return True
     if before.get('resolution')=='已取消核对' and item.get('fingerprint'):
@@ -1427,9 +1664,16 @@ def process(db,user,receipt,image,table,auto=True,*,reextract=False,match_only=F
     counts['retained']=len(keep)
     # 银行明细常按时间倒序。先核对较早的款，列表和原图行号保持原顺序。
     start = len(entries)
+    # 同图重提时按交易身份保留通知、回执和说明，不能按可能移动的行号转给另一笔。
+    deliveries = defaultdict(deque)
+    for old in prior:
+        if old.get('delivery') and old.get('fingerprint'):
+            deliveries[old['fingerprint']].append(old['delivery'])
     positions = {item['line']:i for i,item in enumerate(parsed)}
     for item in sorted(parsed,key=lambda r:r.get('at') or ''):
         item.update(extracted_at=extracted_at,image=str(image),account=receipt.account,operator=str(user.id),processed_at=now().isoformat())
+        if deliveries.get(item.get('fingerprint')):
+            item['delivery'] = deliveries[item['fingerprint']].popleft()
         existing = retained.get(item['line'])
         if existing and carry_forward(existing,item,match_only):
             current={**existing,'image':str(image),'line':item['line'],
@@ -1438,6 +1682,8 @@ def process(db,user,receipt,image,table,auto=True,*,reextract=False,match_only=F
                 for field in ('transaction_remark','transaction_accounts','transaction_fields','transaction_remark_items'):
                     current[field] = item[field]
             if not existing.get('manual_input') and not existing.get('manual_edit') and item.get('fingerprint'):
+                if client_key(current.get('payer')) != client_key(item.get('payer')):
+                    current.pop('match_details', None)
                 current.update({k:item[k] for k in ('payer','at','amount','date_only','counterparty','serial','fingerprint')})
                 current.update({k:v for k,v in item.items() if k.startswith(('icbc_','boc_','abc_','cmb_','alipay_','wechat_','shop_'))})
             current.pop('source_event',None)
@@ -1455,15 +1701,18 @@ def process(db,user,receipt,image,table,auto=True,*,reextract=False,match_only=F
             booked=booked_payment(item,previous)
             if booked:
                 audit['duplicate_payments'].append(payment_notice(item,booked['target']))
-                item.update(reason='重复流水，未重复登记',options=[])
+                item.update(reason='重复流水，未重复登记',options=[],
+                            match_details=['客户名：未重复核对', '查重：保留原付款，未再次核对结算单元和付款登记'])
             else:
                 item.update(resolve(db,user,item,previous,cache))
                 audit['possible_duplicates'].extend(item.pop('possible_duplicates',[]))
             counts['checked']+=1
-            if any((receipt.account in SINGLE_RECEIPT and r.get('target')) or r.get('source_line',r['line'])==item['line'] or (item.get('serial') and r.get('serial')==item['serial'])
-                   or (r.get('at')==item['at'] and r.get('payer')==item['payer']) for r in keep):
+            conflicts = [conflict_snapshot(old) for old in conflict_candidates(item, keep, receipt.account)]
+            if conflicts:
+                item['conflict_originals'] = conflicts
                 item.pop('target',None)
                 item.pop('registered_link',None)
+                item['match_details'] = ['客户名：需人工核实', '复读结果与原记录冲突，未采用本次匹配结果']
                 item.update(reason='再次提取与原核对记录不一致，需人工核实',recheck_conflict=True)
                 counts['conflicts']+=1
             elif item.get('registered_link'):
@@ -1542,16 +1791,17 @@ def amount_options(db,user,row,previous,client_id=None):
     return sorted(choices,key=lambda o:(o['date'],o['created'],o['key']),reverse=True)
 
 
-def options_for(db,user,row,previous,*,include_paid=False,offer_amount=False):
-    directory = client_directory(db)
+def options_for(db,user,row,previous,*,include_paid=False,offer_amount=False,directory=None):
+    if directory is None:
+        directory = client_directory(db)
     payer = row.get('match_name') or row['payer']
     name = client_key(payer)
     if '*' in name and row.get('account') in WALLETS:
         hits = masked_clients(db, dict(row,payer=payer), {'clients':directory})
         if hits:
             return dict(masked_names=sorted(set(hits.values())),options=[],paid=[])
-    ids = directory.get(name,[])
-    if len(ids)!=1 or name.endswith(('...', '…')):
+    ids = payer_ids(directory, name)
+    if len(ids)!=1:
         hints = unmatched_name(name,directory)
         if (include_paid or offer_amount) and _amount_lookup_allowed(row,directory):
             return dict(hints,amount_only=True,paid=[],options=amount_options(db,user,row,previous))
@@ -1601,9 +1851,10 @@ def options_for(db,user,row,previous,*,include_paid=False,offer_amount=False):
         if prior_match(row,o,occupied)=='deposit':
             o['possible_deposit_refund']=True
         o['mid_options'] = open_installments(plans_by_unit.get(o['key'], []), occupied, row, o['key'])
+        manual_schedule(o, Decimal(row['amount']))
         o['signature']=sha256(str((o['key'],o['roots'],o['client'],o['period'],o['amount'],o['received'],
                                    o.get('possible_deposit_refund'),o.get('has_progress'),o.get('missing_projects'),
-                                   o['mid_options'])).encode()).hexdigest()
+                                   o['mid_options'], o.get('plan_items'), o.get('plan_warning'))).encode()).hexdigest()
         result.append(o)
     if not result and not paid and not clients_with_projects(db,ids,directory):
         raise HTTPException(422,NO_PROJECTS)
@@ -1635,6 +1886,8 @@ def review(db,user,receipt,image,line,choice,version,action='review',stage='full
         i=len(entries)
         entries.append(dict(image=str(image),line=line,transaction_remark=''))
     before=entries[i]
+    if before.get('legacy_project'):
+        raise HTTPException(409,'已在原财务总表登记，不能重复匹配')
     if before.get('registered_link') and action in ('options','manual') and clean(data.get('match_name')):
         raise HTTPException(409,'请先删除原关联，再按客户登记新收款')
     if max(before.get('reviewed_at') or '',before.get('edited_at') or '')!=version:
@@ -1650,6 +1903,7 @@ def review(db,user,receipt,image,line,choice,version,action='review',stage='full
     db.info['incoming_rows']=previous
     db.info.pop('incoming_index',None)
     row = {**before,'account':receipt.account}
+    row.pop('match_details', None)
     row.pop('progress_review', None)
     row.pop('amount_review', None)
     row.pop('sub_client_review', None)
@@ -1658,11 +1912,13 @@ def review(db,user,receipt,image,line,choice,version,action='review',stage='full
         if not row.get('target'):
             raise HTTPException(409,'该笔匹配已删除，请刷新')
         result.update(removed_target=row['target'],stage=row.get('stage','full'))
+        result['match_details'] = ['客户名：待重新核对', '原匹配已撤销，原核对结果保留在核对历史']
     elif action in ('exclude','restore'):
         if row.get('target'):
             raise HTTPException(409,'请先取消该笔核对')
         result.update(excluded=action=='exclude',reason='人工剔除' if action=='exclude' else '已恢复，待核对',
                       resolution='人工剔除' if action=='exclude' else '恢复行')
+        result['match_details'] = ['客户名：未重新核对', '本次仅剔除流水，未执行匹配' if action=='exclude' else '已恢复流水，请重新核对']
     elif row.get('excluded'):
         raise HTTPException(409,'该行已剔除，请先恢复')
     elif receipt.account in PERSONAL and (action in ('options','manual') and not clean(data.get('match_name'))
@@ -1674,11 +1930,11 @@ def review(db,user,receipt,image,line,choice,version,action='review',stage='full
             signature = data.get('signature')
         if action=='options':
             try:
-                return registration_options(db,user,row,previous)
+                return registration_options(db,user,row,previous,client=data.get('registration_client'))
             finally:
                 refresh(db)
         result.update(confirm_registration(db,user,row,previous,choice,signature,difference_reason,
-                                           quick=action=='review'))
+                                           quick=action=='review',client=data.get('registration_client')))
     elif action in ('manual','options'):
         row=inputs(row,data)
         if action=='options':
@@ -1697,7 +1953,8 @@ def review(db,user,receipt,image,line,choice,version,action='review',stage='full
         else:
             if data.get('amount_client_id'):
                 raise HTTPException(422,'金额一致，客户名称不一致，请人工确认后再登记')
-            choices=options_for(db,user,row,previous)
+            directory = client_directory(db)
+            choices=options_for(db,user,row,previous,directory=directory)
         if isinstance(choices,dict):
             raise HTTPException(422,SIMILAR_NAME)
         target=next((o for o in choices if o['key']==choice and o['signature']==data.get('signature')),None)
@@ -1724,11 +1981,25 @@ def review(db,user,receipt,image,line,choice,version,action='review',stage='full
             target['mid_no'] = option['mid_no']
             if option.get('payment_id'):
                 target['mid_payment_id'] = option['payment_id']
+        selected_installment(target, stage, amount)
+        if target.get('plan_stage') == 'final':
+            target['prior_incoming'] = format(sum(
+                (Decimal(r['amount']) for r in previous if (r.get('target') or {}).get('key') == target['key']
+                 and not r.get('registered_link') and (r.get('currency') or 'CNY') == (row.get('currency') or 'CNY')),
+                Decimal(0)), '.2f')
         target.pop('references',None)
         result.update(target=target,matched_client=True,resolution='人工核对',difference_reason=difference_reason.strip())
         if amount_only:
             result.update(amount_only=True,match_name=target['clientName'],resolution='仅金额匹配 · 人工核对',
                           similar=[],suggestions=[])
+            result['match_details'] = ['客户名：未唯一匹配', '仅金额匹配：人工选择同额结算单元，未按户名自动入账']
+        else:
+            result['match_details'] = payer_match_details(directory, row.get('payer'))
+            if client_key(row.get('match_name')) != client_key(row.get('payer')):
+                result['match_details'].append('按人工指定客户查询，原流水户名的比对结果单独保留')
+            result['match_details'].append('结算单元：人工选定' + (f"「{target['clientName']}」" if target.get('clientName') else ''))
+            if not target.get('missing_projects'):
+                result['match_details'].append(f"金额：进账 {row.get('currency') or 'CNY'} {amount:.2f}，核对前待收 {remaining:.2f}")
     elif action=='retry':
         if row.get('recheck_conflict'):
             raise HTTPException(409,'再次提取与原核对记录不一致，请人工匹配')
@@ -1746,7 +2017,7 @@ def review(db,user,receipt,image,line,choice,version,action='review',stage='full
         result=resolve(db,user,row,previous,{},choice)
         if not result.get('target') or any(original[field]!=result['target'][field] for field in ('roots','period','client','amount')):
             raise HTTPException(409,'结算单元内容已变化，请重新核对')
-        if any(original.get(k)!=result['target'].get(k) for k in ('received','matched_root','matched_stage')
+        if any(original.get(k)!=result['target'].get(k) for k in ('received','matched_root','matched_stage','mid_no','plan_stage')
                if k in original):
             raise HTTPException(409,'实收金额或匹配项目已变化，请重新核对')
         result.update(reason='',resolution='人工核对')

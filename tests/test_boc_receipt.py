@@ -39,6 +39,44 @@ def test_currency_only_from_title(title,currency):
     assert table==original
 
 
+@pytest.mark.parametrize('footer', [
+    '交易时间” 为该笔交易的提交时间：“记账时间”为后台系统对该笔',
+    '交易时间"为该笔交易的提交时间', '交易时间为该笔交易的提交时间',
+    '交易时间与记账时间可能不同',
+])
+def test_boc_footer_is_not_another_transaction(footer):
+    table = receipt('收入金额（美元/汇）', '1,250.00', '2026/12/16 09:42:05')
+    table['rows'][8:] = [[dict(text='附言')], [dict(text=footer)], [dict(text='交易的实际处理时间。')]]
+    row, = parse_boc(table)
+    assert row['at'] == '2026-12-16T09:42:05+08:00'
+    assert row['currency'] == 'USD' and row['amount'] == '1250.00' and row['fingerprint']
+    assert row['line'] == row['boc_evidence']['amount_line'] == 3
+    assert row['boc_evidence']['time_line'] == 6
+    table['rows'].pop(5)
+    missing, = parse_boc(table)
+    assert 'at' not in missing and 'fingerprint' not in missing
+
+
+def test_repeated_time_and_wrapped_footer_are_one_receipt():
+    table = receipt()
+    table['rows'].extend([[dict(text='交易时间：2026-12-15 14:26:58')],
+                          [dict(text='交易时间”')], [dict(text='为该笔交易的提交时间')]])
+    row, = parse_boc(table)
+    assert row['at'] == '2026-12-15T14:26:58+08:00'
+    assert row['boc_evidence']['time_line'] == 6 and row['fingerprint']
+
+
+@pytest.mark.parametrize('second', ['2026/12/15 14:26:59', '无法识别'])
+def test_boc_multiple_transaction_fields_still_need_review(second):
+    table = receipt()
+    table['rows'].insert(5, [dict(text='交易流水号'), dict(text='123')])
+    assert next(parse_boc(table))['boc_evidence']['time_line'] == 7
+    table['rows'].append([dict(text='交易时间'), dict(text=second)])
+    row, = parse_boc(table)
+    assert 'at' not in row and 'fingerprint' not in row
+    assert '交易时间识别结果不一致' in row['reason'] and '7、11' in row['reason']
+
+
 def test_unknown_name_and_compact_time():
     table=receipt('收入金额(美元/汇)',amount='+$23.45',stamp='2026/12/1514:26:58',payer='')
     row,=parse_boc(table)

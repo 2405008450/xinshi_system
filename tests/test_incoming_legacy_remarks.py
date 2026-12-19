@@ -26,6 +26,22 @@ def save(db,actor,results,account='gz_gf'):
     return receipt
 
 
+def test_partial_time_is_display_only_even_when_old_row_already_has_remarks(environment):
+    db,(actor,*_) = environment
+    image = str(uuid4())
+    source = table('模拟备注')
+    source['rows'][1][0]['text'] = '2026-12-15 10:2?'
+    entry = dict(image=image,line=2,payer='测试付款人',transaction_fields=[],transaction_remark_items=[],
+                 recognition_issue='交易时间缺失或无效',reason='请核对表头、交易时间、币种及收入金额')
+    receipt = save(db,actor,{image:source,'_incoming':[entry]})
+    db.commit()
+    saved = deepcopy(receipt.results)
+    row, = api.incoming(db,actor)
+    assert row['ocr_time_text']=='2026-12-15 10:2?' and row['ocr_amount_text']=='10.00'
+    assert not {'at','amount','fingerprint'} & row.keys()
+    assert receipt.results == saved and not db.dirty
+
+
 def test_old_rows_and_source_events_are_projected_without_changing_payment_data(environment):
     db,(actor,*_) = environment
     image = str(uuid4())

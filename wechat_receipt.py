@@ -100,6 +100,12 @@ def _transaction(line, cells, below, day, reference):
     if not row.get('at'):
         issues.append('交易日期或时间缺失、无效或晚于提取时间')
     if issues:
+        if not row.get('at'):
+            parts = [day.date().isoformat()] if day else []
+            parts.extend(t for t in below if re.fullmatch(r'[\d: OolI?*]+', t) and ':' in t)
+            row['ocr_time_text'] = ' '.join(parts)
+        if not amount:
+            row['ocr_amount_text'] = money
         row.update(wechat_evidence=True, reason='微信' + '、'.join(issues) + '，需人工核实')
     else:
         row['fingerprint'] = sha256(f"{payer}|{row['at']}|{amount}".encode()).hexdigest()

@@ -197,7 +197,31 @@ const quotationVisible=ref(false)
 const childPaymentState=reactive({dirty:false,busy:false})
 const editing=ref(null),editVisible=ref(false),draft=ref({}),editBody=ref(),editForm=ref(),saving=ref(false);let baseline=''
 const {fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField,clearFieldSearch}=useDialogFieldSearch(editBody)
-function edit(row){Object.assign(childPaymentState,{dirty:false,busy:false});editing.value=row;draft.value=JSON.parse(JSON.stringify(row.payload));Object.assign(draft.value,businessPaymentForm(row.payload.payment_registration));for(const price of draft.value.rates){price.taxPrices=taxPriceForm(price.tax_prices);if(price.tax_prices==null&&draft.value.settlement.tax_basis!=='legacy')price.taxPrices[draft.value.settlement.tax_basis==='incl_tax'?'unitPriceInclTax':'unitPriceExclTax']=price.amount==null?undefined:Number(price.amount);price.amount=price.amount==null?undefined:Number(price.amount);price.quantity=price.quantity==null?undefined:Number(price.quantity)}draft.value.salary_basis=draft.value.salary_basis==null?undefined:Number(draft.value.salary_basis);if(module.value==='recruitment'){draft.value.salary_pricing??=['annual_salary_rate','monthly_salary_multiple'].includes(row.service_fee_type);draft.value.salary_period??=row.service_fee_type==='annual_salary_rate'?'annual':'monthly';const multiple=draft.value.salary_multiplier??(row.service_fee_type==='annual_salary_rate'&&row.service_fee_rate!=null?Number(row.service_fee_rate)/100:row.service_fee_multiplier);draft.value.salary_multiplier=multiple==null?undefined:Number(multiple);for(const price of draft.value.rates){price.unit='人';price.quantity??=row.headcount_min??row.headcount_max??undefined}if(draft.value.salary_pricing)initializeSalaryGroups(draft.value)}draft.value.settlement.payments=draft.value.settlement.payments.map(payment=>({...payment,amount:Number(payment.amount)}));draft.value.aggregate_version=row.aggregate_version;draft.value.aggregate_children=row.payload.aggregate_children!==false;draft.value.fixed_totals=[];draft.value.adjusted_totals=[];draft.value.has_overtime=false;baseline=JSON.stringify(draft.value);clearFieldSearch();editVisible.value=true}
+let editRequest
+function cancelEditRequest(){
+  editRequest?.abort()
+  editRequest=null
+}
+onBeforeUnmount(cancelEditRequest)
+watch(module,cancelEditRequest)
+async function edit(row){
+  cancelEditRequest()
+  if(row.id&&!row.billed_by_parent&&!Object.hasOwn(row,'payment_plan_statement_totals')
+      &&(row.settlement_mode||row.payload?.settlement?.payment_method||'individual')==='individual'){
+    // 列表行不含当前有效对账单金额，打开时和付款记录一起读取，避免按项目原价填计划。
+    const request=editRequest=new AbortController()
+    try{
+      const current=await api.get(`/business-finance/${module.value}/project/${row.id}`,{signal:request.signal})
+      if(request.signal.aborted)return
+      row={...row,...current}
+    }catch(error){
+      if(!request.signal.aborted)ElMessage.error(getLocalizedErrorMessage(error,'价格与付款加载失败'))
+      return
+    }finally{if(editRequest===request)editRequest=null}
+  }
+  populateEditor(row)
+}
+function populateEditor(row){Object.assign(childPaymentState,{dirty:false,busy:false});editing.value=row;draft.value=JSON.parse(JSON.stringify(row.payload));Object.assign(draft.value,businessPaymentForm(row.payload.payment_registration));for(const price of draft.value.rates){price.taxPrices=taxPriceForm(price.tax_prices);if(price.tax_prices==null&&draft.value.settlement.tax_basis!=='legacy')price.taxPrices[draft.value.settlement.tax_basis==='incl_tax'?'unitPriceInclTax':'unitPriceExclTax']=price.amount==null?undefined:Number(price.amount);price.amount=price.amount==null?undefined:Number(price.amount);price.quantity=price.quantity==null?undefined:Number(price.quantity)}draft.value.salary_basis=draft.value.salary_basis==null?undefined:Number(draft.value.salary_basis);if(module.value==='recruitment'){draft.value.salary_pricing??=['annual_salary_rate','monthly_salary_multiple'].includes(row.service_fee_type);draft.value.salary_period??=row.service_fee_type==='annual_salary_rate'?'annual':'monthly';const multiple=draft.value.salary_multiplier??(row.service_fee_type==='annual_salary_rate'&&row.service_fee_rate!=null?Number(row.service_fee_rate)/100:row.service_fee_multiplier);draft.value.salary_multiplier=multiple==null?undefined:Number(multiple);for(const price of draft.value.rates){price.unit='人';price.quantity??=row.headcount_min??row.headcount_max??undefined}if(draft.value.salary_pricing)initializeSalaryGroups(draft.value)}draft.value.settlement.payments=draft.value.settlement.payments.map(payment=>({...payment,amount:Number(payment.amount)}));draft.value.aggregate_version=row.aggregate_version;draft.value.aggregate_children=row.payload.aggregate_children!==false;draft.value.fixed_totals=[];draft.value.adjusted_totals=[];draft.value.has_overtime=false;baseline=JSON.stringify(draft.value);clearFieldSearch();editVisible.value=true}
 const aggregating=computed(()=>module.value==='annotation'&&draft.value.aggregate_children!==false&&(editing.value?.children||[]).some(row=>row.client_id===editing.value.client_id&&row.sub_client_id===editing.value.sub_client_id))
 const aggregateChildren=computed(()=>aggregating.value?(editing.value.children||[]).filter(row=>row.client_id===editing.value.client_id&&row.sub_client_id===editing.value.sub_client_id):null)
 function rateTotal(price,basis,model){return businessAmounts({...model,rates:[{...price,taxPrices:taxPriceForm(price.tax_prices)}],settlement_adjustments:[]},basis)}

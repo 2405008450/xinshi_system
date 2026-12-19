@@ -336,7 +336,7 @@ function canRegisterOpenedChat(key){
 }
 function registerOpenedChat(key){if(state.taskbarAppearance==='open'&&!hasTaskbar(key))minimizedTasks.minimize(key,false,false)}
 
-const openChat = ({ projectId, projectType = 'translation', title = '', subtitle = '', messageId = '', projectStatus = '', allowDuplicate = false, syncSidebar = false, deletionProtected = false }) => {
+const openChat = ({ projectId, projectType = 'translation', title = '', subtitle = '', messageId = '', threadNoticeId = '', projectStatus = '', allowDuplicate = false, syncSidebar = false, deletionProtected = false }) => {
   if (!projectId) return null
   // 在响应式目录刷新之前取消等待中的默认会话跳转。
   window.dispatchEvent(new CustomEvent('chat-conversation-opening', { detail: { projectType, projectId: String(projectId) } }))
@@ -359,6 +359,7 @@ const openChat = ({ projectId, projectType = 'translation', title = '', subtitle
     const restoredTask=openingTiledSessions?null:minimizedTasks.restoreContaining(existing.key)
     if(deletionProtected)existing.deletionProtected=true
     if (messageId) {
+      existing.threadNoticeId = threadNoticeId
       existing.targetMessageId = messageId
       existing.targetMessageSeq = ++targetMessageSequence
     }
@@ -390,6 +391,7 @@ const openChat = ({ projectId, projectType = 'translation', title = '', subtitle
     deletionProtected,
     accessConfirmed: false,
     projectStatus,
+    threadNoticeId,
     targetMessageId: messageId,
     targetMessageSeq: messageId ? ++targetMessageSequence : 0,
     title: title || (needsMeta ? '正在加载项目信息…' : '项目沟通'),

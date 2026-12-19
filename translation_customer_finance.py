@@ -1120,6 +1120,11 @@ def read(db, project_id, *, invoice_only=False):
         # 发票自身的并发版本仍由 translation_project_invoices 根据实时状态生成。
         return {**result,'payment':{'version':None}}
     attach_settlement_tax_overrides(db, project, result['item'])
+    from payment_plan_storage import translation_scope
+    statement,_,projection=translation_scope(db,project)
+    result['item']['payment_plan_statement_totals']=statement
+    if projection:
+        result['item']['payment_confirmation']={**result['item']['payment_confirmation'],**projection}
     from client_primary_managers import attach_finance_manager_roles
     attach_finance_manager_roles(db,[result['item']])
     from customer_statements import CustomerStatementPreference
@@ -1129,7 +1134,7 @@ def read(db, project_id, *, invoice_only=False):
         result['item']['customer_preference_revision']=preference.revision if preference else 0
     result['document_consistency_review'] = getattr(project, 'document_consistency_review', None)
     from translation_payment_service import read as read_payments
-    result['payment']=read_payments(db,project)
+    result['payment']=read_payments(db,project,plan_projection=projection)
     result['reference_prices']=rates.library(db,client_id) if client_id else {'ready':rates.ready(db),'items':[],'version':''}
     if client_id and project.sub_client_id:
         result['sub_client_reference_prices'] = rates.library(db, client_id, project.sub_client_id)

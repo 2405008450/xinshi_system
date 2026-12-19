@@ -3814,6 +3814,14 @@ client_name_mode 支持 full/short/hidden，默认full；hidden_columns 兼容�
 ### finance_payment_screenshot（四类项目共用的付款截图）
 id UUID 主键，account 收款账户代码，draft_key 在编时等于账户代码且唯一，确认后为空。content 长期业务截图引用与备注，results 按截图 UUID 保存 PaddleOCR 文本，revision 防止覆盖其他人的编辑。created_by、created_at 为创建人 UUID 和创建时间，confirmed_by、confirmed_name、confirmed_at 为确认人 UUID、姓名快照和确认时间。时间为带时区时间，接口按 UTC+8。按 account、confirmed_at 索引查询历史。
 
+内部财务群子会话使用 `finance_payment_screenshot.results._incoming_threads`，按凭证、图片及流水标识保存交易快照、群消息关联、参与人和子会话回复。群成员权限按讨论服务校验，财务凭证接口不返回讨论内容。群内 @ 沿用讨论提及，铃铛通知 `incoming_thread` 按群首条消息的客户端 UUID 定位。子会话回复中的 `notice_ids` 按接收人 ID 保存各自的通知 ID，接口只返回当前用户的 `notice_id`，供点击通知时定位具体回复。未保存此映射的历史通知仍定位到原子会话。流水 `delivery.thread_ref`、`thread_owners` 关联讨论及参与的客户主负责人，`delivery.final` 记录最终负责人、实际填写人、说明与 +08:00 时间。确认负责不生成收款。
+
+进账核对通知沿用 `results._incoming[].delivery` 保存分派记录。`client` 为唯一命中的客户或子客户 ID，`fingerprint` 关联原流水，`managers` 按客户经理账号 ID 保存姓名，`sent_at` 为首次发送时间，`notes` 记录行政部说明，`events` 记录查看、回执、进入匹配、结果及实际操作人和对应客户经理。业务时间使用带 +08:00 的 ISO 字符串。只向当前仍有归属的接收人、赵震锋和 Ethan 开放待核明细。行政部在原核对列表查看处理进度。
+
+“客户无项目”和“未匹配结算单元”按截图和主负责人合并通知，分派时的类别记录在 `delivery.status`。核实为新系统以前的项目后，`results._incoming[].legacy_project` 保存必填说明，`reviewer_id`、`reviewer`、`reviewed_at` 记录实际核实人及时间，不生成付款关联。
+
+`app_notification.notification_type=incoming_review` 进入会话铃铛。`related_entity_id` 为截图 UUID，通知主键按截图、客户经理和接收人生成，赵震锋接收每位经理的副本。同图补充说明更新原通知、重新提醒，查看与回执分别记录，不代替人工匹配。
+
 ### 2026-12-17 财务须知
 
 - 笔译、口译、标注、招聘在财务管理中共用一套栏目。接口 `/project-notices/finance/*` 要求 `projects:read`，维护栏目、正文和附件还需 `projects:write`。

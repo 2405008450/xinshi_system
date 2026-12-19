@@ -30,6 +30,8 @@
               <button type="button" class="chat-optimistic-action is-muted" @click="removeOptimisticMessage(message)">移除</button>
             </span>
             </div>
+            <el-button v-if="roomTitle.trim()===financeRoom&&message.content?.includes('【进账核对】')" link type="primary"
+              @click="showFinanceThread(projectId,String(message.id))">进入子会话</el-button>
             <ChatMessageActions :message="message" :current-user-id="currentUserId" :stats="messageInteractions.stats[message.id]" :load-readers="messageInteractions.loadReaders" :views-available="messageInteractions.viewsAvailable.value" @acknowledge="acknowledge" @reply="quoteMessage" @references="(id,event)=>references.open(id,event)" />
           </template>
         </article>
@@ -51,6 +53,7 @@
   </section>
 </template>
 <script setup>
+import {showFinanceThread,financeRoom} from '@/utils/financeThreads'
 import ChatLocalPreview from '@/components/chat/ChatLocalPreview.vue'
 import { useChatLocal, useNetworkReplay } from '@/composables/useChatLocal'
 import ChatUnreadDivider from './ChatUnreadDivider.vue'

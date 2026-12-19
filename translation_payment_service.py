@@ -110,7 +110,7 @@ def confirmation_fields(row):
     }
 
 
-def read(db, project):
+def read(db, project, *, plan_projection=None):
     finance = db.query(FinanceRecord).filter_by(project_id=project.id).first()
     rows = sorted(finance.payments, key=lambda row: row.stage_no) if finance else []
     if any(row.stage_no != index for index, row in enumerate(rows, 1)):
@@ -118,6 +118,10 @@ def read(db, project):
         stages = {'deposit': 0, 'mid': 1, 'final': 2}
         rows.sort(key=lambda row: (stages.get(row.stage_type, 3), row.stage_no, str(row.id)))
     confirmation=confirmations.read(db,project.id)
+    if plan_projection is None:
+        from payment_plan_storage import translation_scope
+        _, _, plan_projection=translation_scope(db,project)
+    confirmation.update(plan_projection)
     positions={key:index for index,key in enumerate(confirmation.get('payment_detail_order',[]))}
     if positions:
         rows.sort(key=lambda row: positions.get(str(row.id),len(positions)))
@@ -145,6 +149,7 @@ def read(db, project):
 
 def _sync_confirmation(db,project,payments,actor_id,confirmation=None,cleared_payments=None,detail_proofs=None,payment_details_before=None,payment_details_after=None,detail_matches=None):
     current=confirmations.read(db,project.id)
+    current.pop('payment_plan',None)
     desired=confirmation or PaymentConfirmationWrite(**current)
     if not (desired.is_paid and desired.payment_option=='full'):
         actual=[row for row in payments if row.actual_amount is not None and row.actual_amount>0]
@@ -167,6 +172,11 @@ def save(db, project, payments, version, actor_id, confirmation=None):
         # 只有服务器确实无付款数据时才允许；新登记的付款仍受版本保护。
         if not current['payments'] and confirmations.already_cleared(confirmation,current['confirmation']):return current
         raise HTTPException(409, '付款情况已被修改，请重新打开后编辑')
+    if confirmations.only_plan(confirmation) or current['confirmation'].get('incoming_matched'):
+        if confirmation is None:
+            raise HTTPException(409,'已通过进账核对登记，请在进账核对中调整')
+        confirmations.save(db,project.id,confirmation,actor_id)
+        return read(db,project)
     from translation_settlement_number import apply as issue_settlement_numbers
     issue_settlement_numbers(db,project.id)
     cleared_payments=None

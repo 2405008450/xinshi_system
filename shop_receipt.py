@@ -39,6 +39,17 @@ def parse_shop(table):
                shop_evidence={key: [dict(line=n, text=t) for n, t in items] for key, items in evidence.items()})
     if at:
         row['at'] = at
+    elif not any(value for _, value in times):
+        # 只展示交易时间标签附近的残片，支付时间、订单号、其他日期不得代替交易时间。
+        fragments = []
+        for i, (_, text) in enumerate(lines):
+            match = re.fullmatch(r'交易时[间問问間]?\s*:?\s*(.*)', text)
+            if not match:
+                continue
+            value = match[1] or (lines[i+1][1] if i+1 < len(lines) else '')
+            if re.match(r'^(?:20\d{2}[-年./]|\d{1,2}[:时])', value):
+                fragments.append(value)
+        row['ocr_time_text'] = ' / '.join(fragments)
     if any(len(items) > 1 for items in (titles, actuals, times, statuses)):
         issue = '识别到多组明细，请每张截图保留一笔交易'
     elif (statuses and _single(statuses) not in _SUCCESS) or any(
@@ -53,7 +64,8 @@ def parse_shop(table):
     elif actuals and payment != actual:
         issue = '支付金额与用户实付金额不一致'
     elif not at:
-        issue = '交易时间缺失、无效或晚于当前时间'
+        issue = ('交易时间未通过校验，请对照原图核实日期和时分秒'
+                 if _single(times) or row.get('ocr_time_text') else '未识别到交易时间，请对照原图补充')
     else:
         row.update(amount=payment, fingerprint=sha256(f'{payer}|{at}|{payment}'.encode()).hexdigest())
         yield row

@@ -5,6 +5,7 @@ import re
 from boc_receipt import _rows
 from icbc_receipt import _right, _time
 from receipt_amount import amount as parse_amount
+from receipt_payer import payer_prefix
 
 
 def _payer(rows):
@@ -22,7 +23,8 @@ def _payer(rows):
     name = ''.join(''.join(parts).split())
     # 被遮挡的姓名仍可在原表核实，但不可作为完整客户名登记。
     if (name in ('查看名称','未填写','暂无','查看详情') or not re.search(r'[一-鿿a-zA-Z]', name)
-            or re.search(r'\*|\.{2}|[•●□█�]', name)):
+            or re.search(r'[*•●□█�]', name)
+            or (re.search(r'\.{2}|…', name) and not payer_prefix(name))):
         return ''
     return name
 
@@ -52,6 +54,8 @@ def parse_abc(table):
                   abc_evidence=dict(amount=raw,time=stamp))
     if at:
         result['at'] = at
+    elif len(times)>1:
+        result['ocr_time_text'] = ' / '.join(value for _, value in times if value)
     # 农行仅写「交易金额」，不从余额、附言或其他数字推断付款方向。
     if any(len(values)>1 for values in (amounts,times,accounts,_right(lines,('对方户名',)))):
         issue = '请仅保留一笔交易明细'

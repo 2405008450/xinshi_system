@@ -61,14 +61,78 @@ def _current(option, occupied, code):
     if not new:
         return option
     received = Decimal(option['received']) + sum(Decimal(r['amount']) for r in new)
-    return dict(option, paid=True, received=format(received,'.2f'),
-                remaining=format(max(0, Decimal(option['amount'])-received),'.2f'),
-                full=option['full'] or any(r.get('stage','full') in ('full','final') for r in new),
-                has_progress=True, deposit_currency=code,
-                prior_at=max([option.get('prior_at') or '', *[r['at'] for r in new]]))
+    current = dict(option, paid=True, received=format(received,'.2f'),
+                   remaining=format(max(0, Decimal(option['amount'])-received),'.2f'),
+                   full=option['full'] or any(r.get('stage','full') in ('full','final') for r in new),
+                   has_progress=True, deposit_currency=code,
+                   prior_at=max([option.get('prior_at') or '', *[r['at'] for r in new]]))
+    if all(r['target'].get('plan_stage') == 'deposit' for r in new):
+        current['has_progress'] = option.get('has_progress',False)
+        for key in ('deposit_amount','incoming_deposit_amount'):
+            current[key] = format(Decimal(option.get(key) or 0)+received-Decimal(option['received']),'.2f')
+        current['prior_received'] = current['received']
+    return current
 
 
-def ranked_matches(row, options, previous, *, require_unique=False):
+def _plan_hits(row, option, active, amount, remaining, schedule):
+    """计划按阶段和中期款序号占用。同图尚未写库的前一笔也占用对应期次。"""
+    code = row.get('currency') or 'CNY'
+    used = {(r['target'].get('plan_stage') or r.get('stage','full'), r['target'].get('mid_no'))
+            for r in active}
+    # 未出单时先收款，出单后 key 会变化。仅认可已带入当前有效单、母订单集合不变的原流水。
+    previous_keys = {p['target']['key'] for p in active if option.get('board') and not p['target'].get('board')
+                     and p['target'].get('key') and p.get('fingerprint')
+                     and p['target'].get('module') == option.get('module')
+                     and set(p['target']['roots']) == set(option['roots'])
+                     and p.get('account','gz_gf')+':'+p['fingerprint'] in schedule.get('projected',())}
+    allowed_keys = previous_keys | {option['key']}
+    # 撤销前期收款后，尾款暂按部分收款展示。补回原流水时允许恢复先后顺序。
+    restores_tail = any(p['target'].get('plan_stage') == 'final' and p.get('stage') == 'mid'
+                        and p['at'] > row['at'] for p in active)
+    hits = []
+    for item in schedule['items']:
+        stage, number = item['stage'], item['mid_no']
+        if item['paid'] or (stage,number) in used or Decimal(item['amount']) != amount:
+            continue
+        review = schedule['warning']
+        if (option.get('deposit_currency', code) != code
+                or any(p['target'].get('key') not in allowed_keys or (p.get('currency') or 'CNY') != code
+                       or p.get('stage', 'full') in ('full','final') for p in active)):
+            review = '已有收款所属单元或币种不同，请人工核实'
+        elif not restores_tail and option.get('prior_at') and (
+                datetime.fromisoformat(option['prior_at']) > datetime.fromisoformat(row['at'])):
+            review = '已收款的交易先后顺序需人工核实'
+        elif stage == 'final' and amount != remaining:
+            review = review or '尾款命中付款计划，但前期款尚未收齐或与实收不符，请人工核实'
+        elif stage in ('mid','deposit') and (amount > remaining or amount == remaining and not restores_tail):
+            review = review or '本期金额达到或超过有效待收，请人工核实'
+        elif stage == 'deposit' and option['paid'] and not restores_tail:
+            review = review or '该结算单元已有付款登记，请人工核实定金'
+        elif not Decimal(option['received']) and (option['paid'] or active):
+            review = review or '已有付款登记，保留原记录，请人工核实'
+        target = {k:v for k,v in option.items() if k != '_pricing'}
+        target.update(match_basis=item['label'], plan_stage=stage, matched_stage=stage,
+                      remaining_after=format(max(0,remaining-amount),'.2f'))
+        if number:
+            target['mid_no'] = number
+            if item.get('payment_id'):
+                target['mid_payment_id'] = item['payment_id']
+        if stage == 'final':
+            target['prior_incoming'] = format(sum((Decimal(p['amount']) for p in active), Decimal(0)),'.2f')
+            if previous_keys:
+                target['prior_unbilled'] = sorted(previous_keys)
+        hits.append((target,review))
+    return hits
+
+
+def eligible_at(row, original, at=None):
+    """交易仅有日期时不自动采用同日来单。核对结果说明复用同一时间条件。"""
+    day = row['at'][:10]
+    return not (original['date'] > day or row.get('date_only') and original['date'] == day
+                or original['created'] and datetime.fromisoformat(original['created']) > (at or datetime.fromisoformat(row['at'])))
+
+
+def ranked_matches(row, options, previous, *, require_unique=False, manual=False):
     """按层挑选可登记的款项。差额只用同币种的实收，预定付款不冲减应收。"""
     from incoming_payments import prior_match, PROGRESS_REVIEW
     amount = Decimal(row['amount'])
@@ -79,10 +143,9 @@ def ranked_matches(row, options, previous, *, require_unique=False):
         if payment.get('target') and not payment.get('excluded'):
             for root in payment['target']['roots']:
                 by_root[root].append(payment)
-    choices, skipped = defaultdict(list), []
+    choices, skipped, installments = defaultdict(list), [], []
     for original in options:
-        if (original['date'] > row['at'][:10] or row.get('date_only') and original['date'] == row['at'][:10]
-                or original['created'] and datetime.fromisoformat(original['created']) > at):
+        if not eligible_at(row, original, at):
             continue
         occupied = list({id(p):p for root in original['roots'] for p in by_root.get(root, ())}.values())
         option = _current(original, occupied, code)
@@ -90,13 +153,24 @@ def ranked_matches(row, options, previous, *, require_unique=False):
         received = Decimal(option.get('received') or '0')
         if due <= 0 or amount <= 0:
             continue
-        hit = _hit(option.get('_pricing', {}), due, received, amount, occupied)
+        prices = option.get('_pricing', {})
+        schedule = prices.get('schedule')
+        active = [p for p in occupied if not p.get('registered_link')]
+        remaining = due-received
+        if schedule and not option.get('full') and remaining > 0 and received >= 0:
+            if any(item['stage'] != 'full' and Decimal(item['amount']) == amount for item in schedule['items']):
+                hits = _plan_hits(row, option, active, amount, remaining, schedule)
+                if hits:
+                    installments.extend(hits)
+                else:
+                    # 已收期次不能再按同额项目、小计或差额重复收款。
+                    skipped.append((0, {k:v for k,v in option.items() if k != '_pricing'}))
+                continue
+        hit = _hit(prices, due, received, amount, occupied)
         if not hit:
             continue
         level, basis, root, number = hit
         target = {k:v for k,v in option.items() if k != '_pricing'}
-        remaining = due-received
-        active = [p for p in occupied if not p.get('registered_link')]
         if (option.get('full') or remaining <= 0 or received < 0
                 or any(p['target']['key'] != option['key'] or (p.get('currency') or 'CNY') != code
                        or p.get('stage', 'full') in ('full','final') for p in active)):
@@ -131,6 +205,10 @@ def ranked_matches(row, options, previous, *, require_unique=False):
             if basis == '结算单元应收合计':
                 basis = '已填项目小计'
         if '_pricing' in option:
+            if schedule and not schedule['warning'] and any(
+                    item['stage'] == 'full' and Decimal(item['amount']) == amount for item in schedule['items']):
+                target['plan_stage'] = 'full'
+                basis = '付款计划 · 一次性付款'
             target.update(match_level=level, match_basis=basis, matched_stage=stage,
                           remaining_after=format(max(0,remaining-amount),'.2f'))
             if root:
@@ -139,6 +217,13 @@ def ranked_matches(row, options, previous, *, require_unique=False):
                 # 以后撤销前一笔时，尾款不能独自维持整单已付状态。
                 target['prior_incoming'] = format(sum((Decimal(p['amount']) for p in active), Decimal(0)), '.2f')
         choices[level + (6 if option.get('missing_projects') else 0)].append((target,review))
+    if installments or any(o.get('plan_stage') for group in choices.values() for o,_ in group):
+        candidates = installments + [hit for group in choices.values() for hit in group]
+        possible = [target for target,_ in candidates]
+        if len(candidates) > 1 and not manual:
+            return [], possible, '同金额命中多个付款期次或结算单元，请人工选择'
+        available = [target for target,reason in candidates if not reason]
+        return available, possible, '' if available else candidates[0][1]
     if not choices:
         return [], [o for _,o in skipped], ''
     level = min(choices)

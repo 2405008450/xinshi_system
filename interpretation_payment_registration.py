@@ -13,8 +13,8 @@ class PaymentConfirm(BaseModel):
     payment_id: UUID | None = None
 
 
-def prepare(payload, before, billing):
-    apply_registration(payload, billing)
+def prepare(payload, before, billing, *, plan_totals=None):
+    apply_registration(payload, billing, before, plan_totals=plan_totals)
     current = payload['payment_registration']
     previous = registration(before)
     known = {str(row.get('id')): row for row in previous['payments'] if row.get('id')}

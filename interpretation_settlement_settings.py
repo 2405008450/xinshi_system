@@ -86,36 +86,60 @@ def project_month(project,payload,module):
     return month(project,payload)
 
 
+def preload_settings(db, module, client_ids, *, extra=None):
+    """按客户批量取本模块及共用设置，只读取需要的 JSON 字段。"""
+    model = _finance().InterpretationCustomerFinance
+    cache = db.info.setdefault('oral_settlement_settings_cache', {})
+    keys = {module: KEY if module=='interpretation' else '_'+module+'_settlement_settings',
+            'all': '_all_settlement_settings'}
+    ids = {uid for uid in client_ids if uid}
+    if not ids:
+        return {}
+    columns = [model.payload[key] for key in keys.values()]
+    if extra:
+        columns.append(model.payload[extra])
+    data = {uid:fields for uid,*fields in db.query(model.client_id,*columns).filter(model.client_id.in_(ids))}
+    for uid in ids:
+        for i, scope in enumerate(keys):
+            value = data[uid][i] if uid in data else None
+            cache.setdefault((scope,uid),value or {'customer':{},'sub_clients':{},'parties':{}})
+    return {uid:fields[-1] or {} for uid,fields in data.items()} if extra else {}
+
+
+def preload_groups(db, module, client_ids):
+    """列表可能只含部分项目，按涉及的客户取齐同月同期的母客户项目。"""
+    import business_finance as business
+    from interpretation_models import InterpretationProject
+    cache = db.info.setdefault('financial_group_defaults', {})
+    missing = {uid for uid in client_ids if uid and (module,uid) not in cache}
+    if not missing:
+        return
+    model = InterpretationProject if module=='interpretation' else business.source.MODELS[module]
+    projects = db.query(model).filter(model.client_id.in_(missing),model.sub_client_id.is_(None)).all()
+    stored = (_finance().finance_records(db,projects,True)[0] if module=='interpretation'
+              else business.raw_records(db,module,projects))
+    groups = {uid:{} for uid in missing}
+    for project in projects:
+        record = stored.get(project.id)
+        value = (record.payload if module=='interpretation' else record) if record else {}
+        setting = value.get('settlement') or {}
+        if value.get('_settlement_mode_explicit') and setting.get('payment_method')!='monthly':
+            continue
+        if setting.get('payment_method') in ('special','sub_client') or setting.get('payment_status')=='full':
+            continue
+        slot = (project_month(project,value,module),setting.get('period_number'))
+        counts = groups[project.client_id]
+        counts[slot] = counts.get(slot,0)+1
+    cache.update({(module,uid):counts for uid,counts in groups.items()})
+
+
 def grouped_default(db,project,payload,module):
     """无明确模式时，同客户同月同期的未结清项目按多单合并；明确设置优先。"""
-    from models import SubClient
-    from sqlalchemy import func
-    import business_finance as business
-    finance=_finance()
-    from interpretation_models import InterpretationProject
-    Model=InterpretationProject if module=='interpretation' else business.source.MODELS[module]
     client_id=project.client_id or (project.sub_client.parent_client_id if project.sub_client else None)
-    from interpretation_statements import billing_month
-    month=billing_month(project,payload) if module=='interpretation' else business.month(project,payload)
+    preload_groups(db,module,[client_id])
     period=(payload.get('settlement') or {}).get('period_number')
-    cache=db.info.setdefault('financial_group_defaults',{})
-    cache_key=(module,client_id)
-    if cache_key not in cache:
-        candidates=db.query(Model).outerjoin(SubClient,Model.sub_client_id==SubClient.id).filter(func.coalesce(Model.client_id,SubClient.parent_client_id)==client_id).all()
-        stored_values=finance.finance_records(db,candidates,True)[0] if module=='interpretation' else business.raw_records(db,module,candidates)
-        counts={}
-        for other in candidates:
-            if other.sub_client_id:continue
-            stored=stored_values.get(other.id)
-            value=(stored.payload if module=='interpretation' else stored) if stored else {}
-            setting=value.get('settlement') or {}
-            if value.get('_settlement_mode_explicit') and setting.get('payment_method')!='monthly':continue
-            if setting.get('payment_method') in ('special','sub_client') or setting.get('payment_status')=='full':continue
-            other_month=billing_month(other,value) if module=='interpretation' else business.month(other,value)
-            slot=(other_month,setting.get('period_number'))
-            counts[slot]=counts.get(slot,0)+1
-        cache[cache_key]=counts
-    count=cache[cache_key].get((month,period),0)
+    slot=(project_month(project,payload,module),period)
+    count=db.info['financial_group_defaults'].get((module,client_id),{}).get(slot,0)
     return 'monthly' if count>1 else 'individual'
 
 

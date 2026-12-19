@@ -29,7 +29,11 @@ def state(db,client_id):
 def rows(db,client_id):
     from customer_annotation_rates import CustomerAnnotationRate
     overrides=state(db,client_id)
-    result=[row for row in db.query(CustomerAnnotationRate).filter_by(client_id=client_id).all() if str(row.id) not in overrides]
+    return merge_rows(client_id,db.query(CustomerAnnotationRate).filter_by(client_id=client_id).all(),overrides)
+
+
+def merge_rows(client_id, base, overrides):
+    result=[row for row in base if str(row.id) not in overrides]
     for value in overrides.values():
         if value.get('deleted'):continue
         data=deepcopy(value)

@@ -38,9 +38,17 @@ ACCOUNTS = {
              for bank, label in banks},
     '其他账户': {'alipay':'公司（赵震锋）支付宝', 'lulu':'LULU微信', 'shop':'店铺公司微信'},
 }
-router = APIRouter(prefix='/finance-payment-screenshots', tags=['付款截图'])
 write = require_any_permission('projects:write','finance:write')
 read = require_any_permission('projects:read','finance:read','projects:write','finance:write')
+
+
+def require_incoming_department(db=Depends(get_db), user=Depends(read)):
+    if not can_manage_hr(db,user):
+        raise HTTPException(403,'仅行政部可访问进账核对')
+
+
+router = APIRouter(prefix='/finance-payment-screenshots', tags=['付款截图'],
+                   dependencies=[Depends(require_incoming_department)])
 
 
 class Receipt(Base):
@@ -106,8 +114,12 @@ def remove_images(row,user,removed):
             row.results.pop(key,None)
 
 
+def public_results(results):
+    return {k:v for k,v in (results or {}).items() if k!='_incoming_threads'}
+
+
 def serialize(row):
-    return dict(id=str(row.id), revision=row.revision, content=row.content, results=row.results,
+    return dict(id=str(row.id), revision=row.revision, content=row.content, results=public_results(row.results),
                 confirmed_name=row.confirmed_name, confirmed_at=api_time(row.confirmed_at))
 
 
@@ -116,7 +128,9 @@ def index(db=Depends(get_db), user=Depends(read)):
     permissions = set(get_user_permission_codes(db,user.id))
     editable = bool(permissions & {'*','projects:write','finance:write'})
     drafts = {r.account:serialize(r) for r in db.query(Receipt).filter(Receipt.draft_key.isnot(None))}
-    return dict(groups=ACCOUNTS, drafts=drafts, can_write=editable, can_confirm=editable and can_manage_hr(db,user))
+    return dict(groups=ACCOUNTS, drafts=drafts, can_write=editable, can_confirm=editable,
+                can_supervise=(user.username or '').casefold() in {'williamzhao','ethan'},
+                can_review_line=editable and (user.username or '').casefold() in {'williamzhao','lulu','ethan'})
 
 
 @router.get('/{key}')
@@ -278,7 +292,7 @@ def ocr(key:str, uid:UUID, image_id:UUID, revision:int, db=Depends(get_db), user
 
     row = lookup()
     if not force and isinstance(row.results.get(str(image_id)),dict):
-        return row.results
+        return public_results(row.results)
     content = db.query(Blob.content).join(Image,Image.blob_sha256==Blob.sha256).filter(Image.id==image_id).scalar()
     if not content:
         failure('找不到截图')
@@ -303,7 +317,7 @@ def ocr(key:str, uid:UUID, image_id:UUID, revision:int, db=Depends(get_db), user
         lock(db)
     row = lookup(lock=writable)
     if not force and isinstance(row.results.get(str(image_id)),dict):
-        return row.results
+        return public_results(row.results)
     results = {**row.results,str(image_id):table}
     # 历史纯文字凭证按需还原。只读用户仅临时查看，不写入缓存。
     if writable:
@@ -320,9 +334,10 @@ def ocr(key:str, uid:UUID, image_id:UUID, revision:int, db=Depends(get_db), user
         if force:
             row.revision+=1
         archive_ready(row)
+        from incoming_assignments import commit_image
+        commit_image(db,row,image_id,actor=user)
         results = row.results
-        db.commit()
-    return results
+    return public_results(results)
 
 
 @router.post('/{key}/{uid}/match/{image_id}')
@@ -350,8 +365,9 @@ def match_image(key:str, uid:UUID, image_id:UUID, revision:int, db=Depends(get_d
     counts=process(db,user,row,image_id,table,auto=True,reextract=True,match_only=True,audit=audit)
     log_event(row,user,image_id,'匹配',counts=counts,matching=matching_result(row,image_id,True,audit),**audit)
     row.revision+=1
-    db.commit()
-    return row.results
+    from incoming_assignments import commit_image
+    commit_image(db,row,image_id,actor=user)
+    return public_results(row.results)
 
 
 @router.post('/{key}/{uid}/confirm')
@@ -605,13 +621,26 @@ def _legacy_remarks(db,rows):
                 and entry.get('account') in ('gz_gf','sh_gf','sz_pa_web','sz_pa_mobile')
                 and entry.get('reason') in ('请核实收支列及金额','请核对表头、交易时间、币种及收入金额',
                                             '请核实平安手机流水的账号、币种和收入金额'))
+    def needs_fragments(entry):
+        if (not entry.get('reason') or entry['reason']=='待人工录入流水' or
+                any(entry.get(k) for k in ('target','manual_input','manual_edit','fingerprint','excluded'))):
+            return False
+        evidence = next((entry[k] for k in ('shop_evidence','icbc_evidence','boc_evidence','abc_evidence')
+                         if isinstance(entry.get(k),dict)), {})
+        stamp = evidence.get('time')
+        if isinstance(stamp,list):
+            stamp = any(item.get('text') for item in stamp if isinstance(item,dict))
+        missing_time = not (entry.get('at') or stamp or 'ocr_time_text' in entry)
+        missing_amount = not (has_amount(entry) or entry.get('ocr_income') or evidence or 'ocr_amount_text' in entry)
+        return missing_time or missing_amount
+
     def needs_payer_candidates(entry):
         return (entry.get('payer_review') and entry.get('payer')
                 and not any(entry.get(k) for k in ('target','manual_input','manual_edit','excluded')))
 
     for entry in rows:
         if ('transaction_remark_items' in entry and 'transaction_fields' in entry
-                and not needs_bank_row(entry) and not needs_payer_candidates(entry)):
+                and not needs_bank_row(entry) and not needs_payer_candidates(entry) and not needs_fragments(entry)):
             continue
         line = entry.get('source_line') or entry['line']
         if line<=0:
@@ -655,6 +684,17 @@ def _legacy_remarks(db,rows):
                             if cell.get('ocr_candidates') and clean(cell.get('text')) == clean(e['payer']):
                                 e['payer_candidates'] = list(dict.fromkeys(cell['ocr_candidates']))
                                 break
+                # 旧记录只补展示原文，不改变交易时间、入账金额或核对结果。
+                fragments = [e for e in targets if needs_fragments(e)]
+                if fragments and can_auto_match(account,table):
+                    from icbc_matching import mobile_parser
+                    parser = mobile_parser(account) or parse
+                    evidence = {r['line']:r for r in parser(table)}
+                    for entry in fragments:
+                        source = evidence.get(entry.get('source_line') or entry['line'], {})
+                        for key in ('ocr_time_text','ocr_amount_text','ocr_payer_text'):
+                            if source.get(key):
+                                entry.setdefault(key,source[key])
                 pending = [e for e in targets if needs_bank_row(e)]
                 if pending:
                     parsed = {r['line']:r for r in parse(table)}
@@ -702,6 +742,8 @@ def _summary_status(row):
     reason = row.get('reason') or ''
     if row.get('excluded'):
         return '已剔除'
+    if row.get('legacy_project'):
+        return '新系统以前的项目'
     if row.get('target'):
         if row.get('registered_link') and reason==PENDING:
             return PENDING
@@ -714,7 +756,7 @@ def _summary_status(row):
         return '已取消'
     if row.get('duplicate_payment'):
         return '重复流水'
-    if row.get('amount_review') or row.get('unverified_amount') or row.get('sub_client_review') or row.get('payer_review') or row.get('possible_income'):
+    if row.get('progress_review') or row.get('amount_review') or row.get('unverified_amount') or row.get('sub_client_review') or row.get('payer_review') or row.get('possible_income'):
         return '需人工核对'
     if row.get('account') in PERSONAL and (row.get('fingerprint') or
             any(v for k,v in row.items() if k.endswith('_evidence'))):
@@ -760,8 +802,33 @@ def _unparsed_times(db, rows):
                 missing[uid,image].update(extracted_at=stamp,reason='未识别有效进账，请核对原表')
 
 
+def _saved_incoming(db, user):
+    # 只投影存档流水和图片引用，避免读取整份 OCR 原表、事件历史或实时业务台账。
+    from incoming_payments import KEY
+    from incoming_assignments import decorate_rows
+    rows = []
+    for uid, account, content, entries, replaced in db.query(
+            Receipt.id, Receipt.account, Receipt.content, Receipt.results[KEY], Receipt.results['_replaced']):
+        receipt = str(uid)
+        images = set()
+        for entry in entries or ():
+            images.add(entry['image'])
+            rows.append(dict(entry, receipt=receipt, account=account))
+        for image in screenshots.references(content):
+            if str(image) not in images and str(image) not in (replaced or {}):
+                rows.append(dict(receipt=receipt, account=account, image=str(image), line=0,
+                                 extracted_at=None, reason='待人工录入流水'))
+    decorate_rows(db, rows, user, saved_only=True)
+    for row in rows:
+        _summary_fields(row)
+    return sorted(rows, key=lambda r: (r.get('extracted_at') or '', r['receipt'], r['image'], -r['line']), reverse=True)
+
+
 @router.get('/gz_gf/incoming')
-def incoming(db=Depends(get_db),user=Depends(read),extraction_day:date|None=None,include_overwritten:bool=False):
+def incoming(db=Depends(get_db),user=Depends(read),extraction_day:date|None=None,include_overwritten:bool=False,
+             saved_only:bool=False):
+    if saved_only:
+        return _saved_incoming(db, user)
     from incoming_payments import incoming_display_rows, records, show_duplicate_payments
     rows=[dict(entry) for entry in incoming_display_rows(db)]
     # 只对旧记录取原表推断时间，避免每次刷新都传输全部历史 OCR 结果。
@@ -790,6 +857,8 @@ def incoming(db=Depends(get_db),user=Depends(read),extraction_day:date|None=None
         rows.extend(history)
     _legacy_remarks(db,rows)
     show_duplicate_payments(rows, records(db))
+    from incoming_assignments import decorate_rows
+    decorate_rows(db, rows, user)
     for row in rows:
         _summary_fields(row)
     if day or include_overwritten:
@@ -881,7 +950,8 @@ def edit_receipt_entry(key:str,uid:UUID,image:UUID,line:int,data:ReceiptCorrecti
     receipt=_review_receipt(db,user,uid,key,writing=True)
     values=data.model_dump(exclude={'version','fingerprint'},exclude_none=True)
     edit_entry(db,user,receipt,image,line,version=data.version,fingerprint=data.fingerprint,values=values)
-    db.commit()
+    from incoming_assignments import commit_image
+    commit_image(db,receipt,image,actor=user)
     return dict(revision=receipt.revision)
 
 
@@ -892,7 +962,8 @@ def review_payment(uid:UUID,image:UUID,line:int,data:Review,db=Depends(get_db),u
     receipt=_review_receipt(db,user,uid,key,writing=writing)
     result=review(db,user,receipt,image,line,**data.model_dump())
     if writing:
-        db.commit()
+        from incoming_assignments import commit_image
+        commit_image(db,receipt,image,actor=user)
     return result
 
 
@@ -930,6 +1001,7 @@ def exclude_batch(key:str,uid:UUID,image:UUID,data:BatchExclude,db=Depends(get_d
                         reviewer=user.full_name or user.username,reviewer_id=str(user.id),reviewed_at=removed_at,
                         history=[*r.get('history',[]),old])
         entries[i].pop('duplicate_detected_at',None)
+        entries[i].pop('match_details',None)
         if entries[i].pop('registered_link',None):
             entries[i].pop('match_name',None)
             entries[i].pop('matched_client',None)
@@ -940,7 +1012,8 @@ def exclude_batch(key:str,uid:UUID,image:UUID,data:BatchExclude,db=Depends(get_d
     receipt.revision+=1
     revision=receipt.revision
     refresh(db)
-    db.commit()
+    from incoming_assignments import commit_image
+    commit_image(db,receipt,image,actor=user)
     return dict(removed=len(batch),unmatched=unmatched,revision=revision)
 
 

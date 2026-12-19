@@ -7,11 +7,15 @@
       <div class="report-content-search">
         <el-input v-model="contentKeyword" clearable maxlength="1000" placeholder="搜索全部报告内容：客户、项目、具体任务等；空格分隔多个关键词" aria-label="搜索全部工作报告内容" @keyup.enter="query" />
         <el-button @click="query">查询内容</el-button>
-        <span>在有权查看的已确认报告中跨字段匹配全部关键词。</span>
+        <el-popover title="查询说明" trigger="click" placement="bottom-start" width="min(340px, calc(100vw - 32px))">
+          <template #reference><el-button link type="primary">查询说明</el-button></template>
+          <div>在有权查看的已确认报告中跨字段匹配全部关键词。</div>
+          <div>上周为周一至周日，上个月为完整自然月。</div>
+        </el-popover>
+        <div class="report-actions"><el-date-picker v-model="dates" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期" end-placeholder="结束日期" @change="changeReportDates" /><el-button :disabled="!selectedRows.length" @click="selectedRows.forEach(row=>open(row))">打开所选报告（{{selectedRows.length}}）</el-button><el-switch v-model="parallel" active-text="并排查看" aria-label="并排查看报告" /><el-button v-if="windows.length" @click="windows=[]">关闭全部窗口（{{windows.length}}）</el-button></div>
       </div>
-      <div class="report-date-shortcuts" aria-label="工作报告快捷日期"><el-button v-for="preset in receivedReportDatePresets" :key="preset.key" :type="activeDatePreset===preset.key?'primary':'default'" :plain="activeDatePreset!==preset.key" @click="chooseDatePreset(preset.key)">{{preset.label}}</el-button><span>上周为周一至周日，上个月为完整自然月。</span></div>
+      <div class="report-date-shortcuts" aria-label="工作报告快捷日期"><el-button v-for="preset in receivedReportDatePresets" :key="preset.key" :type="activeDatePreset===preset.key?'primary':'default'" :plain="activeDatePreset!==preset.key" @click="chooseDatePreset(preset.key)">{{preset.label}}</el-button></div>
       <p v-if="appliedContentKeyword" class="department-group-note">匹配内容显示在对应报告下方；点击匹配内容或“打开报告窗口”可定位。日期范围由上方快捷键或日期框控制。</p>
-      <div class="report-actions"><el-date-picker v-model="dates" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期" end-placeholder="结束日期" @change="changeReportDates" /><el-button :disabled="!selectedRows.length" @click="selectedRows.forEach(row=>open(row))">打开所选报告（{{selectedRows.length}}）</el-button><el-switch v-model="parallel" active-text="并排查看" aria-label="并排查看报告" /><el-button v-if="windows.length" @click="windows=[]">关闭全部窗口（{{windows.length}}）</el-button></div>
       <el-alert v-if="error" :title="error" type="error" :closable="false" />
       <el-alert v-if="idleOverLimitCount" :title="`当前范围内有 ${idleOverLimitCount} 份报告的每日休息时间超过 60 分钟`" type="error" show-icon :closable="false" class="report-idle-warning" />
       <div v-loading="loading" class="report-department-groups">
@@ -120,12 +124,13 @@ onMounted(async()=>{window.addEventListener('work-report-lunch-changed',queueRef
 const stopUpdates=subscribe('daily_report_updated',queueRefresh)
 onBeforeUnmount(()=>{window.removeEventListener('work-report-lunch-changed',queueRefresh);window.removeEventListener('focus',resumeRefresh);document.removeEventListener('visibilitychange',resumeRefresh);stopUpdates();sequence++;controller?.abort();clearTimeout(timer);clearTimeout(refreshTimer)})
 </script>
-<style scoped>.received-reports{display:flex;flex-direction:column;gap:14px}.filters,.report-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.filters>.el-input{width:280px}.filters>.el-select{width:180px}.report-actions{margin-bottom:14px}.report-actions :deep(.el-date-editor){max-width:100%}.report-detail{max-height:560px;min-height:80px;overflow-y:auto}.received-reports :deep(.el-pagination){margin-top:14px}</style>
+<style scoped>.received-reports{display:flex;flex-direction:column;gap:14px}.filters,.report-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.filters>.el-input{width:280px}.filters>.el-select{width:180px}.report-actions{margin-left:auto;justify-content:flex-end;max-width:100%}.report-actions :deep(.el-date-editor){flex:0 1 280px;min-width:0;max-width:100%}.report-detail{max-height:560px;min-height:80px;overflow-y:auto}.received-reports :deep(.el-pagination){margin-top:14px}</style>
 
 <style scoped>
 .missing-count{margin-left:6px;color:#dc2626;font-size:16px;font-weight:700}
-.report-content-search{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px}.report-content-search>.el-input{width:min(620px,100%)}.report-content-search>span{font-size:13px;color:#64748b}
-.report-date-shortcuts{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px}.report-date-shortcuts .el-button+.el-button{margin-left:0}.report-date-shortcuts span{color:#64748b;font-size:13px}
+.report-content-search{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px}.report-content-search>.el-input{flex:1 1 240px;max-width:620px;min-width:min(240px,100%)}.report-content-search>.el-button+.el-button{margin-left:0}
+@media(max-width:480px){.report-content-search>.el-input{flex-basis:100%}}
+.report-date-shortcuts{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px}.report-date-shortcuts .el-button+.el-button{margin-left:0}
 .report-department-group{margin-bottom:20px}.department-group-heading{display:flex;align-items:center;gap:14px;padding:12px 14px;background:#f1f5f9;border:1px solid #dbe3ed;border-bottom:0;border-radius:6px 6px 0 0}.department-group-heading strong{font-size:16px;color:#1e293b}.department-group-heading span,.department-group-note{font-size:13px;color:#64748b}.department-group-note{margin:0 0 12px}
 .idle-danger{color:#b91c1c;font-weight:700}.report-daily-flags{display:flex;gap:6px;flex-wrap:wrap}.report-idle-warning{margin-bottom:12px}.lunch-work-tag{--el-tag-text-color:#1d4ed8;--el-tag-bg-color:#eff6ff;--el-tag-border-color:#bfdbfe}
 </style>

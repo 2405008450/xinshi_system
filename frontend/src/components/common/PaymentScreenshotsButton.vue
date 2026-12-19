@@ -1,16 +1,24 @@
 <template>
     <div ref="body" v-loading="loading">
-      <el-alert v-if="error" type="error" :title="error" :closable="false"/>
+      <el-alert v-if="error" type="error" :title="error" :closable="false">
+        <el-button link type="primary" :disabled="loading" @click="config.groups?loadEntries():open()">重新加载</el-button>
+      </el-alert>
+      <div v-if="config.groups" class="receipt-actions">
+        <el-button plain type="primary" :loading="querying||paidLoading" :disabled="loading||dispatching"
+          @click="loadEntries(undefined,{live:true})">查询最新匹配情况</el-button>
+        <el-button v-if="config.can_confirm" :loading="dispatching" :disabled="loading||querying||paidLoading"
+          @click="dispatchPending">补发待核通知</el-button>
+        <span>{{liveResults?'已查询当前客户资料和覆盖历史':'当前显示已保存的流水。查询最新匹配情况可查看覆盖历史、当前负责人和同额候选。'}}</span>
+      </div>
       <p v-if="paidLoading">正在查询已付全款记录和同额候选…</p>
       <el-alert v-if="paidError" type="warning" :title="paidError" :closable="false"/>
       <p>四类项目共用，按收款账户长期保存。拖入截图后自动保存并按原表还原，提取完成后自动存档，备注自动保存。</p>
         <el-tabs v-model="group" class="app-secondary-tabs">
           <el-tab-pane v-for="(items,title) in config.groups" :key="title" :label="title" :name="title">
-            <section v-if="title==='公司账户'">
-              <IncomingReview v-bind="shared" :keys="Object.keys(items)" v-on="events">
-                <template #heading><strong>进账汇总</strong></template>
-              </IncomingReview>
-            </section>
+            <details class="receipt-panel incoming-group-summary">
+              <summary>进账汇总</summary>
+              <IncomingReview v-bind="shared" :keys="Object.keys(items)" v-on="events"/>
+            </details>
             <details v-for="a in Object.keys(items).map(k=>accounts[k])" :key="a.key" data-dialog-field-search-group
               @toggle.self="bankToggled(a,$event)">
               <summary data-dialog-field-search-group-title>{{ a.name }}</summary>
@@ -110,6 +118,10 @@
             </details>
           </el-tab-pane>
           <el-tab-pane label="核对汇总" name="summary" lazy>
+            <template v-if="config.can_supervise&&group==='summary'">
+              <el-button v-if="!showAssignments" plain @click="showAssignments=true">查询客户经理待核流水</el-button>
+              <IncomingAssignments v-else @saved="events.saved()"/>
+            </template>
             <IncomingReview v-if="group==='summary'" v-bind="shared" :keys="Object.keys(accounts)" :groups="config.groups" v-on="events" summary/>
           </el-tab-pane>
         </el-tabs>
@@ -121,18 +133,20 @@
           <p v-if="reading" role="status">{{progressLabel(previewId)}}</p>
           <el-alert v-else :title="failure" type="warning" :closable="false"/>
         </div>
-        <IncomingSourceTable v-else-if="table" :table="table" :line-map="lineMap"
+        <IncomingSourceTable v-else-if="table" :table="table" :line-map="lineMap" :focus-line="focusLine"
           :can-confirm="config.can_confirm" :updating="updating" @toggle-line="toggleLine" />
       </div>
     </DraggableFormDialog>
     </div>
 </template>
 <script setup>
+import IncomingAssignments from './IncomingAssignments.vue'
 import IncomingReview from './IncomingReview.vue'
 import IncomingSourceTable from './IncomingSourceTable.vue'
 import '@/styles/secondaryTabs.css'
 import IncomingNoticeGroup from './IncomingNoticeGroup.vue'
 import {ref,computed,onMounted,onBeforeUnmount,provide} from 'vue'
+import {subscribe} from '@/utils/realtimeSocket'
 import {createIncomingMatchQueue} from '@/utils/incomingMatchQueue'
 import {ElMessage,ElMessageBox,ElNotification} from 'element-plus'
 import api from '@/api'
@@ -151,7 +165,7 @@ const matchQueue=createIncomingMatchQueue((...args)=>api.post(...args))
 provide('incomingMatchQueue',matchQueue)
 onBeforeUnmount(matchQueue.reset)
 const paidNotices=ref({}),amountMatches=ref({}),paidLoading=ref(false),paidError=ref('')
-const shared=computed(()=>({entries:entries.value,paidNotices:paidNotices.value,amountMatches:amountMatches.value,accounts:accounts.value,admin:config.value.can_confirm,revision:change.value}))
+const shared=computed(()=>({entries:entries.value,paidNotices:paidNotices.value,amountMatches:amountMatches.value,accounts:accounts.value,admin:config.value.can_confirm,canReviewLine:config.value.can_review_line===true,revision:change.value}))
 const events={preview:showSource,statement:r=>emit('statement',r),price:r=>emit('price',r),refresh:loadEntries,saved:(batch,changedUnit)=>{
   change.value++
   emit('saved')
@@ -165,46 +179,88 @@ const events={preview:showSource,statement:r=>emit('statement',r),price:r=>emit(
     void reloadHistory(a)
   }
 }}
+const showAssignments=ref(false),querying=ref(false),liveResults=ref(false),dispatching=ref(false)
 let seq=0
-let noticeRequest
-onBeforeUnmount(()=>{seq++;noticeRequest?.abort()})
-async function loadPaid(id){
+let noticeRequest, listRequest
+onBeforeUnmount(()=>{visible.value=false;seq++;listRequest?.abort();noticeRequest?.abort()})
+async function loadPaid(){
   noticeRequest?.abort()
   const request=noticeRequest=new AbortController()
   paidLoading.value=true
   paidError.value=''
   try{
     const result=await api.get(base+'/reconciliation/paid-notices',{params:{include_amount:true},signal:request.signal,timeout:120000})
-    if(id===seq&&noticeRequest===request){
+    if(!request.signal.aborted&&noticeRequest===request){
       paidNotices.value=result.paid??result
       amountMatches.value=result.amount_matches??{}
     }
-  }catch(e){if(id===seq&&noticeRequest===request)paidError.value=getLocalizedErrorMessage(e,'已付全款记录和同额候选查询失败，请刷新')}
-  finally{if(id===seq&&noticeRequest===request)paidLoading.value=false}
+  }catch(e){if(!request.signal.aborted&&noticeRequest===request)paidError.value=getLocalizedErrorMessage(e,'已付全款记录和同额候选查询失败，请刷新')}
+  finally{if(!request.signal.aborted&&noticeRequest===request)paidLoading.value=false}
 }
 function refreshPayments(){
   // 付款登记只影响候选和提示，替换流水列表会关闭正在使用的匹配面板。
-  matchQueue.refresh(entries.value)
+  matchQueue.reset()
   change.value++
-  if(entries.value.some(r=>!r.archived_override&&r.fingerprint&&!r.excluded))void loadPaid(seq)
-}
-async function loadEntries(changedUnit){
-  const id=++seq
   noticeRequest?.abort()
+  paidLoading.value=false
   paidNotices.value={}
   amountMatches.value={}
-  paidLoading.value=false
-  paidError.value=''
+  liveResults.value=false
+}
+async function loadEntries(changedUnit,{background=false,live=false}={}){
+  if(background&&listRequest)return
+  listRequest?.abort()
+  const request=listRequest=new AbortController()
+  const id=++seq
+  querying.value=live
+  if(!background){
+    error.value=''
+    noticeRequest?.abort()
+    paidNotices.value={}
+    amountMatches.value={}
+    paidLoading.value=false
+    paidError.value=''
+  }
   try{
-    const list=await api.get(base+'/gz_gf/incoming',{params:{include_overwritten:true},timeout:120000})
+    const list=await api.get(base+'/gz_gf/incoming',{params:live?{include_overwritten:true}:{saved_only:true},timeout:live?120000:30000,signal:request.signal,retry:false})
     if(id===seq){
-      matchQueue.refresh(list,changedUnit)
+      error.value=''
+      if(background&&JSON.stringify(entries.value)===JSON.stringify(list))return
+      if(live||changedUnit)matchQueue.refresh(list,changedUnit)
+      else matchQueue.reset()
       entries.value=list
-      if(list.some(r=>!r.archived_override&&r.fingerprint&&!r.excluded))void loadPaid(id)
+      liveResults.value=live
+      if(live&&list.some(r=>!r.archived_override&&r.fingerprint&&!r.excluded)){
+        void loadPaid()
+      }else{
+        noticeRequest?.abort()
+        paidLoading.value=false
+        paidNotices.value={}
+        amountMatches.value={}
+      }
     }
-  }catch(e){if(id===seq)error.value=getLocalizedErrorMessage(e,'核对记录读取失败')}
+  }catch(e){if(id===seq&&!request.signal.aborted)error.value='进账核对记录加载失败，'+getLocalizedErrorMessage(e,'请重新加载')}
+  finally{if(listRequest===request){listRequest=null;querying.value=false}}
+}
+async function dispatchPending(){
+  if(dispatching.value)return
+  try{await ElMessageBox.confirm('将检查所有账户的待核流水，并向相关负责人补发通知。确认继续？','补发待核通知')}catch{return}
+  dispatching.value=true
+  try{
+    const result=await api.post('/incoming-assignments/dispatch',{}, {timeout:120000,retry:false})
+    if(visible.value){
+      ElMessage.success('已发送 '+result.sent+' 条通知')
+      if(result.updated)await loadEntries()
+    }
+  }catch(e){if(visible.value)ElMessage.warning(getLocalizedErrorMessage(e,'待核流水通知发送失败'))}
+  finally{dispatching.value=false}
 }
 onMounted(open)
+// 仅在收到核对变更时同步已保存结果。连接、重新聚焦及定时器均不发起查询。
+const unsubscribe=subscribe('incoming_assignments_changed',()=>{
+  if(visible.value&&!loading.value)void loadEntries(undefined,{background:true})
+})
+onBeforeUnmount(unsubscribe)
 defineExpose({close,refreshPayments})
 const base='/finance-payment-screenshots'
 const visible=ref(false), loading=ref(false), error=ref(''), config=ref({}), group=ref(''), accounts=ref({}), body=ref()
@@ -219,7 +275,7 @@ async function open(){
   config.value={}
   accounts.value={}
   try{
-    const data=await api.get(base)
+    const data=await api.get(base,{timeout:30000})
     for(const items of Object.values(data.groups))for(const [key,name] of Object.entries(items)){
       const record=data.drafts[key]
       accounts.value[key]={key,name,...blank(),...record,saved:record?.content||''}
@@ -503,8 +559,11 @@ async function restore(key,row,id,signal,force=false,matchOnly=false){
     if(progress.value[id]?.started===started)delete progress.value[id]
   }
 }
-let request
+const focusLine=ref(0)
+let request, sourceSequence=0
 function release(){
+  sourceSequence++
+  focusLine.value=0
   request?.abort()
   if(url.value)URL.revokeObjectURL(url.value)
   url.value=''
@@ -523,19 +582,23 @@ async function toggleLine(r){
   finally{updating.value=false}
 }
 async function showSource(row){
+  const sequence=++sourceSequence
   try{
     const query=sourceTableRequest(row)
     if(!query)throw Error('该记录仅保留原行内容')
     const data=await api.get(query.url,{params:query.params})
-    await preview(row.account,{id:row.receipt,results:{[row.image]:data},snapshot:row.archived_override||row.source_event!=null},row.image)
-  }catch(e){ElMessage.error(getLocalizedErrorMessage(e,'无法读取原图'))}
+    if(sequence!==sourceSequence)return
+    const line=row.archived_override?row.line:row.boc_evidence?.time_line||row.source_line||row.line
+    await preview(row.account,{id:row.receipt,results:{[row.image]:data},snapshot:row.archived_override||row.source_event!=null},row.image,line)
+  }catch(e){if(sequence===sourceSequence)ElMessage.error(getLocalizedErrorMessage(e,'无法读取原图'))}
 }
-async function preview(key,r,id){
+async function preview(key,r,id,line=0){
   if(r.snapshot&&!isTable(r.results[id]))throw Error('该次提取原表不可用')
   release()
   screenshotIds(r.content)
   sourceId.value=r.snapshot?null:r.id
   previewId.value=id
+  focusLine.value=line
   request=new AbortController()
   const {signal}=request
   failure.value=''

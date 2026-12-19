@@ -1,0 +1,293 @@
+"""在已启动的本地 Vite 上验证分组进账汇总与核对详情。所有接口均使用演示数据。"""
+import argparse
+import json
+import re
+from decimal import Decimal
+from pathlib import Path
+from urllib.parse import urlsplit
+from urllib.request import urlopen
+
+from playwright.sync_api import expect, sync_playwright
+
+BASE = "http://localhost:3000"
+PAGE = "/incoming-account-breakdown-test"
+API = "/api/finance-payment-screenshots"
+HELP = Path(__file__).resolve().parents[1] / "frontend/public/help/20261217"
+GROUPS = {
+    "公司账户": {
+        "gz_gf": "（广州总公司）广发网银", "sz_pa_web": "（深圳分公司）平安电脑网页版",
+        "sz_pa_mobile": "（深圳分公司）平安手机版", "sh_gf": "（上海分公司）广发网银",
+    },
+    "个人银行": {
+        "zzf_icbc": "演示甲工行（手机版）", "zzf_boc": "演示甲中行（手机版）",
+        "zzf_cmb": "演示甲招行（手机版）", "zzf_abc": "演示甲农行（手机版）",
+        "ljq_boc": "演示乙中行（手机版）", "ljq_cmb": "演示乙招行（手机版）",
+    },
+    "其他账户": {"alipay": "公司支付宝", "lulu": "演示个人微信", "shop": "店铺公司微信"},
+}
+SLUGS = {"公司账户": "company", "个人银行": "personal", "其他账户": "other"}
+BOC_WARNING = "演示甲中行 CNY 没有同金额的付款登记"
+
+
+def demo_rows(skip_first):
+    """各渠道同日同户名同额。末个渠道增加同图第二行、第二张图和一条旧版快照。"""
+    rows = []
+    for accounts in GROUPS.values():
+        for i, account in enumerate(accounts):
+            if skip_first and i == 0:
+                continue
+            image = f"{account}-demo-a"
+            entry = dict(
+                account=account, receipt=f"receipt-{account}", image=image, line=2,
+                at="2026-12-17T10:15:00+08:00", extracted_at="2026-12-17T15:30:00+08:00",
+                currency="CNY", amount="358.00", payer="演示客户甲", fingerprint=f"{account}-a",
+                target=dict(module="translation", clientName="演示客户甲", label=f"演示订单-{account}"),
+                reviewer="", reason="", history=[], excluded=False,
+            )
+            rows.append(entry)
+        rows.extend([
+            dict(entry, line=3, amount="70.50", payer="演示客户乙", fingerprint=f"{account}-b",
+                 reviewer="演示核对人", at="2026-12-17T10:18:00+08:00",
+                 target=dict(module="annotation", clientName="演示客户乙", label="演示标注项目")),
+            dict(entry, image=f"{account}-demo-b", receipt=f"receipt-{account}-b",
+                 amount="86.25", payer="演示客户丙", fingerprint=f"{account}-c",
+                 extracted_at="2026-12-17T16:50:00+08:00", at="2026-12-17T11:20:00+08:00",
+                 target=dict(module="interpretation", clientName="演示客户丙", label="演示口译项目")),
+            dict(entry, archived_override=True, extracted_at="2026-12-17T11:00:00+08:00"),
+        ])
+    for row in rows:
+        row["primary_managers"] = {"demo": "演示经理"}
+        if row["account"] in ("zzf_icbc", "shop"):
+            row["payer"] = ""
+            row["registered_link"] = dict(amount=row["amount"], currency="CNY", start_date="2026-12-17")
+            row["match_details"] = ["客户名：未提供", "本渠道按付款登记核对", "付款登记与进账同币种、同金额"]
+            if not row["reviewer"]:
+                row["reason"] = "已系统自动匹配但存疑"
+        else:
+            row["match_details"] = [
+                "客户名：已匹配", f"全称匹配母客户「{row['payer']}」",
+                f"金额：CNY {row['amount']} 匹配结算单元应收合计",
+            ]
+    return rows
+
+
+def boc_rows():
+    """与 test_same_boc_warning_distinguishes_name_hit_from_miss 的情形一致。"""
+    return [
+        dict(
+            account="zzf_boc", receipt=f"boc-demo-{i}", image=f"image-demo-{i}", line=1,
+            at=f"2026-12-17T10:1{i}:00+08:00", extracted_at=f"2026-12-17T15:3{i}:00+08:00",
+            amount="230.00", currency="CNY", payer=payer, fingerprint=f"boc-demo-{i}",
+            primary_managers={"demo": "演示经理"} if i == 1 else {}, assignable=False,
+            reason=BOC_WARNING, review_kind="个人账户未匹配", history=[],
+            match_details=details+["付款登记：演示甲中行 CNY 共 1 条，其中同额 0 条"],
+        )
+        for i, (payer, details) in enumerate([
+            ("演示甲有限公司", ["客户名：已匹配", "全称匹配母客户「演示甲有限公司」",
+                            "交易时间：1 个未结清的 CNY 单元中，1 个符合时间条件",
+                            "金额：CNY 230.00 未匹配到同额应收、项目金额或待收差额"]),
+            ("演示乙有限公司", ["客户名：未匹配", "中英文全称及户名前缀均未命中",
+                            "户名未能确定客户，未核对应收金额"]),
+        ], 1)
+    ]
+
+
+def dependency(path, name):
+    with urlopen(BASE + path, timeout=20) as response:
+        source = response.read().decode()
+    ref = re.search(r'from ["\x27]([^"\x27]*/' + name + r'\.js[^"\x27]*)', source)
+    assert ref, f"Vite 未返回 {name} 依赖"
+    return json.dumps(ref.group(1))
+
+
+def html():
+    return """<!doctype html><meta charset="UTF-8">
+      <link rel="stylesheet" href="/node_modules/element-plus/dist/index.css">
+      <style>body {margin:0;padding:20px;font:14px/1.6 Arial,'Microsoft Yahei',sans-serif;color:#334155}</style>
+      <div id="app"></div>
+      <script type="module">
+        import {createApp,h} from VUE;
+        import {createRouter,createMemoryHistory} from ROUTER;
+        import '/src/styles/theme.css';
+        import '/src/styles/common.css';
+        import '/src/styles/controlSizing.css';
+        import Panel from '/src/components/common/PaymentScreenshotsButton.vue';
+        const router=createRouter({history:createMemoryHistory(),routes:[
+          {path:'/:pathMatch(.*)*',component:{render:()=>null}}
+        ]});
+        createApp({render:()=>h(Panel)}).use(router).mount('#app');
+      </script>""".replace("from VUE", "from " + dependency("/src/main.js", "vue")).replace(
+        "from ROUTER", "from " + dependency("/src/router/index.js", "vue-router")
+    )
+
+
+def verify_totals(panel, rows, *, summary=False):
+    visible = [row for row in rows if not row.get("archived_override")]
+    amount = sum(Decimal(row["amount"]) for row in visible)
+    expect(panel).to_contain_text(f"进账 {len(visible)} 笔 · CNY {amount:.2f}")
+    table = panel.locator(".bank > .el-table").first
+    # 无户名的旧快照不能按“同名、同额、同日”合并，核对汇总中单列备查，不计入有效进账。
+    separate = sum(not r["payer"] and r.get("archived_override", False) for r in rows) if summary else 0
+    expect(table.locator(".el-table__body tbody tr")).to_have_count(len(visible) + separate)
+    expect(table.locator(".incoming-result:not([open]) > summary > .payer-result")).to_have_count(len(visible) + separate)
+    # 相同交易不能跨渠道归入历史记录。
+    expected = [row for row in visible if row["payer"] == "演示客户甲"]
+    duplicates = table.locator(".el-table__body tbody tr").filter(has_text="演示客户甲")
+    expect(duplicates).to_have_count(len(expected))
+    for row in expected:
+        name = next(group[row["account"]] for group in GROUPS.values() if row["account"] in group)
+        expect(duplicates.filter(has_text=name)).to_have_count(1)
+
+
+def verify_page(page, rows, capture):
+    page.goto(BASE + PAGE)
+    tabs = page.locator(".app-secondary-tabs")
+    for group, accounts in GROUPS.items():
+        tabs.get_by_role("tab", name=group, exact=True).click()
+        panel = tabs.locator(".incoming-group-summary:visible")
+        expect(panel).not_to_have_attribute("open", "")
+        panel.locator(":scope > summary").click()
+        cards = panel.locator(".account-breakdown > div")
+        expect(cards).to_have_count(len(accounts))
+        selected = [row for row in rows if row["account"] in accounts]
+        for i, (key, label) in enumerate(accounts.items()):
+            sources = [row for row in selected if row["account"] == key]
+            images = len({r["image"] for r in sources})
+            batches = len({(r["image"], r["extracted_at"]) for r in sources})
+            count = sum(not r.get("archived_override") for r in sources)
+            expect(cards.nth(i).locator("strong")).to_have_text(label)
+            expect(cards.nth(i).locator("span")).to_have_text(f"{images} 张截图 · 提取 {batches} 次 · 进账 {count} 笔")
+        verify_totals(panel, selected)
+        if capture:
+            expect(page.locator(".el-loading-mask:visible")).to_have_count(0)
+            bounds = tabs.bounding_box()
+            table = panel.locator(".el-table__body tbody tr").nth(2).bounding_box()
+            bounds["height"] = table["y"] + table["height"] - bounds["y"]
+            page.screenshot(path=str(HELP / f"incoming-channels-{SLUGS[group]}.png"),
+                            clip=bounds, animations="disabled")
+        search = panel.locator(".incoming-search input")
+        search.fill("演示客户丙")
+        search.press("Enter")
+        expect(panel).to_contain_text("进账 1 笔 · CNY 86.25")
+        expect(cards.last).to_contain_text("1 张截图 · 提取 1 次 · 进账 1 笔")
+        panel.get_by_role("button", name="重置", exact=True).click()
+        verify_totals(panel, selected)
+    tabs.get_by_role("tab", name="核对汇总", exact=True).click()
+    summary = tabs.locator(".el-tab-pane:visible")
+    expect(summary).to_contain_text("全部截图匹配查询")
+    verify_totals(summary, rows, summary=True)
+    images = len({r["image"] for r in rows})
+    expect(summary).to_contain_text(f"{images} 张截图")
+
+
+def verify_diagnostics(page, capture):
+    page.set_viewport_size({"width": 2180, "height": 1160})
+    page.goto(BASE + PAGE)
+    tabs = page.locator(".app-secondary-tabs")
+    tabs.get_by_role("tab", name="个人银行", exact=True).click()
+    panel = tabs.locator(".incoming-group-summary:visible")
+    panel.locator(":scope > summary").click()
+    panel.get_by_role("button", name="最大化查看", exact=True).click()
+    panel = page.locator(".incoming-review-window.is-maximized:visible")
+    table = panel.locator(".bank > .el-table").first
+    cells = table.locator(".incoming-result")
+    expect(cells).to_have_count(2)
+    expect(table.locator(".incoming-result[open]")).to_have_count(0)
+    for index, label in enumerate(("客户名：已匹配", "客户名：未匹配")):
+        cell = cells.nth(index)
+        heading = cell.locator(":scope > summary")
+        expect(heading.locator("b")).to_have_text("需人工核对")
+        expect(heading.locator(".payer-result")).to_have_text(label)
+        expect(cell.locator(".match-step:visible")).to_have_count(0)
+        bounds = heading.bounding_box()
+        first, second = (heading.locator(k).bounding_box() for k in ("b", ".payer-result"))
+        assert first["y"] < second["y"] and bounds["height"] <= first["height"] + second["height"] + 1
+        assert cell.bounding_box()["height"] <= bounds["height"] + 1
+        heading.click()
+        expect(cell.get_by_text(BOC_WARNING, exact=True)).to_be_visible()
+        expect(cell).to_contain_text("其中同额 0 条")
+        expect(cell).to_contain_text("未匹配到同额应收" if index == 0 else "未核对应收金额")
+    if capture:
+        expect(page.locator(".el-loading-mask:visible")).to_have_count(0)
+        page.wait_for_function("""table => {
+            const rows = table.querySelectorAll('.el-table__body tbody tr')
+            return rows.length === 2 && rows[1].getBoundingClientRect().bottom <= table.getBoundingClientRect().bottom + 1
+        }""", arg=table.element_handle())
+        headers = table.locator(".el-table__header-wrapper th")
+        start = headers.filter(has_text="账户 / 交易时间").bounding_box()
+        end = headers.filter(has_text="核对结果").bounding_box()
+        last = table.locator(".el-table__body tbody tr").last.bounding_box()
+        bottom = last["y"] + last["height"]
+        assert bottom <= table.bounding_box()["y"] + table.bounding_box()["height"] + 1
+        page.screenshot(path=str(HELP / "incoming-match-steps.png"), animations="disabled", clip={
+            "x": start["x"], "y": start["y"],
+            "width": end["x"] + end["width"] - start["x"], "height": bottom - start["y"],
+        })
+    for cell in (cells.first, cells.last):
+        cell.locator(":scope > summary").click()
+        expect(cell.get_by_text(BOC_WARNING, exact=True)).not_to_be_visible()
+    search = panel.locator(".incoming-search input")
+    search.fill("客户名:已匹配 230 交易时间")
+    expect(cells).to_have_count(1)
+    expect(cells.locator(".payer-result")).to_have_text("客户名：已匹配")
+    search.fill("客户名:未匹配 未核对应收金额")
+    search.press("Enter")
+    expect(cells.locator(".payer-result")).to_have_text("客户名：未匹配")
+    search.clear()
+    expect(cells).to_have_count(2)
+    expect(table.locator(".incoming-result[open]")).to_have_count(0)
+    panel.get_by_role("button", name="返回原位置", exact=True).click()
+    expect(tabs.locator(".incoming-group-summary:visible .incoming-result")).to_have_count(2)
+
+
+def run(capture):
+    template = html()
+    errors = []
+    responses = {
+        API: dict(groups=GROUPS, can_write=True, can_confirm=True, can_review_line=True, drafts={}),
+        API + "/reconciliation/paid-notices": dict(paid={}, amount_matches={}),
+        API + "/reconciliation/outstanding": [],
+    }
+
+    def guard(route):
+        request = route.request
+        url = urlsplit(request.url)
+        if url.netloc != "localhost:3000" or request.method != "GET":
+            errors.append(f"拦截非静态请求 {request.method} {url.path}")
+            route.abort()
+        elif url.path == PAGE:
+            route.fulfill(content_type="text/html", body=template)
+        elif url.path.startswith("/api/"):
+            if url.path not in responses:
+                errors.append(f"未模拟的 API {url.path}")
+            route.fulfill(json=responses.get(url.path, []))
+        else:
+            route.continue_()
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(channel="msedge", headless=True)
+        try:
+            context = browser.new_context(viewport={"width": 1760, "height": 1040}, service_workers="block")
+            context.route("**/*", guard)
+            page = context.new_page()
+            page.set_default_timeout(15000)
+            page.on("pageerror", lambda exc: errors.append(str(exc)))
+            responses[API + "/gz_gf/incoming"] = boc_rows()
+            verify_diagnostics(page, capture)
+            assert not errors, errors
+            print("PASS 同一中行提示下的两种户名结果、默认两行、展开收起及跨字段检索", flush=True)
+            page.set_viewport_size({"width": 1760, "height": 1040})
+            for skip_first in (False, True):
+                rows = demo_rows(skip_first)
+                responses[API + "/gz_gf/incoming"] = rows
+                verify_page(page, rows, capture and not skip_first)
+                assert not errors, errors
+                print("PASS 三类进账汇总及核对汇总", "首账户无记录" if skip_first else "全部账户")
+        finally:
+            browser.close()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--capture-help", action="store_true", help="同步更新三组进账汇总与中行核对说明截图")
+    run(parser.parse_args().capture_help)

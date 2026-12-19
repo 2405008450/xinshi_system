@@ -37,6 +37,27 @@ def test_aligned_and_merged_columns():
         assert r['fingerprint'] == sha256(f"{r['payer']}|{r['at']}|{r['amount']}".encode()).hexdigest()
 
 
+@pytest.mark.parametrize('payer', ['B.STANISLAV', '甲公司', 'A. EXAMPLE'])
+def test_qr_receipt_missing_zi_matches_complete_marker(payer):
+    stamp = ['2026-12-0914:23:16', '余额240.00元']
+    source = table(['收钱码收款-来' + payer, '+240.00'], stamp)
+    before = deepcopy(source)
+    row, = parse_alipay(source)
+    expected, = parse_alipay(table(['收钱码收款-来自' + payer, '+240.00'], stamp))
+    assert row == expected and row['fingerprint'] and row['payer'] == payer.replace(' ', '')
+    assert source == before
+
+
+@pytest.mark.parametrize('cells', [
+    ['收钱码收款-来...ABC', '+240.00'], ['收钱码收款-来退款', '+240.00'],
+    ['收钱码收款-来甲公司', '-240.00'], ['收钱码收款-来甲公司', '+240.00 +120.00'],
+    ['备注来甲公司', '+240.00'], ['收钱码收款-来甲公司', '240.00'],
+])
+def test_incomplete_qr_marker_does_not_bypass_checks(cells):
+    rows = parse_alipay(table(cells, ['2026-12-0914:23:16']))
+    assert all('fingerprint' not in row for row in rows)
+
+
 def test_masked_names_keep_income_and_timestamp_only():
     source = table(['收钱码收款-来白', '+125.00'], ['2026-12-1410:00:00', '余额0'],
                    ['收钱码收款-来', '.X +230.00'], ['2026-12-1410:10:00', '余额', '元'],

@@ -1,5 +1,5 @@
 <template>
-  <PaymentRegistrationFields module="interpretation" :client-id="clientId" :model-value="paymentModel" class="finance-region" :draft-totals="totals" :currency-options="interpretationCurrencies" :show-deposit-currency="false"
+  <PaymentRegistrationFields :statement-totals="statementTotals" module="interpretation" :client-id="clientId" :model-value="paymentModel" class="finance-region" :draft-totals="totals" :currency-options="interpretationCurrencies" :show-deposit-currency="false"
     :history-url="projectId?`/interpretation-customer-finance/project/${projectId}/payment-history`:''"
     :can-confirm="canConfirm" :confirm-disabled="confirmDisabled" @confirm-payment="$emit('confirm-payment',$event)">
     <template #actions><el-button :disabled="!projectId" @click="invoiceVisible=true">打开发票</el-button></template>
@@ -15,7 +15,7 @@ import PaymentRegistrationFields from './PaymentRegistrationFields.vue'
 import InterpretationInvoiceDialog from './InterpretationInvoiceDialog.vue'
 import {interpretationCurrencies,interpretationFinanceTotals} from '@/utils/interpretationCustomerFinance'
 const model=defineModel({type:Object,required:true})
-defineProps({clientId:[String,Number],projectId:String,canWrite:Boolean,canConfirm:Boolean,confirmDisabled:Boolean})
+defineProps({statementTotals:Object,clientId:[String,Number],projectId:String,canWrite:Boolean,canConfirm:Boolean,confirmDisabled:Boolean})
 defineEmits(['confirm-payment','invoice-saved'])
 const invoiceVisible=ref(false)
 const paymentModel=computed(()=>({

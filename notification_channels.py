@@ -2,7 +2,7 @@
 from typing import Literal
 
 NotificationChannel = Literal['all', 'business', 'chat', 'system']
-CONVERSATION_NOTIFICATION_TYPES = ('resource_request_dispatch', 'chat_summary', 'work_report_reminder')
+CONVERSATION_NOTIFICATION_TYPES = ('resource_request_dispatch', 'chat_summary', 'work_report_reminder', 'incoming_review', 'incoming_thread')
 CHAT_NOTIFICATION_TYPES = (
     'discussion_chat', 'discussion_chat_mention', 'project_chat', 'project_chat_mention', 'annotation_project_chat', 'annotation_project_chat_mention',
     'annotation_project_chat_invite', 'direct_chat', 'direct_chat_mention', 'direct_chat_invite',

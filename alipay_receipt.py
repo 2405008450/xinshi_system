@@ -4,6 +4,7 @@ import re
 
 from icbc_receipt import _lines, _time
 from receipt_amount import amount as _amount, split_receipt_amount
+from receipt_payer import payer_prefix
 
 
 _STAMP = re.compile(
@@ -33,7 +34,17 @@ def _transaction(line, text, below):
         # 截图打码时可能只剩“收钱码收款-来”和金额。保留证据，但不能自动匹配。
         if '收钱码收款' not in prefix or '来' not in prefix or '+' not in prefix:
             return None
+        # 只在收钱码的固定前缀后容忍漏读“自”，不能把任意含“来”的备注当户名。
+        missing = re.match(r'^收钱码收款\s*[-−–—]\s*来\s*', prefix)
         body = prefix
+        if missing:
+            candidate = prefix[missing.end():]
+            raw_name, income = split_receipt_amount(candidate)
+            compact = ''.join(raw_name.split())
+            if (income.startswith('+') and not _OUTGOING.search(candidate)
+                    and re.fullmatch(r'[一-鿿A-Za-z]+(?:[.·][一-鿿A-Za-z]+)*', compact)
+                    and len(compact) >= 2):
+                marker, body = '来', candidate
     body = body.lstrip(' :')
     name, money = split_receipt_amount(body)
     payer = ''.join(name.split()) if marker else ''
@@ -51,7 +62,8 @@ def _transaction(line, text, below):
         valid_name = visible > 0 and re.fullmatch(r'[一-鿿A-Za-z*]+', payer)
     else:
         valid_name = visible >= 2
-    if not marker or not valid_name or _REDACTED.search(payer):
+    visible_name = payer.rstrip('.…') if payer_prefix(payer) else payer
+    if not marker or not valid_name or _REDACTED.search(visible_name):
         issues.append('“来自”后的客户名称缺失或不完整')
     elif '*' in payer:
         row['masked_payer'] = True
@@ -60,6 +72,14 @@ def _transaction(line, text, below):
     if not at:
         issues.append('下一行交易时间缺失、无效或晚于当前时间')
     if issues:
+        if not at and '来自' not in below and '收钱码收款' not in below:
+            fragment = below.partition('余额')[0].strip()
+            if re.search(r'20\d{2}[-./年]|\d[:时]', fragment):
+                row['ocr_time_text'] = fragment
+        if not amount:
+            row['ocr_amount_text'] = money
+        if not payer and '收钱码收款' in text:
+            row['ocr_payer_text'] = re.sub(r'^.*?收钱码收款\s*[-−–—]?\s*来自?', '', name).strip()
         row.update(alipay_evidence=True, reason='支付宝' + '、'.join(issues) + '，需人工核实')
     else:
         row['fingerprint'] = sha256(f'{payer}|{at}|{amount}'.encode()).hexdigest()

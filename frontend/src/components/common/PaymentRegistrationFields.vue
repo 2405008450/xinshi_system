@@ -1,8 +1,15 @@
 <template>
-<section class="payment-registration-fields" data-dialog-field-search-group>
+<section class="payment-regions">
+  <slot name="plan-entry">
+    <SettlementPaymentPlan v-model="paymentPlan" :module="module" :client-id="clientId" :totals="paymentPlanTotals"
+      :section-prefix="sectionPrefix || '母订单 · '" :reset-key="projectId || historyUrl" :prefix="prefix+'.paymentPlan'" />
+  </slot>
+  <FinanceSettingsDisclosure class="payment-registration-fields" :title="sectionPrefix+'付款情况'" :reset-key="projectId || historyUrl">
+    <p v-if="planOnly" class="payment-help">当前账期尚无有效对账单。可先保存付款计划，生成对账单后再登记实际付款。</p>
+    <template v-else>
         <RegisteredPaymentReviews :client-id="clientId" :module="module" v-if="confirmation?.incomingReviews?.length" :reviews="confirmation.incomingReviews"/>
         <el-alert v-if="incomingMatched&&confirmation?.receiptProofs" :type="refund||confirmation.receiptProofs.includes('需人工核对')?'error':'success'" :title="confirmation.receiptProofs" :closable="false"/>
-        <PaymentConfirmationFields :client-id="clientId" :module="module" :history-url="historyUrl" :section-prefix="sectionPrefix" :pricing-mode="form.pricingMode" :billing-tax-mode="effectiveBillingTaxMode(form)" :draft-totals="effectiveDraftTotals" :summary-label="summaryLabel" :model-value="confirmation" :project-id="projectId" :details-in-payments="depositSelected" :payments="payments" :prefix="prefix" @update:model-value="updateConfirmation" @reference-change="updateReference">
+        <PaymentConfirmationFields :client-id="clientId" :module="module" :history-url="historyUrl" :pricing-mode="form.pricingMode" :billing-tax-mode="effectiveBillingTaxMode(form)" :draft-totals="effectiveDraftTotals" :summary-label="summaryLabel" :model-value="confirmation" :project-id="projectId" :details-in-payments="depositSelected" :payments="payments" :prefix="prefix" @update:model-value="updateConfirmation" @reference-change="updateReference">
           <template #actions><slot name="actions" /></template>
           <template v-if="matchOrders.length" #match-full>
             <el-button :disabled="incomingMatched" @click="openMatch()">{{matchLabel}}</el-button>
@@ -65,6 +72,8 @@
         <slot name="footer" />
         <PaymentOrderMatchDialog :client-id="clientId" :module="module" v-if="matching" :title="matchLabel" :orders="matchOrders"
           :order-ids="matching.ids" :currency="matching.currency" @close="matching=null" @apply="applyMatch" />
+    </template>
+  </FinanceSettingsDisclosure>
 </section>
 </template>
 
@@ -76,6 +85,8 @@ import RegisteredPaymentReviews from './RegisteredPaymentReviews.vue'
 import {computed,ref,watch} from 'vue'
 import {formatBusinessDateTime} from '@/utils/dateTime'
 import {effectiveBillingTaxMode} from '@/utils/billingTaxMode'
+import FinanceSettingsDisclosure from './FinanceSettingsDisclosure.vue'
+import SettlementPaymentPlan from './SettlementPaymentPlan.vue'
 import PaymentConfirmationFields from './PaymentConfirmationFields.vue'
 import ReadonlyField from './ReadonlyField.vue'
 import PaymentOrderMatchDialog from './PaymentOrderMatchDialog.vue'
@@ -83,9 +94,28 @@ import TranslationSettlementNumbers from './TranslationSettlementNumbers.vue'
 import {collectMatchTotals,formatMatchTotals} from '@/utils/paymentOrderMatching'
 import {fullDepositRefundOption,possibleDepositRefund,paymentConfirmationForm,fixFirstDepositStage,clearPaymentSelection} from '@/utils/paymentConfirmation'
 const form=defineModel({type:Object,required:true})
-const props=defineProps({module:{type:String,default:'translation'},clientId:[String,Number],sectionPrefix:{type:String,default:''},projectId:String,draftTotals:{type:Array,default:null},summaryLabel:String,prefix:{type:String,default:'paymentConfirmation'},canConfirm:Boolean,confirmDisabled:Boolean,matchOrders:{type:Array,default:()=>[]},matchLabel:String,historyUrl:{type:String,default:''},currencyOptions:{type:Array,default:null},showDepositCurrency:{type:Boolean,default:true}})
+const props=defineProps({statementTotals:Object,planOnly:Boolean,module:{type:String,default:'translation'},clientId:[String,Number],sectionPrefix:{type:String,default:''},projectId:String,draftTotals:{type:Array,default:null},summaryLabel:String,prefix:{type:String,default:'paymentConfirmation'},canConfirm:Boolean,confirmDisabled:Boolean,matchOrders:{type:Array,default:()=>[]},matchLabel:String,historyUrl:{type:String,default:''},currencyOptions:{type:Array,default:null},showDepositCurrency:{type:Boolean,default:true}})
 const emit=defineEmits(['confirm-payment'])
 const confirmation=computed({get:()=>form.value.paymentConfirmation,set:value=>{form.value.paymentConfirmation=value}})
+// 旧单据没有计划字段，试填后清除应恢复原值，不产生一次无意义的付款修改。
+let hadPlanField
+watch(()=>[props.projectId,props.historyUrl,confirmation.value?.revision,confirmation.value?.paymentPlanVersion],
+  ()=>{hadPlanField=confirmation.value?.paymentPlan!==undefined},{immediate:true,flush:'sync'})
+const paymentPlan=computed({
+  get:()=>confirmation.value?.paymentPlan,
+  set:paymentPlan=>{
+    if(!confirmation.value)confirmation.value=paymentConfirmationForm()
+    confirmation.value.paymentPlan=paymentPlan??(hadPlanField?null:undefined)
+  },
+})
+// 计划覆盖整个结算单元，不随实收明细选中的部分订单或税价展示选项变化。
+const paymentPlanTotals=computed(()=>{
+  const statement=props.statementTotals??form.value.paymentPlanStatementTotals
+  if(statement!=null)return Object.entries(statement).map(([currency,amount])=>({currency,amount}))
+  if(!props.draftTotals&&form.value.priceAggregate)
+    return Object.entries(form.value.billingTotals||{}).map(([currency,amount])=>({currency,amount}))
+  return (props.draftTotals||[]).filter(item=>/^(billing|monthly|statement):/.test(item.key))
+})
 const payments=computed({get:()=>form.value.paymentDraft||[],set:value=>{form.value.paymentDraft=value}})
 const depositSelected=computed(()=>confirmation.value?.isPaid&&confirmation.value.paymentOption==='deposit')
 const isFull=computed(()=>confirmation.value?.isPaid&&confirmation.value.paymentOption==='full')

@@ -235,6 +235,9 @@ def context(db, scope, target):
     reference = record(db, 'client', entity.client_id) if available and scope == 'project' and entity.client_id else None
     value=finance_context(scope, entity, available, row, reference, include_quotation=True)
     if scope=='project':
+        if available and value['settlement_mode']=='individual':
+            from payment_plan_storage import individual_statement_totals
+            value['payment_plan_statement_totals']=individual_statement_totals(db,'interpretation',target,value['client_id'])
         from client_primary_managers import attach_finance_manager_roles
         attach_finance_manager_roles(db,[value])
     return value
@@ -322,18 +325,9 @@ def save(db, user, scope, target, data, *, commit=True):
         keys=[oral_key(item) for item in payload['rates']]
         if len(keys)!=len(set(keys)):raise HTTPException(422,'同方向、货币、单位及时长的客户参考价不能重复')
     if scope == 'project':
-        from incoming_payments import preserve
-        if preserve(db,entity.id,payload,before):
-            pass
-        elif data.payment_registration is not None:
-            payload['settlement'] = settlement(payload).model_dump(mode='json')
-            from interpretation_payment_registration import prepare
-            prepare(payload, before, billing_totals(payload, calculate(payload)))
-        elif before.get('payment_registration') is not None:
-            # 旧窗口只能修改原有收费字段，不能清空新版付款登记。
-            payload['payment_registration'] = before['payment_registration']
-            for key in ('payments','payment_status','payment_note'):
-                payload['settlement'][key] = before.get('settlement',{}).get(key, InterpretationSettlement().model_dump()[key])
+        from business_finance_payment import prepare_project_payment
+        payload['settlement'] = settlement(payload).model_dump(mode='json')
+        prepare_project_payment(db,entity,payload,before,billing_totals(payload,calculate(payload)),'interpretation')
     if scope == 'project':
         from project_billing_periods import update_payload
         update_payload(entity.order_no,before,payload,explicit=bool(db.info.pop('explicit_billing_period',False)),second_only=bool(db.info.pop('second_only_billing_period',False)))

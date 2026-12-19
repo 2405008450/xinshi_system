@@ -317,8 +317,11 @@
             </FinanceSettingsDisclosure>
           </div>
 
-          <section v-if="reviewApplicable || editor.priceAggregate || isSplitSource(editor) || taxAmountPending || showMotherBillingTotal" class="finance-pricing-region finance-document-review" data-dialog-field-search-group>
-            <h4 v-if="reviewApplicable || editor.priceAggregate || taxAmountPending" data-dialog-field-search-group-title>{{regionTitle(reviewApplicable ? '订单单据核对与收费明细' : editor.priceAggregate ? '子订单收费明细' : '收费核对')}}</h4>
+          <component v-if="reviewTitle || isSplitSource(editor) || showMotherBillingTotal"
+            :is="reviewTitle ? FinanceSettingsDisclosure : 'section'"
+            v-bind="reviewTitle ? {title:reviewTitle,resetKey:`${editor.id}:${editorVisible}`} : {}"
+            class="finance-pricing-region" data-dialog-field-search-group>
+            <div class="finance-document-review">
             <el-form-item v-if="showMotherBillingTotal" :label="motherBillingTotal.label">
               <ReadonlyField type="textarea" autosize :model-value="formatAmounts(motherBillingTotal.amounts,editor)" source="auto" />
             </el-form-item>
@@ -386,7 +389,8 @@
                 <el-input ref="reviewReasonInput" v-model="editor.documentReviewReason" type="textarea" :rows="2" maxlength="2000" show-word-limit placeholder="如需保留差异，请说明原因" />
               </el-form-item>
             </template>
-          </section>
+            </div>
+          </component>
           <p v-if="localTarget" class="finance-help">本次财务填写随项目表单一起保存。</p>
           <FinancePriceTotalPanel :reset-key="`${editor.id}:${editorVisible}`"><template #unit>          <WordCountDeadlineHint v-if="editorVisible && (editor.pricingMode!=='fixed' || editor.rootId)"
             kind="unit_price" :history-only="editor.pricingMode==='fixed' && editor.id===editor.rootId" :project-id="editor.rootId"
@@ -461,6 +465,7 @@
           </el-alert>
           <PaymentRegistrationFields :client-id="editor.clientId"
             v-if="!hasSettlementTab && !independentSettlementChild && !paymentSummaryLoading && !paymentSummaryError"
+            :key="`${editor.id}:${editorVisible}`"
             class="finance-pricing-region"
             :section-prefix="isSplitSource(editor) ? '含拆页结算 · ' : regionPrefix"
             v-model="editor"
@@ -473,6 +478,12 @@
             :confirm-disabled="editorDirty || saving || documentReviewOutstanding"
             @confirm-payment="confirmPayment"
           >
+            <template v-if="editor.paymentMethod==='special'" #plan-entry>
+              <FinanceSettingsDisclosure title="特殊结算 · 付款计划" :reset-key="editor.rootId">
+                <p>按特殊结算的实际结算金额设置付款计划。请先保存本订单的修改。</p>
+                <el-button :disabled="!editor.rootId||saving||editorDirty" @click="handleFinanceRowAction(editor,'special')">打开特殊结算</el-button>
+              </FinanceSettingsDisclosure>
+            </template>
             <template #actions><el-button :disabled="!editor.rootId||saving" @click="openLinkedPayment">打开发票</el-button></template>
             <template v-if="!editor.rootId" #footer><CollapsibleHint><p class="finance-help">保存项目后可打开完整付款情况。</p></CollapsibleHint></template>
           </PaymentRegistrationFields>
@@ -575,6 +586,7 @@
           </section>
           <PaymentRegistrationFields :client-id="editor.clientId"
             v-if="showMergedSettlement && paymentSummary && !paymentSummaryLoading && !paymentSummaryError"
+            :key="`${editor.id}:${editorVisible}`"
             class="finance-pricing-region"
             :section-prefix="editor.paymentMethod==='sub_client'?'子客户 · ':'多订单 · '"
             v-model="editor"
@@ -710,7 +722,7 @@ import OrderedTableColumns from '@/components/common/OrderedTableColumns.vue'
 import ListFilterSelect from '@/components/common/ListFilterSelect.vue'
 import ConfiguredColumnHeaderFilter from '@/components/common/ConfiguredColumnHeaderFilter.vue'
 import { useDialogFieldSearch } from '@/composables/useDialogFieldSearch'
-import { scrollFormTarget } from '@/utils/formNavigation'
+import { revealFormTarget, scrollFormTarget } from '@/utils/formNavigation'
 import TableColumnSettings from '@/components/common/TableColumnSettings.vue'
 import DialogFieldSearchHeader from '@/components/common/DialogFieldSearchHeader.vue'
 import ReadonlyField from '@/components/common/ReadonlyField.vue'
@@ -1620,6 +1632,14 @@ const reviewRoot = ref(null)
 const savedDocumentReview = ref(null)
 const serverDocumentReview = ref(null)
 const reviewReasonInput = ref()
+async function locateReviewReason() {
+  await nextTick()
+  const field = reviewReasonInput.value?.$el
+  if (!field) return
+  await revealFormTarget(field)
+  scrollFormTarget(field, editorBody.value)
+  reviewReasonInput.value?.focus()
+}
 const reviewReasonError = ref('')
 const reviewColumns = [{key:'quotation',label:'报价单'},{key:'statement',label:'对账单'},{key:'invoice',label:'发票'}]
 const mergedReviewColumns = [
@@ -1840,6 +1860,11 @@ function reviewUnitPrice(row) {
   }).join('\n') || '—'
 }
 const reviewSnapshot = computed(() => documentConsistencySnapshot(reviewRows.value))
+const reviewTitle = computed(() => {
+  if (reviewApplicable.value) return regionTitle('订单单据核对与收费明细')
+  if (editor.value.priceAggregate) return regionTitle('子订单收费明细')
+  return taxAmountPending.value ? regionTitle('收费核对') : ''
+})
 const taxAmountPending = computed(() => editor.value.paymentMethod!=='special' && !!editor.value.billingTaxPending)
 const orderReviewIssues = computed(() => {
   const issues = new Map()
@@ -2009,6 +2034,16 @@ function paymentConfirmationInput(value){
   if(!value)return null
   const {revision,incomingMatched,possibleDepositRefund,depositAmount,priorReceived,fullPaymentTotalKey,fullReferenceLabel,fullReferenceAmount,fullMatchStatus,fullPaymentConfirmedByName,fullPaymentConfirmedAt,...input}=value
   return input
+}
+function paymentWritePayload(value){
+  const payload=paymentConfirmationPayload(value)
+  if(paymentDetailsDirty.value||!('payment_plan' in payload))return payload
+  const {paymentPlan,...details}=paymentConfirmationInput(value)||{}
+  const {paymentPlan:before,...previous}=paymentConfirmationInput(JSON.parse(originalPaymentConfirmation.value||'null'))||{}
+  if(JSON.stringify(previous)!==JSON.stringify(details)||JSON.stringify(before)===JSON.stringify(paymentPlan))return payload
+  // 只修改计划时不提交实收字段，保留已核对的银行收款、凭证及确认记录。
+  const {revision,payment_plan_version,payment_plan}=payload
+  return {revision,payment_plan_version,payment_plan}
 }
 function editorSignature(){return JSON.stringify([editor.value.pricingMode,editor.value.currency,(editor.value.prices||[]).map(ratePayload),editor.value.adjustedTotal,editor.value.adjustedTotalInclTax,editor.value.explanation,editor.value.billingMonth,null,paymentConfirmationInput(editor.value.paymentConfirmation),editor.value.customerExplanation||'',editor.value.quotationRequired,editor.value.statementRequired,editor.value.quotationDraft,editor.value.statementRequiredDirty,editor.value.quotationDraftDirty,editor.value.billingTaxMode||null,paymentDetailsPayload(editor.value.paymentDraft),editor.value.documentNotes,editor.value.documentNotesDirty,editor.value.statementSync||null,editor.value.statementCustomerSync||null,editor.value.paymentMethod,editor.value.invoiceRequirementOverride??null,editor.value.unifiedBillingTaxMode??null,editor.value.documentReviewReason||'',...Object.keys(totalAdjustmentPatchKeys).map(key=>editor.value[key]??null),editor.value.additionalFees||{}])}
 function stopUsingReference(row){
@@ -2246,8 +2281,7 @@ async function save(){
   if(reviewApplicable.value && reviewSnapshot.value.length && !reviewReason){
     settlementTab.value='order'
     reviewReasonError.value='请填写保留差异的理由，或先统一单据需求和计费口径'
-    await nextTick()
-    reviewReasonInput.value?.focus()
+    await locateReviewReason()
     return
   }
   const activeForm=formRef.value
@@ -2296,7 +2330,7 @@ async function save(){
       payment_method:paymentMethod,
       payment_draft:paymentDetailsDirty.value?paymentDetailsPayload(draft.paymentDraft):undefined,
       payment_version:paymentDetailsDirty.value?draft.paymentVersion:undefined,
-      payment_confirmation:paymentChanged?paymentConfirmationPayload(draft.paymentConfirmation):undefined,
+      payment_confirmation:paymentChanged?paymentWritePayload(draft.paymentConfirmation):undefined,
     }
     const documents=documentPayload()
     const taxPayload={billing_tax_mode:!draft.priceAggregate&&!draft.fixedPricingFrom?taxChange:undefined}
@@ -2368,8 +2402,7 @@ async function save(){
     if(review?.code==='document_consistency_review'){
       serverDocumentReview.value=review
       reviewReasonError.value=review.message
-      await nextTick()
-      reviewReasonInput.value?.focus()
+      await locateReviewReason()
     }else saveError.value=getLocalizedErrorMessage(e,'保存失败，请检查收费明细；如项目已被其他人修改，请重新打开后编辑')
   }
   finally{saving.value=false}
@@ -2468,7 +2501,7 @@ async function openForForm(target,parent=target,motherType,motherVariant){
   const rootPayment=parent.id?await getCustomerFinanceProject(parent.id):null
   const charges=target.customerChargeItems||[],first=charges[0]
   const prices=charges.filter(row=>row.pricingMode==='metric').map(row=>({id:row.id,projectSubtype:row.projectSubtype||null,languagePair:row.languagePair||target.languagePair||parent.languagePair||'',amount:row.unitPriceExclTax??row.unitPriceInclTax,taxPrices:taxPriceForm(row),currency:row.currency||'CNY',metric:row.quantityBasis||row.metricType,unitSize:Number(row.unitSize||1)}))
-  editor.value={...documentDraft(parent),certificate,certificateCategory:certificate?.category,clientShortName:parent.clientShortName,paymentConfirmation:paymentConfirmationForm(rootPayment?.item.paymentConfirmation||parent.paymentConfirmation),paymentDraft:paymentDetailsForm(rootPayment?.payment?.payments||parent.paymentDraft||[]),paymentVersion:rootPayment?.payment?.version||parent.paymentVersion||'',id:target.id||'',rootId:parent.id||'',orderNo:target.orderNo||target.subOrderNo||'新增项目',projectName:target.sourceFileName||target.projectName||target.subProjectName||'',projectSubtypes:parseTranslationServiceContent(target.serviceContent||parent.serviceContent).selected,languagePair:target.languagePair||parent.languagePair||'',clientId:parent.clientId,wordCountMatrix:JSON.parse(JSON.stringify(target.wordCountMatrix||{})),children:[],pricingMode:first?.pricingMode||'metric',currency:first?.currency||'CNY',prices:prices.length?prices:[newCustomerRate(String(target.languagePair||parent.languagePair||'').split('；')[0]||'')],adjustedTotal:first?.totalExclTax==null?undefined:Number(first.totalExclTax),adjustedTotalInclTax:first?.totalInclTax==null?undefined:Number(first.totalInclTax),billingMonth:orderStatementMonth(target.orderNo||target.subOrderNo||parent.orderNo)||first?.billingMonth||null,explanation:first?.remarks||'',customerExplanation:pendingFormFinance.get(target)?.customerExplanation||'',billingTaxMode:pendingFormFinance.get(target)?.billingTaxMode||null}
+  editor.value={...documentDraft(parent),certificate,certificateCategory:certificate?.category,clientShortName:parent.clientShortName,paymentPlanStatementTotals:rootPayment?.item.paymentPlanStatementTotals,paymentConfirmation:paymentConfirmationForm(rootPayment?.item.paymentConfirmation||parent.paymentConfirmation),paymentDraft:paymentDetailsForm(rootPayment?.payment?.payments||parent.paymentDraft||[]),paymentVersion:rootPayment?.payment?.version||parent.paymentVersion||'',id:target.id||'',rootId:parent.id||'',orderNo:target.orderNo||target.subOrderNo||'新增项目',projectName:target.sourceFileName||target.projectName||target.subProjectName||'',projectSubtypes:parseTranslationServiceContent(target.serviceContent||parent.serviceContent).selected,languagePair:target.languagePair||parent.languagePair||'',clientId:parent.clientId,wordCountMatrix:JSON.parse(JSON.stringify(target.wordCountMatrix||{})),children:[],pricingMode:first?.pricingMode||'metric',currency:first?.currency||'CNY',prices:prices.length?prices:[newCustomerRate(String(target.languagePair||parent.languagePair||'').split('；')[0]||'')],adjustedTotal:first?.totalExclTax==null?undefined:Number(first.totalExclTax),adjustedTotalInclTax:first?.totalInclTax==null?undefined:Number(first.totalInclTax),billingMonth:orderStatementMonth(target.orderNo||target.subOrderNo||parent.orderNo)||first?.billingMonth||null,explanation:first?.remarks||'',customerExplanation:pendingFormFinance.get(target)?.customerExplanation||'',billingTaxMode:pendingFormFinance.get(target)?.billingTaxMode||null}
   if(pendingFormFinance.has(target)){editor.value.prices=copySavedValue(pendingFormFinance.get(target).prices);editor.value.additionalFees=copySavedValue(pendingFormFinance.get(target).additionalFees||{})}
   const pendingDocuments=pendingFormFinance.get(target)?.documents||{}
   editor.value.clientName=parent.clientName
@@ -2552,7 +2585,7 @@ async function loadNewOrderCustomerSettings(target,parent){
 async function saveLocalFinance(){
   if(editor.value.rootId&&(paymentDetailsDirty.value||paymentConfirmationDirty.value)){
     const fresh=await getCustomerFinanceProject(editor.value.rootId)
-    const saved=await saveCustomerFinanceProject(editor.value.rootId,{version:fresh.version,order_id:editor.value.rootId,documents_only:true,payment_draft:paymentDetailsDirty.value?paymentDetailsPayload(editor.value.paymentDraft):undefined,payment_version:editor.value.paymentVersion,payment_confirmation:paymentConfirmationPayload(editor.value.paymentConfirmation)})
+    const saved=await saveCustomerFinanceProject(editor.value.rootId,{version:fresh.version,order_id:editor.value.rootId,documents_only:true,payment_draft:paymentDetailsDirty.value?paymentDetailsPayload(editor.value.paymentDraft):undefined,payment_version:editor.value.paymentVersion,payment_confirmation:paymentWritePayload(editor.value.paymentConfirmation)})
     editor.value.paymentConfirmation=paymentConfirmationForm(saved.item.paymentConfirmation)
     editor.value.paymentDraft=paymentDetailsForm(saved.payment?.payments);editor.value.paymentVersion=saved.payment?.version||''
     notifyPaymentChanged(editor.value.rootId,editor.value.paymentConfirmation,financePaymentSource)
@@ -2778,7 +2811,7 @@ usePrimaryManagerRefresh(search,()=>!props.editorOnly)
 .finance-editor-manager{display:block;user-select:text;cursor:text;overflow-wrap:anywhere;font-size:13px;color:var(--el-text-color-secondary)}
 .finance-sibling-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
 .finance-sibling-actions :deep(.el-button + .el-button){margin-left:0}
-.finance-document-review{margin:16px 0;display:grid;gap:12px}.finance-document-review h4{margin:0}.finance-document-review-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}.finance-document-review-actions .el-button+.el-button{margin:0}
+.finance-document-review{display:grid;gap:12px;min-width:0}.finance-document-review-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}.finance-document-review-actions .el-button+.el-button{margin:0}
 .finance-document-review summary{cursor:pointer}
 .finance-review-orders{display:grid;gap:4px;max-height:180px;overflow:auto}
 .finance-billing-period{display:flex;gap:8px;align-items:center;width:100%}

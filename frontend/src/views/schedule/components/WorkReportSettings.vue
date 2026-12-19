@@ -1,8 +1,13 @@
 <template>
  <div class="work-report-settings">
+  <h3>填写报告时默认展开的区域</h3>
+  <p>勾选的区域默认展开，未勾选的区域默认折叠。设置仅对本账号、当前浏览器生效。</p>
+  <el-checkbox-group :model-value="settings.expandedRegions" aria-label="默认展开的区域" @update:model-value="expandedRegions=>changeSettings({expandedRegions})">
+   <el-checkbox v-for="(name,key) in reportRegions" :key="key" :value="key">{{name}}</el-checkbox>
+  </el-checkbox-group>
   <h3>未完成任务延续方式</h3>
   <p>设置仅对本账号、当前浏览器生效。今日已填写的内容始终保留。</p>
-  <el-radio-group :model-value="settings.unfinishedMode" aria-label="未完成任务延续方式" @update:model-value="changeMode">
+  <el-radio-group :model-value="settings.unfinishedMode" aria-label="未完成任务延续方式" @update:model-value="unfinishedMode=>changeSettings({unfinishedMode})">
    <el-radio value="copy">方式一：随复制工作报告带入</el-radio>
    <el-radio value="automatic">方式二：每日自动延续</el-radio>
   </el-radio-group>
@@ -19,12 +24,12 @@
 <script setup>
 import {onMounted,ref} from 'vue'
 import {getDailyReportEditorContext} from '@/api/tasks'
-import {readReportSettings,writeReportSettings,REPORT_SETTINGS_CHANGED} from '@/utils/workReportSettings'
+import {readReportSettings,writeReportSettings,REPORT_SETTINGS_CHANGED,reportRegions} from '@/utils/workReportSettings'
 import ReportTypeSelector from './ReportTypeSelector.vue'
 import ReportCustomCategoryDialog from './ReportCustomCategoryDialog.vue'
 const owner=localStorage.getItem('user_id')||'anonymous'
 const settings=ref(readReportSettings(localStorage,owner)),context=ref(null),error=ref(''),selector=ref(),customDialog=ref()
-function changeMode(mode){try{settings.value=writeReportSettings(localStorage,owner,{unfinishedMode:mode});error.value='';window.dispatchEvent(new CustomEvent(REPORT_SETTINGS_CHANGED,{detail:{owner}}))}catch{error.value='设置未能保存，请检查浏览器存储空间后重试'}}
+function changeSettings(change){try{settings.value=writeReportSettings(localStorage,owner,change);error.value='';window.dispatchEvent(new CustomEvent(REPORT_SETTINGS_CHANGED,{detail:{owner,...change}}))}catch{error.value='设置未能保存，请检查浏览器存储空间后重试'}}
 async function loadContext(){try{error.value='';context.value=await getDailyReportEditorContext()}catch{error.value='分类加载失败，请重试'}}
 onMounted(loadContext)
 </script>

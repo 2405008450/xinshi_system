@@ -1,4 +1,5 @@
 import {paymentTimingLabel} from './paymentTiming.js'
+import {normalizePaymentPlan} from './settlementPaymentPlan.js'
 export const paymentOptions=[{value:'deposit',label:'已付定金'},{value:'full',label:'已付全款'}]
 export const paymentStatusLabels={unpaid:'未付款',deposit:'已付定金',mid:'已付进度款',full:'已付全款'}
 export const fullPaymentMismatchOption={value:'full_mismatch',label:'已付全款（仅有差额）'}
@@ -69,6 +70,9 @@ export function paymentConfirmationForm(value,registration){
   const reviews=value?.incomingReviews??value?.incoming_reviews
   const refund=refundMatch(value)||depositRefundDetails(registration)
   return {revision:value?.revision||0,clearDetails:!!(value?.clearDetails??value?.clear_details),replaceDetails:!!(value?.replaceDetails??value?.replace_details),isPaid,paymentOption,paymentTiming:value?.paymentTiming??value?.payment_timing??null,paymentAccount:value?.paymentAccount??value?.payment_account??'',proofs:value?.proofs||'',receiptProofs:value?.receiptProofs??value?.receipt_proofs??'',
+    paymentPlanVersion:value?.paymentPlanVersion??value?.payment_plan_version,
+    paymentPlan:value?.paymentPlan===undefined&&value?.payment_plan===undefined
+      ? undefined : normalizePaymentPlan(value.paymentPlan===undefined?value.payment_plan:value.paymentPlan),
     incomingMatched:Boolean(refund)||isIncomingMatched(value),
     ...(refund?{possibleDepositRefund:true,depositAmount:refund.depositAmount??refund.deposit_amount,priorReceived:refund.priorReceived??refund.prior_received}:{}),
     incomingReviews:Array.isArray(reviews)?reviews.map(review=>({
@@ -89,7 +93,7 @@ export function paymentConfirmationForm(value,registration){
     fullPaymentConfirmedAt:value?.fullPaymentConfirmedAt??value?.full_payment_confirmed_at??null,
     fullReferenceLabel:value?.fullReferenceLabel??value?.full_reference_label??'',fullReferenceAmount:value?.fullReferenceAmount??value?.full_reference_amount??null}
 }
-export function paymentConfirmationPayload(value){const item=paymentConfirmationForm(value);return {revision:item.revision,clear_details:item.clearDetails,replace_details:item.replaceDetails,is_paid:item.isPaid,payment_option:item.paymentOption,payment_account:item.paymentAccount,payment_timing:item.isPaid&&item.paymentOption==='full'?(item.paymentTiming||{}):null,proofs:item.proofs,receipt_proofs:item.receiptProofs,full_payment_amount:item.fullPaymentAmount,full_payment_currency:item.fullPaymentCurrency,full_payment_total_key:item.fullPaymentTotalKey,matched_order_ids:item.matchedOrderIds,mismatch_reason:item.mismatchReason}}
+export function paymentConfirmationPayload(value){const item=paymentConfirmationForm(value);return {revision:item.revision,...(item.paymentPlanVersion!=null?{payment_plan_version:item.paymentPlanVersion}:{}),...(item.paymentPlan!==undefined?{payment_plan:item.paymentPlan}:{}),clear_details:item.clearDetails,replace_details:item.replaceDetails,is_paid:item.isPaid,payment_option:item.paymentOption,payment_account:item.paymentAccount,payment_timing:item.isPaid&&item.paymentOption==='full'?(item.paymentTiming||{}):null,proofs:item.proofs,receipt_proofs:item.receiptProofs,full_payment_amount:item.fullPaymentAmount,full_payment_currency:item.fullPaymentCurrency,full_payment_total_key:item.fullPaymentTotalKey,matched_order_ids:item.matchedOrderIds,mismatch_reason:item.mismatchReason}}
 export function paymentConfirmationLabel(value,formatAmount=amount=>Number(amount).toFixed(2)){const item=paymentConfirmationForm(value);return (item.possibleDepositRefund?fullDepositRefundOption.label:item.isPaid?(paymentOptions.find(option=>option.value===item.paymentOption)?.label||(item.paymentOption==='once'?'已登记分次付款':'已付款')):'未确认付款')+(item.paymentTiming?' · '+paymentTimingLabel(item.paymentTiming):'')+(item.paymentAccount?' · '+item.paymentAccount:'')+((item.paymentOption==='full'||item.fullPaymentSource==='details')&&item.fullPaymentAmount!=null?` · ${item.fullPaymentCurrency} ${formatAmount(item.fullPaymentAmount)}`:'')+(item.fullMatchStatus==='mismatch'?` · 不匹配：${item.mismatchReason}`:item.fullMatchStatus==='matched'?` · 匹配${item.fullReferenceLabel} ${formatAmount(item.fullReferenceAmount)}`:'')}
 export const paymentChangeEvent='translation-payment-changed'
 let paymentSyncChannel

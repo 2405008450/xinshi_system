@@ -7,7 +7,7 @@ export const incomingUrl = row =>
 export const entryKey = row =>
   [incomingUrl(row), row.extracted_at, row.processed_at, reviewVersion(row), row.fingerprint].join('/')
 
-export const canQueryMatch = row => Boolean(row.fingerprint && !row.target &&
+export const canQueryMatch = row => Boolean(row.fingerprint && !row.legacy_project && !row.target &&
   !row.archived_override && !row.excluded && !row.duplicate_payment && !row.duplicate_of)
 
 // 同一窗口的账户、进账汇总、核对汇总共用请求。只查候选，不走重试入账接口。

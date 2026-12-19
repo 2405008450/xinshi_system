@@ -76,7 +76,7 @@ def test_malformed_item_never_affects_other_transaction(day, amount, clock):
 
 @pytest.mark.parametrize('rows', [
     [['11.27'], ['￥甲公司+￥13.00']], [['2026.11'], ['￥甲公司+￥13.00']],
-    [['2026.11'], ['11.27'], ['甲公司+￥13.00']], [['2026.11'], ['11.27'], ['￥', '+￥13.00']],
+    [['2026.11'], ['11.27'], ['甲公司+13.00']], [['2026.11'], ['11.27'], ['￥', '+￥13.00']],
     [['2026.11'], ['11.27'], ['￥甲公司+￥13.00\n￥乙公司+￥31.00']], [['账单'], ['筛选']]])
 def test_incomplete_receipts_require_review(rows):
     row, = parse_cmb(table(*rows))
@@ -91,3 +91,35 @@ def test_file_group_requires_all_transactions_and_dates(environment):
                         g:receipt(amount='')}, account='zzf_cmb')
     assert {frozenset(uid for _, uid in group) for group in grouped_files(db, 'zzf_cmb')} == {
         frozenset(group) for group in [(a, b), (c,), (d,), (e,), (f,), (g,)]}
+
+
+@pytest.mark.parametrize('cells,name,amount', [
+    (['Q', 'LW3Now1234567890123...', '+￥391.85'], 'LW3Now1234567890123...', '391.85'),
+    (['QLW3Now1234567890123…＋￥391.85'], 'LW3Now1234567890123...', '391.85'),
+    (['支付宝支付科技有限公司', '+', '￥4.40'], '支付宝支付科技有限公司', '4.40'),
+    (['支付宝支付科技有限公司', '+', '￥40.71'], '支付宝支付科技有限公司', '40.71'),
+    (['QTech有限公司', '+￥40.71'], 'QTech有限公司', '40.71'),
+    (['￥', 'QTech有限公司', '+￥40.71'], 'QTech有限公司', '40.71'),
+])
+@pytest.mark.parametrize('account', ['ljq_cmb', 'zzf_cmb'])
+def test_cmb_icon_fallback(account,cells,name,amount):
+    from icbc_matching import mobile_parser
+    source = table(['2026.11'], ['11.27'], cells, ['转账 10:19'])
+    before = deepcopy(source)
+    row, = mobile_parser(account)(source)
+    expected, = parse_cmb(table(['2026.11'], ['11.27'], ['￥',name,'+￥'+amount], ['转账 10:19']))
+    assert source == before
+    assert (row['payer'], row['amount'], row['fingerprint']) == (name,amount,expected['fingerprint'])
+    assert 'reason' not in row and row['at'] == expected['at']
+
+
+@pytest.mark.parametrize('cells', [
+    ['本月收入','+￥391.85'], ['收入 2 笔','+￥391.85'], ['Q','+￥391.85'], ['收入合计','+￥391.85'], ['余额','+￥391.85'],
+    ['Q','甲公司','-￥391.85'], ['甲公司','+￥0.00'], ['甲公司','+￥391.855'],
+    ['甲公司','+￥391.85','+￥40.71'], ['Q','甲公司','+391.85'], ['甲公司','+USD391.85'],
+])
+@pytest.mark.parametrize('account', ['ljq_cmb', 'zzf_cmb'])
+def test_cmb_icon_fallback_rejects_invalid_rows(account,cells):
+    from icbc_matching import mobile_parser
+    row, = mobile_parser(account)(table(['2026.11'], ['11.27'], cells, ['10:19']))
+    assert 'fingerprint' not in row

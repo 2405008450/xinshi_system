@@ -50,8 +50,8 @@
     <el-button v-if="conflictBackup" link @click="downloadConflictBackup">下载冲突前备份</el-button>
     <el-alert v-if="submitNotice" :title="submitNotice" :type="submitNoticeType" show-icon :closable="false" class="report-submit-notice" />
     <ReportDailyNotices :idle-minutes="report.idle_minutes" :has-lunch-work="hasLunchWork" />
-    <ReportIdleTime ref="idleTimeRef" :report-date="reportDate" v-model:minutes="report.idle_minutes" v-model:confirmed="report.idle_declaration_confirmed" :declaration-text="report.idle_declaration_text||''" :editable="editable&&!saving" :before-open="validateTaskSheet" @change="onIdleChange" />
-    <DailyReportEditor ref="sheetRef" :rows="report.items" :editable="editable && !saving" :loading="loading" :history="taskHistory" :categories="editorContext.work_categories" :common-types="editorContext.common_types||[]" @common-change="editorContext.common_types=$event" :layout-department="editorContext.is_layout_department" :task-presets="editorContext.layout_task_presets" :can-add-project-category="editorContext.can_add_project_category" :category-storage-ready="editorContext.category_storage_ready" @categories-change="Object.assign(editorContext,$event)" @dirty-change="onEditorChange" allow-copy-unfinished @copy-unfinished="copyUnfinished" @remember="rememberTask">
+    <DailyReportEditor ref="sheetRef" :region-date="reportDate" :expanded-regions="expandedRegions" :region-status="regionStatus" :rows="report.items" :editable="editable && !saving" :loading="loading" :history="taskHistory" :categories="editorContext.work_categories" :common-types="editorContext.common_types||[]" @common-change="editorContext.common_types=$event" :layout-department="editorContext.is_layout_department" :task-presets="editorContext.layout_task_presets" :can-add-project-category="editorContext.can_add_project_category" :category-storage-ready="editorContext.category_storage_ready" @categories-change="Object.assign(editorContext,$event)" @dirty-change="onEditorChange" allow-copy-unfinished @copy-unfinished="copyUnfinished" @remember="rememberTask">
+      <template #idle><ReportIdleTime ref="idleTimeRef" :report-date="reportDate" v-model:minutes="report.idle_minutes" v-model:confirmed="report.idle_declaration_confirmed" :declaration-text="report.idle_declaration_text||''" :editable="editable&&!saving" :before-open="validateTaskSheet" @change="confirmIdle" /></template>
       <template #work-time-leave><ReportWorkTimeLeave ref="workTimeLeaveRef" v-model="report.work_time_leave" :editable="editable&&!saving" @change="onIdleChange" /></template>
       <template #meal-record><div class="report-dinner-with-status"><ReportDinner ref="dinnerRef" v-model="report.dinner" :editable="editable&&!saving" @change="onIdleChange" /><div class="report-submission-corner"><ReportSubmissionStatus :report="report" /></div></div></template>
     </DailyReportEditor>
@@ -118,6 +118,7 @@ import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, r
 import { ElMessage, ElMessageBox } from 'element-plus'
 import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'
 import {copyToUnfinishedTask,normalizeUnfinishedTask,appendUnfinishedTasks} from '@/utils/unfinishedReportTasks'
+import {idleDeclarationText} from '@/utils/workReportIdle'
 import {readReportSettings,REPORT_SETTINGS_CHANGED,reportSettingsKey} from '@/utils/workReportSettings'
 import ReportCopyConflictDialog from './ReportCopyConflictDialog.vue'
 import {appendCopiedReportRows} from '@/utils/copyWorkReport'
@@ -232,7 +233,7 @@ function applyReport(data) {
   report.unfinished_tasks=(data?.unfinished_tasks||[]).map(normalizeUnfinishedTask)
   report.supplemental_note = data?.supplemental_note || ''
   report.idle_minutes=data?.idle_minutes??null
-  report.idle_declaration_confirmed=data?.idle_declaration_confirmed===true
+  report.idle_declaration_confirmed=data?.idle_declaration_confirmed===true && (data.status==='finalized'||data.idle_declaration_text===idleDeclarationText)
   report.idle_declaration_text=data?.idle_declaration_text||null
   report.items = Array.isArray(data?.items) ? data.items.map(item => ({ ...item, duration_minutes: Number(item.duration_minutes || 0) })) : []
   dirtyCount.value = 0
@@ -276,7 +277,8 @@ async function loadReport(refresh = false) {
       report.work_time_leave=draft.work_time_leave??data.work_time_leave??{enabled:false,entries:[]}
       report.supplemental_note=draft.supplemental_note||''
       report.idle_minutes=draft.idle_minutes??null
-      report.idle_declaration_confirmed=draft.idle_declaration_confirmed===true
+      report.idle_declaration_confirmed=draft.idle_declaration_confirmed===true && draft.idle_declaration_text===idleDeclarationText
+      report.idle_declaration_text=draft.idle_declaration_text||null
       await nextTick();dirtyCount.value=1
       if(draft===local&&cloud)cacheDraft(date,true)
     }
@@ -322,7 +324,12 @@ async function carryUnfinished(date,sequence=loadSequence){
   await nextTick();dirtyCount.value=Math.max(1,dirtyCount.value);cacheDraft(date,true)
  }catch(error){if(error?.code!=='ERR_CANCELED'&&sequence===loadSequence)ElMessage.warning('未完成任务暂未能自动带入，请稍后重新打开报告重试；今日内容已保留')}
 }
-function reportSettingsChanged(event){if(loading.value||saving.value)return;if(event.type==='storage'&&event.key!==reportSettingsKey(owner))return;carryUnfinished(props.reportDate)}
+function reportSettingsChanged(event){
+ if(event.type==='storage'&&event.key!==reportSettingsKey(owner))return
+ if(event.detail?.owner&&event.detail.owner!==owner)return
+ expandedRegions.value=readReportSettings(localStorage,owner).expandedRegions
+ if(!loading.value&&!saving.value&&!event.detail?.expandedRegions)carryUnfinished(props.reportDate)
+}
 function copyToday(){return businessDateTimeInputValue().slice(0,10)}
 const copyConflictRef=ref()
 const copyPickerVisible=ref(false),copySourceDate=ref(shiftReportDate(copyToday(),-1)),copying=ref(false),copySourceMode=ref('date')
@@ -355,7 +362,7 @@ async function copyToToday(sourceDate){
   if(result.count){const resolved=await copyConflictRef.value.review(result.rows,result.copiedKeys);if(!resolved)return;result.rows=resolved}
   if(currentToday){report.items=result.rows;report.unfinished_tasks=pending.rows;await nextTick();dirtyCount.value++;cacheDraft(today,true)}
   else{
-   const snapshot={...normalizeReportDraft({report_date:today,amending:false,dinner:previous.dinner??target.dinner??null,work_time_leave:previous.work_time_leave??target.work_time_leave??{enabled:false,entries:[]},items:result.rows,unfinished_tasks:pending.rows,unfinished_carryover_applied:previous.unfinished_carryover_applied,supplemental_note:previous.supplemental_note||'',idle_minutes:previous.idle_minutes??null,idle_declaration_confirmed:previous.idle_declaration_confirmed===true},today),_savedAt:Date.now(),_baseRevision:cloudDraftRevision('work-report',today)}
+   const snapshot={...normalizeReportDraft({report_date:today,amending:false,dinner:previous.dinner??target.dinner??null,work_time_leave:previous.work_time_leave??target.work_time_leave??{enabled:false,entries:[]},items:result.rows,unfinished_tasks:pending.rows,unfinished_carryover_applied:previous.unfinished_carryover_applied,supplemental_note:previous.supplemental_note||'',idle_minutes:previous.idle_minutes??null,idle_declaration_text:previous.idle_declaration_text,idle_declaration_confirmed:previous.idle_declaration_confirmed===true},today),_savedAt:Date.now(),_baseRevision:cloudDraftRevision('work-report',today)}
    localStorage.setItem(draftKey(today),JSON.stringify(snapshot));queueCloudDraft('work-report',today,snapshot)
    emit('update:report-date',today)
   }
@@ -365,6 +372,16 @@ async function copyToToday(sourceDate){
 }
 const editorContext=reactive({user_name:'',departments:[]})
 const owner=localStorage.getItem('user_id')||'anonymous'
+const expandedRegions=ref(readReportSettings(localStorage,owner).expandedRegions)
+const regionStatus=computed(()=>({
+  idle:report.idle_minutes==null?'未填写':report.idle_minutes+'分钟'+(report.idle_declaration_confirmed?'':'（待确认）'),
+  dinner:report.dinner?.eaten==null?'待选择':report.dinner.eaten?'有':'无',
+  leave:report.work_time_leave?.enabled?'有':'无'
+}))
+function confirmIdle(){
+  report.idle_declaration_text=idleDeclarationText
+  onIdleChange()
+}
 const historyKey=`daily-report-task-history:${owner}`
 const draftKey=date=>`daily-report-form-draft:${owner}:${date}`
 const autoTaskHistoryPattern=/^(?:phone|wechat|wecom|email|qq|website|taobao|douyin|xiaohongshu|baidu|other)\s*-\s*.+\s*-\s*.+$/i
@@ -372,7 +389,7 @@ const cleanTaskHistory=list=>[...new Set((list||[]).filter(value=>typeof value==
 const taskHistory=ref([])
 try{const saved=JSON.parse(localStorage.getItem(historyKey)||'[]');if(Array.isArray(saved))taskHistory.value=cleanTaskHistory(saved)}catch{/* 本地存储不可用时仍可编辑。 */}
 function rememberTask(value){if(!value?.trim()||value.includes('screenshot://')||autoTaskHistoryPattern.test(value.trim()))return;taskHistory.value=cleanTaskHistory([value,...taskHistory.value]);try{localStorage.setItem(historyKey,JSON.stringify(taskHistory.value))}catch{/* 保留会话内历史。 */}}
-function autoDraftPayload(date){return normalizeReportDraft({report_date:date,amending:amending.value,dinner:report.dinner,work_time_leave:report.work_time_leave,items:(sheetRef.value?.getRows()||report.items).filter(row=>!isEmptyReportRow(row)),unfinished_tasks:(unfinishedRef.value?.getRows()||report.unfinished_tasks).filter(row=>!isEmptyReportRow(row)),unfinished_carryover_applied:report.unfinished_carryover_applied===true,supplemental_note:report.supplemental_note,idle_minutes:report.idle_minutes,idle_declaration_confirmed:report.idle_declaration_confirmed},date)}
+function autoDraftPayload(date){return normalizeReportDraft({report_date:date,amending:amending.value,dinner:report.dinner,work_time_leave:report.work_time_leave,items:(sheetRef.value?.getRows()||report.items).filter(row=>!isEmptyReportRow(row)),unfinished_tasks:(unfinishedRef.value?.getRows()||report.unfinished_tasks).filter(row=>!isEmptyReportRow(row)),unfinished_carryover_applied:report.unfinished_carryover_applied===true,supplemental_note:report.supplemental_note,idle_minutes:report.idle_minutes,idle_declaration_text:report.idle_declaration_text,idle_declaration_confirmed:report.idle_declaration_confirmed},date)}
 const prefillDate=props.reportDate
 let prefillApplied=false
 async function applyPrefillRows(date){
@@ -386,7 +403,10 @@ async function applyPrefillRows(date){
  if(!rows.length){ElMessage.info('该执行记录已在本日报告中，无需重复添加');return}
  report.items=[...current,...rows];await nextTick();dirtyCount.value++;cacheDraft(date,true)
 }
-watch(amending,value=>{if(value)void applyPrefillRows(props.reportDate)})
+watch(amending,value=>{
+ if(value && report.idle_declaration_text!==idleDeclarationText)report.idle_declaration_confirmed=false
+ if(value)void applyPrefillRows(props.reportDate)
+})
 let fieldWorkApplied = false
 async function applyFieldWork(date) {
   const record = props.initialFieldWork
@@ -485,7 +505,7 @@ function mergeKeepingEmptyRows(mergedRows,editorRows){
 function applyMergedDraftToReport(merged,current){
  if(!draftContentEqual(merged.items,current.items))report.items=mergeKeepingEmptyRows(merged.items,sheetRef.value?.getRows())
  if(!draftContentEqual(merged.unfinished_tasks,current.unfinished_tasks))report.unfinished_tasks=mergeKeepingEmptyRows(merged.unfinished_tasks,unfinishedRef.value?.getRows())
- for(const key of ['unfinished_carryover_applied','work_time_leave','dinner','supplemental_note','idle_minutes','idle_declaration_confirmed']){
+ for(const key of ['unfinished_carryover_applied','work_time_leave','dinner','supplemental_note','idle_minutes','idle_declaration_text','idle_declaration_confirmed']){
   if(!draftContentEqual(merged[key],current[key]))report[key]=merged[key]
  }
 }
@@ -556,7 +576,7 @@ function applyRecoveredSnapshot(date,snapshot){
  if(date!==props.reportDate)return
  conflictSyncPending=reportCloud.value.state!=='synced'
  const normalized=normalizeReportDraft(snapshot,date)
- for(const key of ['items','unfinished_tasks','unfinished_carryover_applied','work_time_leave','dinner','supplemental_note','idle_minutes','idle_declaration_confirmed'])report[key]=normalized[key]
+ for(const key of ['items','unfinished_tasks','unfinished_carryover_applied','work_time_leave','dinner','supplemental_note','idle_minutes','idle_declaration_text','idle_declaration_confirmed'])report[key]=normalized[key]
  sharedDraftBase=copyDraft(normalized)
  try{localStorage.setItem(draftKey(date),JSON.stringify(snapshot));localDraftError.value=''}catch{localDraftError.value='云端已保存，但浏览器备份未成功，请下载冲突前备份'}
  dirtyCount.value=Math.max(1,dirtyCount.value)

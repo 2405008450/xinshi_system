@@ -16,7 +16,7 @@
             </el-select>
           </el-form-item>
           <el-form-item label="声明确认" prop="confirmed">
-            <p class="idle-declaration">{{declarationText||idleDeclarationText}}</p>
+            <p class="idle-declaration">{{idleDeclarationText}}</p>
             <el-checkbox v-model="model.confirmed" aria-label="本人已阅读并确认上述声明">本人已阅读并确认上述声明</el-checkbox>
           </el-form-item>
         </AppForm>

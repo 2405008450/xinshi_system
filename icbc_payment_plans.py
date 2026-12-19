@@ -121,8 +121,18 @@ def _special(db, units):
                     yield from _entries(unit, f'translation:special:{client}:{key}', states[key])
 
 
-def _business(db, units):
+def project_registrations(db, module, ids):
     from business_finance import raw_records
+    from interpretation_customer_finance import InterpretationCustomerFinance as Finance
+
+    if module == 'interpretation':
+        return {uid: value for uid, value in db.query(Finance.project_id, Finance.payload['payment_registration'])
+                .filter(Finance.project_id.in_(ids))}
+    values = raw_records(db, module, [SimpleNamespace(id=uid) for uid in ids])
+    return {uid: value.get('payment_registration') for uid, value in values.items()}
+
+
+def _business(db, units):
     from interpretation_customer_finance import InterpretationCustomerFinance as Finance
 
     clients = {UUID(unit['client']) for unit in units if unit.get('board')}
@@ -156,12 +166,7 @@ def _business(db, units):
             projects[module].append((unit, UUID(root)))
     for module, pairs in projects.items():
         ids = {uid for _, uid in pairs}
-        if module == 'interpretation':
-            records = {uid: value for uid, value in db.query(Finance.project_id, Finance.payload['payment_registration'])
-                       .filter(Finance.project_id.in_(ids))}
-        else:
-            values = raw_records(db, module, [SimpleNamespace(id=uid) for uid in ids])
-            records = {uid: value.get('payment_registration') for uid, value in values.items()}
+        records = project_registrations(db, module, ids)
         for unit, uid in pairs:
             if records.get(uid):
                 yield from _entries(unit, f'{module}:project:{uid}', records[uid])

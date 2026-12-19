@@ -2,7 +2,7 @@
   <AppForm v-loading="loading" ref="formRef" :model="form" label-position="top" :disabled="!canWrite||saving||loading">
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
     <PaymentRegistrationFields :client-id="clientId" v-if="ready" v-model="form" :draft-totals="totals"
-      summary-label="实际结算金额" prefix="paymentConfirmation" />
+      summary-label="实际结算金额" section-prefix="特殊结算 · " prefix="paymentConfirmation" />
     <el-button v-if="ready&&canWrite" type="primary" :loading="saving" :disabled="!dirty" @click="save">保存付款情况</el-button>
     <el-button v-if="!ready&&error" @click="load">重新加载</el-button>
   </AppForm>
@@ -30,7 +30,7 @@ const params=computed(()=>({period_number:props.periodNumber}))
 const savedTotals=ref({})
 const totals=computed(()=>Object.entries(props.boards?sumBoards(props.boards):savedTotals.value).map(([currency,amount])=>
   ({key:`billing:${currency}`,label:'实际结算金额',currency,amount})))
-const signature=()=>JSON.stringify([form.value.paymentConfirmation.isPaid,form.value.paymentConfirmation.paymentOption,
+const signature=()=>JSON.stringify([form.value.paymentConfirmation.paymentPlan,form.value.paymentConfirmation.isPaid,form.value.paymentConfirmation.paymentOption,
   form.value.paymentConfirmation.paymentTiming,form.value.paymentConfirmation.paymentAccount,form.value.paymentConfirmation.proofs,form.value.paymentConfirmation.receiptProofs,form.value.paymentConfirmation.fullPaymentAmount,
   form.value.paymentConfirmation.fullPaymentCurrency,form.value.paymentConfirmation.mismatchReason,paymentDetailsPayload(form.value.paymentDraft)])
 const dirty=computed(()=>signature()!==original.value)

@@ -129,7 +129,7 @@ class FinanceWrite(StrictInput):
     def validate_totals(self):
         if self.payment_registration is not None:
             from business_finance_payment import Registration
-            self.payment_registration = Registration.model_validate(self.payment_registration).model_dump(mode='json')
+            self.payment_registration = Registration.model_validate(self.payment_registration).input_payload()
         currencies=[row.currency for row in self.settlement_adjustments]
         if len(set(currencies))!=len(currencies):
             raise ValueError('每种货币只能填写一组结算折扣和调整后金额')

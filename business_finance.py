@@ -15,7 +15,7 @@ from models import Client, SubClient
 from annotation_progress_time import business_now
 from interpretation_finance_schemas import StrictInput, InterpretationSettlement, InterpretationInvoice, SettlementAmountAdjustment
 import project_customer_finance as source
-from business_finance_payment import Registration, registration, apply_registration, history_snapshot
+from business_finance_payment import Registration, registration, history_snapshot, prepare_project_payment
 from tax_prices import TaxPrices
 
 Module = source.Module
@@ -204,15 +204,17 @@ def records(db,module,projects):
         from recruitment_candidate_pricing import candidates
         candidates(db,[project.id for project in projects])
     values=raw_records(db,module,projects)
-    from business_reference_prices import library,apply,client_id
-    from interpretation_settlement_settings import effective
-    references={}
+    from business_reference_prices import batch_references,apply
+    from interpretation_settlement_settings import effective,preload_groups
+    clients={client_id(p) for p in projects}
+    needed={client_id(p) for p in projects if p.id not in values and client_id(p)}
+    references=batch_references(db,module,clients,needed)
+    preload_groups(db,module,{p.client_id for p in projects if not p.sub_client_id})
     result={}
     for project in projects:
         payload=deepcopy(values.get(project.id) or initial(module,project))
         if project.id not in values and client_id(project):
             uid=client_id(project)
-            if uid not in references:references[uid]=library(db,module,uid)['items']
             payload=apply(module,payload,references[uid])
         payload=effective(db,project,payload,module=module)
         result[project.id]=SimpleNamespace(payload=subject_defaults(db,project,payload,module),revision=(values.get(project.id) or {}).get('revision',0))
@@ -344,6 +346,9 @@ def page(module:Module,keyword:str='',client_id:UUID|None=None,only_mine:bool=Fa
 @router.get('/{module}/project/{uid}')
 def read(module:Module,uid:UUID,db=Depends(get_db),user=Depends(source.access)):
     value=context(db,module,source.owner(db,module,uid))
+    if value['settlement_mode']=='individual':
+        from payment_plan_storage import individual_statement_totals
+        value['payment_plan_statement_totals']=individual_statement_totals(db,module,uid,value['client_id'])
     from client_primary_managers import attach_finance_manager_roles
     attach_finance_manager_roles(db,[value])
     return value
@@ -410,19 +415,13 @@ def put(module:Module,uid:UUID,data:Write,db=Depends(get_db),user=Depends(source
         except ValueError as exc:raise HTTPException(422,str(exc))
     for key in ('additional_fees','workload_counts'):
         if key not in data.model_fields_set:payload[key]=previous.payload.get(key)
-    from incoming_payments import preserve
-    if preserve(db,project.id,payload,previous.payload):
-        pass
-    elif data.payment_registration is not None:
+    payable={}
+    if data.payment_registration is not None:
+        payload['payment_registration']=data.payment_registration.input_payload()
         amounts=totals(normalized(module,project,payload))
         basis=payload['settlement'].get('tax_basis','legacy')
         payable=context(db,module,project,payload)['billing_totals'] if module=='annotation' else amounts['adjusted_totals' if basis=='legacy' else 'totals_'+basis]
-        apply_registration(payload,payable)
-    elif previous.payload.get('payment_registration') is not None:
-        # 旧窗口不能覆盖新表单登记的付款。
-        payload['payment_registration']=previous.payload['payment_registration']
-        for key in ('payments','payment_status','payment_note'):
-            payload['settlement'][key]=previous.payload['settlement'][key]
+    prepare_project_payment(db,project,payload,previous.payload,payable,module)
     if len({row.currency for row in data.settlement_adjustments})!=len(data.settlement_adjustments):raise HTTPException(422,'同币种不能重复调整')
     if payload.get('payment_registration'):
         from business_finance_payment import promote_payment_proofs
@@ -432,7 +431,7 @@ def put(module:Module,uid:UUID,data:Write,db=Depends(get_db),user=Depends(source
     append(db,module,project,payload,user,prior_payload=previous.payload)
     project_saved(db,user,module,project,previous.payload,payload)
     db.commit()
-    return context(db,module,project)
+    return read(module,uid,db,user)
 
 
 class SettlementWrite(StrictInput):
@@ -631,6 +630,11 @@ def ledger(module:Literal['interpretation','annotation','recruitment'],client_id
     from client_primary_managers import financial_query
     query=financial_query(db,query,Model,user,only_mine=only_mine,client_manager=client_manager,manager_ids=manager_ids if isinstance(manager_ids,list) else None,manager_basis=manager_basis,excluded_customers=excluded_customers)
     projects=query.order_by(Model.order_no).all()
+    if module=='interpretation':
+        from interpretation_settlement_settings import preload_settings,preload_groups
+        from business_reference_prices import client_id as project_client
+        preload_settings(db,module,{project_client(p) for p in projects})
+        preload_groups(db,module,{p.client_id for p in projects if not p.sub_client_id})
     if module=='annotation':
         from business_finance_hierarchy import preload
         with preload(db,projects) as saved:

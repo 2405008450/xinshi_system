@@ -168,7 +168,12 @@ export function canManageDepartments() {
   return isSuperAdmin() || hasPermission('system:organization:write') || ['ethan', 'jimmy'].includes((localStorage.getItem('user_name') || '').trim().toLowerCase())
 }
 
-export function setStoredHrAccess(allowed) {
+export function canReceiveIncoming() {
+  storedAccessRevision.value
+  return !!localStorage.getItem('user_id') && localStorage.getItem('incoming_manager_id')===localStorage.getItem('user_id')
+}
+export function setStoredHrAccess(allowed, incoming=false) {
+  localStorage.setItem('incoming_manager_id',incoming===true?localStorage.getItem('user_id')||'':'')
   localStorage.setItem('hr_management_user_id',localStorage.getItem('user_id')||'')
   localStorage.setItem('hr_management_allowed',allowed===true?'1':'0')
   storedAccessRevision.value++

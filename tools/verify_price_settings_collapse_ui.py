@@ -18,7 +18,7 @@ createApp({render:()=>h('main',{},[h('button',{onClick:()=>{if(module==='transla
     if pricing!='fixed':
         item.update(pricingMode='metric',languagePair='中→英',prices=[dict(currency='CNY',metric='customer_auto:pages',unitSize=1,taxPrices={'unitPriceExclTax':10,'unitPriceInclTax':20})])
     else:item.update(currency='CNY',adjustedTotal=100,adjustedTotalInclTax=110)
-    if pricing=='aggregate':item.update(priceAggregate=True,calculatedTotalsExclTax={'CNY':'20.00'},calculatedTotalsInclTax={'CNY':'40.00'},totalsExclTax={'CNY':'20.00'},totalsInclTax={'CNY':'40.00'})
+    if pricing=='aggregate':item.update(priceAggregate=True,billingTotals={'CNY':'20.00'},calculatedTotalsExclTax={'CNY':'20.00'},calculatedTotalsInclTax={'CNY':'40.00'},totalsExclTax={'CNY':'20.00'},totalsInclTax={'CNY':'40.00'})
     def api(route):
         assert route.request.method=='GET' or route.request.url.endswith('/entry-deadlines'),'Unexpected business write: '+route.request.method+' '+route.request.url
         path=urlsplit(route.request.url).path
@@ -41,22 +41,69 @@ createApp({render:()=>h('main',{},[h('button',{onClick:()=>{if(module==='transla
             settings=dialog.locator('details.finance-settings-disclosure[data-dialog-field-search-group-title$="客户结算设置"]').first
             mode=dialog.locator('details.finance-settings-disclosure[data-dialog-field-search-group-title$="结算模式"]')
             pricing_section=dialog.locator('details.finance-settings-disclosure[data-dialog-field-search-group-title$="计价方式"]')
-            for block in (mode,pricing_section,settings):expect(block).not_to_have_attribute('open','')
+            panel=dialog.locator('details.finance-price-total-panel')
+            payment=dialog.locator('details.payment-registration-fields')
+            plan=dialog.locator('details.settlement-payment-plan')
+            blocks=[mode,pricing_section,settings,panel,plan,payment]
+            if pricing=='aggregate':
+                blocks.append(dialog.locator('details[data-dialog-field-search-group-title$="子订单收费明细"]'))
+            for block in blocks:
+                expect(block.locator(':scope > summary')).to_be_visible()
+                expect(block).not_to_have_attribute('open','')
+            expect(payment.locator('.payment-status-controls')).not_to_be_visible()
             OUT.mkdir(exist_ok=True);page.screenshot(path=str(OUT/f'price-{module}-settings-collapsed.png'))
+            plan.locator(':scope > summary').click()
+            plan.locator('.el-radio').filter(has_text='一次性付款').click()
+            expected=100 if pricing=='fixed' else 20
+            expect(plan.locator('.plan-total input')).to_have_value(f'CNY {expected}.00')
+            plan.locator('.el-radio').filter(has_text='分期付款').click()
+            stages=plan.locator('.plan-stages input')
+            expect(stages).to_have_count(2)
+            for _ in range(2):plan.get_by_role('button',name='新增中期款').click()
+            expect(stages).to_have_count(4)
+            for index,amount in enumerate([2,3,4,expected-10]):
+                stages.nth(index).fill(str(amount))
+                stages.nth(index).press('Tab')
+            expect(plan.locator('.plan-balance')).to_contain_text('还差')
+            stages.last.fill(str(expected-9));stages.last.press('Tab')
+            expect(plan.locator('.plan-balance')).to_contain_text('与应收总额一致')
+            expect(payment).not_to_have_attribute('open','')
+            if module=='translation' and pricing=='fixed':
+                plan.screenshot(path=str(OUT/'price-translation-payment-plan.png'),animations='disabled')
+            plan.get_by_role('button',name='删除中期款1').click()
+            expect(stages).to_have_count(3)
+            plan.get_by_role('button',name='清除计划').click()
+            expect(stages).to_have_count(0)
+            plan.locator(':scope > summary').click()
+            for block in blocks[3:]:
+                block.locator(':scope > summary').click()
+                expect(block).to_have_attribute('open','')
+                expect(block.locator(':scope > .finance-settings-disclosure-content')).to_be_visible()
+                block.locator(':scope > summary').click()
+            expect(panel).not_to_have_attribute('open','')
             for block in (mode,pricing_section,settings):block.locator(':scope > summary').click();expect(block).to_have_attribute('open','')
             child=settings.locator('details.finance-settings-disclosure[data-dialog-field-search-group-title="子客户结算设置"]')
             expect(child).to_have_count(1);expect(child).not_to_have_attribute('open','')
             child.locator(':scope > summary').click();expect(child).to_have_attribute('open','')
             page.screenshot(path=str(OUT/f'price-{module}-settings-expanded.png'))
+            for block in blocks[3:]:block.locator(':scope > summary').click()
+            expect(payment.locator('.payment-status-controls')).to_be_visible()
             dialog.locator('.el-dialog__footer').get_by_role('button',name='取消' if module=='translation' else '关闭',exact=True).click()
             page.get_by_role('button',name='打开价格窗口',exact=True).click()
-            for block in (mode,pricing_section,settings):expect(block).not_to_have_attribute('open','')
+            for block in blocks:expect(block).not_to_have_attribute('open','')
             settings.locator(':scope > summary').click();expect(child).not_to_have_attribute('open','')
             if module in ('translation','interpretation'):
                 search=dialog.locator('.dialog-field-search-header__search input').first
                 search.fill('账单月份')
                 page.get_by_role('option').filter(has_text='账单月份').first.click()
                 expect(mode).to_have_attribute('open','')
+                expect(mode.locator('.is-dialog-field-search-highlight')).to_be_visible()
+                search.click()
+                search.fill('付款状态')
+                page.get_by_role('option').filter(has_text='付款状态').first.click()
+                expect(payment).to_have_attribute('open','')
+                expect(payment.locator('.is-dialog-field-search-highlight')).to_be_visible()
+                payment.locator(':scope > summary').click()
             if pricing_layout:
                 for block in (mode,pricing_section,settings):
                     if block.get_attribute('open') is not None:block.locator(':scope > summary').click()
@@ -64,8 +111,8 @@ createApp({render:()=>h('main',{},[h('button',{onClick:()=>{if(module==='transla
                 maximize=dialog.get_by_role('button',name='最大化窗口',exact=True)
                 if maximize.count():maximize.click()
                 dialog.evaluate("element=>{element.querySelector('.el-dialog__body').scrollTop=0}")
-                panel=dialog.locator('.finance-price-total-panel');expect(panel).to_have_count(1)
-                unit=panel.locator(':scope > .finance-unit-price-region');total=panel.locator(':scope > .finance-total-price-region')
+                panel.locator(':scope > summary').click()
+                unit=panel.locator('.finance-unit-price-region');total=panel.locator('.finance-total-price-region')
                 expect(unit).to_be_visible();expect(total).to_be_visible()
                 expect(total.locator('.el-select[aria-label="总价展示口径"]')).to_have_count(0)
                 fees=unit.locator('details.finance-additional-fees');expect(fees).not_to_have_attribute('open','')

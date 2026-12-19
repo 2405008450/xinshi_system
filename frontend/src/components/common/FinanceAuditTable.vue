@@ -5,8 +5,10 @@
     <OrderedTableColumns :settings-key="settingsKey" preserve-fixed>
     <el-table-column v-for="column in columns" :key="column.key" :prop="column.key" :label="column.label" :min-width="column.width" sortable="custom">
       <template #header><ConfiguredColumnHeaderFilter :model-value="columnFilters[column.key]" :definition="filterDefinition(column)" @update:model-value="emit('filter',{key:column.key,value:$event})"/></template>
-      <template #default="{row}">
-        <slot v-if="column.key==='followupCount'||column.key==='followupPeople'" :name="column.key" :row="row"/>
+      <template #default="{row,$index}">
+        <!-- Element Plus 注册列时会用空行和 -1 探测插槽。 -->
+        <template v-if="$index===-1"></template>
+        <slot v-else-if="column.key==='followupCount'||column.key==='followupPeople'" :name="column.key" :row="row"/>
         <span v-else-if="column.key==='customer'">{{row.customerName}}</span>
         <div v-else-if="column.key==='subClient'"><slot name="sub-client" :row="row"><div v-for="child in row.subClients" :key="child.id">{{child.name}}</div><span v-if="!row.subClients.length">-</span></slot></div>
         <template v-else-if="column.key==='pricing'">{{row.pricingModes.map(mode=>row.module==='recruitment'&&['metric','workload'].includes(mode)?'按人数':pricing[mode]||mode).join('／')}} · {{row.methods.map(mode=>modes[mode]||mode).join('／')}}</template>

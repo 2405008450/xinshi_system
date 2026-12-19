@@ -33,7 +33,12 @@ test('同日并发延续相同来源合并一条；删除和延续标记跨窗�
 test('模式默认手动复制，按账号隔离并容错损坏存储',()=>{
  const map=new Map(),storage={getItem:k=>map.get(k),setItem:(k,v)=>map.set(k,v)}
  assert.equal(readReportSettings(storage,'a').unfinishedMode,'copy')
+ assert.deepEqual(readReportSettings(storage,'a').expandedRegions,[])
+ writeReportSettings(storage,'a',{expandedRegions:['idle','invalid','leave','idle']})
  writeReportSettings(storage,'a',{unfinishedMode:'automatic'})
+ assert.deepEqual(readReportSettings(storage,'a').expandedRegions,['idle','leave'])
+ assert.deepEqual(readReportSettings(storage,'b').expandedRegions,[])
+ writeReportSettings(storage,'a',{expandedRegions:[]})
  assert.equal(readReportSettings(storage,'a').unfinishedMode,'automatic');assert.equal(readReportSettings(storage,'b').unfinishedMode,'copy')
  storage.setItem('work-report-settings:a','{');assert.equal(readReportSettings(storage,'a').unfinishedMode,'copy')
 })

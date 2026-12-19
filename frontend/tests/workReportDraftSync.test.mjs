@@ -1,5 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {idleDeclarationText} from '../src/utils/workReportIdle.js'
+test('旧草稿保留休息分钟数，仅沿用当前版本的声明确认',()=>{
+ const draft={idle_minutes:40,idle_declaration_confirmed:true,idle_declaration_text:'旧声明'}
+ assert.equal(normalizeReportDraft(draft).idle_minutes,40)
+ assert.equal(normalizeReportDraft(draft).idle_declaration_confirmed,false)
+ assert.equal(normalizeReportDraft({...draft,idle_declaration_text:idleDeclarationText}).idle_declaration_confirmed,true)
+})
 import {draftContentEqual,mergeReportDrafts,normalizeReportDraft,reconcileReportDrafts} from '../src/utils/workReportDraftSync.js'
 test('多窗口独立新增工作时间请假按时段key合并，清空时段仍保留有请假选择以继续校验',()=>{
  const base={report_date:'2026-12-12',items:[],work_time_leave:{enabled:false,entries:[]}}

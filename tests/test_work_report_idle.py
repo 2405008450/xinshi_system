@@ -30,6 +30,7 @@ def test_idle_roundtrip_revision_export_and_mail(environment,monkeypatch):
     data=service.serialize_report(report)
     assert data['idle_minutes']==0 and data['idle_declaration_confirmed'] is True
     assert data['idle_declaration_text']==DECLARATION_TEXT
+    assert '填报时长与实际休息时长的误差不超过 10 分钟' in DECLARATION_TEXT
     assert data['idle_confirmed_at'].utcoffset().total_seconds()==8*3600
     assert service.preview_daily_report(db,user,report.report_date)['idle_minutes']==0
     report=service.save_daily_report(db,user,report.report_date,ManualDailyReportSaveRequest(dinner={'eaten':False},idle_minutes=25,idle_declaration_confirmed=True,items=[]),finalize=True,amend=True)

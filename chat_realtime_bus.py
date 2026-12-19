@@ -54,6 +54,8 @@ def client_name_prefix(channel):
 
 def relay_payload(payload):
     event = payload.get('type')
+    if event == 'incoming_assignments_changed':
+        return {'type': event}
     if event == 'notification':
         item = payload.get('notification')
         if not isinstance(item, dict) or item.get('is_read') is not False:

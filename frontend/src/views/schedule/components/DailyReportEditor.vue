@@ -1,7 +1,13 @@
 <template>
   <div class="report-editor-shell">
-    <div v-if="!unfinished&&!planning&&!singleTask" :class="[$slots['meal-record']?'report-meal-regions':'report-lunch-region', {'report-meal-regions--three':!!$slots['work-time-leave']}]">
-    <div class="lunch-report-tools" :class="{'report-meal-region':!!$slots['meal-record']}"><span>是否有中午加班？</span><el-radio-group v-if="editable" :model-value="lunchChoice" @update:model-value="setLunchChoice"><el-radio :value="true">有</el-radio><el-radio :value="false">无</el-radio></el-radio-group><el-tag v-else :type="lunchChoice?'warning':'info'">{{lunchChoice?'有中午加班':'无中午加班'}}</el-tag>
+    <div v-if="!unfinished&&!planning&&!singleTask" :key="regionDate" :class="$slots['meal-record']?'report-meal-regions':'report-lunch-region'">
+    <details v-if="$slots.idle" class="report-meal-region" :open="expandedRegions.includes('idle')">
+      <summary>休息时间 · {{regionStatus.idle}}</summary>
+      <slot name="idle" />
+    </details>
+    <component :is="$slots['meal-record']?'details':'div'" ref="lunchRegion" :class="{'report-meal-region':!!$slots['meal-record']}" :open="expandedRegions.includes('lunch')">
+    <summary v-if="$slots['meal-record']">中午加班 · {{lunchChoice?'有':'无'}}{{onlyLunch||projectFilter?'（筛选中）':''}}</summary>
+    <div class="lunch-report-tools"><span>是否有中午加班？</span><el-radio-group v-if="editable" :model-value="lunchChoice" @update:model-value="setLunchChoice"><el-radio :value="true">有</el-radio><el-radio :value="false">无</el-radio></el-radio-group><el-tag v-else :type="lunchChoice?'warning':'info'">{{lunchChoice?'有中午加班':'无中午加班'}}</el-tag>
       <template v-if="lunchChoice">
         <el-alert title="声明：本人确认午休期间实际开展了工作，且未因此顺延下午上班时间。" type="warning" :closable="false" />
         <p class="lunch-report-instructions"><strong>填写说明：</strong>请如实填写12:00–13:30内的实际项目和工作时段，各项目时段不得重叠。</p>
@@ -10,8 +16,15 @@
       </template>
       <ReportProjectFilter v-model="projectFilter" v-model:only-lunch="onlyLunch" show-lunch />
     </div>
-    <section v-if="$slots['meal-record']" class="report-meal-region report-dinner-region"><slot name="meal-record" /></section>
-    <section v-if="$slots['work-time-leave']" class="report-meal-region"><slot name="work-time-leave" /></section>
+    </component>
+    <details v-if="$slots['meal-record']" class="report-meal-region report-dinner-region" :open="expandedRegions.includes('dinner')">
+      <summary>晚餐 · {{regionStatus.dinner}}</summary>
+      <slot name="meal-record" />
+    </details>
+    <details v-if="$slots['work-time-leave']" class="report-meal-region" :open="expandedRegions.includes('leave')">
+      <summary>工作时间请假 · {{regionStatus.leave}}</summary>
+      <slot name="work-time-leave" />
+    </details>
     </div>
   <AppForm ref="form" :model="model" class="report-editor" :aria-label="unfinished?'未完成任务表单':'工作报告表单'" @submit.prevent>
     <ReportProjectFilter v-if="unfinished||planning||singleTask" v-model="projectFilter" v-model:only-lunch="onlyLunch" :show-lunch="!unfinished" />
@@ -64,7 +77,14 @@ import ReportTypeSelector from './ReportTypeSelector.vue'
 import ReportProjectFilter from './ReportProjectFilter.vue'
 import ReportCustomCategoryDialog from './ReportCustomCategoryDialog.vue'
 import {durationLabel,durationOptions,newReportRow,reportClientName,applyReportProject,normalizeReportRow,updateRowTypes,validQuantity,defaultWorkCategories,appendReportRows,blockReportImages,requiresProjectIdentity,categoryValue,isEmptyReportRow,projectCategory,hasReportRowFollowingContent,clearReportRowTypeSelection,shouldConfirmDevelopmentContentOverwrite,parseClockMinutes,isValidLunchStart,isValidLunchWindow,lunchDurationMinutes,lunchDisabledHours,lunchDisabledMinutes,lunchDefaultPickerDate,LUNCH_OVERTIME_START_MINUTES,LUNCH_OVERTIME_END_MINUTES} from '@/utils/workReportForm'
-const props=defineProps({rows:{type:Array,default:()=>[]},singleTask:Boolean,planning:Boolean,unfinished:Boolean,allowCopyUnfinished:Boolean,editable:Boolean,loading:Boolean,layoutDepartment:Boolean,taskPresets:{type:Array,default:()=>[]},categories:{type:Object,default:()=>defaultWorkCategories},canAddProjectCategory:Boolean,categoryStorageReady:Boolean,commonTypes:{type:Array,default:()=>[]},history:{type:Array,default:()=>[]}})
+const lunchRegion=ref(null)
+function revealLunch(){
+  if(lunchRegion.value?.tagName==='DETAILS'){
+    lunchRegion.value.open=true
+    lunchRegion.value.querySelector('summary')?.focus()
+  }
+}
+const props=defineProps({regionDate:String,expandedRegions:{type:Array,default:()=>[]},regionStatus:{type:Object,default:()=>({})},rows:{type:Array,default:()=>[]},singleTask:Boolean,planning:Boolean,unfinished:Boolean,allowCopyUnfinished:Boolean,editable:Boolean,loading:Boolean,layoutDepartment:Boolean,taskPresets:{type:Array,default:()=>[]},categories:{type:Object,default:()=>defaultWorkCategories},canAddProjectCategory:Boolean,categoryStorageReady:Boolean,commonTypes:{type:Array,default:()=>[]},history:{type:Array,default:()=>[]}})
 const emit=defineEmits(['dirty-change','remember','categories-change','copy-unfinished','common-change'])
 const model=reactive({rows:[]}),form=ref(),dirty=ref(0)
 const addCount=ref(5),childCount=ref(1),lunchChoice=ref(false),lunchConfirmed=ref(false),projectFilter=ref(''),appliedProjectFilter=ref(''),onlyLunch=ref(false)
@@ -206,7 +226,7 @@ function paste(event,index,column){
   changed()
 }
 function getRows(){syncReportChildren(model.rows);return model.rows.map(row=>({...row,display_metadata:{...row.display_metadata}}))}
-async function validate(){const filled=model.rows.filter(row=>!isEmptyReportRow(row));if(filled.length!==model.rows.length){model.rows=filled;changed();await nextTick()}projectFilter.value='';appliedProjectFilter.value='';onlyLunch.value=false;if(lunchChoice.value&&!model.rows.some(row=>row.display_metadata.lunch_overtime)){ElMessage.error('请新增中午加班行并填写实际项目和时段');throw new Error('请填写中午加班')}if(model.rows.some(row=>row.display_metadata.lunch_overtime)&&!lunchConfirmed.value){ElMessage.error('请先确认中午确实加班且未顺延下午上班');throw new Error('请确认中午加班声明')}const lunchWindows=model.rows.filter(row=>row.display_metadata.lunch_overtime&&isValidLunchWindow(row.display_metadata.lunch_start,row.display_metadata.lunch_end)).map(row=>[parseClockMinutes(row.display_metadata.lunch_start),parseClockMinutes(row.display_metadata.lunch_end)]).sort((a,b)=>a[0]-b[0]);if(lunchWindows.some((row,index)=>index&&lunchWindows[index-1][1]>row[0])){ElMessage.error('中午加班时段不能重叠');throw new Error('中午加班时段重叠')}syncReportChildren(model.rows);await nextTick();await form.value.validate();for(const row of model.rows){if(props.canAddProjectCategory&&row.display_metadata.report_types.includes('其他项目')&&row.display_metadata.custom_project_type?.trim()!=='其他项目'){const name=row.display_metadata.custom_project_type.trim();try{const data=await createDailyReportCategory({parent:'项目工作',name});emit('categories-change',data);updateRowTypes(row,row.display_metadata.report_types.map(value=>value==='其他项目'?categoryValue('项目工作',name):value));delete row.display_metadata.custom_project_type}catch(error){ElMessage.error(error.detail||'保存自定义项目选项失败');throw error}}for(const parent of customParents(row)){const name=row.display_metadata.custom_work_types[parent].trim();let data;try{data=await createDailyReportCategory({parent,name})}catch(error){ElMessage.error(error.detail||'保存自定义工作选项失败');throw error}emit('categories-change',data);updateRowTypes(row,row.display_metadata.report_types.map(value=>value===`${parent}::__custom__`?categoryValue(parent,name):value))}delete row.display_metadata.custom_work_types}return true}
+async function validate(){const filled=model.rows.filter(row=>!isEmptyReportRow(row));if(filled.length!==model.rows.length){model.rows=filled;changed();await nextTick()}projectFilter.value='';appliedProjectFilter.value='';onlyLunch.value=false;if(lunchChoice.value&&!model.rows.some(row=>row.display_metadata.lunch_overtime)){revealLunch();ElMessage.error('请新增中午加班行并填写实际项目和时段');throw new Error('请填写中午加班')}if(model.rows.some(row=>row.display_metadata.lunch_overtime)&&!lunchConfirmed.value){revealLunch();ElMessage.error('请先确认中午确实加班且未顺延下午上班');throw new Error('请确认中午加班声明')}const lunchWindows=model.rows.filter(row=>row.display_metadata.lunch_overtime&&isValidLunchWindow(row.display_metadata.lunch_start,row.display_metadata.lunch_end)).map(row=>[parseClockMinutes(row.display_metadata.lunch_start),parseClockMinutes(row.display_metadata.lunch_end)]).sort((a,b)=>a[0]-b[0]);if(lunchWindows.some((row,index)=>index&&lunchWindows[index-1][1]>row[0])){revealLunch();ElMessage.error('中午加班时段不能重叠');throw new Error('中午加班时段重叠')}syncReportChildren(model.rows);await nextTick();await form.value.validate();for(const row of model.rows){if(props.canAddProjectCategory&&row.display_metadata.report_types.includes('其他项目')&&row.display_metadata.custom_project_type?.trim()!=='其他项目'){const name=row.display_metadata.custom_project_type.trim();try{const data=await createDailyReportCategory({parent:'项目工作',name});emit('categories-change',data);updateRowTypes(row,row.display_metadata.report_types.map(value=>value==='其他项目'?categoryValue('项目工作',name):value));delete row.display_metadata.custom_project_type}catch(error){ElMessage.error(error.detail||'保存自定义项目选项失败');throw error}}for(const parent of customParents(row)){const name=row.display_metadata.custom_work_types[parent].trim();let data;try{data=await createDailyReportCategory({parent,name})}catch(error){ElMessage.error(error.detail||'保存自定义工作选项失败');throw error}emit('categories-change',data);updateRowTypes(row,row.display_metadata.report_types.map(value=>value===`${parent}::__custom__`?categoryValue(parent,name):value))}delete row.display_metadata.custom_work_types}return true}
 function focusCell(event, row) {
   if (locked(row) || !(event.currentTarget instanceof HTMLElement)) return
   const target = event.target instanceof Element ? event.target : null
@@ -249,10 +269,18 @@ defineExpose({focusFirstError:()=>form.value?.locateFirstError(),getRows,validat
 <style scoped>.lunch-report-tools,.report-project-filter{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;margin:8px 0}.lunch-report-tools .el-alert{width:100%}.lunch-report-instructions{width:100%;margin:0;color:#64748b;font-size:14px;line-height:1.6}.report-project-filter .el-input{width:220px}.report-project-filter__hint{font-size:12px;color:#64748b}.report-grid .is-lunch-overtime td:first-child{border-left:5px solid #e6a23c}.report-grid .is-lunch-overtime .el-tag{white-space:normal;margin-top:6px}.report-grid :deep(.el-date-editor){width:100%}.report-grid td.lunch-duration-td{cursor:default}.lunch-duration-cell{display:flex;flex-direction:column;gap:8px}.lunch-duration-cell :deep(.lunch-time-item){display:flex;flex-direction:column;align-items:stretch;margin:0}.lunch-duration-cell :deep(.el-form-item + .el-form-item){margin-top:0}.lunch-duration-cell :deep(.lunch-time-item .el-form-item__label){justify-content:flex-start;height:auto;line-height:18px;padding:0 0 4px 0;font-size:12px;color:#475569}.lunch-duration-cell :deep(.lunch-time-item .el-form-item__content){display:flex;flex-direction:column;align-items:stretch;line-height:normal;margin-left:0!important}.lunch-duration-cell :deep(.lunch-time-item .el-form-item__error){position:static;height:auto;margin-top:4px;padding:3px 6px;white-space:normal;line-height:1.35}.lunch-duration-cell :deep(.el-date-editor.el-input){width:100%}.lunch-duration-summary{display:flex;flex-direction:column;gap:4px}.lunch-duration-summary__label{font-size:12px;line-height:18px;color:#475569}</style>
 <style scoped>.report-pending-duration :deep(.el-select__selected-item){color:var(--el-text-color-placeholder,#94a3b8)}</style>
 
-<style scoped>.report-meal-regions{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:stretch;margin:12px 0}.report-meal-region{min-width:0;border:1px solid #e2e8f0;border-radius:6px;padding:12px;background:#fff}.report-meal-regions .lunch-report-tools{margin:0;align-content:start}.report-dinner-region :deep(.report-dinner){margin:0;padding:0;justify-content:flex-start}@media(max-width:760px){.report-meal-regions{grid-template-columns:1fr}}</style>
+<style scoped>.report-meal-regions{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;align-items:start;margin:12px 0}.report-meal-region{min-width:0;border:1px solid #e2e8f0;border-radius:6px;padding:12px;background:#fff}.report-meal-regions .lunch-report-tools{margin:0;align-content:start}.report-dinner-region :deep(.report-dinner){margin:0;padding:0;justify-content:flex-start}</style>
 
 <style scoped>.lunch-report-tools>.report-project-filter{flex:0 0 100%;min-width:0;margin:0;padding-top:4px;gap:8px 12px}.lunch-report-tools>.report-project-filter :deep(.el-input){width:min(260px,100%)}.lunch-report-tools>.report-project-filter>span{flex-basis:100%}</style>
 
 <style scoped>.report-grid th.client{width:200px}</style>
 
-<style scoped>.report-meal-regions--three{grid-template-columns:repeat(3,minmax(0,1fr))}@media(max-width:1100px){.report-meal-regions--three{grid-template-columns:1fr}}</style>
+<style scoped>
+.report-meal-region{padding:0;overflow-wrap:anywhere}
+.report-meal-region>summary{cursor:pointer;padding:10px 12px;font-weight:600;color:#334155;font-size:14px;line-height:1.5}
+.report-meal-region[open]{padding:0 12px 12px}
+.report-meal-region[open]>summary{margin:0 -12px 10px;border-bottom:1px solid #e2e8f0}
+.report-meal-region :deep(.report-idle-time){margin:0;padding:0;border:0}
+@media(max-width:1000px){.report-meal-regions{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){.report-meal-regions{grid-template-columns:1fr}}
+</style>

@@ -8,8 +8,11 @@
         </el-select>
 
       </div>
-      <el-tabs v-model="tab"><el-tab-pane label="进账核对" name="incoming"/><el-tab-pane label="查账" name="audit" /><el-tab-pane label="追账" name="collection" /><el-tab-pane label="财务流程查询" name="process"/></el-tabs>
-      <PaymentScreenshotsButton ref="receipts" v-show="tab==='incoming'" @saved="incomingChanged" @statement="openLedgerStatement($event,true)" @price="openPrice"/>
+      <el-tabs v-model="tab"><el-tab-pane v-if="canViewIncoming" label="进账核对" name="incoming"/><el-tab-pane label="查账" name="audit" /><el-tab-pane label="追账" name="collection" /><el-tab-pane label="财务流程查询" name="process"/></el-tabs>
+      <PaymentScreenshotsButton v-if="canManageHr()" ref="receipts" v-show="tab==='incoming'" @saved="incomingChanged" @statement="openLedgerStatement($event,true)" @price="openPrice"/>
+      <el-tabs v-else-if="canReceiveIncoming()&&tab==='incoming'" model-value="summary" class="app-secondary-tabs">
+        <el-tab-pane label="核对汇总" name="summary"><IncomingAssignments @saved="incomingChanged"/></el-tab-pane>
+      </el-tabs>
       <template v-if="tab==='incoming'"></template>
       <FinanceProcessQuery v-else-if="tab==='process'" :module="module" :query="{...query,...managerSelection}" @price="openPrice($event)" @statement="openLedgerStatement"/><template v-else>
       <AppForm v-if="tab==='audit'" :model="filters" inline data-auto-draft="off" @submit.prevent="search">
@@ -79,7 +82,8 @@ import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import {computed,defineAsyncComponent,onBeforeUnmount,reactive,ref,watch} from 'vue'
 import api from '@/api'
-import {hasPermission} from '@/utils/permission'
+import IncomingAssignments from './IncomingAssignments.vue'
+import {canManageHr,canReceiveIncoming,hasPermission} from '@/utils/permission'
 import {translationSettlementModeLabels as modes} from '@/utils/settlementModes'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 import {useDialogFieldSearch} from '@/composables/useDialogFieldSearch'
@@ -87,7 +91,8 @@ import DialogFieldSearchHeader from './DialogFieldSearchHeader.vue'
 
 const props=defineProps({modelValue:Boolean,query:{type:Object,default:()=>({})}})
 const emit=defineEmits(['update:modelValue','saved'])
-const module=ref('all'),tab=ref('incoming'),receipts=ref(),body=ref(),loading=ref(false),error=ref('')
+const canViewIncoming=computed(()=>canManageHr()||canReceiveIncoming())
+const module=ref('all'),tab=ref(canViewIncoming.value?'incoming':'audit'),receipts=ref(),body=ref(),loading=ref(false),error=ref('')
 const auditFieldFilters=reactive({}),auditSort=ref({}),sources=ref([])
 const rows=computed(()=>sources.value.flatMap(s=>s.items))
 const managerSelection=ref(financeManagerSelection(props.query))
@@ -220,7 +225,8 @@ function saved(){
   else void load()
 }
 watch(module,load)
-watch(tab,(next,old)=>{if(old==='incoming' && next!=='incoming')void load()})
+watch(canViewIncoming,allowed=>{if(!allowed&&tab.value==='incoming')tab.value='audit'})
+watch(tab,(next,old)=>{if((old===undefined||old==='incoming')&&next!=='incoming')void load()},{immediate:true})
 usePrimaryManagerRefresh(load,()=>props.modelValue)
 onBeforeUnmount(()=>{controller?.abort();priceRequest?.abort();clearTimeout(timer)})
 </script>

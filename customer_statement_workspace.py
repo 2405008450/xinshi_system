@@ -1085,22 +1085,27 @@ def read_special_payment(client_id:UUID,month:str,period_number:int|None=Query(N
     linked=special_entry(db,client_id,month,period_number)
     if linked:payment={**payment,**registration(linked,payment)}
     payment=with_special_reviews(db,client_id,key,payment)
+    return {**payment,'actual_totals':special_payment_totals(row,month,period_number)}
+
+
+def special_payment_totals(row,month,period_number):
     totals={}
     for board in row.payload['boards'] if row else []:
         if board.get('settlement_scope')!='special' or board.get('status')=='void':continue
         if isinstance(period_number,int) and document_status.number(board)!=period_number:continue
         paper=display_data(row.payload,board,group_directions=False)
         if month not in paper['months']:continue
-        if paper['pending']:return {**payment,'actual_totals':{}}
+        if paper['pending']:return {}
         for code,value in paper['totals'].items():totals[code]=totals.get(code,Decimal(0))+Decimal(str(value))
-    return {**payment,'actual_totals':{code:format(value,'.2f') for code,value in totals.items()}}
+    return {code:format(value,'.2f') for code,value in totals.items()}
 
 
 @router.put('/{client_id}/special-payment/{month}')
 def save_special_payment(client_id:UUID,month:str,data:SpecialPaymentWrite,period_number:int|None=Query(None,ge=1),
                          db=Depends(get_db),user=Depends(write_access)):
     from incoming_payments import special_entry
-    if special_entry(db,client_id,month,period_number):raise HTTPException(409,'请从进账核对调整已核对付款')
+    from payment_plan_storage import check_total, only_plan, requested_plan
+    linked=special_entry(db,client_id,month,period_number)
     key=special_payment_key(month,period_number)
     row=workspace(db,client_id,True)
     projects=source.crud.get_translation_projects(db,limit=None,field_filters={
@@ -1117,6 +1122,17 @@ def save_special_payment(client_id:UUID,month:str,data:SpecialPaymentWrite,perio
     previous=payments.get(key,{'revision':0})
     if data.revision!=previous['revision']:
         raise HTTPException(409,'付款情况已更新，请重新加载后编辑')
+    old=previous.get('confirmation') or {}
+    plan=requested_plan(data.confirmation,old)
+    if plan and plan!=old.get('payment_plan'):
+        check_total(plan,old,special_payment_totals(row,month,period_number))
+    if linked or only_plan(data.confirmation):
+        if linked and not only_plan(data.confirmation) and plan==old.get('payment_plan'):
+            raise HTTPException(409,'请从进账核对调整已核对付款')
+        payments[key]={**previous,'revision':data.revision+1,'confirmation':{**old,'payment_plan':plan},
+                       'payments':previous.get('payments',[])}
+        save(db,user,client_id,row,before,payload,'修改特殊结算付款计划',{'billing_month':month,'period_number':period_number})
+        return read_special_payment(client_id,month,period_number,db,user)
     confirmation=data.confirmation.model_dump(mode='json',exclude={'revision','clear_details','replace_details'})
     details=data.payments
     if not data.confirmation.is_paid:
@@ -1142,6 +1158,7 @@ def save_special_payment(client_id:UUID,month:str,data:SpecialPaymentWrite,perio
         if detail.payment_time:
             entry['payment_time']=business_datetime(detail.payment_time).isoformat()
         entries.append({**entry,'id':str(detail.id or uuid4()),'stage_no':index})
+    confirmation['payment_plan']=plan
     current={'revision':data.revision+1,'confirmation':confirmation,'payments':entries}
     payments[key]=current
     save(db,user,client_id,row,before,payload,'登记特殊结算付款',{'billing_month':month,'period_number':period_number})

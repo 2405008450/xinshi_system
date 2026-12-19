@@ -29,8 +29,17 @@
         <el-button v-if="detail.is_organizer&&!detail.confirmed_at" type="success" @click="actualVisible=true">确认正式时间与参与人员，填入工作报告</el-button>
         <el-alert v-if="detail.confirmed_at" :title="`已确认实际会议：${formatBusinessDateTime(detail.actual_start_at)} 至 ${formatBusinessDateTime(detail.actual_end_at)}；${detail.actual_user_ids.length}人已填入报告`" type="success" :closable="false" />
         <AppForm v-if="detail.my_version!=null" ref="receiptForm" :model="response" :rules="receiptRules" :disabled="responding" label-position="top" @submit.prevent="respond">
-          <el-form-item label="我的参会回执" prop="response"><el-radio-group v-model="response.response"><el-radio value="attending">可以参加</el-radio><el-radio value="declined">不能参加</el-radio></el-radio-group></el-form-item>
-          <el-form-item :label="response.response==='declined'?'不能参加的事由':'回执说明（选填）'" prop="reason" :rules="[{required:response.response==='declined',whitespace:true,message:'请说明不能参加的事由'}]"><el-input v-model="response.reason" type="textarea" :rows="3" maxlength="2000" :placeholder="response.response==='declined'?'请说明不能参加的事由':'可补充参会安排或其他说明'" /></el-form-item>
+          <el-form-item label="我的参会回执" prop="response">
+            <el-radio-group v-model="response.response" @change="clearReceiptErrors">
+              <el-radio value="attending">可以参加</el-radio>
+              <el-radio value="declined">不能参加</el-radio>
+            </el-radio-group>
+          </el-form-item>
+          <el-form-item prop="reason" :label="response.response==='declined'?'不能参加的事由':'回执说明（选填）'"
+            :rules="response.response==='declined' ? declineReasonRules : []">
+            <el-input v-model="response.reason" type="textarea" :rows="3" maxlength="2000" show-word-limit
+              :placeholder="response.response==='declined'?'请说明不能参加的事由':'可补充参会安排或其他说明，留空也可提交'" />
+          </el-form-item>
           <el-alert v-if="receiptError" :title="receiptError" type="error" show-icon :closable="false" />
           <el-button type="primary" :loading="responding" @click="respond">提交回执</el-button>
         </AppForm>
@@ -76,7 +85,12 @@ const recordsRef=ref(null)
 const actualVisible=ref(false)
 const receiptError=ref('')
 const helpVisible=ref(false)
-const receiptRules={response:[{required:true,message:'请选择是否参加',trigger:'change'}],reason:[{validator:(_r,v,done)=>done(response.response!=='declined'||v.trim()?undefined:new Error('请说明不能参加的事由')),trigger:'blur'}]}
+const receiptRules={response:[{required:true,message:'请选择是否参加',trigger:'change'}]}
+const declineReasonRules=[{required:true,whitespace:true,message:'请说明不能参加的事由',trigger:'blur'}]
+function clearReceiptErrors(){
+  receiptError.value=''
+  receiptForm.value?.clearValidate()
+}
 let clockOffset=0,sequence=0,controller,timer,tick,detailSequence=0
 async function load(){controller?.abort();controller=new AbortController();const id=++sequence,sent=Date.now();loading.value=true;error.value='';try{const data=await meetingList({keyword:keyword.value,page:page.value,page_size:listPageSize.value,period:period.value,anchor:anchor.value},controller.signal);if(id===sequence){if(data.server_now){clockOffset=Date.parse(data.server_now)-(sent+Date.now())/2;currentTime.value=Date.now()+clockOffset}rows.value=data.items;total.value=data.total}}catch(e){if(id===sequence&&e.code!=='ERR_CANCELED')error.value=e.detail||'会议安排加载失败，请重试'}finally{if(id===sequence)loading.value=false}}
 function query(){clearTimeout(timer);page.value=1;load()}
@@ -84,7 +98,7 @@ function reset(){keyword.value='';period.value='day';anchor.value=businessDateTi
 watch(keyword,value=>{clearTimeout(timer);controller?.abort();sequence++;loading.value=false;if(!value)query();else timer=setTimeout(query,400)})
 const detailSection=ref('receipt'),expandedAgendas=ref([])
 const currentUserId=localStorage.getItem('user_id')||''
-async function openDetail(id,section='receipt',resetAgendas=true){const version=++detailSequence;detailError.value='';detailLoading.value=true;try{const data=await meetingDetail(id);if(version!==detailSequence)return;detailSection.value=section;if(resetAgendas)expandedAgendas.value=defaultMeetingAgendaPanels(data,currentUserId);detail.value=data;Object.assign(response,{response:data.my_response==='pending'?'':data.my_response||'',reason:data.my_reason||''});detailVisible.value=true}catch(e){detailError.value=e.detail||'会议回执读取失败';ElMessage.error(detailError.value)}finally{if(version===detailSequence)detailLoading.value=false}}
+async function openDetail(id,section='receipt',resetAgendas=true){const version=++detailSequence;detailError.value='';detailLoading.value=true;try{const data=await meetingDetail(id);if(version!==detailSequence)return;detailSection.value=section;if(resetAgendas)expandedAgendas.value=defaultMeetingAgendaPanels(data,currentUserId);detail.value=data;Object.assign(response,{response:data.my_response==='pending'?'':data.my_response||'',reason:data.my_reason||''});clearReceiptErrors();detailVisible.value=true}catch(e){detailError.value=e.detail||'会议回执读取失败';ElMessage.error(detailError.value)}finally{if(version===detailSequence)detailLoading.value=false}}
 async function respond(){
   if(responding.value)return
   responding.value=true
@@ -94,7 +108,7 @@ async function respond(){
     if(!receiptForm.value)throw new Error('回执表单尚未加载完成，请稍后重试')
     if(await receiptForm.value.validate()===false)throw new Error('请检查参会选择和回执说明')
     validated=true
-    const result=await respondMeeting(detail.value.id,{...response,version:detail.value.my_version})
+    const result=await respondMeeting(detail.value.id,{response:response.response,reason:response.reason.trim(),version:detail.value.my_version})
     detail.value=result
     Object.assign(response,{response:result.my_response,reason:result.my_reason||''})
     acknowledgeUnsavedModel(response)

@@ -8,6 +8,8 @@ from sqlalchemy import Boolean,Column,DateTime,ForeignKey,Integer,JSON,Text,Uuid
 from fastapi import HTTPException
 from models import Base,TranslationProject
 from annotation_progress_time import business_now,business_datetime
+from settlement_payment_plan import PaymentPlan
+from payment_plan_storage import check_total, only_plan, requested_plan, translation_scope, translation_totals
 
 
 class PaymentPeriod(BaseModel):
@@ -51,6 +53,8 @@ class PaymentTiming(PaymentPeriod):
 
 
 class PaymentConfirmationWrite(BaseModel):
+    payment_plan: PaymentPlan | None = None
+    payment_plan_version: str | None = Field(default=None,max_length=64,exclude=True)
     payment_timing: PaymentTiming | None = None
     model_config=ConfigDict(extra='ignore')
     revision:int=Field(default=0,ge=0)
@@ -128,6 +132,7 @@ def record_value(row):
     detail_proofs={str(key):value for key,value in detail_proofs.items() if isinstance(value,str)} if isinstance(detail_proofs,dict) else {}
     detail_order=[key for key in detail_order if isinstance(key,str)] if isinstance(detail_order,list) else []
     return {'revision':row.revision if row else 0,'is_paid':bool(row.is_paid) if row else False,
+            'payment_plan':data.get('payment_plan'),
             'payment_timing':data.get('payment_timing'),'payment_details_timing':data.get('detail_timing',{}),
             'receipt_proofs':receipt_proofs,'payment_details_receipts':detail_receipts,'payment_option':option,'payment_account':account,'proofs':row.proofs or '' if row else '',
             'full_payment_source':full.get('source'),'full_payment_amount':full.get('amount'),'full_payment_currency':full.get('currency','CNY'),
@@ -233,14 +238,42 @@ def matched_order_total(roots, order_ids, currency=None):
 
 def already_cleared(payload,current):
     return bool(payload and not payload.is_paid and payload.clear_details and not current['is_paid']
+                and requested_plan(payload,current)==current.get('payment_plan')
                 and not current.get('receipt_proofs') and not current.get('payment_details_receipts') and not current['payment_option'] and not current['payment_account'] and not current['proofs']
                 and current['full_payment_amount'] is None)
+
+
+def _save_plan(db,project_id,row,actor_id,before,plan):
+    """局部更新原 JSON，避免将进账核对投影、确认信息或历史付款重写为手工实收。"""
+    if plan == before.get('payment_plan'):
+        return before
+    if row is None:
+        row=TranslationPaymentConfirmation(project_id=project_id,revision=0)
+        db.add(row)
+    option=row.payment_option
+    try:
+        data=json.loads(option) if option and option.startswith('{') else {'type':option}
+    except ValueError as exc:
+        raise HTTPException(409,'原付款信息无法解析，请先核实后再调整付款计划') from exc
+    data['payment_plan']=plan
+    row.payment_option=json.dumps(data,ensure_ascii=False)
+    row.revision+=1
+    row.updated_by=actor_id
+    row.updated_at=business_now()
+    db.flush()
+    after=read(db,project_id)
+    from models import AppUser
+    actor=db.get(AppUser,actor_id) if actor_id else None
+    append_history(db,project_id,row.revision,actor,before,
+                   {**after,'action':'修改付款计划' if plan else '清除付款计划'})
+    return after
 
 
 def save(db,project_id,payload,actor_id,cleared_payments=None,detail_proofs=None,payment_details_before=None,payment_details_after=None,*,confirm_full=False,detail_order=None,detail_matches=None,detail_receipts=None):
     if payload is None:return read(db,project_id)
     from incoming_payments import index
-    if str(project_id) in index(db):
+    linked=str(project_id) in index(db)
+    if linked and ('payment_plan' not in payload.model_fields_set or confirm_full):
         raise HTTPException(409,'已通过进账核对登记，请在进账核对中调整')
     if not ready(db):raise HTTPException(503,'付款确认存储尚未初始化')
     # 所有入口锁同一母订单，状态与既有付款记录不会分别覆盖。
@@ -248,14 +281,44 @@ def save(db,project_id,payload,actor_id,cleared_payments=None,detail_proofs=None
     if project is None:raise HTTPException(404,'笔译项目不存在')
     row=db.query(TranslationPaymentConfirmation).filter_by(project_id=project_id).with_for_update().populate_existing().first()
     before=read(db,project_id)
-    if 'payment_timing' not in payload.model_fields_set and before.get('payment_timing') and payload.payment_option=='full':
-        payload=payload.model_copy(update={'payment_timing':PaymentTiming.model_validate(before['payment_timing'])})
-    if 'receipt_proofs' not in payload.model_fields_set:payload=payload.model_copy(update={'receipt_proofs':before.get('receipt_proofs','')})
+    plan=requested_plan(payload,before)
     if payload.revision!=before['revision']:
         if already_cleared(payload,before):
             from translation_payment_service import read as read_payments
             if not read_payments(db,project)['payments']:return before
         raise HTTPException(409,'付款情况已被修改，请重新打开后编辑')
+    if 'payment_plan' in payload.model_fields_set:
+        _,owners,shared=translation_scope(db,project,lock=True)
+        if payload.payment_plan_version and payload.payment_plan_version!=shared.get('payment_plan_version'):
+            raise HTTPException(409,'付款计划或结算范围已变化，请重新打开后保存')
+        prior=shared or before
+        if plan and plan!=prior.get('payment_plan'):
+            check_total(plan,prior,translation_totals(db,project))
+        shared_change=plan!=prior.get('payment_plan')
+        if shared_change:
+            # 若原先各自有计划的项目后来合并，只有重新设定计划后才合并原保存点。
+            for extra in owners[1:]:
+                _save_plan(db,extra.project_id,extra,actor_id,read(db,extra.project_id),None)
+                if extra.project_id==project_id:
+                    before=read(db,project_id)
+        if owners and owners[0].project_id!=project_id:
+            # 从同组另一母单修改时，只更新原保存点。实付款及进账关联仍归原订单。
+            owner=owners[0]
+            if shared_change:
+                _save_plan(db,owner.project_id,owner,actor_id,read(db,owner.project_id),plan)
+            plan=before.get('payment_plan')
+            if linked or only_plan(payload):
+                if linked and not shared_change and not only_plan(payload):
+                    raise HTTPException(409,'已通过进账核对登记，请在进账核对中调整')
+                _,_,latest=translation_scope(db,project)
+                return {**before,**latest}
+    if linked or only_plan(payload):
+        if linked and plan==before.get('payment_plan') and not only_plan(payload):
+            raise HTTPException(409,'已通过进账核对登记，请在进账核对中调整')
+        return _save_plan(db,project_id,row,actor_id,before,plan)
+    if 'payment_timing' not in payload.model_fields_set and before.get('payment_timing') and payload.payment_option=='full':
+        payload=payload.model_copy(update={'payment_timing':PaymentTiming.model_validate(before['payment_timing'])})
+    if 'receipt_proofs' not in payload.model_fields_set:payload=payload.model_copy(update={'receipt_proofs':before.get('receipt_proofs','')})
     clearing=not payload.is_paid
     if not clearing and not before['is_paid']:
         from translation_customer_finance import preserve_paid_monthly_members
@@ -301,11 +364,15 @@ def save(db,project_id,payload,actor_id,cleared_payments=None,detail_proofs=None
             source='details'
             payload=payload.model_copy(update={'full_payment_amount':sum((Decimal(item.actual_amount) for item in details),Decimal('0')).quantize(Decimal('.01'))})
     values=payload.model_dump(exclude={'revision','clear_details','replace_details','matched_order_ids'})
+    values['payment_plan']=plan
     values['payment_timing']=payload.payment_timing.model_dump(mode='json') if payload.payment_timing and payload.payment_option=='full' and payload.is_paid else None
     values['matched_order_ids']=matches
     if values['full_payment_amount'] is not None:values['full_payment_amount']=format(values['full_payment_amount'],'.2f')
     full={}
     unchanged=values=={key:before[key] for key in values}
+    if (plan!=before.get('payment_plan') and not details_changed and not replacing and not confirm_full
+            and not payload.clear_details and all(v==before[k] for k,v in values.items() if k!='payment_plan')):
+        return _save_plan(db,project_id,row,actor_id,before,plan)
     same_full_payment=all(values[key]==before[key] for key in ('payment_timing','is_paid','payment_option','payment_account','proofs','receipt_proofs','full_payment_amount','full_payment_currency','matched_order_ids'))
     if payload.is_paid and (payload.payment_option=='full' or source=='details'):
         if payload.full_payment_amount is None:
@@ -361,7 +428,11 @@ def save(db,project_id,payload,actor_id,cleared_payments=None,detail_proofs=None
                         confirmed_by_name=before['full_payment_confirmed_by_name'],
                         confirmed_at=before['full_payment_confirmed_at'])
     # 复用既有 Text 存储付款类型及账户，兼容历史纯类型值，无需改表结构。
-    if payload.payment_account or full or next_proofs or next_order or next_matches or payload.receipt_proofs or next_receipts:row.payment_option=json.dumps({'type':payload.payment_option,'account':payload.payment_account,'full_payment':full,'detail_proofs':next_proofs,'detail_order':next_order,'detail_matches':next_matches,'receipt_proofs':payload.receipt_proofs,'detail_receipts':next_receipts,'detail_timing':detail_timing,'payment_timing':values['payment_timing']},ensure_ascii=False)
+    if plan or payload.payment_account or full or next_proofs or next_order or next_matches or payload.receipt_proofs or next_receipts:
+        row.payment_option=json.dumps({'type':payload.payment_option,'account':payload.payment_account,'full_payment':full,
+            'detail_proofs':next_proofs,'detail_order':next_order,'detail_matches':next_matches,'receipt_proofs':payload.receipt_proofs,
+            'detail_receipts':next_receipts,'detail_timing':detail_timing,'payment_timing':values['payment_timing'],
+            'payment_plan':plan},ensure_ascii=False)
     row.revision+=1;row.updated_by=actor_id;row.updated_at=business_now();db.flush()
     after=read(db,project_id)
     history_before={**before,'payment_details':cleared_payments or []} if clearing or replacing else before
@@ -404,6 +475,7 @@ def recheck_after_fee_change(db,project_id,actor_id):
     matched=bool(selected and selected['currency']==current['full_payment_currency'] and Decimal(selected['amount'])==Decimal(current['full_payment_amount']))
     status='matched' if matched else 'mismatch'
     if current['full_match_status']==status and current['full_reference_amount']==(selected['amount'] if selected else None):return current
+    current.pop('payment_plan',None)  # 本次仅重新核对全款，不能清除同组其他母单上保存的计划。
     payload=PaymentConfirmationWrite(**{**current,'full_payment_total_key':selected['key'] if selected else None,
         'mismatch_reason':'' if matched else current['mismatch_reason'] or '项目收费总价变更后不匹配，需重新核对全款金额'})
     return save(db,project_id,payload,actor_id)

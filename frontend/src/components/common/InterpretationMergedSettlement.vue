@@ -24,7 +24,7 @@
   </section>
   <section class="merged-region">
    <el-form-item v-if="summary.documents.length>1" label="付款对应对账单"><el-select :model-value="selectedBoard" aria-label="付款对应对账单" @change="selectBoard"><el-option v-for="board in summary.documents" :key="board.id" :value="board.id" :label="board.number+' · '+board.name"/></el-select></el-form-item>
-   <InterpretationBoardPayment :client-id="clientId" v-if="selectedBoard" :module="module" :project-id="projectId" :board-id="selectedBoard" :mode="mode" :version="summary.revision" :can-write="canWrite" :section-prefix="prefix" @saved="load();emit('saved')" @state-change="paymentState=$event;emit('payment-state',$event)" />
+   <InterpretationBoardPayment :client-id="clientId" v-if="selectedBoard || canPlanBeforeStatement" :module="module" :project-id="projectId" :board-id="selectedBoard || 'unbilled'" :mode="mode" :version="summary.revision" :can-write="canWrite" :section-prefix="prefix" @saved="load();emit('saved')" @state-change="paymentState=$event;emit('payment-state',$event)" />
    <template v-else><AppForm :model="emptyPayment" disabled data-auto-draft="off"><PaymentRegistrationFields :module="module" :client-id="clientId" v-model="emptyPayment" :section-prefix="prefix" :draft-totals="paymentTotals" :currency-options="interpretationCurrencies" summary-label="合并结算"/></AppForm><el-alert title="当前账期尚无有效对账单。生成对账单后可保存付款，避免重复登记。" type="info" :closable="false"/><el-button @click="statementVisible=true">打开对账单窗口</el-button></template>
   </section>
   <InterpretationStatementDialog v-if="statementVisible" v-model="statementVisible" :module="module" :project-id="projectId" :projects="[project]" :initial-mode="mode" :initial-months="month?[month]:[]" @saved="load"/>
@@ -57,6 +57,7 @@ function orderSaved(){void load();emit('saved')}
 const emit=defineEmits(['saved','invoice','payment-state','project'])
 const summary=ref({orders:[],documents:[]}),selectedBoard=ref(''),statementVisible=ref(false),loading=ref(false),error=ref(''),paymentState=ref({dirty:false,busy:false}),emptyPayment=ref({...businessPaymentForm(),pricingMode:'aggregate'})
 const prefix=computed(()=>props.mode==='sub_client'?'子客户 · ':props.mode==='special'?'特殊结算 · ':'多订单 · ')
+const canPlanBeforeStatement=computed(()=>['monthly','sub_client'].includes(props.mode)&&summary.value.orders.length>0&&!summary.value.documents.length)
 const clientId=computed(()=>props.project?.client_id||props.project?.clientId||summary.value?.client_id||summary.value?.orders?.[0]?.client_id)
 const money=value=>formatFinanceMoney(value,props.module,'待填写',clientId.value)
 const paymentStatus=row=>({full:'已付全款',deposit:'已付定金',partial:'部分已付款',unrecorded:'未付款'}[row.payload?.settlement?.payment_status]||'未付款')

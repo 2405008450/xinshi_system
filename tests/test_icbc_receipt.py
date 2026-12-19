@@ -53,6 +53,59 @@ def test_icbc_card_owner_is_not_payer():
     assert row['icbc_evidence']['detail'][0]['text'] == '+8.745.67'
 
 
+def test_icbc_both_grouping_commas_read_as_dots():
+    table = receipt('+7.048.67', '7.048.67', '2026-11-2715:33:32')
+    rows = table['rows']
+    table['rows'] = [*rows[:2], [], [], [], [], rows[3],
+                     [dict(text='业务摘要'), dict(text='他行汇入')], rows[2]]
+    row, = icbc.parse_icbc(table)
+    clean, = icbc.parse_icbc(receipt('+7,048.67','7,048.67','2026-11-27 15:33:32'))
+    assert row['line'] == 9 and row['fingerprint'] == clean['fingerprint']
+    assert row['amount'] == row['icbc_detail_amount'] == row['icbc_transaction_amount'] == '7048.67'
+    assert row['icbc_evidence']['detail'] == [dict(line=2,text='+7.048.67')]
+    assert row['icbc_evidence']['transaction'] == [dict(line=9,text='7.048.67')]
+
+
+@pytest.mark.parametrize('first,second,summary', [
+    ('+7.048.67','7.048.68','他行汇入'), ('+7.048.67','7.048.67','他行汇出'),
+    ('7.048.67','7.048.67','他行汇入'), ('+7.48.67','7.48.67','他行汇入'),
+    ('+7.048.67','7.048.67',''), ('-7.048.67','7.048.67','他行汇入'),
+])
+def test_icbc_two_ambiguous_amounts_need_independent_income_evidence(first,second,summary):
+    table = receipt(first,second)
+    table['rows'].append([dict(text='业务摘要'),dict(text=summary)])
+    row, = icbc.parse_icbc(table)
+    assert 'fingerprint' not in row and '需人工核实' in row['reason']
+
+
+@pytest.mark.parametrize('first,second', [
+    ('+ ￥7.048.67', '人民币7.048.67元'), ('+7,048.67', '7.048.67'),
+    ('+7.048.67', '7048.67'), ('￥+7.048.67', '7,048.67元'),
+])
+def test_icbc_grouping_crosscheck(first, second):
+    table = receipt(first, second)
+    table['rows'].append([dict(text='业务摘要'), dict(text='跨行汇入')])
+    row, = icbc.parse_icbc(table)
+    assert row['amount'] == '7048.67'
+    assert row['icbc_evidence']['summary'][0]['text'] == '跨行汇入'
+
+
+@pytest.mark.parametrize('first,second,extra', [
+    ('+7.048.67', '7,048.67', []),
+    ('+7.048.67', '7,048.67', ['业务摘要 他行汇出']),
+    ('+7.048.67', '7,048.67', ['业务摘要 他行汇入', '交易方向 汇出']),
+    ('+7.048.67', '7,048.68', ['业务摘要 他行汇入']),
+    ('+7.04.867', '7,048.67', ['业务摘要 他行汇入']),
+    ('+7.048.67', '7,048.67', ['业务摘要 他行汇入', '业务摘要 本行汇入']),
+    ('+7,048.67', '7,048.67', ['业务摘要 他行汇出']),
+])
+def test_icbc_grouping_rejects_uncertain_evidence(first, second, extra):
+    table = receipt(first, second)
+    table['rows'].extend([dict(text=text)] for text in extra)
+    row, = icbc.parse_icbc(table)
+    assert 'fingerprint' not in row and '需人工核实' in row['reason']
+
+
 @pytest.mark.parametrize('stamp,expected', [
     ('2026/12/1 14:07', '2026-12-01T14:07:00+08:00'),
     ('2026-12-1716:03:01', '2026-12-17T16:03:01+08:00'),

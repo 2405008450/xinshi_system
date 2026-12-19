@@ -7,6 +7,7 @@ from pydantic import Field
 from interpretation_finance_schemas import StrictInput
 from translation_payment_confirmation import PaymentConfirmationWrite
 from translation_payment_service import ProjectPayment
+from payment_plan_storage import check_total, individual_statement_totals, only_plan, requested_plan
 
 
 class BusinessPayment(ProjectPayment):
@@ -17,6 +18,12 @@ class Registration(StrictInput):
     confirmation: PaymentConfirmationWrite = Field(default_factory=PaymentConfirmationWrite)
     payments: list[BusinessPayment] = Field(default_factory=list, max_length=100)
     full_payment_received_on: date | None = None
+
+    def input_payload(self):
+        """保留 confirmation 的实传字段，区分旧窗口省略计划和新版明确清除。"""
+        value = self.model_dump(mode='json')
+        value['confirmation'] = self.confirmation.model_dump(mode='json', exclude_unset=True)
+        return value
 
 
 def registration(payload):
@@ -41,11 +48,54 @@ def registration(payload):
                 full_payment_received_on=old[0].get('received_on') if full and old else None)
 
 
-def apply_registration(payload, billing):
+def prepare_project_payment(db, project, payload, before, billing, module):
+    """笔译以外的三类项目均保留手工实收，进账核对投影不写回原记录。"""
+    from incoming_payments import preserve
+    data = payload.get('payment_registration')
+    linked = preserve(db, project.id, payload, before)
+    if not data:
+        if not linked and before.get('payment_registration') is not None:
+            payload['payment_registration'] = before['payment_registration']
+        elif not linked:
+            return
+    else:
+        confirmation = Registration.model_validate(data).confirmation
+        statement = None
+        if confirmation.payment_plan:
+            if payload['settlement'].get('payment_method') == 'individual':
+                client_id = project.client_id or (project.sub_client.parent_client_id if project.sub_client else None)
+                statement = individual_statement_totals(db,module,project.id,client_id)
+            else:
+                # 合并和特殊结算有独立的计划入口，不能在其中某一张母单上另存一份。
+                statement = {}
+        if not linked and not only_plan(confirmation):
+            if module=='interpretation':
+                from interpretation_payment_registration import prepare
+                prepare(payload, before, billing, plan_totals=statement)
+            else:
+                apply_registration(payload, billing, before, plan_totals=statement)
+            return
+        original = registration(before)
+        plan = requested_plan(confirmation, original['confirmation'])
+        check_total(plan, original['confirmation'], billing if statement is None else statement)
+        if plan != original['confirmation'].get('payment_plan'):
+            original['confirmation']['payment_plan'] = plan
+            payload['payment_registration'] = original
+        else:
+            payload['payment_registration'] = before.get('payment_registration')
+    for key, default in (('payments', []), ('payment_status', 'unrecorded'), ('payment_note', '')):
+        payload['settlement'][key] = before.get('settlement', {}).get(key, default)
+
+
+def apply_registration(payload, billing, before=None, *, plan_totals=None):
     """将新表单同步为既有结算收款口径，账单与统计共用同一数据。"""
     from annotation_progress_time import business_datetime
     value = Registration.model_validate(payload['payment_registration'])
     confirmation = value.confirmation
+    previous = (before or {}).get('payment_registration') or {}
+    old = previous.get('confirmation') or {}
+    plan = requested_plan(confirmation, old)
+    check_total(plan, old, billing if plan_totals is None else plan_totals)
     payments = value.payments
     if not confirmation.is_paid:
         payments = []
@@ -82,6 +132,7 @@ def apply_registration(payload, billing):
         settlement['payment_status'] = 'full' if finals else 'partial' if len(payments)>1 else 'deposit' if confirmation.is_paid else 'unrecorded'
     settlement['payment_note'] = confirmation.proofs[:5000]
     saved_confirmation=confirmation.model_dump(mode='json')
+    saved_confirmation['payment_plan']=plan
     if finals and len({row.currency for row in payments})==1:
         code=payments[0].currency
         saved_confirmation.update(full_payment_source='details',full_payment_currency=code,

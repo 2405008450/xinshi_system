@@ -107,7 +107,7 @@ def _changes(row, values, account):
 
 def _reset_match(row, account):
     """核心信息变化后，旧候选不能再一键确认，只能用订正后的信息人工匹配。"""
-    for key in ('match_name', 'matched_client', 'suggestions', 'similar', 'no_projects',
+    for key in ('match_name', 'matched_client', 'match_details', 'suggestions', 'similar', 'no_projects',
                 'duplicate_detected_at', 'amount_only', 'match_note', 'mask_priority',
                 'possible_duplicates', 'recheck_conflict', 'sub_client_review', 'possible_income', 'unverified_amount', 'amount_review', 'payer_review'):
         row.pop(key, None)
@@ -133,6 +133,8 @@ def edit_entry(db, user, receipt, image, line, *, version, fingerprint, values):
     if index is None or line <= 0 or str(line) in results.get('_replaced', {}).get(image, {}):
         raise HTTPException(409, '只能订正当前提取的流水，请刷新后重试')
     row = dict(entries[index])
+    if row.get('legacy_project'):
+        raise HTTPException(409, '已在原财务总表登记，不能编辑')
     if row.get('excluded') or row.get('archived_override') or row.get('source_line'):
         raise HTTPException(409, '已剔除或被覆盖的流水不能编辑')
     current = max(row.get('edited_at') or '', row.get('reviewed_at') or '')

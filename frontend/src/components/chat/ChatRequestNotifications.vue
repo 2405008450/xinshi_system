@@ -1,6 +1,6 @@
 <template>
   <section class="chat-request-notifications" aria-label="会话业务通知">
-    <header><div><h3>通知</h3><CollapsibleHint><p>工作报告补填提醒、会议安排、会议回执、总结同步、资源需求、取消通知及回执。点击补填提醒可打开对应日期的工作报告。</p></CollapsibleHint></div><el-button :loading="feed.loading.value" @click="feed.pageChanged()">刷新</el-button></header>
+    <header><div><h3>通知</h3><CollapsibleHint><p>进账核对、工作报告补填提醒、会议安排、会议回执、总结同步、资源需求、取消通知及回执。点击补填提醒可打开对应日期的工作报告。</p></CollapsibleHint></div><el-button :loading="feed.loading.value" @click="feed.pageChanged()">刷新</el-button></header>
     <NotificationQueryFilters :feed="feed" />
     <el-alert v-if="feed.error.value" :title="feed.error.value" type="error" :closable="false" />
     <div class="chat-request-notifications__list" v-loading="feed.loading.value">
@@ -13,10 +13,20 @@
       </article>
     </div>
     <el-pagination v-model:current-page="feed.page.value" v-model:page-size="feed.pageSize.value" :page-sizes="[10, 20, 50]" :total="feed.total.value" layout="total,sizes,prev,pager,next,jumper" class="chat-request-notifications__pagination" @current-change="feed.pageChanged" @size-change="feed.pageSizeChanged" />
-    <el-config-provider :z-index="10000"><ResourceRequestDispatchDialog v-if="batchId" :batch-id="batchId" @close="batchId=''" /><ResourceRequestEditor v-if="requestSource" editor-only :source-request="requestSource" @editor-closed="requestSource=null" /></el-config-provider>
+    <el-config-provider :z-index="10000">
+      <DraggableFormDialog v-if="incomingId" model-value title="进账核对" append-to-body destroy-on-close
+        width="min(1240px, calc(100vw - 32px))" top="5vh" class="assigned-incoming-dialog" @update:model-value="incomingId=''">
+        <el-tabs model-value="summary"><el-tab-pane label="核对汇总" name="summary">
+          <IncomingAssignments :notice-id="incomingId"/>
+        </el-tab-pane></el-tabs>
+        <template #footer><el-button @click="incomingId=''">关闭</el-button></template>
+      </DraggableFormDialog>
+      <ResourceRequestDispatchDialog v-if="batchId" :batch-id="batchId" @close="batchId=''" /><ResourceRequestEditor v-if="requestSource" editor-only :source-request="requestSource" @editor-closed="requestSource=null" /></el-config-provider>
   </section>
 </template>
 <script setup>
+import api from '@/api'
+import {openFinanceThread} from '@/utils/financeThreads'
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import { defineAsyncComponent, ref } from 'vue'
@@ -31,6 +41,8 @@ const ResourceRequestDispatchDialog = defineAsyncComponent(() => import('@/views
 const props = defineProps({ feed: { type: Object, required: true } })
 const ResourceRequestEditor = defineAsyncComponent(() => import('@/views/resource/ResourceRequests.vue'))
 const requestSource = ref(null)
+const IncomingAssignments=defineAsyncComponent(()=>import('@/components/common/IncomingAssignments.vue'))
+const incomingId=ref('')
 const batchId = ref('')
 async function editRequest(item) {
   if (!item.can_open_resource_request || !hasPermission('projects:write') || requestSource.value) return
@@ -38,6 +50,19 @@ async function editRequest(item) {
   catch (e) { ElMessage.error(e.detail || e.message || '打开资源需求失败') }
 }
 async function open(item) {
+  if(item.notification_type==='incoming_thread'){
+    try{
+      const result=await api.get('/incoming-threads/locate/'+item.related_entity_id)
+      await openFinanceThread(result,String(item.id))
+      await props.feed.read(item)
+    }catch(e){ElMessage.error(e.detail||'打开进账子会话失败')}
+    return
+  }
+  if(item.notification_type==='incoming_review'){
+    incomingId.value=String(item.id)
+    try{await props.feed.read(item)}catch{ElMessage.warning('标记已读失败，请稍后重试')}
+    return
+  }
   if (item.notification_type === 'work_report_reminder') {
     try {
       const reportDate = item.title.match(/\d{4}-\d{2}-\d{2}$/)?.[0]
@@ -52,6 +77,11 @@ async function open(item) {
   catch (e) { ElMessage.error(e.detail || e.message || '打开通知失败') }
 }
 </script>
+<style>
+.assigned-incoming-dialog{display:flex;flex-direction:column;max-height:90vh;overflow:hidden}
+.assigned-incoming-dialog>.el-dialog__body{flex:1;min-height:0;overflow-y:auto}
+.assigned-incoming-dialog>.el-dialog__header,.assigned-incoming-dialog>.el-dialog__footer{flex:none}
+</style>
 <style scoped>
 .chat-request-notifications{display:flex;flex-direction:column;height:100%;min-height:0;background:white;padding:18px;box-sizing:border-box}
 header{display:flex;gap:12px;align-items:flex-start;justify-content:space-between;flex:none}h3{margin:0 0 8px}header p{margin:0 0 16px;color:#64748b;font-size:12px;line-height:1.7}

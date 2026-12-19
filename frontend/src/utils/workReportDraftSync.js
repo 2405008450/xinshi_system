@@ -1,4 +1,5 @@
 import { draftStringify } from './autoDraftStore.js'
+import { idleDeclarationText } from './workReportIdle.js'
 // 同一账号、同一报告日期的主页面和项目弹窗共享草稿。
 export const REPORT_DRAFT_CHANGED = 'work-report-draft-changed'
 const clone = value => JSON.parse(JSON.stringify(value))
@@ -19,7 +20,8 @@ export function normalizeReportDraft(value = {}, reportDate = value?.report_date
     unfinished_carryover_applied: clean.unfinished_carryover_applied===true,
     supplemental_note: clean.supplemental_note || '',
     idle_minutes: clean.idle_minutes ?? null,
-    idle_declaration_confirmed: clean.idle_declaration_confirmed === true,
+    idle_declaration_text: clean.idle_declaration_text ?? null,
+    idle_declaration_confirmed: clean.idle_declaration_confirmed === true && clean.idle_declaration_text === idleDeclarationText,
   }
 }
 const rowKey = row => row.key || (row.source_type==='system_event'&&row.display_metadata?.source==='resource_development'&&row.source_id?`resource-development:${row.source_id}`:null) || row.display_metadata?._feedback_key || row.id ||

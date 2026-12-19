@@ -22,6 +22,7 @@
       <div class="chat-workspace__actions">
         <ChatSessionQuickActions v-if="active && projectId && (!activeSession || narrow)" :project-id="projectId" :project-type="projectType" />
         <ChatProjectStatusAction :project-id="projectId" :project-type="projectType" :active="active && timelineReady" @updated="emit('project-status-updated',$event)" />
+        <FinanceThreadList v-if="active&&pane==='messages'&&projectType==='discussion'&&title?.trim()===financeRoom" :key="projectId" :room="projectId"/>
         <ChatWorkReportEntry v-if="active&&projectId" :project-id="projectId" :project-type="projectType" :title="title" :order-no="subtitle" />
         <div v-if="activeSession && !narrow" class="chat-session-quick-actions">
           <el-button link class="chat-workspace__quick-action" :class="{ 'is-active': activeSession.pinned }" :aria-label="activeSession.pinned ? '取消置顶会话' : '置顶会话'" :title="activeSession.pinned ? '取消置顶' : '置顶当前会话'" @click="emit('preference', { session: activeSession, data: { pinned: !activeSession.pinned } })"><el-icon><Top /></el-icon></el-button>
@@ -337,6 +338,8 @@ import ChatSessionHistory from './ChatSessionHistory.vue'
 import ChatListPagination from './ChatListPagination.vue'
 import ProjectMentionPopover from './ProjectMentionPopover.vue'
 import ChatConversationMore from './ChatConversationMore.vue'
+import FinanceThreadList from './FinanceThreadList.vue'
+import {financeRoom} from '@/utils/financeThreads'
 import ChatWorkReportEntry from './ChatWorkReportEntry.vue'
 import ChatProjectStatusAction from './ChatProjectStatusAction.vue'
 import ChatSessionQuickActions from './ChatSessionQuickActions.vue'

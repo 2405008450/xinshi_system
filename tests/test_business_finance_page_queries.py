@@ -6,6 +6,37 @@ from tests.test_business_finance_workspace import seed
 import business_finance as finance
 
 
+def test_independent_clients_load_settings_and_references_in_batches(environment):
+    from models import Client
+    from interpretation_customer_finance import InterpretationCustomerFinance
+    db,_=environment
+    projects=[]
+    for i in range(20):
+        client=Client(id=uuid4(),client_code=f'PERF-{i}',client_name=f'演示客户{i}')
+        db.add(client)
+        if i==0:
+            db.add(InterpretationCustomerFinance(client_id=client.id,payload={
+                '_annotation_settlement_settings':{'customer':{'payment_method':'monthly'}}}))
+        for j in range(2 if i==1 else 1):
+            projects.append(AnnotationProject(id=uuid4(),order_no=f'AP-261201-{i:02}{j}',
+                project_name='演示项目',client_id=client.id,project_types=['text']))
+    db.add_all(projects)
+    db.commit()
+    import project_customer_finance as source
+    targets=source.project_query(db,'annotation').order_by(AnnotationProject.order_no).all()
+    reads=[]
+    def capture(conn,cursor,sql,*args):
+        if sql.lstrip().upper().startswith('SELECT'):reads.append(sql)
+    event.listen(db.bind,'before_cursor_execute',capture)
+    try:
+        values=finance.records(db,'annotation',targets)
+    finally:
+        event.remove(db.bind,'before_cursor_execute',capture)
+    modes=[values[p.id].payload['settlement']['payment_method'] for p in targets]
+    assert modes[:4]==['monthly','monthly','monthly','individual']
+    assert len(reads)<15, len(reads)
+
+
 def test_annotation_page_batches_hierarchy_reads(environment):
     db,users=environment
     client,parent,_=seed(db)

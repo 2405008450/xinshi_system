@@ -2,13 +2,15 @@
   <section v-loading="busy">
     <h3>未结清结算单元</h3>
     <el-alert v-if="error" :title="error" type="error"/>
+    <el-button v-if="!loaded" type="primary" plain @click="load">查询未结清结算单元</el-button>
+    <template v-else>
     <div class="tools">
       <el-input v-model="search" placeholder="客户、账期、订单、项目" clearable @keyup.enter="query"/>
       <el-select v-model="module" clearable placeholder="全部项目"><el-option v-for="(name,key) in modules" :key="key" :value="key" :label="name"/></el-select>
       <el-select v-model="currency" clearable placeholder="全部币种"><el-option v-for="code in currencies" :key="code" :label="code" :value="code"/></el-select>
       <el-select v-model="paid" clearable placeholder="付款状态"><el-option label="未付款" value="no"/><el-option label="部分付款" value="part"/></el-select>
       <el-date-picker v-model="dates" type="daterange" value-format="YYYY-MM-DD" start-placeholder="来单开始日期" end-placeholder="来单结束日期"/>
-      <el-button @click="query">查询</el-button><el-button @click="reset">重置</el-button>
+      <el-button @click="query();load()">查询</el-button><el-button @click="reset">重置</el-button>
     </div>
     <p>{{clients.length}} 个客户 · {{rows.length}} 个未结清单元 · 待收 {{total(rows)}}。缺少应收金额的单元标为待补。</p>
     <el-switch v-model="byClient" active-text="按客户汇总"/>
@@ -26,6 +28,7 @@
       <el-table-column label="待收金额" prop="remainingText"/>
     </el-table>
     <el-pagination v-model:current-page="page" :page-sizes="[10,20,50]" v-model:page-size="pageSize" @size-change="page=1" :total="list.length" layout="sizes,total,prev,pager,next"/>
+    </template>
   </section>
 </template>
 <script setup>
@@ -39,6 +42,7 @@ import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 const props=defineProps({revision:Number}),emit=defineEmits(['statement'])
 const modules={translation:'笔译',interpretation:'口译',annotation:'标注',recruitment:'招聘'}
 const currency=ref(''),data=ref([]),page=ref(1),pageSize=ref(20),byClient=ref(false),search=ref(''),keyword=ref(''),module=ref(''),paid=ref(''),dates=ref(null),busy=ref(false),error=ref('')
+const loaded=ref(false)
 let controller,timer
 async function load(){
  controller?.abort()
@@ -46,12 +50,16 @@ async function load(){
  busy.value=true;error.value=''
  try{
    const result=await api.get('/finance-payment-screenshots/reconciliation/outstanding',{signal:current.signal,timeout:120000})
-   if(controller===current)data.value=result
+   if(controller===current){data.value=result;loaded.value=true}
  }catch(e){if(!current.signal.aborted)error.value=getLocalizedErrorMessage(e,'未结清单元加载失败')}
  finally{if(controller===current)busy.value=false}
 }
-defineExpose({load})
-watch(()=>props.revision,load,{immediate:true})
+watch(()=>props.revision,()=>{
+ controller?.abort()
+ loaded.value=false
+ data.value=[]
+ error.value=''
+})
 onBeforeUnmount(()=>{controller?.abort();clearTimeout(timer)})
 function query(){clearTimeout(timer);keyword.value=search.value;page.value=1}
 watch(search,v=>{clearTimeout(timer);if(v)timer=setTimeout(query,400);else query()})

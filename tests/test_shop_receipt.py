@@ -26,6 +26,16 @@ def receipt(payment='￥+1,230.5000', actual='+￥1,230.50', status='支付成�
                  ['交易单号', serial, '复制'], ['商户单号', '9876543210987654321098765432'], ['发起退款'])
 
 
+@pytest.mark.parametrize('label', ['交易时间','交易时问'])
+def test_partial_clock_and_amounts_are_evidence_only(label):
+    table = receipt(payment='16.24', actual='16.24', stamp='2026-12-15 13:12:O8')
+    table['rows'][6][0]['text'] = label
+    row, = parse_shop(table)
+    assert row['shop_payment_amount'] == row['shop_actual_amount'] == '16.24'
+    assert (row.get('ocr_time_text') or row['shop_evidence']['time'][0]['text']) == '2026-12-15 13:12:O8'
+    assert not {'amount','at','fingerprint'} & row.keys()
+
+
 def test_valid_receipt_identifies_only_payment_and_right_hand_time():
     source = receipt()
     before = deepcopy(source)

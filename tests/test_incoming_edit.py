@@ -78,12 +78,14 @@ def test_matched_notes_do_not_cancel_and_core_requires_explicit_cancel(environme
     target = dict(key='mock', roots=['mock'], period='模拟账期')
     db, actor, receipt, old = save(
         environment, target=target, registered_link=dict(payment_id='模拟登记'), resolution='系统自动核对',
+        match_details=['客户名：已匹配', '已关联原付款'],
         transaction_fields=[pair('交易渠道', '旧渠道'), pair('对方账户', '1234')],
         transaction_remark_items=[pair('交易附言', '旧附言')], counterparty='', proof='原凭证')
     changed = edit(db, actor, receipt, old, transaction_fields=[pair('交易渠道', '新渠道')],
                    transaction_remark_items=[pair('交易附言', '新附言')], cancel_match=True)
     assert changed['transaction_remark'] == '新附言' and '新渠道' in changed['transaction_accounts']
     assert changed['target'] == target and changed['registered_link'] == old['registered_link']
+    assert changed['match_details'] == old['match_details']
     assert changed['resolution'] == '系统自动核对' and not changed.get('reviewer')
     assert changed['proof'] == old['proof'] and not changed['edit_history'][0]['cancelled']
     original = deepcopy(receipt.results)
@@ -97,6 +99,7 @@ def test_matched_notes_do_not_cancel_and_core_requires_explicit_cancel(environme
     assert cancelled['counterparty'] == '9876' and not cancelled.get('target')
     assert not cancelled.get('registered_link') and cancelled['removed_target'] == target
     assert cancelled['history'][-1]['registered_link'] == old['registered_link']
+    assert cancelled['history'][-1]['match_details'] == old['match_details'] and not cancelled.get('match_details')
     assert cancelled['edit_history'][-1]['cancelled'] and cancelled['proof'] == '原凭证'
     assert not incoming.records(db)[0].get('target')
 

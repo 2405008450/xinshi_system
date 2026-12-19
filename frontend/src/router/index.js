@@ -495,7 +495,7 @@ const syncSessionPermissions = createSessionPermissionSync({
     localStorage.setItem('user_name', session.username || '')
     localStorage.setItem('user_full_name', session.full_name || session.username || '')
     setStoredAccess(session.roles, session.permissions)
-    setStoredHrAccess(session.can_manage_hr)
+    setStoredHrAccess(session.can_manage_hr,session.can_receive_incoming)
   },
   hasCachedSession: () => Boolean(localStorage.getItem('token') && localStorage.getItem('user_id')),
 })

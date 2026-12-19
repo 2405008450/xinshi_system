@@ -134,6 +134,23 @@ def test_reminder_boundaries(minutes,expected):
     start=now();assert service.lead_minutes(start,start+timedelta(minutes=minutes))==expected
 
 
+def test_attending_receipt_can_omit_add_and_clear_note(setup):
+    db, users = setup
+    owner, member, _ = users
+    meeting_id = service.create(db, owner, payload(users))['id']
+    for version, (fields, expected) in enumerate([
+        ({}, ''),
+        ({'reason': '  需要线上参会  '}, '需要线上参会'),
+        ({'reason': '   '}, ''),
+    ]):
+        data = service.ReceiptWrite(response='attending', version=version, **fields)
+        result = service.receipt(db, member, meeting_id, data)
+        assert result['my_response'] == 'attending'
+        assert result['my_version'] == version + 1
+        assert result['my_reason'] == expected
+        assert service.detail(db, owner, meeting_id)['participants'][0]['reason'] == expected
+
+
 def test_custom_location_receipt_note_and_participant_reminder(setup):
     db, users = setup
     owner, member, outsider = users
