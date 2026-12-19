@@ -35,6 +35,8 @@ class AnnotationProject(Base):
 
     from project_customer_sources import customer_source_property as _source_property
     client_source = _source_property('annotation')
+    from customer_contracts import contract_property as _contract_property
+    contract_files = _contract_property('annotation', 'files')
 
     __table_args__ = (
         PrimaryKeyConstraint("id", name="annotation_project_pkey"),

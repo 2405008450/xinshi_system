@@ -228,8 +228,76 @@ def parse(table):
         yield entry
 
 
+def _translation_entries(db, ids, keys):
+    """只返回关联母单或前序收款的流水。用截图 + 数组位置保留同额、同时间的多笔收款。"""
+    import json
+    params = {'roots': list(ids), 'keys': list(keys)}
+    if db.get_bind().dialect.name == 'postgresql':
+        query = text("""
+            SELECT s.id, s.account, e.pos, e.entry
+            FROM finance_payment_screenshot s
+            CROSS JOIN LATERAL jsonb_array_elements(NULLIF(CAST(s.results -> '_incoming' AS jsonb), 'null'::jsonb))
+                WITH ORDINALITY AS e(entry, pos)
+            WHERE (e.entry -> 'target' -> 'roots') ?| CAST(:roots AS text[])
+               OR e.entry -> 'target' ->> 'key' = ANY(CAST(:keys AS text[]))
+               OR split_part(e.entry -> 'registered_link' ->> 'payment_id', ':', 3)
+                    = ANY(CAST(:roots AS text[]))
+        """)
+    else:
+        query = text("""
+            WITH roots AS (SELECT value FROM json_each(:roots))
+            SELECT s.id, s.account, e.key, e.value
+            FROM finance_payment_screenshot s, json_each(s.results, '$._incoming') e
+            WHERE EXISTS (SELECT 1 FROM json_each(e.value, '$.target.roots') r
+                          WHERE r.value IN (SELECT value FROM roots))
+               OR json_extract(e.value, '$.target.key') IN (SELECT value FROM json_each(:keys))
+               OR substr(json_extract(e.value, '$.registered_link.payment_id'),
+                         length('translation:project:') + 1, 36) IN (SELECT value FROM roots)
+        """)
+        params = {name:json.dumps(value) for name, value in params.items()}
+    for uid, account_key, pos, entry in db.execute(query, params):
+        value = json.loads(entry) if isinstance(entry, str) else entry
+        yield (uid, pos), dict(value, receipt=str(UUID(str(uid))), account=account_key)
+
+
+def prime_translation_payments(db, ids):
+    """同一页先查当前项目，再按需补查同组母单及尾款、退定金依赖的原收款。"""
+    from finance_payment_screenshots import Receipt
+    page = db.info['translation_page_payments']
+    missing = set(map(str, ids)).difference(page.incoming_ids)
+    if not missing:
+        return
+    page.incoming_ids.update(missing)
+    if page.receipts_ready is None:
+        page.receipts_ready = inspect(db.connection()).has_table(Receipt.__tablename__)
+    if not page.receipts_ready:
+        return
+    entries = dict(_translation_entries(db, missing, ()))
+    if not entries:
+        return
+    dependencies = set()
+    for row in entries.values():
+        target = row.get('target') or {}
+        if target.get('key') and (target.get('prior_incoming') or target.get('incoming_deposit_amount')):
+            dependencies.add(target['key'])
+            dependencies.update(target.get('prior_unbilled', []))
+    dependencies.difference_update(page.incoming_keys)
+    if dependencies:
+        entries.update(_translation_entries(db, (), dependencies))
+        page.incoming_keys.update(dependencies)
+    page.incoming_entries.update(entries)
+    # 复核逻辑会改写当前视图。每次补读从原始快照重建，避免重复扣减。
+    rows = [dict(row) for row in page.incoming_entries.values()]
+    _refresh_deposit_amounts(rows)
+    _refresh_automatic_tails(rows)
+    page.incoming_rows = rows
+
+
 def records(db):
     from finance_payment_screenshots import Receipt
+    page = db.info.get('translation_page_payments')
+    if page:
+        return page.incoming_rows
     if db.info.get('incoming_tx') is not None and db.info['incoming_tx'] is db.get_transaction():
         return db.info['incoming_rows']
     rows = []

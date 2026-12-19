@@ -94,8 +94,9 @@ export function resolveSavedConflict(model,path,accept){
   if(accept){const parts=path.replace(/\[([^\]]+)\]/g,'.$1').split('.');let target=model;for(const part of parts.slice(0,-1))target=Array.isArray(target)?target.find(item=>String(item.id)===part):target?.[part];if(target)target[parts.at(-1)]=convertSavedLike(clone(entry.latest),target[parts.at(-1)])}
   changes.delete(path);savedConflictRevision.value++
 }
-function apply(entry,data){
+function apply(entry,data,replay=false){
   const old=entry.snapshot,next=clone(data),previous=savedRecords(old),latest=savedRecords(next),current=targets()
+  if(replay&&entry.visibleOnly&&!activeMetadata.has(entry))return
   for(const [id,before] of previous){const after=latest.get(id);if(!after)continue;for(const target of current.get(id)||[]){const binding=bindingByModel.get(target);mergeSavedRecord(target,binding?pathValue(before,binding.path):before,binding?pathValue(after,binding.path):after,(path,a,b,c)=>conflict(target,path,a,b,c))}}
   syncViewCollections(old,next)
   for(const item of entry.collections){const target=item.weak.deref();if(!target){entry.collections.delete(item);continue}let before=pathValue(old,item.path),after=pathValue(next,item.path);if(Array.isArray(before)&&Array.isArray(after)){if(item.prepare){before=item.prepare(before);after=item.prepare(after)}else if(item.keyStyle==='camel'){before=before.map(row=>convertSavedLike(row,{projectName:''}));after=after.map(row=>convertSavedLike(row,{projectName:''}))}const holder={items:target};mergeSavedRecord(holder,{items:before},{items:after},(path,a,b,c)=>conflict(target,path,a,b,c));if(holder.items!==target)target.splice(0,target.length,...holder.items)}}
@@ -129,31 +130,74 @@ function syncViewCollections(before,after){
 }
 export function rememberSavedRead(response){
   const config=response.config||{},data=response.data
+  if(config.savedSync===false)return data
   if(String(config.method).toLowerCase()!=='get'||config.savedSyncReplay||config.responseType==='blob'||config.responseType==='arraybuffer'||skipped.test(config.url||'')||!data||typeof data!=='object')return data
   const resources=String(response.headers?.['x-saved-resources']||'__all__').split(',').filter(Boolean)
   const key=JSON.stringify([owner(),config.url,config.params||{}]);let entry=sources.get(key)
   const value=reactive(data)
   if(!entry){entry={url:config.url,params:clone(config.params),paramsSerializer:config.paramsSerializer,resources,snapshot:clone(data),records:new Set(savedRecords(data).keys()),results:new Set(),collections:new Set(),owner:owner(),last:Date.now(),versions:null};sources.set(key,entry)}
   else{apply(entry,data);entry.resources=resources}
+  entry.visibleOnly=config.savedSyncVisibleOnly===true
+  entry.invalidateOptions=config.invalidateSavedOptions
+  if(entry.visibleOnly){entry.revisionAtRead=revision;entry.timeout=config.timeout}
   entry.readSeq=(entry.readSeq||0)+1;annotate(value,entry);entry.results.add(new WeakRef(value));entry.last=Date.now()
   schedule();return value
 }
-function activeSources(){const ids=new Set(targets().keys()),now=Date.now();return [...sources.entries()].flatMap(([key,entry])=>{if(entry.owner!==owner()||now-entry.last>1800000){sources.delete(key);return []}for(const weak of entry.results)if(!weak.deref())entry.results.delete(weak);return activeMetadata.has(entry)||[...entry.records].some(id=>ids.has(id))?[entry]:[]})}
+function activeSources(){
+  const ids=new Set(targets().keys()),now=Date.now()
+  return [...sources.entries()].flatMap(([key,entry])=>{
+    if(entry.owner!==owner()||now-entry.last>1800000){sources.delete(key);return []}
+    for(const weak of entry.results)if(!weak.deref())entry.results.delete(weak)
+    // 财务各阶段、旧筛选页、候选列表常有相同 ID，仅重读当前仍被视图引用的来源。
+    if(activeMetadata.has(entry))return [entry]
+    return !entry.visibleOnly&&[...entry.records].some(id=>ids.has(id))?[entry]:[]
+  })
+}
 async function refresh(entries){
   const current=revision
   // 限制并发，多个窗口同一查询只读一次。
-  for(let start=0;start<entries.length;start+=3){if(document.hidden||current!==revision)return;await Promise.allSettled(entries.slice(start,start+3).map(async entry=>{const seq=entry.readSeq=(entry.readSeq||0)+1;const data=await request({url:entry.url,method:'get',params:entry.params,paramsSerializer:entry.paramsSerializer,savedSyncReplay:true});if(current===revision&&!document.hidden&&seq===entry.readSeq)apply(entry,data)}))}
+  for(let start=0;start<entries.length;start+=3){
+    if(document.hidden||current!==revision)return
+    const batch=entries.slice(start,start+3)
+    if(start&&batch.some(entry=>entry.visibleOnly))targets()
+    await Promise.allSettled(batch.map(async entry=>{
+      if(entry.visibleOnly&&!activeMetadata.has(entry))return
+      const seq=entry.readSeq=(entry.readSeq||0)+1
+      const data=await request({url:entry.url,method:'get',params:entry.params,paramsSerializer:entry.paramsSerializer,timeout:entry.timeout,savedSyncReplay:true})
+      if(current===revision&&!document.hidden&&seq===entry.readSeq)apply(entry,data,true)
+    }))
+  }
 }
 export function savedDataChanged(resources){
-  if(!started||document.hidden)return
-  for(const name of resources)pendingResources.add(name)
+  if(!started)return
+  const affected=new Set(resources)
+  // 列选项转成 label/value 后可能不再直接引用原响应。收到相关保存通知时仍须失效。
+  for(const entry of sources.values()){
+    if(entry.invalidateOptions&&(entry.resources.includes('__all__')||entry.resources.some(name=>affected.has(name)))){
+      entry.invalidateOptions()
+      entry.invalidateOptions=undefined
+    }
+  }
+  if(document.hidden)return
+  for(const name of affected)pendingResources.add(name)
   clearTimeout(updateTimer);updateTimer=setTimeout(()=>{const changed=new Set(pendingResources);pendingResources.clear();const entries=activeSources().filter(entry=>entry.resources.includes('__all__')||entry.resources.some(name=>changed.has(name)));if(entries.length)void refresh(entries)},180)
 }
 async function check(){
   if(!started||document.hidden||checking)return
   const entries=activeSources(),names=[...new Set(entries.flatMap(entry=>entry.resources))];if(!names.length)return
   checking=true
-  try{const {versions}=await request({url:'/saved-data-sync/versions',method:'post',data:{resources:names},savedSyncReplay:true});const changed=entries.filter(entry=>!entry.versions||entry.resources.some(name=>entry.versions[name]!==versions[name]));for(const entry of entries)entry.versions=versions;if(changed.length)await refresh(changed)}catch{/* 离线不清空现有内容；恢复或下次版本检查重试。 */}finally{checking=false}
+  try{
+    const {versions}=await request({url:'/saved-data-sync/versions',method:'post',data:{resources:names},savedSyncReplay:true})
+    const changed=entries.filter(entry=>{
+      if(entry.versions)return entry.resources.some(name=>entry.versions[name]!==versions[name])
+      // 刚读出的可见页只建立版本基线。切回页面或离线超过一轮检查时仍主动校准。
+      return !entry.visibleOnly||entry.revisionAtRead!==revision||Date.now()-entry.last>=60_000
+    })
+    // 等待版本接口期间可能已经翻页，旧条件不再发起数据请求。
+    if(changed.some(entry=>entry.visibleOnly))targets()
+    for(const entry of entries)if(!entry.visibleOnly||activeMetadata.has(entry))entry.versions=versions
+    if(changed.length)await refresh(changed)
+  }catch{/* 离线不清空现有内容；恢复或下次版本检查重试。 */}finally{checking=false}
 }
 function schedule(){
   if(!started)return

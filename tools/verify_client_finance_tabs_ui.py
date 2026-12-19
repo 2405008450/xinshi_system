@@ -66,6 +66,8 @@ def run():
         legacy = dict(current, id='legacy', client_code='CL-OLD', client_short_name=None)
         if path == '/api/clients/page':
             data = dict(items=[current, legacy], total=2)
+        elif path.startswith('/api/customer-contracts/'):
+            data = dict(items=[], total=0) if path.endswith('/projects') else dict(path='', files=[], revision=0)
         elif path == '/api/clients/legacy':
             data = legacy
         elif path == '/api/clients/demo':
@@ -425,7 +427,11 @@ def run():
         for tab in ('报价单', '客户合同'):
             header.get_by_text(tab, exact=True).click()
             check([], tab)
-            expect(dialog.get_by_text('待开发', exact=True).first).to_be_visible()
+            if tab == '报价单':
+                expect(dialog.get_by_text('待开发', exact=True).first).to_be_visible()
+            else:
+                expect(dialog.locator('.customer-contracts .el-radio-button')).to_have_text(LABELS)
+                expect(dialog.get_by_text('上传合同文件', exact=True)).to_be_visible()
         header.get_by_text('发票', exact=True).click()
         page.set_viewport_size(dict(width=480, height=790))
         expect(add).to_be_in_viewport()

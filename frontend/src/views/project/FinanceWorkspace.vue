@@ -14,7 +14,8 @@
     <RevenueStatisticsDialog v-model="revenueVisible" />
     <ProjectNotices v-if="activeModule === 'notices'" module="finance" module-label="财务" route-section=""
       description="笔译、口译、标注和招聘共用。可按栏目查看和维护计价、结算、开票与收款流程。" />
-    <component ref="mainTable" :is="activeComponent" v-else-if="activeComponent" :key="activeModule">
+    <component ref="mainTable" :is="activeComponent" v-else-if="activeComponent" :key="activeModule"
+      v-bind="activeModule === 'translation' ? { progressive: true } : {}">
       <template v-if="activeModule === 'translation'" #project-type-filter>
         <el-form-item label="项目类型">
           <el-select model-value="translation" aria-label="项目类型" style="width: 160px">

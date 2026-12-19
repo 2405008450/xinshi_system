@@ -10,45 +10,45 @@
           @click="dispatchPending">补发待核通知</el-button>
         <span>{{liveResults?'已查询当前客户资料和覆盖历史':'当前显示已保存的流水。查询最新匹配情况可查看覆盖历史、当前负责人和同额候选。'}}</span>
       </div>
+      <p v-if="processingAccount" role="status">{{processingAccount.name}} 正在上传或提取，请等处理结束后再手动操作下一张。其他截图不会排队处理。</p>
       <p v-if="paidLoading">正在查询已付全款记录和同额候选…</p>
       <el-alert v-if="paidError" type="warning" :title="paidError" :closable="false"/>
-      <p>四类项目共用，按收款账户长期保存。拖入截图后自动保存并按原表还原，提取完成后自动存档，备注自动保存。</p>
+      <p>四类项目共用，按收款账户长期保存。每次上传一张，只提取新上传的截图。再次提取仅处理本账户最近一张有效存档，其他截图可在历史记录中单独选择。备注自动保存。</p>
         <el-tabs v-model="group" class="app-secondary-tabs">
           <el-tab-pane v-for="(items,title) in config.groups" :key="title" :label="title" :name="title">
             <details class="receipt-panel incoming-group-summary">
               <summary>进账汇总</summary>
               <IncomingReview v-bind="shared" :keys="Object.keys(items)" v-on="events"/>
             </details>
-            <details v-for="a in Object.keys(items).map(k=>accounts[k])" :key="a.key" data-dialog-field-search-group
-              @toggle.self="bankToggled(a,$event)">
+            <details v-for="a in Object.keys(items).map(k=>accounts[k])" :key="a.key" data-dialog-field-search-group>
               <summary data-dialog-field-search-group-title>{{ a.name }}</summary>
               <details class="receipt-panel">
               <summary>进账截图</summary>
               <AppForm :model="a" label-position="top" data-auto-draft="off">
                 <el-form-item :label="'信实收款截图及备注 · '+a.name">
-                  <ScreenshotInput v-model="a.content" @update:model-value="queueSave(a)" allow-screenshots images-only type="textarea" :rows="2" :maxlength="20000"
-                    :readonly="!config.can_write || a.busy" placeholder="拖入或粘贴截图，可填写备注"
+                  <ScreenshotInput v-model="a.content" @update:model-value="queueSave(a)" allow-screenshots images-only single-upload
+                    @attachment-added="reference=>a.uploadImage=screenshotIds(reference)[0]" type="textarea" :rows="2" :maxlength="20000"
+                    :readonly="!config.can_write || a.busy || !!(processingAccount&&processingAccount.key!==a.key)" placeholder="拖入或粘贴截图，可填写备注"
                     @uploading-change="v=>uploading(a,v)" />
                 </el-form-item>
               </AppForm>
               <div class="receipt-actions">
                 <el-button type="primary" plain :aria-expanded="!!a.historyOpen" @click="toggleHistory(a)">历史记录</el-button>
                 <el-button v-if="config.can_write" type="primary"
-                  :disabled="!a.latest||a.busy||a.uploading||a.loadingFiles"
-                  @click="repeat(a,a.latest,a.latest.image)">再次提取</el-button>
-                <span v-if="a.loadingFiles" role="status">正在读取存档…</span>
+                  :disabled="a.busy||a.uploading||a.loadingFiles"
+                  @click="repeatLatest(a)">再次提取</el-button>
+                <span v-if="a.loadingFiles" role="status">正在加载本账户存档列表…</span>
                 <span v-else-if="a.latest">最近存档 · {{formatBusinessDateTime(a.latest.archived_at)}} · 文件 {{shortId(a.latest.image)}}</span>
                 <span v-else-if="a.history&&!a.historyError">暂无可提取的存档</span>
                 <span v-if="a.historyTotal">共 {{a.historyTotal}} 组存档</span>
               </div>
               <div v-if="a.historyError" class="warning">{{a.historyError}} <el-button link type="primary" @click="history(a)">重新加载</el-button></div>
-              <p v-if="a.activeImage&&progress[a.activeImage]" role="status" class="ocr-status">{{progressLabel(a.activeImage)}}</p>
+              <p v-if="a.activeJob&&progress[a.activeJob]" role="status" class="ocr-status">{{progressLabel(a.activeJob)}}</p>
               <div v-for="(id,i) in screenshotIds(a.content)" :key="id">
                 截图 {{ i+1 }}
-                <span v-if="progress[id]" role="status" class="ocr-status">{{progressLabel(id)}}</span>
+                <span v-if="progress[jobKey(a.key,a,id)]" role="status" class="ocr-status">{{progressLabel(jobKey(a.key,a,id))}}</span>
                 <el-button v-else-if="isTable(a.results[id]) || (a.results[id] && !a.busy)" type="primary" link @click="preview(a.key,a,id)">{{ isTable(a.results[id]) ? completed(a.results[id]) : '还原原表' }}</el-button>
-                <span v-else-if="a.busy || a.uploading" role="status" class="ocr-status">{{ draftProgress(a,id) }}</span>
-                <el-button v-else-if="config.can_write" link @click="save(a,true)">重新读取</el-button>
+                <el-button v-else-if="config.can_write" link :disabled="a.busy||a.uploading" @click="save(a,id)">重新读取</el-button>
                 <el-button v-if="config.can_write && isTable(a.results[id])" link type="primary" :disabled="a.busy||a.uploading" @click="repeat(a,a,id)">再次提取</el-button>
                 <el-button v-if="config.can_write" link type="danger" :disabled="a.busy||a.uploading||a.saved!==a.content" @click="removeImage(a,a,id)">删除</el-button>
               </div>
@@ -130,7 +130,7 @@
         <div><strong>信实收款截图</strong><img :src="url" alt="信实收款截图"/></div>
         <div v-if="reading||failure" class="result">
           <strong>原表还原</strong>
-          <p v-if="reading" role="status">{{progressLabel(previewId)}}</p>
+          <p v-if="reading" role="status">{{progressLabel(previewJob)}}</p>
           <el-alert v-else :title="failure" type="warning" :closable="false"/>
         </div>
         <IncomingSourceTable v-else-if="table" :table="table" :line-map="lineMap" :focus-line="focusLine"
@@ -270,7 +270,6 @@ async function open(){
   visible.value=true
 
   loading.value=true
-  failed.value={}
   error.value=''
   config.value={}
   accounts.value={}
@@ -289,26 +288,37 @@ async function open(){
 async function close(done){
   const entries=Object.values(accounts.value)
   if(loading.value || entries.some(a=>a.uploading||a.busy))return ElMessage.info('请等待上传、保存或读取完成')
-  await Promise.all(entries.filter(a=>a.saved!==a.content).map(a=>save(a,true)))
+  await Promise.all(entries.filter(a=>a.saved!==a.content).map(a=>save(a)))
   if(entries.some(a=>a.saved!==a.content)){
     try{await ElMessageBox.confirm('有未保存的修改，确定放弃并关闭？')}catch{return}
   }
   done()
+}
+const processingAccount=computed(()=>Object.values(accounts.value).find(a=>a.uploading||a.processing))
+function processingElsewhere(a){
+  const current=processingAccount.value
+  if(!current||current.key===a.key)return false
+  ElMessage.info(current.name+' 正在处理，请完成后再手动操作本张截图')
+  return true
 }
 const timers=new Map()
 onBeforeUnmount(()=>timers.forEach(timer=>clearTimeout(timer)))
 function queueSave(a){
   clearTimeout(timers.get(a.key))
   timers.set(a.key,setTimeout(()=>{
-    if(!a.busy&&!a.uploading&&a.saved!==a.content)void save(a,true)
+    if(!a.busy&&!a.uploading&&a.saved!==a.content)void save(a)
   },650))
 }
 function uploading(a,v){
   a.uploading=v
-  if(!v && a.saved!==a.content)void save(a,true)
+  if(v){a.uploadImage=null;return}
+  const image=a.uploadImage
+  a.uploadImage=null
+  if(a.saved!==a.content)void save(a,image)
 }
-async function save(a,read=false){
-  if(a.busy)return false
+async function save(a,image=null){
+  if(a.busy||(image&&processingElsewhere(a)))return false
+  a.processing=!!image
   a.busy=true
   a.error=''
   try{
@@ -317,22 +327,21 @@ async function save(a,read=false){
       const result=await api.put(base+'/'+key,{id,content,revision})
       Object.assign(a,result,{saved:result.content})
     }
-    if(read&&!a.results._archived_at)for(const image of screenshotIds(content)){
-      if(isTable(a.results[image]))continue
+    if(image&&!a.results._archived_at&&screenshotIds(content).includes(image)&&!isTable(a.results[image])){
       try{a.results=await restore(key,a,image)}
       catch(e){
-        a.error=getLocalizedErrorMessage(e,'截图已保存，读取失败，可重新读取')
-        failed.value[image]=true
+        a.error=extractionError(e,a,image,'读取截图')
         await refreshDraftEvents(a)
       }
     }
     if(a.results._archived_at)await finishDraft(a)
-    else if(read&&a.results._events?.length)draftFeedback(a)
-    if(read||screenshotIds(content).length)events.saved()
+    else if(image&&a.results._events?.length)draftFeedback(a,image)
+    if(image||screenshotIds(content).length)events.saved()
     return true
   }catch(e){a.error=getLocalizedErrorMessage(e,'进账截图保存失败');return false}
   finally{
     a.busy=false
+    a.processing=false
     if(Object.values(accounts.value).every(item=>item.saved===item.content))acknowledgeUnsavedModel(accounts.value)
   }
 }
@@ -342,8 +351,8 @@ function setFeedback(a,message,actions=[]){
   a.duplicates=actions.flatMap(e=>e.duplicate_payments||[])
   a.possibleDuplicates=actions.flatMap(e=>e.possible_duplicates||[])
 }
-function draftFeedback(a){
-  const images=screenshotIds(a.content)
+function draftFeedback(a,image){
+  const images=image?[image]:screenshotIds(a.content)
   const actions=images.map(image=>a.results._events?.findLast(e=>e.image===image&&(e.counts||e.matching))).filter(Boolean)
   const messages=actions.map(e=>(images.length>1?`截图 ${images.indexOf(e.image)+1} · `:'')+checkSummary(e))
   if(a.results._archived_at)messages.unshift('已自动存档')
@@ -351,7 +360,7 @@ function draftFeedback(a){
 }
 async function finishDraft(a){
   if(!a.results._archived_at)return
-  draftFeedback(a)
+  draftFeedback(a,a.results._events?.at(-1)?.image)
   Object.assign(a,blank(),{busy:a.busy})
   await history(a)
 }
@@ -405,15 +414,25 @@ function previousText(before){
   if(!before)return '无旧流水资料'
   return [transactionText(before,false),before.reason,before.resolution,before.target?.clientName,before.target?.period,before.target?.label,before.match_note&&'匹配说明 '+before.match_note].filter(Boolean).join(' · ')
 }
+function extractionError(e,a,image,action){
+  const status=e.response?.status
+  if(status===500||status===502||status===504||e.code==='ECONNABORTED'||e.code==='ETIMEDOUT'){
+    const requestId=e.config?.headers?.['X-Request-ID']||e.response?.headers?.['x-request-id']
+    const reason=status===500?'服务异常':'未及时收到处理结果'
+    return a.name+' · 文件 '+shortId(image)+' · '+action+'时'+reason+'。请先查看历史记录，确认本次是否已保存，再决定是否重试。'+(requestId?' 请求编号 '+requestId:'')
+  }
+  return getLocalizedErrorMessage(e,action+'失败')
+}
 async function repeat(a,r,id,matchOnly=false){
-  if(a.busy||a.uploading||a.loadingFiles)return
+  if(a.busy||a.uploading||a.loadingFiles||processingElsewhere(a))return
+  a.processing=true
   a.busy=true
   a.error=''
-  a.activeImage=r===a?'':id
+  a.activeJob=r===a?'':jobKey(a.key,r,id)
   setFeedback(a,matchOnly?'正在匹配，旧表收支列合并时会先重新识别…':'正在重新提取并核对…')
   try{
     const result=await restore(a.key,r,id,undefined,!matchOnly,matchOnly)
-    const event=result._events.at(-1)
+    const event=result._events.findLast(item=>item.image===id)
     const elapsed=result[id]?.elapsed_seconds
     if(a===r){
       a.results=result
@@ -428,14 +447,19 @@ async function repeat(a,r,id,matchOnly=false){
     if(r!==a)await history(a)
   }catch(e){
     a.feedback=''
-    a.error=getLocalizedErrorMessage(e,matchOnly?'匹配失败':'重新提取失败')
+    a.error=extractionError(e,a,id,matchOnly?'匹配':'再次提取')
     if(matchOnly)ElNotification({title:'再次核对失败',message:a.error,type:'error',duration:8000,showClose:true})
     if(r===a)await refreshDraftEvents(a)
     else await history(a)
-  }finally{a.busy=false;a.activeImage=''}
+  }finally{a.busy=false;a.processing=false;a.activeJob=''}
 }
-function bankToggled(a,event){
-  if(event.target.open&&!a.loadingFiles&&!a.busy)void history(a)
+async function repeatLatest(a){
+  if(a.busy||a.uploading||a.loadingFiles||processingElsewhere(a))return
+  if(!a.latest){
+    if(!(await history(a)))return
+    if(!a.latest)return ElMessage.info('本账户暂无可再次提取的存档')
+  }
+  await repeat(a,a.latest,a.latest.image)
 }
 function toggleHistory(a){
   a.historyOpen=!a.historyOpen
@@ -453,12 +477,13 @@ async function history(a,skip=0){
   a.loadingFiles=true
   a.historyError=''
   try{
-    const {items,total,latest}=await api.get(base+'/'+a.key+'/files',{params:{skip},signal:controller.signal})
+    const {items,total,latest}=await api.get(base+'/'+a.key+'/files',{params:{skip},signal:controller.signal,savedSyncReplay:true})
     if(controller.signal.aborted)return
     a.history=[...new Map([...(skip?a.history:[]),...items].map(row=>[row.file_key,row])).values()]
     a.historyTotal=total
     a.more=a.history.length<total
     a.latest=latest?{...latest,id:latest.receipt}:null
+    return true
   }catch(e){
     if(!controller.signal.aborted){
       a.historyError=getLocalizedErrorMessage(e,'读取历史失败')
@@ -500,63 +525,72 @@ function timeline(a){
 const historyRows=computed(()=>Object.fromEntries(Object.values(accounts.value).filter(a=>a.historyOpen)
   .map(a=>[a.key,timeline(a)])))
 const isTable=value=>Array.isArray(value?.rows)
-const progress=ref({}),failed=ref({}),previewId=ref('')
+const progress=ref({}),previewId=ref(''),previewJob=ref('')
+const jobKey=(account,row,image)=>[account,row.id,image].join('/')
 const stages={queued:'等待识别',loading:'正在加载模型',recognizing:'正在识别',restoring:'正在还原表格'}
 function completed(result){
   return '已读取完成'+(result.elapsed_seconds?' · 共耗时 '+result.elapsed_seconds+' 秒':'')+' · 查看原表'
 }
-function progressLabel(id,localAhead=0){
+function progressLabel(id){
   const state=progress.value[id]
   if(!state)return '正在提交识别任务…'
   const elapsed=state.elapsed||0
-  if(!state.phase)return '等待识别 · 已用 '+elapsed+' 秒'
-  const ahead=state.ahead+localAhead
-  const remaining=Math.ceil(state.remaining+localAhead*state.estimate-(performance.now()-state.updated)/1000)
+  if(!state.phase)return '正在处理截图 · 已用 '+elapsed+' 秒'
+  if(state.phase==='checking')return '正在等待核对及保存结果 · 已用 '+elapsed+' 秒'
+  const ahead=state.ahead
+  const remaining=Math.ceil(state.remaining-(performance.now()-state.updated)/1000)
   const stage=ahead?'等待识别（前面还有 '+ahead+' 张）':stages[state.phase]
   return stage+' · 已用 '+elapsed+' 秒'+(remaining>0?' · 预计剩余 '+remaining+' 秒':'，仍在处理')
 }
-function draftProgress(account,id){
-  if(account.uploading)return '正在上传…'
-  if(failed.value[id])return '读取失败'
-  if(progress.value[id])return progressLabel(id)
-  const pending=screenshotIds(account.content).filter(key=>!isTable(account.results[key])&&!failed.value[key])
-  const ahead=pending.indexOf(id)
-  if(ahead<=0)return '正在保存截图…'
-  return progress.value[pending[0]]?.phase ? progressLabel(pending[0],ahead) : '等待识别（前面还有 '+ahead+' 张）'
-}
 async function restore(key,row,id,signal,force=false,matchOnly=false){
+  const submit=()=>submitImage(key,row,id,signal,force,matchOnly)
+  if(!navigator.locks?.request)return submit()
+  // 同一浏览器的多个财务窗口也不能排队自动提交下一张。
+  return navigator.locks.request('xinshi-incoming-extraction',{ifAvailable:true},lock=>{
+    if(!lock)throw Object.assign(new Error(),{detail:'其他窗口正在处理进账截图，本张未提交，请稍后手动重试'})
+    return submit()
+  })
+}
+async function submitImage(key,row,id,signal,force,matchOnly){
   const path=[base,key,row.id,'ocr',id].join('/')
   const controller=new AbortController()
-  delete failed.value[id]
+  const job=jobKey(key,row,id)
   const started=performance.now()
-  if(!matchOnly)progress.value[id]={started}
+  if(!matchOnly)progress.value[job]={started}
   const tick=setInterval(()=>{
-    const current=progress.value[id]
+    const current=progress.value[job]
     if(current?.started===started)current.elapsed=Math.floor((performance.now()-started)/1000)
   },1000)
   let timer
   async function check(){
     try{
       const state=await api.get(path,{signal:controller.signal,timeout:3500,savedSyncReplay:true,retry:false})
+      if(!controller.signal.aborted&&state.phase==='pending'&&progress.value[job]?.phase){
+        // OCR 已离开识别队列，后续核对和存档仍由原请求完成。
+        progress.value[job].phase='checking'
+        return
+      }
       if(!controller.signal.aborted && stages[state.phase]){
         const updated=performance.now()
-        progress.value[id]={...state,started,updated,elapsed:Math.floor((updated-started)/1000)}
+        progress.value[job]={...state,started,updated,elapsed:Math.floor((updated-started)/1000)}
       }
     }catch{/* 进度查询失败时仍等待识别结果。 */}
     if(!controller.signal.aborted){
-      timer=setTimeout(check,progress.value[id]?.phase==='recognizing'?500:1000)
+      timer=setTimeout(check,progress.value[job]?.phase==='recognizing'?500:1000)
     }
   }
   timer=setTimeout(check,350)
   try{
     const endpoint=matchOnly?[base,key,row.id,'match',id].join('/'):path
     const params=matchOnly?{revision:row.revision}:{revision:row.revision,force}
-    return await api.post(endpoint,null,{params,retry:false,timeout:180000,signal})
+    const requestId=globalThis.crypto?.randomUUID?.()
+    const headers=requestId?{'X-Request-ID':requestId}:{}
+    return await api.post(endpoint,null,{params,headers,retry:false,timeout:300000,signal})
   }finally{
     controller.abort()
     clearInterval(tick)
     clearTimeout(timer)
-    if(progress.value[id]?.started===started)delete progress.value[id]
+    if(progress.value[job]?.started===started)delete progress.value[job]
   }
 }
 const focusLine=ref(0)
@@ -598,6 +632,7 @@ async function preview(key,r,id,line=0){
   screenshotIds(r.content)
   sourceId.value=r.snapshot?null:r.id
   previewId.value=id
+  previewJob.value=jobKey(key,r,id)
   focusLine.value=line
   request=new AbortController()
   const {signal}=request

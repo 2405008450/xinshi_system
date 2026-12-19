@@ -279,6 +279,7 @@ class InterpretationProjectWrite(BaseModel):
     file_path: Optional[str] = None
     quotation_path: Optional[str] = None
     contract_path: Optional[str] = None
+    contract_files: Optional[list[str]] = None
     role_assignments: list[ProjectRoleAssignmentInput] = Field(default_factory=list)
     client_rating: Optional[str] = None
     client_rating_note: Optional[str] = None
@@ -490,6 +491,7 @@ class InterpretationProjectListResponse(BaseModel):
 
 
 class InterpretationProjectDetailResponse(InterpretationProjectListResponse):
+    contract_files: list[str] = Field(default_factory=list)
     interpreter_requirements: InterpreterRequirementsInput = Field(default_factory=InterpreterRequirementsInput)
     client_source: Optional[str] = Field(default=None, max_length=500)
     consultation_id: Optional[UUID] = None

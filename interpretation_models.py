@@ -106,6 +106,8 @@ class InterpretationProject(Base):
 
     from project_customer_sources import customer_source_property as _source_property
     client_source = _source_property('interpretation')
+    from customer_contracts import contract_property as _contract_property
+    contract_files = _contract_property('interpretation', 'files')
 
     __table_args__ = (
         PrimaryKeyConstraint("id", name="interpretation_project_pkey"),

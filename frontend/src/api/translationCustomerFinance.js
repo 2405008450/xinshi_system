@@ -1,9 +1,24 @@
 import api from './index'
 import {notifyInvoiceParties} from './invoiceParties'
-import {getCachedOptions} from '@/utils/optionCache'
+import {getCachedOptions, invalidateOptionCache} from '@/utils/optionCache'
 const camel = value => Array.isArray(value) ? value.map(camel) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key,item]) => [key.replace(/_([a-z])/g,(_,letter)=>letter.toUpperCase()),camel(item)])) : value
-export const getCustomerFinancePage=(params,config={})=>api.get('/translation-customer-finance/page',{timeout:60000,...config,params,paramsSerializer:{indexes:null}}).then(camel)
-export const getFinanceRowFilterOptions=(params,signal)=>api.get('/translation-customer-finance/row-filter-options',{params,signal,paramsSerializer:{indexes:null}})
+export const getCustomerFinancePage=(params,config={})=>api.get('/translation-customer-finance/page',{
+  timeout:60000, savedSyncVisibleOnly:!!params?.load_stage, savedSync:params?.load_stage!=='overview',
+  ...config, params, paramsSerializer:{indexes:null},
+}).then(camel)
+export function getFinanceRowFilterOptions(params = {}, signal) {
+  // 经理和客户 ID 都是集合。复制后排序，避免改动界面选择和缓存等待期间的请求参数。
+  const query = Object.fromEntries(Object.keys(params).sort().map(key => {
+    const value = params[key]
+    return [key, Array.isArray(value) ? [...value].sort() : value]
+  }))
+  const key = 'finance-row-filter-options:' + JSON.stringify(query)
+  return getCachedOptions(key, requestSignal =>
+    api.get('/translation-customer-finance/row-filter-options', {
+      params: query, paramsSerializer: { indexes: null }, signal: requestSignal, savedSyncVisibleOnly: true,
+      invalidateSavedOptions: () => invalidateOptionCache(key),
+    }), { ttlMs: 30_000, signal, cancelWhenUnused: true })
+}
 const customerSortFields = { clientShortName: 'client_short_name', clientManager: 'client_manager' }
 export function customerFinanceSort({ prop, order }) {
   const field = customerSortFields[prop]

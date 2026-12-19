@@ -300,6 +300,7 @@ class AnnotationProjectWrite(BaseModel):
     project_path: Optional[str] = None
     quotation_path: Optional[str] = None
     contract_path: Optional[str] = None
+    contract_files: Optional[list[str]] = None
     task_dispatched_at: Optional[datetime] = None
     task_submitted_at: Optional[datetime] = None
     client_manager_id: Optional[UUID] = None
@@ -588,6 +589,7 @@ class AnnotationDirectionSummary(BaseModel):
 
 
 class AnnotationProjectDetailResponse(AnnotationProjectListResponse):
+    contract_files: list[str] = Field(default_factory=list)
     client_source: Optional[str] = Field(default=None, max_length=500)
     task_image_upload_ids: list[UUID] = Field(default_factory=list)
     direction_summary: Optional[AnnotationDirectionSummary] = None

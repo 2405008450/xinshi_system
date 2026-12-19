@@ -681,6 +681,8 @@ def update_interpretation_project(
     if not project:
         return None
     data = payload.model_dump(exclude=NESTED_FIELDS | {VERSION_FIELD})
+    if 'contract_path' not in payload.model_fields_set:
+        data.pop('contract_path', None)
     if payload.finance_draft is not None:
         _resolve_client(db, data)
         client_ids = {value for value in (project.client_id, data.get('client_id')) if value}

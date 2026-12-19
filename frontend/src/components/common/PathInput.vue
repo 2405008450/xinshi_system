@@ -2,6 +2,7 @@
   <div class="path-input">
     <el-input
       :model-value="modelValue"
+      :disabled="disabled"
       :placeholder="placeholder"
       clearable
       @update:model-value="$emit('update:modelValue', $event)"
@@ -14,6 +15,7 @@
 import PathActionButtons from './PathActionButtons.vue'
 
 defineProps({
+  disabled: Boolean,
   modelValue: { type: String, default: '' },
   placeholder: { type: String, default: '请输入网络文件路径' },
 })

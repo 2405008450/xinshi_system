@@ -482,7 +482,9 @@
           <section class="form-section unified-form-section">
             <h3>扩展信息</h3>
             <el-form-item label="报价单路径"><PathInput v-model="form.quotationPath" @open="openPathValue(form.quotationPath)" @copy="copyPathValue(form.quotationPath)" /></el-form-item>
-            <el-form-item label="客户合同路径"><PathInput v-model="form.contractPath" @open="openPathValue(form.contractPath)" @copy="copyPathValue(form.contractPath)" /></el-form-item>
+            <ProjectContractFields v-if="dialogVisible" module="interpretation" :client-id="form.clientId" :project-id="form.id"
+              v-model:path="form.contractPath" v-model:files="form.contractFiles" :disabled="submitLoading"
+              @uploading-change="contractBusy = $event" />
             <el-row :gutter="16">
               <el-col :xs="24" :md="12"><el-form-item label="客户对信实评价"><el-select v-model="form.clientRating" clearable style="width: 100%"><el-option v-for="rating in ratingOptions" :key="rating.value" :label="rating.label" :value="rating.value" /></el-select></el-form-item></el-col>
               <el-col :xs="24" :md="12"><el-form-item label="评价备注"><el-input v-model="form.clientRatingNote" /></el-form-item></el-col>
@@ -539,14 +541,14 @@
         </AppForm>
       </div>
       <template #footer>
-        <el-button v-if="!form.id && canWrite" :disabled="submitLoading" type="warning" plain @click="clearNewProject">清空</el-button>
+        <el-button v-if="!form.id && canWrite" :disabled="submitLoading || contractBusy" type="warning" plain @click="clearNewProject">清空</el-button>
         <el-button @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="submitLoading" @click="handleSubmit(false)">保存</el-button>
-        <el-button v-if="!form.id" :loading="submitLoading" @click="handleSubmit(true)">保存并发送邮件</el-button>
-        <el-tooltip v-if="!form.id" content="紧急预告仍需完成本页必填信息；邮件将标记为紧急项目预告知。" placement="top"><el-button type="warning" plain :loading="submitLoading" @click="handleSubmit(true,true)">（紧急）项目预告知</el-button></el-tooltip>
+        <el-button type="primary" :loading="submitLoading" :disabled="contractBusy" @click="handleSubmit(false)">保存</el-button>
+        <el-button v-if="!form.id" :loading="submitLoading" :disabled="contractBusy" @click="handleSubmit(true)">保存并发送邮件</el-button>
+        <el-tooltip v-if="!form.id" content="紧急预告仍需完成本页必填信息；邮件将标记为紧急项目预告知。" placement="top"><el-button type="warning" plain :loading="submitLoading" :disabled="contractBusy" @click="handleSubmit(true,true)">（紧急）项目预告知</el-button></el-tooltip>
         <ConversationAudiencePicker v-model="chatAudience" :disabled="submitLoading" />
-        <el-button v-if="!form.id" :loading="submitLoading" @click="handleSubmit(false,false,true)">保存并发送会话</el-button>
-        <el-button v-if="!form.id" :loading="submitLoading" @click="handleSubmit(true,false,true)">保存并发送会话和邮件</el-button>
+        <el-button v-if="!form.id" :loading="submitLoading" :disabled="contractBusy" @click="handleSubmit(false,false,true)">保存并发送会话</el-button>
+        <el-button v-if="!form.id" :loading="submitLoading" :disabled="contractBusy" @click="handleSubmit(true,false,true)">保存并发送会话和邮件</el-button>
       </template>
     </DraggableFormDialog>
 
@@ -607,6 +609,7 @@
 
 <script setup>
 import ProjectSupplementInput from '@/components/common/ProjectSupplementInput.vue'
+import ProjectContractFields from '@/components/common/ProjectContractFields.vue'
 import ProjectSubClientFields from '@/components/common/ProjectSubClientFields.vue'
 import { projectSubClientFields, projectSubClientPayload } from '@/utils/projectSubClientPayload'
 import ProjectDateAdjustment from '@/components/common/ProjectDateAdjustment.vue'
@@ -995,7 +998,7 @@ const defaultForm = () => ({
   requiredInterpreterGender: '', requiredInterpretationLevel: '', interpreterRequirements:emptyInterpreterRequirements(),
   interpreterSpecialRequirements: '', interpreterHeightRequirement: '',
   interpreterAppearanceRequirement: '', interpreterDressRequirement: '',
-  interpretationDomain: '', filePath: '', quotationPath: '', contractPath: '',
+  interpretationDomain: '', filePath: '', quotationPath: '', contractPath: '', contractFiles: [],
   clientRating: '', clientRatingNote: '', remarks: '', subjectPrefix: '', emailSubjectPreview: '',
   timeRanges: [emptyTimeRange()], languageDirections: [emptyLanguageDirection()], interpreterAssignments: [], roleAssignments: [],
 })
@@ -1004,6 +1007,7 @@ const normalizeScheduleRanges = (ranges, locations=[], directions=[]) => (ranges
   locationDetails:normalizeInterpretationLocations(item.locationDetails,item.locations?.length?item.locations:locations),
   languageDirections:(item.languageDirections?.length?item.languageDirections:directions.length?directions:[emptyLanguageDirection()]).map(direction=>({languageIds:[...(direction.languageIds?.length?direction.languageIds:[direction.sourceLanguageId||'',direction.targetLanguageId||''])],requiredCount:direction.requiredCount??null})),
 }))
+const contractBusy = ref(false)
 const form = reactive(defaultForm())
 const additionalRequirementsRef=ref(null)
 const allInterpreterPricingTotals=computed(()=>interpreterAssignmentsTotals(form.interpreterAssignments))
@@ -1040,6 +1044,7 @@ const { beginDraft, pauseDraft, clearDraft, startFreshDraft } = useFormDraft({
   formRef,
   captureContext:()=>({interpreterAssignmentsBaseline:interpreterDraftBaseline}),
   applyDraft: (draft,key,{initial,record}) => {
+    if (key.startsWith('edit:') && !Array.isArray(draft.contractFiles)) draft.contractFiles = initial.contractFiles
     if(key.startsWith('edit:'))draft.interpreterAssignments=restoreInterpreterAssignments(
       draft.interpreterAssignments,initial.interpreterAssignments,record.context?.interpreterAssignmentsBaseline,
       Boolean(draft.updatedAt&&initial.updatedAt&&parseBusinessDateTime(draft.updatedAt)?.getTime()<parseBusinessDateTime(initial.updatedAt)?.getTime()))
@@ -1476,6 +1481,7 @@ const buildPayload = () => {
     filePath: form.filePath?.trim() || null,
     quotationPath: form.quotationPath?.trim() || null,
     contractPath: form.contractPath?.trim() || null,
+    contractFiles: form.contractFiles,
     clientRating: form.clientRating || null,
     clientRatingNote: form.clientRatingNote?.trim() || null,
     remarks: form.remarks?.trim() || null,
@@ -1503,6 +1509,7 @@ const assignForm = (detail) => {
   }
   Object.assign(form, defaultForm(), {
     ...detail,
+    contractPath: detail.contractPath || '', contractFiles: [...(detail.contractFiles || [])],
     projectName: detail.projectName || '',
     clientId: detail.clientId || '', ...projectSubClientFields(detail),
     clientShortName: detail.clientShortName || '', clientFullName: detail.clientFullName || '', clientCode: detail.clientCode || '',
@@ -1574,7 +1581,7 @@ const handleSubmit = async (sendAfterSave = false, emergency = false, sendChat =
   submitLocked = true
   if(cancellationStatuses.has(form.projectStatus)&&projectStatusBaseline.value!==form.projectStatus&&!form.cancellationDetails){const note=await requestCancellationReason(form,form.interpreterAssignments);if(note==null){submitLocked=false;return}form.statusChangeReason=note}
   const valid = await formRef.value?.validate().catch(() => false)
-  if (!valid) {
+  if (!valid || contractBusy.value) {
     submitLocked = false
     return
   }

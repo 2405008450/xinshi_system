@@ -38,6 +38,8 @@ class RecruitmentProject(TaxPriceMixin, Base):
 
     from project_customer_sources import customer_source_property as _source_property
     client_source = _source_property('recruitment')
+    from customer_contracts import contract_property as _contract_property
+    contract_files = _contract_property('recruitment', 'files')
 
     __table_args__ = (
         PrimaryKeyConstraint("id", name="recruitment_project_pkey"),

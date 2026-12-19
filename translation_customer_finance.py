@@ -23,6 +23,7 @@ import translation_finance_audit as audit
 import translation_quantity_basis as quantity_basis
 import translation_rate_matching as rate_matching
 import translation_payment_confirmation as confirmations
+from translation_payment_filters import translation_page_payments
 import translation_finance_notes as finance_notes
 from translation_dispatch_view import attach_dispatch_orders, finance_order_response
 import translation_billing_tax_mode as billing_tax
@@ -232,7 +233,7 @@ def settlement_candidates(db, scopes):
         return result
 
     from customer_statement_defaults import CustomerTranslationFinanceDefault, finance_defaults_ready
-    from translation_payment_filters import payment_record_condition
+    from translation_payment_filters import payment_record_condition, payment_candidate_flags
     from translation_document_requirements import TranslationProjectDocuments, ready as documents_ready
     from sqlalchemy import literal
     customer = func.coalesce(TranslationProject.client_id, SubClient.parent_client_id)
@@ -254,7 +255,7 @@ def settlement_candidates(db, scopes):
     records = []
     settings={}
     explicit_modes = {}
-    for order_id, client, number, paid, sub_client_id, documents, default_mode in candidates:
+    for order_id, client, number, paid, sub_client_id, documents, default_mode in payment_candidate_flags(db, candidates):
         documents=documents or {}
         assignment = (documents or {}).get('_billing_period') or {}
         month=assignment.get('month') or order_billing_month(number)
@@ -379,6 +380,9 @@ def monthly_tax_projects(db, project):
     client_id, month = statement_client_id(project), effective_billing_month(project)
     if payment_method(project) not in GROUPED_SETTLEMENT_MODES or not client_id or not month:
         return [project]
+    page = db.info.get('translation_page_payments')
+    if page and settlement_group_key(project) in page.tax_groups:
+        return page.tax_groups[settlement_group_key(project)]
     key = (client_id, month)
     cache = db.info.setdefault('translation_monthly_tax_projects', {})
     if key not in cache:
@@ -399,6 +403,24 @@ def monthly_tax_projects(db, project):
     return [candidate for candidate in cache[key] if settlement_group_key(candidate) == group]
 
 
+def _page_peer_ids(db, groups):
+    """从已经读过的账期候选中挑出可能同组的母单，最终仍以 payment_method 的完整判断为准。"""
+    scopes = {group[:2] for group in groups}
+    candidates = settlement_candidates(db, scopes)
+    ids = set()
+    for uid, client, month, period, _, mode, _, sub in candidates:
+        if mode in ('individual', 'special'):
+            continue
+        if mode == 'sub_client' and sub:
+            key = (client, month, period, 'sub_client', sub)
+        else:
+            # 未指定模式的客户可能按同月项目数自动合并。
+            key = (client, month, period, 'monthly', None)
+        if key in groups:
+            ids.add(uid)
+    return ids
+
+
 def preload_monthly_tax_projects(db, projects):
     """列表一次读取所有涉及账期的结算同组订单，避免每个客户/月份再查一遍。"""
     scopes = {(statement_client_id(project), effective_billing_month(project)) for project in projects
@@ -407,23 +429,36 @@ def preload_monthly_tax_projects(db, projects):
     scopes = {scope for scope in scopes if all(scope) and scope not in cache}
     if not scopes:
         return
-    customer = func.coalesce(TranslationProject.client_id, SubClient.parent_client_id)
-    query = db.query(TranslationProject).outerjoin(SubClient, SubClient.id == TranslationProject.sub_client_id).filter(
-        TranslationProject.annotation_migrated_at.is_(None), customer.in_({client for client, _ in scopes}))
-    query = crud._apply_translation_project_filters(query, field_filters={
-        'finance_billing_month': {'value': sorted({month for _, month in scopes})},
-    })
-    candidates = query.options(
-        joinedload(TranslationProject.client), joinedload(TranslationProject.sub_client),
-        selectinload(TranslationProject.customer_charge_items),
-        selectinload(TranslationProject.sub_orders).selectinload(TranslationSubOrder.customer_charge_items),
-    ).order_by(TranslationProject.id).all()
     from translation_document_requirements import attach as attach_documents, load_order_pricing_modes
-    original_ids = {project.id for project in projects}
-    attach_documents(db, [project for project in candidates if project.id not in original_ids])
+    page = db.info.get('translation_page_payments')
+    originals = {project.id:project for project in projects}
+    if page:
+        # 同月不同期、不同结算对象不需要读取全部子订单和工作量。
+        groups = {settlement_group_key(p) for p in projects if payment_method(p) in GROUPED_SETTLEMENT_MODES
+                  and (statement_client_id(p), effective_billing_month(p)) in scopes} - page.tax_groups.keys()
+        if not groups:
+            return
+        missing = _page_peer_ids(db, groups) - originals.keys()
+        candidates = (db.query(TranslationProject).options(*crud.translation_finance_loaders())
+                      .filter(TranslationProject.id.in_(missing)).all()) if missing else []
+    else:
+        customer = func.coalesce(TranslationProject.client_id, SubClient.parent_client_id)
+        query = db.query(TranslationProject).outerjoin(SubClient, SubClient.id == TranslationProject.sub_client_id).filter(
+            TranslationProject.annotation_migrated_at.is_(None), customer.in_({client for client, _ in scopes}))
+        query = crud._apply_translation_project_filters(query, field_filters={
+            'finance_billing_month': {'value': sorted({month for _, month in scopes})},
+        })
+        candidates = query.options(
+            joinedload(TranslationProject.client), joinedload(TranslationProject.sub_client),
+            selectinload(TranslationProject.customer_charge_items),
+            selectinload(TranslationProject.sub_orders).selectinload(TranslationSubOrder.customer_charge_items),
+        ).order_by(TranslationProject.id).all()
+    attach_documents(db, [project for project in candidates if project.id not in originals])
     candidates = [project for project in candidates
                   if (statement_client_id(project), effective_billing_month(project)) in scopes]
     attach_monthly_payment_peers(db, candidates)
+    if page:
+        candidates = [p for p in candidates if settlement_group_key(p) in groups]
     load_charge_metadata(db, candidates)
     load_order_pricing_modes(db, candidates)
     sub_client_finance.load(db, {candidate.sub_client_id for candidate in candidates if candidate.sub_client_id})
@@ -434,6 +469,15 @@ def preload_monthly_tax_projects(db, projects):
     crud._attach_word_count_matrices(db, projects=candidates)
     attach_customer_price_defaults(db, candidates)
     db.info.setdefault('translation_monthly_tax_preloaded', set()).update(project.id for project in candidates)
+    if page:
+        # 当页母单的工作量、经理和明细已由列表批量取得，不重复读取。按完整组键缓存，不能覆盖整月。
+        selected = [p for p in projects if settlement_group_key(p) in groups]
+        db.info['translation_monthly_tax_preloaded'].update(p.id for p in selected)
+        for key in groups:
+            page.tax_groups[key] = []
+        for project in sorted([*selected, *candidates], key=lambda p:p.id):
+            page.tax_groups[settlement_group_key(project)].append(project)
+        return
     grouped = {scope: [] for scope in scopes}
     for project in candidates:
         grouped[(statement_client_id(project), effective_billing_month(project))].append(project)
@@ -2086,7 +2130,9 @@ def apply_order_page(node,selection):
 
 
 @router.get('/page',dependencies=[Depends(require_module_access('projects:read','projects:write'))])
+@translation_page_payments
 def page(excluded_customers:str='',manager_basis:str=Query('customer',pattern='^(customer|project|either)$'),skip:int=Query(0,ge=0),limit:int=Query(10,ge=1,le=100),keyword:str|None=None,project_status:str|None=None,billing_month:str|None=Query(None,pattern=r'^\d{4}-(0[1-9]|1[0-2])$'),client:str|None=None,client_manager:str|None=None,client_id:UUID|None=None,db:Session=Depends(get_db),only_mine:bool=False,user=Depends(get_current_user),manager_ids:list[UUID]|None=Query(None,max_length=2000),statement_required:bool|None=None,sort:Literal['client_short_name_asc','client_short_name_desc','client_manager_asc','client_manager_desc']|None=None,missing_word_count:bool=False,missing_unit_price:bool=False,missing_total:Literal['excl','incl','both','either','fixed']|None=None,project_statuses:list[str]|None=Query(None,max_length=100),client_order_count:Literal['single','multiple']|None=None,group_clients:bool=True,selected_client_ids:list[UUID]|None=Query(None,alias='client_ids',max_length=100),payment_status:Literal['unpaid','deposit','mid','partial','full','paid','full_mismatch','full_deposit_refund']|None=None,include_payment_status:bool=False,exclude_full:bool=False,payment_project_id:UUID|None=None,include_invoice_status:bool=False,invoice_status:InvoiceStatus|Literal['not_required']|None=None,invoice_required:Literal['yes','no','unknown']|None=None,statement_customers:Literal['include','exclude']|None=None,payment_amount_mismatch:bool=False,pricing_mode:Literal['metric','fixed','aggregate']|None=None,billing_months:list[Annotated[str,Field(pattern=r'^\d{4}-(0[1-9]|1[0-2])$')]]|None=Query(None,max_length=1200),paginate_children:bool=False,count_parent_orders:bool=False,expand_all_orders:bool=True,order_expansion_ids:list[UUID]|None=Query(None), settlement_project_id:UUID|None=None, settlement_scope:StatementScope|None=None,period_number:int|None=Query(None,ge=1),special_invoice_tracking:bool=False,special_invoice_project_id:UUID|None=None, unassigned_period:bool=False, quotation_required:bool|None=None, settlement_mode:SettlementMode|None=None, language_direction:str|None=Query(None,max_length=200), fixed_manager_name:str|None=Query(None,max_length=255),sub_client_id:UUID|None=None,sub_client:str|None=None,statement_presence:Literal['present','absent']|None=None,statement_period_state:Literal['assigned','unassigned']|None=None,statement_board_ids:list[UUID]|None=Query(None,max_length=100),first_billing_months:bool=False,ledger_view:bool=False,ledger_audit:bool=False,word_count_state:Literal['filled','missing']|None=None,unit_price_state:Literal['filled','missing']|None=None,document_type:Literal['quotation','statement','invoice']|None=None,document_requirement:Literal['yes','no','unknown']|None=None,document_presence:Literal['present','absent']|None=None,
+         load_stage:Literal['overview','details','subtotals']|None=None,
          blank_fields:list[Literal['client_short_name','language_pair','payment_status','statement_required','payment_method','project_status','pricing_mode']]|None=Query(None,max_length=7),customer_options:bool=False,filter_client_ids:list[UUID]|None=Query(None,max_length=100),sub_client_ids:list[UUID]|None=Query(None,max_length=100),
          payment_statuses:list[Literal['unpaid','deposit','mid','partial','full','paid','full_mismatch','full_deposit_refund']]|None=Query(None,max_length=8),audit_customer_groups:bool=False,audit_filters:str=Query('{}',max_length=20000),audit_sort:str=Query('',max_length=100),combined_ledger:bool=False,statement_root_filter:list[UUID]|None=Query(None,max_length=2000)):
     special_invoice_tracking=special_invoice_tracking and settlement_scope=='special'
@@ -2103,6 +2149,9 @@ def page(excluded_customers:str='',manager_basis:str=Query('customer',pattern='^
     payment_states={}
     invoice_scope_ids=None
     ledger_summary=None
+    def page_subtotals(nodes):
+        return [] if load_stage=='details' else subtotal_nodes(nodes)
+
     def finish(result):
         # 每个客户仅发送一份价目，供主表修改条件和人工选择流水版本。
         catalogs = {str(statement_client_id(p)): p._certificate_price_context[0] for p in projects
@@ -2131,7 +2180,13 @@ def page(excluded_customers:str='',manager_basis:str=Query('customer',pattern='^
         if not special_invoice_tracking and not include_invoice_status:
             attach_dispatch_orders(db, result.get('items', []), keyword=keyword)
         if include_payment_status:
-            return attach_payment_status(db,result,settlement_states=payment_states)
+            result=attach_payment_status(db,result,settlement_states=payment_states)
+        if load_stage=='details' and not paginate_children and client_order_count!='multiple':
+            # 计费和付款复核仍使用完整树。折叠的子单不传输，拆页的原单和拆出部分须同时展示。
+            for item in result['items']:
+                if item.get('children') and split_role(item) not in ('source','summary'):
+                    item['has_children']=True
+                    item['children']=[]
         return result
     if payment_amount_mismatch:
         # 独立核对入口，不叠加左侧月份、客户名称与付款状态。
@@ -2198,6 +2253,18 @@ def page(excluded_customers:str='',manager_basis:str=Query('customer',pattern='^
     missing_filters=missing_word_count or missing_unit_price or missing_total is not None
     statement_board_filter={str(uid) for uid in statement_board_ids} if isinstance(statement_board_ids,list) else set()
     all_matches=customer_options or bool(blanks) or ledger_view or ledger_audit or bool(word_count_state or unit_price_state or document_type) or bool(statement_board_filter) or statement_presence is not None or statement_period_state is not None or paginate_children or missing_filters or client_order_count is not None or filter_payment or pricing_mode is not None or filter_invoice or statement_required is not None or statement_client_filter is not None or settlement_project_id is not None or settlement_scope is not None or isinstance(period_number,int) or unassigned_period or quotation_required is not None or settlement_mode is not None or isinstance(language_direction,str)
+    if load_stage=='overview':
+        # 依赖计价、付款等派生结果的条件必须先算后筛，不预览尚未核实的项目。
+        if all_matches:
+            return {'items': [], 'overview_supported': False}
+        basic=crud.get_translation_projects(db,skip=skip,limit=limit,sort=sort,finance_only=True,
+                                            finance_overview=True,**filters)
+        return {'items':[dict(id=str(row.id),root_id=str(row.id),order_no=row.order_no,
+            project_name=row.source_file_name or row.project_name,project_status=row.project_status,
+            client_short_name=row.client_short_name or row.client_name or '-',language_pair=row.language_pair)
+            for row in basic], 'overview_supported': True}
+    if load_stage=='subtotals' and not all_matches:
+        return {'client_subtotals':client_subtotals(db,filters)}
     projects=crud.get_translation_projects(db,skip=0 if all_matches else skip,limit=None if all_matches else limit,sort=sort,finance_only=True,
                                           **({**filters,'keyword':None} if special_invoice_tracking or ledger_view else filters))
     if ledger_view and not (ledger_audit or audit_customer_groups):
@@ -2246,7 +2313,7 @@ def page(excluded_customers:str='',manager_basis:str=Query('customer',pattern='^
     if not defer_page_details:
         preload_monthly_tax_projects(db, projects)
     ledger_scope_projects=list(projects) if ledger_view else projects
-    if filter_payment or (include_payment_status and not defer_page_details):
+    if filter_payment or (include_payment_status and not defer_page_details and load_stage!='subtotals'):
         payment_states=settlement_payment_states(db,projects)
     if filter_payment:
         wanted={'unpaid','deposit','mid','full'}
@@ -2430,14 +2497,18 @@ def page(excluded_customers:str='',manager_basis:str=Query('customer',pattern='^
             if customer_options:
                 from finance_customer_options import customer_options as build_options
                 return build_options(projects,filtered)
+            if load_stage=='subtotals':
+                return {'client_subtotals':subtotal_nodes(filtered)}
             if client_order_count=='multiple' and group_clients and not paginate_children:
                 ordered=list(groups.items()) if sort else sorted(groups.items(),key=lambda pair:((pair[1][0].get('client_short_name') or '').casefold(),pair[0]))
                 selected=ordered[skip:skip+limit]
-                return finish({'items':[node for _,values in selected for node in values],'total':len(ordered),'order_total':len(filtered),'pagination_unit':'clients','client_subtotals':subtotal_nodes(filtered),'client_groups':[{'key':key,'name':values[0].get('client_short_name') or '未关联客户','count':len(values)} for key,values in selected]})
+                return finish({'items':[node for _,values in selected for node in values],'total':len(ordered),'order_total':len(filtered),'pagination_unit':'clients','client_subtotals':page_subtotals(filtered),'client_groups':[{'key':key,'name':values[0].get('client_short_name') or '未关联客户','count':len(values)} for key,values in selected]})
             matched=filtered
         if customer_options:
             from finance_customer_options import customer_options as build_options
             return build_options(projects,matched)
+        if load_stage=='subtotals':
+            return {'client_subtotals':subtotal_nodes(matched)}
         if paginate_children:
             selected,total,display_offset=paginate_child_orders(matched,skip,limit,count_parent_orders=count_parent_orders,
                 expand_all_orders=expand_all_orders,order_expansion_ids=order_expansion_ids if isinstance(order_expansion_ids,list) else ())
@@ -2451,11 +2522,13 @@ def page(excluded_customers:str='',manager_basis:str=Query('customer',pattern='^
             attach_boards(visible)
             load_finance_details(db, visible, include_price_defaults=False)
             items=[apply_order_page(tree(by_id[row['id']],billing_month,include_version=False)['item'],row) for row in selected]
-            return finish({'items':items,'total':total,'pagination_unit':'child_orders','display_offset':display_offset,'client_subtotals':subtotal_nodes(matched)})
+            return finish({'items':items,'total':total,'pagination_unit':'child_orders','display_offset':display_offset,'client_subtotals':page_subtotals(matched)})
         if special_invoice_tracking:
             return finish({'items':matched[skip:skip+limit],'total':len(matched)})
-        return finish({'items':matched[skip:skip+limit],'total':len(matched),'client_subtotals':subtotal_nodes(matched)})
-    return finish({'items':[tree(project,billing_month,include_version=False)['item'] for project in projects],'total':crud.count_translation_projects(db,**filters),'client_subtotals':client_subtotals(db,filters)})
+        return finish({'items':matched[skip:skip+limit],'total':len(matched),'client_subtotals':page_subtotals(matched)})
+    total=projects[0]._page_total if projects else (crud.count_translation_projects(db,**filters) if skip else 0)
+    return finish({'items':[tree(project,billing_month,include_version=False)['item'] for project in projects],
+                   'total':total,'client_subtotals':[] if load_stage=='details' else client_subtotals(db,filters)})
 
 
 

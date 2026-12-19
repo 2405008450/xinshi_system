@@ -58,7 +58,8 @@ api.interceptors.request.use(
 api.interceptors.response.use(
   response => {
     trackChatResponse(response.config)
-    if (['post', 'put', 'patch', 'delete'].includes(response.config?.method) && !response.config?.url?.endsWith('/language-reserves/lookup')) { clearListResults(); invalidateOptionCache() }
+    // 版本查询是只读 POST，每次显示新列表都会触发，不能由它清除刚加载的筛选项。
+    if (['post', 'put', 'patch', 'delete'].includes(response.config?.method) && !response.config?.url?.endsWith('/language-reserves/lookup') && response.config?.url !== '/saved-data-sync/versions') { clearListResults(); invalidateOptionCache() }
     completeUnsavedSave(response.config?.windowUnsavedSubmission,response.data)
     completeDraftSubmit(response.config?.autoDraftSubmission)
     rememberScreenshotGrant(response)

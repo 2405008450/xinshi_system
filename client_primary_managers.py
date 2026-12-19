@@ -76,7 +76,8 @@ def project_query(db,module,client_ids=None,sub_id=None):
     return query,parent,manager_id,name
 
 def identities(db):
-    people=db.query(AppUser).all();names=defaultdict(set)
+    people=db.query(AppUser.id,AppUser.full_name,AppUser.username,AppUser.is_active,AppUser.is_deleted).all()
+    names=defaultdict(set)
     for person in people:
         for text in (person.full_name,person.username):
             if text and text.strip():names[text.strip()].add(str(person.id))
@@ -89,16 +90,21 @@ def identity(uid,name,names):
     return (next(iter(matches)) if len(matches)==1 else 'name:'+name,name) if name else (None,'')
 
 def counts(db,client_ids=None):
+    from sqlalchemy import literal, union_all
     people,names=identities(db);groups=defaultdict(lambda:defaultdict(lambda:{'count':0,'modules':defaultdict(int)}));missing=defaultdict(int)
+    queries=[]
     for module,model in MODELS.items():
         query,parent,manager_id,name=project_query(db,module,client_ids)
         if module=='annotation':query=query.filter(model.parent_project_id.is_(None))
-        for client,sub,uid,text,total in query.with_entities(parent,model.sub_client_id,manager_id,name,func.count(model.id)).group_by(parent,model.sub_client_id,manager_id,name):
-            key,label=identity(uid,text,names)
-            for scope in ([('client',str(client))] if client else [])+([('sub_client',str(sub))] if sub else []):
-                if not key:missing[scope]+=total;continue
-                item=groups[scope][key];item.update(key=key,id=None if key.startswith('name:') else key,name=label)
-                item['count']+=total;item['modules'][module]+=total
+        fields=(parent,model.sub_client_id,manager_id,name)
+        queries.append(query.with_entities(literal(module),*fields,func.count(model.id)).group_by(*fields).statement)
+    # 各类项目仍独立计数，合并返回以免每次客户经理筛选四次往返。
+    for module,client,sub,uid,text,total in db.execute(union_all(*queries)):
+        key,label=identity(uid,text,names)
+        for scope in ([('client',str(client))] if client else [])+([('sub_client',str(sub))] if sub else []):
+            if not key:missing[scope]+=total;continue
+            item=groups[scope][key];item.update(key=key,id=None if key.startswith('name:') else key,name=label)
+            item['count']+=total;item['modules'][module]+=total
     return groups,missing,people,names
 
 def latest_changes(db):
@@ -118,7 +124,7 @@ def state(kind,uid,groups,missing,changes):
 
 def responsibility_states(db,client_ids=None):
     groups,missing,people,names=counts(db,client_ids);changes=latest_changes(db)
-    query=db.query(SubClient)
+    query=db.query(SubClient.id, SubClient.parent_client_id, SubClient.client_short_name, SubClient.client_name)
     if client_ids is not None:query=query.filter(SubClient.parent_client_id.in_(client_ids))
     subs=query.all()
     scopes=set(groups)|set(changes)|{('sub_client',str(child.id)) for child in subs}|{('client',str(child.parent_client_id)) for child in subs}

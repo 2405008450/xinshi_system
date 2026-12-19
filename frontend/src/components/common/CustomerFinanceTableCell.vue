@@ -22,8 +22,12 @@
           <small v-if="price.certificateAuto">{{price.amount == null ? '请选择流水版本' : '自动匹配 · 含税 '+formatFinanceUnitPrice(price.amount)+' 元/'+certificateUnit(price)}}</small>
           <small v-if="showCertificateField(row) && price.amount != null && missingCertificateQuantity(row,price)" class="missing-certificate-quantity">{{ missingCertificateQuantity(row,price) }}，暂不计算总价</small>
           <small v-if="price.referenceId">来自{{price.referenceScope === 'sub_client' ? '子客户参考价' : '客户参考价'}} <button type="button" @click="useManualPrice(price,$event)">改用人工单价</button></small>
-          <label class="sheet-settings-field"><span>项目子类型</span><el-select v-model="price.projectSubtype" clearable :disabled="readonly" aria-label="单价项目子类型" @change="priceChanged(price)"><el-option v-for="kind in (row.projectSubtypes?.length?row.projectSubtypes:TRANSLATION_SERVICE_CONTENT_OPTIONS)" :key="kind" :label="kind" :value="kind"/></el-select></label>
-          <div class="sheet-price-tax-fields">
+          <label class="sheet-settings-field"><span>项目子类型</span><DeferredFinanceSelect v-model="price.projectSubtype" :defer-editor="deferEditor" :display-label="price.projectSubtype" clearable :disabled="readonly" aria-label="单价项目子类型" @change="priceChanged(price)"><el-option v-for="kind in (row.projectSubtypes?.length?row.projectSubtypes:TRANSLATION_SERVICE_CONTENT_OPTIONS)" :key="kind" :label="kind" :value="kind"/></DeferredFinanceSelect></label>
+          <div v-if="deferEditor && !editingUnits" class="sheet-price-tax-fields">
+            <button type="button" class="sheet-edit-preview" :aria-label="`编辑不含税单价 ${index+1}`" @click="activateUnits($event,0)">未税 {{unitInput(price.taxPrices?.unitPriceExclTax,index+'-excl') || '待填写'}}</button>
+            <button type="button" class="sheet-edit-preview" :aria-label="`编辑含税单价 ${index+1}`" @click="activateUnits($event,1)">含税 {{unitInput(price.taxPrices?.unitPriceInclTax,index+'-incl') || '待填写'}}</button>
+          </div>
+          <div v-else class="sheet-price-tax-fields">
             <label>未税<input :value="unitInput(price.taxPrices?.unitPriceExclTax,index+'-excl')" @focus="editingNumber=index+'-excl'" type="number" min="0" step="0.0001" :aria-label="`不含税单价 ${index+1}`" @input="setPrice(price,'unitPriceExclTax',$event.target.value)" @blur="commitNumber($event,'prices')" @keydown.enter.prevent="$event.target.blur()" /></label>
             <label>含税<input :value="unitInput(price.taxPrices?.unitPriceInclTax,index+'-incl')" @focus="editingNumber=index+'-incl'" type="number" min="0" step="0.0001" :aria-label="`含税单价 ${index+1}`" @input="setPrice(price,'unitPriceInclTax',$event.target.value)" @blur="commitNumber($event,'prices')" @keydown.enter.prevent="$event.target.blur()" /></label>
           </div>
@@ -44,7 +48,8 @@
     </template>
     <template v-else-if="['totalPrice','totalInclTax','adjustedTotal'].includes(field)">
 
-      <ReadonlyField :model-value="calculationText" source="auto" />
+      <span v-if="deferEditor" class="sheet-calculated">{{calculationText}}</span>
+      <ReadonlyField v-else :model-value="calculationText" source="auto" />
       <details class="sheet-disclosure">
         <summary>折扣</summary>
         <ReadonlyField v-if="readonly" :model-value="draft[discountKey]==null?'—':draft[discountKey]+'%'" source="auto" />
@@ -69,12 +74,17 @@
       <small v-if="!row.priceAggregate&&pricingMode!=='fixed'&&amountValue==null&&!projectQuantityChoices(row.wordCountMatrix).length" class="sheet-quantity-warning">客户统计和我司统计均未填写，请先登记数量和单位。</small>
     </template>
     <div v-else-if="field==='explanation'" class="sheet-notes">
-      <el-select v-model="noteKind" :disabled="notesBusy" size="small" style="width:130px;max-width:100%" aria-label="说明类型"><el-option label="内部说明" value="internal" /><el-option label="客户说明" value="customer" /></el-select><div v-for="(caption, key) in { explanation: '内部说明', customerExplanation: '客户说明' }" :key="key" v-show="key===(noteKind==='internal'?'explanation':'customerExplanation')">
-        <ScreenshotText v-if="readonly && screenshotIds(draft[key]).length" :text="draft[key]" />
-        <ReadonlyField v-else-if="readonly" :model-value="draft[key] || '—'" source="auto" />
-        <el-input v-else v-model="draft[key]" type="textarea" collapse-screenshot-hint :rows="2" maxlength="5000" :aria-label="caption"
-          @change="commitNotes(key)" @uploading-change="value => setNotesUploading(key, value)" />
-      </div>
+      <DeferredFinanceSelect v-model="noteKind" :defer-editor="deferEditor" :display-label="noteKind==='internal'?'内部说明':'客户说明'" :disabled="notesBusy" size="small" style="width:130px;max-width:100%" aria-label="说明类型"><el-option label="内部说明" value="internal" /><el-option label="客户说明" value="customer" /></DeferredFinanceSelect>
+      <template v-for="(caption, key) in { explanation: '内部说明', customerExplanation: '客户说明' }" :key="key">
+        <div v-if="key===(noteKind==='internal'?'explanation':'customerExplanation')">
+          <button v-if="deferEditor && !readonly && !editingNotes[key]" type="button" class="sheet-edit-preview"
+            :aria-label="'编辑'+caption" @click="activateNote($event,key)">{{screenshotEditorText(draft[key]) || '填写'+caption}}</button>
+          <ScreenshotText v-else-if="readonly && screenshotIds(draft[key]).length" :text="draft[key]" />
+          <ReadonlyField v-else-if="readonly" :model-value="draft[key] || '—'" source="auto" />
+          <el-input v-else v-model="draft[key]" type="textarea" collapse-screenshot-hint :rows="2" maxlength="5000" :aria-label="caption"
+            @change="commitNotes(key)" @uploading-change="value => setNotesUploading(key, value)" />
+        </div>
+      </template>
     </div>
     <small v-if="cellError" class="sheet-save-error">未保存</small>
   </div>
@@ -86,7 +96,8 @@ import ProjectBillingPeriods from './ProjectBillingPeriods.vue'
 import {financeFormatter} from '@/utils/financeAmountDisplay'
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
-import {computed,ref} from 'vue'
+import {computed,nextTick,ref} from 'vue'
+import DeferredFinanceSelect from './DeferredFinanceSelect.vue'
 import {TRANSLATION_SERVICE_CONTENT_OPTIONS} from '@/utils/translationServiceContent'
 import {useFinanceNoteSelection} from '@/utils/financeNotePreferences'
 const notesBusy=ref(false)
@@ -98,7 +109,7 @@ import OrderCertificateField from './OrderCertificateField.vue'
 import { certificateDirection, isCertificateClient } from '@/utils/translationCertificate'
 import LanguagePairSelect from '@/components/LanguagePairSelect.vue'
 import CustomerQuantityBasisSelect from './CustomerQuantityBasisSelect.vue'
-import { screenshotIds } from '@/utils/screenshotReferences'
+import { screenshotEditorText, screenshotIds } from '@/utils/screenshotReferences'
 import ScreenshotText from './ScreenshotText.vue'
 import ReadonlyField from './ReadonlyField.vue'
 import AdditionalFeesPopover from './AdditionalFeesPopover.vue'
@@ -109,7 +120,22 @@ import {newCustomerRate,nextCustomerRateDirection} from '@/utils/customerTransla
 import {taxUnitAmount} from '@/utils/taxPrices'
 import {calculateTaxOrderPriceTree,projectQuantityChoices} from '@/utils/translationQuantityBasis'
 const {formatFinanceAmount,formatFinanceUnitPrice}=financeFormatter(()=>props.row)
-const props=defineProps({field:String,row:{type:Object,required:true},state:{type:Object,required:true},prepare:Function,readonly:Boolean,billingEditable:Boolean,billingLoading:Boolean})
+const props=defineProps({field:String,row:{type:Object,required:true},state:{type:Object,required:true},prepare:Function,readonly:Boolean,billingEditable:Boolean,billingLoading:Boolean,deferEditor:Boolean})
+// 每个单元格只在首次操作时创建对应编辑器。后续保留已激活控件，避免失焦保存和截图上传中断。
+const editingUnits=ref(false)
+const editingNotes=ref({})
+async function activateNote(event,key){
+  const container=event.currentTarget.parentElement
+  editingNotes.value[key]=true
+  await nextTick()
+  container.querySelector('textarea')?.focus()
+}
+async function activateUnits(event,position){
+  const container=event.currentTarget.closest('.sheet-price')
+  editingUnits.value=true
+  await nextTick()
+  container?.querySelectorAll('.sheet-price-tax-fields input')[position]?.focus()
+}
 const noteKind=useFinanceNoteSelection('translation',()=>props.row.id||props.row.orderNo)
 const emit=defineEmits(['commit','saved','edit-order','billing-period','retry-certificate'])
 const aggregateVisible=ref(false)
@@ -184,10 +210,9 @@ function commitNumber(event,field){
 }
 function setPrice(price,key,value){price.certificateAuto=false;price.manualReference=true;price.taxPrices={...price.taxPrices,[key]:value===''?null:Number(value)};price.amount=taxUnitAmount(price.taxPrices,null);price.referenceId=null;price.referenceRevision=null}
 function useManualPrice(price,event){
-  const amountInput=event?.currentTarget.closest('.sheet-price')?.querySelector('input[type="number"]')
+  activateUnits(event,0)
   price.referenceId=null
   price.referenceRevision=null
-  amountInput?.focus()
   commit('prices')
 }
 function priceChanged(price){
@@ -201,6 +226,7 @@ function priceChanged(price){
   commit('prices')
 }
 function addPrice(){
+  editingUnits.value=true
   const direction=nextCustomerRateDirection(props.row.languagePair,draft.value.prices)
   const price={...newCustomerRate(direction),_config:!direction}
   fillCertificatePrice(props.row, price)
@@ -221,7 +247,26 @@ function removePrice(index){draft.value.prices.splice(index,1);commit('prices')}
 .price-certificate{margin-bottom:8px;font-size:12px}
 .sheet-price .missing-certificate-quantity{color:var(--el-color-danger)}
 .price-certificate :deep(.certificate-field){min-width:0}
-.sheet-notes{display:grid;gap:8px}.sheet-notes summary{cursor:pointer}.sheet-notes details[open]>summary{margin-bottom:4px}.finance-sheet-cell{min-width:0}.finance-sheet-cell input,.finance-sheet-cell select,.finance-sheet-cell textarea{box-sizing:border-box;width:100%;min-width:0;border:1px solid transparent;border-radius:3px;background:#fff;color:var(--el-text-color-regular);font:inherit;padding:3px;outline:none;line-height:1.45}.finance-sheet-cell select{font-size:12px;padding:3px 0}.finance-sheet-cell input:hover,.finance-sheet-cell select:hover,.finance-sheet-cell textarea:hover{border-color:var(--el-border-color)}.finance-sheet-cell input:focus,.finance-sheet-cell select:focus,.finance-sheet-cell textarea:focus{border-color:var(--el-color-primary)}.finance-sheet-cell input::-webkit-inner-spin-button{appearance:none}.finance-sheet-cell textarea{resize:vertical;min-height:28px}.finance-sheet-cell small{display:block;font-size:11px;color:var(--el-text-color-secondary);overflow-wrap:anywhere}.sheet-price-heading{display:flex;align-items:center;gap:2px}.sheet-price-heading small{flex:1;min-width:0}.sheet-price-heading button{color:var(--el-color-danger);font-weight:700}.finance-sheet-cell :deep(.readonly-field){font-size:12px;min-width:0;padding:3px}.finance-sheet-cell :deep(.el-input__wrapper){padding:0 4px}.finance-sheet-cell :deep(.el-input__inner){font-size:12px}.finance-sheet-cell :deep(.readonly-field__icon){font-size:10px}.sheet-price+ .sheet-price{border-top:1px solid var(--el-border-color-lighter);margin-top:5px;padding-top:5px}.sheet-price label{display:flex;align-items:center;gap:2px;font-size:11px;white-space:nowrap}.sheet-price label input{flex:1;text-align:right}.finance-sheet-cell button{border:0;background:transparent;color:var(--el-color-primary);padding:2px 0;font:inherit;font-size:11px;cursor:pointer}.sheet-price-config{display:grid;gap:14px}.sheet-settings-heading{display:flex;align-items:center;justify-content:space-between}.sheet-settings-field{display:grid;gap:6px;font-size:13px}.sheet-settings-field .el-select{width:100%}.sheet-settings-help{color:var(--el-text-color-secondary);font-size:12px}.sheet-calculated{background:#f1f5f9;white-space:pre-wrap}.finance-sheet-cell .sheet-save-error{color:var(--el-color-danger)}.has-error{outline:1px solid var(--el-color-danger)}
+.sheet-notes{display:grid;gap:8px}.sheet-notes summary{cursor:pointer}.sheet-notes details[open]>summary{margin-bottom:4px}.finance-sheet-cell{min-width:0}.finance-sheet-cell input,.finance-sheet-cell select,.finance-sheet-cell textarea{box-sizing:border-box;width:100%;min-width:0;border:1px solid transparent;border-radius:3px;background:#fff;color:var(--el-text-color-regular);font:inherit;padding:3px;outline:none;line-height:1.45}.finance-sheet-cell select{font-size:12px;padding:3px 0}.finance-sheet-cell input:hover,.finance-sheet-cell select:hover,.finance-sheet-cell textarea:hover{border-color:var(--el-border-color)}.finance-sheet-cell input:focus,.finance-sheet-cell select:focus,.finance-sheet-cell textarea:focus{border-color:var(--el-color-primary)}.finance-sheet-cell input::-webkit-inner-spin-button{appearance:none}.finance-sheet-cell textarea{resize:vertical;min-height:28px}.finance-sheet-cell small{display:block;font-size:11px;color:var(--el-text-color-secondary);overflow-wrap:anywhere}.sheet-price-heading{display:flex;align-items:center;gap:2px}.sheet-price-heading small{flex:1;min-width:0}.sheet-price-heading button{color:var(--el-color-danger);font-weight:700}.finance-sheet-cell :deep(.readonly-field){font-size:12px;min-width:0;padding:3px}.finance-sheet-cell :deep(.el-input__wrapper){padding:0 4px}.finance-sheet-cell :deep(.el-input__inner){font-size:12px}.finance-sheet-cell :deep(.readonly-field__icon){font-size:10px}.sheet-price+ .sheet-price{border-top:1px solid var(--el-border-color-lighter);margin-top:5px;padding-top:5px}.sheet-price label{display:flex;align-items:center;gap:2px;font-size:11px;white-space:nowrap}.sheet-price label input{flex:1;text-align:right}.finance-sheet-cell button:not(.finance-select-preview, .sheet-edit-preview){border:0;background:transparent;color:var(--el-color-primary);padding:2px 0;font:inherit;font-size:11px;cursor:pointer}.sheet-price-config{display:grid;gap:14px}.sheet-settings-heading{display:flex;align-items:center;justify-content:space-between}.sheet-settings-field{display:grid;gap:6px;font-size:13px}.sheet-settings-field .el-select{width:100%}.sheet-settings-help{color:var(--el-text-color-secondary);font-size:12px}.sheet-calculated{background:#f1f5f9;white-space:pre-wrap}.finance-sheet-cell .sheet-save-error{color:var(--el-color-danger)}.has-error{outline:1px solid var(--el-color-danger)}
+.sheet-edit-preview {
+  box-sizing:border-box;
+  width:100%;
+  min-width:0;
+  min-height:24px;
+  padding:3px;
+  border:1px solid var(--el-border-color-lighter);
+  border-radius:3px;
+  background:#fff;
+  color:var(--el-text-color-regular);
+  font:inherit;
+  font-size:11px;
+  cursor:pointer;
+  text-align:left;
+  overflow-wrap:anywhere;
+}
+.sheet-edit-preview:hover,.sheet-edit-preview:focus-visible{border-color:var(--el-color-primary)}
+.sheet-notes .sheet-edit-preview{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:12px;white-space:pre-wrap}
+.finance-sheet-cell span.sheet-calculated{display:block;padding:3px 5px;overflow-wrap:anywhere}
 </style>
 
 <style>

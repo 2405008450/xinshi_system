@@ -1,5 +1,5 @@
 <template>
-  <el-popover v-model:visible="visible" title="客户参考价与单价同步" trigger="click" placement="left-start" :width="440" popper-class="finance-price-settings-popper" @show="onShow">
+  <el-popover v-model:visible="visible" :persistent="!!context" title="客户参考价与单价同步" trigger="click" placement="left-start" :width="440" popper-class="finance-price-settings-popper" @show="onShow">
     <template #reference><el-button link type="primary" :disabled="busy" aria-label="客户参考价与单价同步">参考价／同步</el-button></template>
     <div v-loading="busy" class="table-price-actions">
       <small>{{row.orderNo}} · {{row.clientShortName||'当前客户'}}</small>

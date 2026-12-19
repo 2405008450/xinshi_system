@@ -1,7 +1,7 @@
 <template>
   <section>
     <el-empty v-if="!clientId" description="请先保存客户，再维护各类项目的财务信息" />
-    <el-tabs v-else v-model="active" class="customer-finance-tabs"
+    <el-tabs v-else v-model="active" class="customer-finance-tabs" :before-leave="canLeaveContracts"
       :addable="missingModules.length > 0" @tab-remove="removeTemporaryModule">
       <template #add-icon>
         <el-dropdown trigger="click" placement="bottom-end" @command="openTab">
@@ -34,7 +34,7 @@
         </div>
       </el-tab-pane>
       <el-tab-pane label="客户合同" name="contracts">
-        <el-empty v-if="active==='contracts'" description="待开发" />
+        <CustomerContracts v-if="active==='contracts'" ref="contracts" :key="clientId" :client-id="clientId" :can-write="canWrite" />
       </el-tab-pane>
       <el-tab-pane label="发票" name="invoice"><CustomerInvoiceManagement v-if="active==='invoice'" :client-id="clientId" :can-write="canWrite" /></el-tab-pane>
       <el-tab-pane label="客户财务设置" name="settings">
@@ -89,6 +89,7 @@ import {Plus} from '@element-plus/icons-vue'
 import {hasPermission} from '@/utils/permission'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 import CustomerInvoiceManagement from './CustomerInvoiceManagement.vue'
+import CustomerContracts from './CustomerContracts.vue'
 import ClientFinanceRates from './ClientFinanceRates.vue'
 import ClientAmountSettings from './ClientAmountSettings.vue'
 import ClientFinanceProjects from './ClientFinanceProjects.vue'
@@ -109,7 +110,12 @@ const missingModules = computed(() => moduleKeys.filter(key => !visibleModules.v
 const isTemporary = key => !existingModules.value.includes(key) && temporaryModules.value.includes(key)
 const revision = ref(0)
 const active = ref('')
-function openTab(key) {
+const contracts = ref(null)
+const canLeaveContracts = () => contracts.value?.canLeave() ?? true
+const saveContracts = () => contracts.value?.save() ?? true
+defineExpose({canLeaveContracts, saveContracts})
+async function openTab(key) {
+  if (active.value !== key && contracts.value && !await canLeaveContracts()) return
   if (missingModules.value.includes(key)) temporaryModules.value = [...temporaryModules.value, key]
   active.value = key
 }
@@ -120,7 +126,8 @@ function removeTemporaryModule(key) {
 }
 watch(() => [props.clientId, props.initialSection, props.initialModule], () => {
   // 从项目跳转到指定结算设置或单价时，即使尚无该类项目，也要能直接打开。
-  if (props.initialSection === 'invoice') openTab('invoice')
+  if (props.initialSection === 'contracts') openTab('contracts')
+  else if (props.initialSection === 'invoice') openTab('invoice')
   else if (props.initialSection === 'settings') openTab('settings')
   else if (moduleKeys.includes(props.initialModule)) openTab(props.initialModule)
   else if (props.initialSection === 'rates') openTab('translation')

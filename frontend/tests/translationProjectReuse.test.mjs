@@ -2,6 +2,16 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {reusableTranslationValues} from '../src/utils/translationProjectReuse.js'
 
+test('复用笔译母订单时从客户档案读取合同，不复制原项目的合同路径或附件',()=>{
+  const values = reusableTranslationValues(
+    {clientId:'c1', contractPath:'旧项目合同', contractFiles:['旧附件']},
+    {clientId:'', contractPath:'', contractFiles:[]},
+  )
+  assert.equal(values.clientId, 'c1')
+  assert.equal(Object.hasOwn(values, 'contractPath'), false)
+  assert.equal(Object.hasOwn(values, 'contractFiles'), false)
+})
+
 test('复用项目兼容客户全称别名及嵌套档案，同时带出客户身份',()=>{
  const empty={clientId:'',clientName:'',clientShortName:'',clientCode:''}
  const fromAlias=reusableTranslationValues({clientId:'c1',clientFullName:'客户全称',clientShortName:'简称'},empty)

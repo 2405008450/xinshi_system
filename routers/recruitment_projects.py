@@ -26,6 +26,7 @@ from recruitment_schemas import (
     RecruitmentProgressResponse,
     RecruitmentProgressUpdate,
     RecruitmentProjectCreate,
+    RecruitmentProjectDetailResponse,
     RecruitmentProjectResponse,
     RecruitmentProjectStatusUpdate,
     RecruitmentProjectUpdate,
@@ -285,7 +286,7 @@ def create_resume_source(
 
 
 @router.post(
-    "/", response_model=RecruitmentProjectResponse, status_code=status.HTTP_201_CREATED,
+    "/", response_model=RecruitmentProjectDetailResponse, status_code=status.HTTP_201_CREATED,
     dependencies=[Depends(require_any_permission("projects:write"))],
 )
 def create_project(
@@ -492,7 +493,7 @@ def create_candidate_endpoint(
     return candidate
 
 
-@router.get("/{project_id}", response_model=RecruitmentProjectResponse)
+@router.get("/{project_id}", response_model=RecruitmentProjectDetailResponse)
 def read_project(project_id: UUID, db: Session = Depends(get_db)):
     project = get_recruitment_project(db, project_id)
     if not project:
@@ -501,7 +502,7 @@ def read_project(project_id: UUID, db: Session = Depends(get_db)):
 
 
 @router.put(
-    "/{project_id}", response_model=RecruitmentProjectResponse,
+    "/{project_id}", response_model=RecruitmentProjectDetailResponse,
     dependencies=[Depends(require_any_permission("projects:write"))],
 )
 def update_project(

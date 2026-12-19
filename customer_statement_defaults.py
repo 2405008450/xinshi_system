@@ -47,8 +47,12 @@ def defaults_for_projects(db,projects):
     sub_ids={row.sub_client_id for row in projects if row.sub_client_id and not row.client_id}
     parents=dict(db.query(SubClient.id,SubClient.parent_client_id).filter(SubClient.id.in_(sub_ids)).all()) if sub_ids else {}
     owners={row.id:row.client_id or parents.get(row.sub_client_id) for row in projects}
-    client_ids = {key for key in owners.values() if key}
-    choices=dict(db.query(CustomerStatementDefault.client_id,CustomerStatementDefault.choice).filter(CustomerStatementDefault.client_id.in_(client_ids)).all())
-    finance = {row.client_id: row for row in db.query(CustomerTranslationFinanceDefault).filter(
-        CustomerTranslationFinanceDefault.client_id.in_(client_ids))} if client_ids and finance_defaults_ready(db) else {}
-    return {key:(choices.get(owner,'unknown'), finance.get(owner)) for key,owner in owners.items()}
+    page = db.info.get('translation_page_payments')
+    defaults = page.document_defaults if page else {}
+    client_ids = {key for key in owners.values() if key and key not in defaults}
+    if client_ids:
+        choices=dict(db.query(CustomerStatementDefault.client_id,CustomerStatementDefault.choice).filter(CustomerStatementDefault.client_id.in_(client_ids)).all())
+        finance = {row.client_id: row for row in db.query(CustomerTranslationFinanceDefault).filter(
+            CustomerTranslationFinanceDefault.client_id.in_(client_ids))} if finance_defaults_ready(db) else {}
+        defaults.update({uid:(choices.get(uid,'unknown'),finance.get(uid)) for uid in client_ids})
+    return {key:defaults.get(owner, ('unknown',None)) for key,owner in owners.items()}

@@ -534,6 +534,8 @@ from project_client_manager import router as project_client_manager_router
 app.include_router(project_client_manager_router)
 from customer_requirements import router as customer_requirements_router
 app.include_router(customer_requirements_router)
+from routers.customer_contracts import router as customer_contracts_router
+app.include_router(customer_contracts_router)
 from routers.client_contact_people import router as client_contact_people_router
 app.include_router(client_contact_people_router)
 from routers.business_numbers import router as business_numbers_router

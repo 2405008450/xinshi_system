@@ -10,22 +10,32 @@ EXTRA_FILE_TYPES = {'.rar': 'application/vnd.rar', '.7z': 'application/x-7z-comp
     '.xml': 'application/xml', '.ofd': 'application/ofd', '.psd': 'image/vnd.adobe.photoshop',
     '.eps': 'application/postscript'}
 ATTACHMENT_TYPES = {**FILE_TYPES, **EXTRA_FILE_TYPES}
+ORIGINAL_IMAGE_TYPES = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+                        '.gif': 'image/gif', '.webp': 'image/webp'}
 MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
 STORAGE_TYPE = 'application/x-xinshi-attachment'
 MAGIC = b'XINSHI-ATTACHMENT-1\n'
 
 
-def pack_attachment(content, filename):
+def pack_attachment(content, filename, *, image_original=False):
     name = PurePosixPath(str(filename or '').replace('\\', '/')).name
-    name = re.sub(r'[\x00-\x1f\x7f]', '', name).strip()[:240]
+    name = re.sub(r'[\x00-\x1f\x7f]', '', name).strip()
+    if image_original and len(name) > 240:
+        raise ValueError('合同文件名不能超过 240 个字符')
+    name = name[:240]
     suffix = PurePosixPath(name).suffix.lower()
-    if suffix not in ATTACHMENT_TYPES:
-        raise ValueError('不支持此附件格式，请选择办公文档、PDF、ZIP等常见文件')
     if not content or len(content) > MAX_ATTACHMENT_BYTES:
         raise ValueError('附件须为20MB以内、非空的文件')
+    mime = ATTACHMENT_TYPES.get(suffix)
+    if image_original and suffix in ORIGINAL_IMAGE_TYPES:
+        from chat_image_policy import normalize_chat_image
+        mime = ORIGINAL_IMAGE_TYPES[suffix]
+        normalize_chat_image(content, mime, keep_original=True)
+    if not mime:
+        raise ValueError('不支持此附件格式，请选择办公文档、PDF、ZIP等常见文件')
     if suffix in MEDIA_TYPES:
         validate_media(suffix, content)
-    metadata = json.dumps({'name': name, 'type': ATTACHMENT_TYPES[suffix]}, ensure_ascii=False).encode('utf-8')
+    metadata = json.dumps({'name': name, 'type': mime}, ensure_ascii=False).encode('utf-8')
     return MAGIC + metadata + b'\n' + content
 
 

@@ -190,7 +190,7 @@ def differences(owner_no, effective, index=None):
     return output
 
 
-def attach(db, projects=(), sub_orders=()):
+def attach(db, projects=(), sub_orders=(), *, reuse_project_tree=False):
     from translation_certificate_rates import summary_child_ids
     if not ready(db):
         return
@@ -198,8 +198,17 @@ def attach(db, projects=(), sub_orders=()):
     root_ids = set(targets) | {row.parent_project_id for row in sub_orders}
     if not root_ids:
         return
-    roots = db.query(TranslationProject).filter(TranslationProject.id.in_(root_ids)).all()
-    rows = db.query(TranslationSubOrder).filter(TranslationSubOrder.parent_project_id.in_(root_ids)).all()
+    if reuse_project_tree and not sub_orders:
+        # 财务查询已用 selectinload 读取完整层级，无需再取一次母单和子单。
+        roots = list(targets.values())
+        rows = [row for root in roots for row in root.sub_orders]
+    else:
+        roots = db.query(TranslationProject).filter(TranslationProject.id.in_(root_ids)).all()
+        rows = db.query(TranslationSubOrder).filter(TranslationSubOrder.parent_project_id.in_(root_ids)).all()
+    if not rows:
+        for root in roots:
+            root.child_field_differences = {}
+        return
     records = {r.sub_order_id:r for r in db.query(TranslationOrderInheritance).filter(TranslationOrderInheritance.sub_order_id.in_([r.id for r in rows])).all()}
     children_by_root = {}
     for row in rows:

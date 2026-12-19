@@ -2479,6 +2479,30 @@ def _apply_translation_project_filters(
     return query
 
 
+def translation_finance_loaders():
+    """财务列表只取计价、继承、账期和显示需要的字段，不传输译员进度、稿件路径等。"""
+    from sqlalchemy.orm import load_only
+    root, child = TranslationProject, TranslationSubOrder
+    return [
+        load_only(root.id, root.order_no, root.project_name, root.source_file_name, root.client_id,
+                  root.sub_client_id, root.project_status, root.quotation_required, root.language_pair,
+                  root.service_content, root.file_type_secondary, root.customer_deadline_time,
+                  root.customer_requirement_professional, root.customer_requirement_special,
+                  root.remarks, root.created_at, root.updated_at),
+        joinedload(root.client).load_only(Client.id, Client.client_code, Client.client_short_name,
+                                          Client.client_name, Client.client_manager, Client.manager_contact).lazyload('*'),
+        joinedload(root.sub_client).load_only(SubClient.id, SubClient.parent_client_id,
+                                              SubClient.sub_client_code, SubClient.client_short_name,
+                                              SubClient.client_name).lazyload('*'),
+        selectinload(root.customer_charge_items),
+        selectinload(root.sub_orders).load_only(
+            child.id, child.parent_project_id, child.sub_order_no, child.sub_project_name, child.language_pair,
+            child.status, child.customer_deadline_time, child.remarks, child.file_type_secondary,
+            child.created_at, child.updated_at,
+        ).selectinload(child.customer_charge_items),
+    ]
+
+
 def get_translation_projects(
     db: Session,
     skip: int = 0,
@@ -2501,12 +2525,16 @@ def get_translation_projects(
     field_filters: Optional[dict] = None,
     finance_only: bool = False,
     list_fields: Optional[set[str]] = None,
+    finance_overview: bool = False,
 ) -> List[TranslationProject]:
     loaders = [
         joinedload(TranslationProject.client), joinedload(TranslationProject.sub_client),
         selectinload(TranslationProject.customer_charge_items),
         selectinload(TranslationProject.sub_orders).selectinload(TranslationSubOrder.customer_charge_items),
     ]
+    staged_finance = finance_only and 'translation_page_payments' in db.info
+    if staged_finance:
+        loaders = translation_finance_loaders()
     if not finance_only:
         loaders.extend([
             joinedload(TranslationProject.translator), joinedload(TranslationProject.project_manager),
@@ -2620,6 +2648,13 @@ def get_translation_projects(
             TranslationProject.created_at.desc(),
             TranslationProject.id.desc(),
         )
+    if finance_overview:
+        # 与完整财务页共用筛选、排序和分页。首屏不计总数，也不触发 ORM 关系加载。
+        return query.with_entities(
+            TranslationProject.id, TranslationProject.order_no, TranslationProject.project_status,
+            TranslationProject.project_name, TranslationProject.source_file_name, TranslationProject.language_pair,
+            Client.client_short_name, Client.client_name,
+        ).order_by(*ordering).offset(skip).limit(limit).all()
     rows = (
         query.add_columns(func.count(TranslationProject.id).over().label("_page_total"))
         .order_by(*ordering)
@@ -2648,7 +2683,7 @@ def get_translation_projects(
         attach_documents(db, projects)
         attach_statement_status(db, projects)
         _attach_word_count_matrices(db, projects=projects)
-        attach_inheritance(db, projects=projects)
+        attach_inheritance(db, projects=projects, reuse_project_tree=staged_finance)
     else:
         _attach_manuscript_assignees(db, projects=projects)
     if sort in {'assigned_translator_name_asc','assigned_translator_name_desc'}:
@@ -2769,8 +2804,9 @@ def create_translation_project(
         'client_short_name', 'client_code', 'client_name', 'contact_name', 'sub_client_name', 'manager_contact', 'sub_client_short_name',
         'word_count_matrix', 'customer_charge_items', 'role_assignments', 'client_manager_id', 'client_manager_change_reason', 'selected_source_files', 'initial_sub_order_names', 'initial_folder_import', 'initial_sub_order_details', 'submission_mode', 'sub_orders_reviewed', 'customer_type', 'statement_required', 'quotation_draft', 'document_notes', 'payment_draft', 'payment_version', 'payment_confirmation'
     })
-    if 'source_file_name' not in project.model_fields_set:
-        project_data.pop('source_file_name', None)
+    for field in ('source_file_name', 'contract_path', 'contract_files'):
+        if field not in project.model_fields_set:
+            project_data.pop(field, None)
     normalize_translation_name_payload(project_data, has_sub_orders=bool(project.initial_sub_order_names or project.selected_source_files) or bool(project.initial_folder_import) or folder_root)
     project_data['email_subject_preview'] = normalize_email_subject_order_no(
         project_data.get('email_subject_preview'), order_no

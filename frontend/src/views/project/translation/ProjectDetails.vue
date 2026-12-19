@@ -337,7 +337,10 @@
       <div ref="editorBodyRef" class="editor-body" @pointerdown.capture="guardFirstClient"
         @click.capture="guardFirstClient" @beforeinput.capture="guardFirstClient" @keydown.capture="guardFirstClient">
         <AppForm :key="createClearGeneration" number-scope="translation" number-field="orderNo" :number-date="form.projectDate || undefined" :number-active="dialogVisible && !form.id"  ref="formRef" :model="form" :rules="rules" :disabled="!canWriteProjects" :saved-sync-enabled="!!form.id" data-auto-draft="off" label-width="120px">
-          <template #number-actions><el-button v-if="!form.id && canWriteProjects" :disabled="submitLoading" link type="warning" title="清空当前新增内容及草稿，不影响已保存项目" @click="clearNewProject">清空</el-button><el-button v-if="!form.id && canWriteProjects" link type="primary" title="目前只支持复用母订单（无论是否包含子订单）的信息。" @click="reuseProjectVisible=true">复用项目信息</el-button></template>
+          <template #number-actions>
+            <el-button v-if="!form.id && canWriteProjects" :disabled="submitLoading || contractBusy" link type="warning" title="清空当前新增内容及草稿，不影响已保存项目" @click="clearNewProject">清空</el-button>
+            <el-button v-if="!form.id && canWriteProjects" :disabled="submitLoading || contractBusy" link type="primary" title="目前只支持复用母订单（无论是否包含子订单）的信息。" @click="reuseProjectVisible=true">复用项目信息</el-button>
+          </template>
           <MotherSplitReviewNotice :review="form.motherSplitReview" @edit="editMotherAfterSplit" />
           <el-alert v-if="form.pendingOriginalFileSplit" type="warning" :closable="false" show-icon title="原文件已保留为 .001，本次新增从 .002 开始">
             原文件“{{ form.pendingOriginalFileSplit }}”及其资料已加入待建子订单，将随母订单保存。请在“新增母订单”核对并重新命名上级订单，使用不带扩展名或后缀的汇总名称。
@@ -346,7 +349,7 @@
           <TranslationClientRow v-if="!form.id" v-model:short-name="form.clientShortName" v-model:full-name="form.clientName"
             :client-id="form.clientId" :fetch-parent-client-suggestions="fetchParentClientSuggestions"
             @select="handleClientSelect" @input="handleClientShortNameInput" @clear="clearSelectedClient" />
-          <el-tabs v-model="projectDialogTab" class="editor-tabs project-editor-tabs">
+          <el-tabs v-model="projectDialogTab" class="editor-tabs project-editor-tabs" :before-leave="contractReady">
             <el-tab-pane v-for="motherTab in motherOrderTabs" :key="motherTab.name" :label="motherTab.label" :name="motherTab.name" :disabled="motherTab.disabled">
               <template #label><span :title="motherTab.name === 'parentchildren' && form.id ? batchChildOrderHint : undefined">{{ motherTab.label }}</span></template>
               <div v-if="motherTab.name === (projectDialogTab === 'parentchildren' ? 'parentchildren' : 'basic')">
@@ -609,6 +612,10 @@
                     </el-form-item>
                   </el-col>
                 </el-row>
+                <ProjectContractFields v-if="dialogVisible" :key="contactFormRevision" module="translation" :client-id="form.clientId"
+                  :project-id="form.id" v-model:path="form.contractPath" v-model:files="form.contractFiles"
+                  :inherit-default="form.clientId !== contractDefaultsFor" @defaults-loaded="contractDefaultsFor = $event"
+                  :disabled="submitLoading || !canWriteProjects" @uploading-change="contractBusy = $event" />
                 <el-row v-if="form.quotationRequired" :gutter="16">
                   <el-col :xs="24" :md="8">
                     <el-form-item label="报价单状态" data-field-key="quotationStatus">
@@ -872,16 +879,16 @@
         <el-button v-if="conversationError" type="primary" :loading="submitLoading" @click="retrySavedConversation">重试发送会话（无需再次保存）</el-button>
         <el-button @click="dialogVisible = false">取消</el-button>
         <el-button v-if="canWriteProjects && form.id" @click="openSavedProjectMail">预览已保存项目邮件</el-button>
-        <el-button v-if="canWriteProjects && !form.id" :loading="submitLoading && syncAfterSave" :disabled="submitLoading" @click="saveAndOpenAiSync">保存并同步到 AI 平台</el-button>
-        <el-button v-if="canWriteProjects" type="primary" :loading="submitLoading && submitAction === 'save'" :disabled="submitLoading" @click="handleSubmit(false)">保存</el-button>
-        <el-button v-if="canWriteProjects" :loading="submitLoading && submitAction === 'mail'" :disabled="submitLoading" @click="handleSubmit(true)">保存并发送邮件{{ deliveryMailCount ? `（${deliveryMailCount}次）` : '' }}</el-button>
+        <el-button v-if="canWriteProjects && !form.id" :loading="submitLoading && syncAfterSave" :disabled="submitLoading || contractBusy" @click="saveAndOpenAiSync">保存并同步到 AI 平台</el-button>
+        <el-button v-if="canWriteProjects" type="primary" :loading="submitLoading && submitAction === 'save'" :disabled="submitLoading || contractBusy" @click="handleSubmit(false)">保存</el-button>
+        <el-button v-if="canWriteProjects" :loading="submitLoading && submitAction === 'mail'" :disabled="submitLoading || contractBusy" @click="handleSubmit(true)">保存并发送邮件{{ deliveryMailCount ? `（${deliveryMailCount}次）` : '' }}</el-button>
         <el-tooltip v-if="projectDialogTab === 'parentchildren'" content="须完成本页其余必填项：项目名称、客户全称与简称、联系人、项目子类型、翻译方向、客户类型、对账单选项、接单与交稿时间、原文路径、专业及特殊要求（无要求填“无”）。仅可跳过子订单工作量统计与汇总。" placement="top">
           <span class="emergency-notice-hint">预告知：其余必填项须完成，可跳过工作量统计与汇总</span>
         </el-tooltip>
         <ConversationAudiencePicker v-model="chatAudience" :disabled="submitLoading" />
-        <el-button v-if="canWriteProjects" :loading="submitLoading && submitAction === 'emergency'" :disabled="submitLoading" type="warning" plain @click="handleSubmit(true,true,true)">（紧急）项目预告知（会话和邮件）</el-button>
-        <el-button v-if="canWriteProjects" :loading="submitLoading && submitAction === 'chatMail'" :disabled="submitLoading" @click="handleSubmit(true,false,true)">保存并发送会话和邮件{{ deliveryCountsLabel }}</el-button>
-        <el-button v-if="canWriteProjects" :loading="submitLoading && submitAction === 'chat'" :disabled="submitLoading" @click="handleSubmit(false,false,true)">保存并发送会话{{ deliveryChatCount ? `（${deliveryChatCount}次）` : '' }}</el-button>
+        <el-button v-if="canWriteProjects" :loading="submitLoading && submitAction === 'emergency'" :disabled="submitLoading || contractBusy" type="warning" plain @click="handleSubmit(true,true,true)">（紧急）项目预告知（会话和邮件）</el-button>
+        <el-button v-if="canWriteProjects" :loading="submitLoading && submitAction === 'chatMail'" :disabled="submitLoading || contractBusy" @click="handleSubmit(true,false,true)">保存并发送会话和邮件{{ deliveryCountsLabel }}</el-button>
+        <el-button v-if="canWriteProjects" :loading="submitLoading && submitAction === 'chat'" :disabled="submitLoading || contractBusy" @click="handleSubmit(false,false,true)">保存并发送会话{{ deliveryChatCount ? `（${deliveryChatCount}次）` : '' }}</el-button>
 
       </template>
     </DraggableFormDialog>
@@ -1066,6 +1073,7 @@ import TranslationSubClientQueryDialog from './components/TranslationSubClientQu
 import PendingSubOrderManager from './components/PendingSubOrderManager.vue'
 import EmbeddedImageReport from '@/components/common/EmbeddedImageReport.vue'
 import TranslationClientRow from './components/TranslationClientRow.vue'
+import ProjectContractFields from '@/components/common/ProjectContractFields.vue'
 import DraftFolderRecount from './components/DraftFolderRecount.vue'
 import SingleSourceExtraction from './components/SingleSourceExtraction.vue'
 import {pendingFolderRows,pendingChildRows,missingChildStatistics,normalizeInitialChildDetails,pendingCertificateCounts,isDirectionOnlySplit,aggregatePendingStatistics} from '@/utils/translationChildSubmission'
@@ -1371,7 +1379,7 @@ async function applyDocumentDefaults(){
 }
 function applyQuotationDraft(value){form.quotationDraft=value;quotationDraftDirty.value=true}
 const customerTypes = CUSTOMER_TYPES
-const createEmptyProjectForm = () => ({...emptyProjectContactDetails(),fileExtractionMode:"full",selectedSourceFiles: [], pendingOriginalFileSplit:null, motherSplitReviewed:false, motherSplitReview:null, pendingFolderImport:null, folderRootPathVersion:0, folderRoot:false, simpleRequirementWordCountMatrix:{}, pendingSubOrderDetails:{}, pendingSubOrderDefaults:{}, childFieldDifferences:{}, createWithSubOrders: false, filePathDraft: null, wordCountPendingDraft: null, paymentConfirmation: null, statementRequired: true, statementRequiredExplicit: false, quotationDraft: null, documentNotes:{quotation:'',statement:'',invoice:''}, originalStoragePath: '', customerType: null, id: '', orderNo: '', projectDate:'', projectDateAdjustments:[], projectName: '', sourceFileName: '', initialSubOrderNamesText: '', subjectPrefix: '', emailSubjectPreview: '', serviceContent: '', taskType: '笔译项目', consultationId: '', clientId: '', subClientId: '', secondSubClientId: '', secondSubClientShortName: '', contactName: '', clientName: '', clientShortName: '', clientCode: '', subClientName: '', subClientShortName: '', subClientCode: '', customerOrderNo: '', clientManager: '', clientManagerId: localStorage.getItem('user_id') || '', clientManagerChangeReason: '', managerContact: '', fileTypeSecondary: '', projectContractType: '', projectContractStatus: '', quotationRequired: false, quotationStatus: '', quotationPath: '', customerRequirementProfessional: '', customerRequirementSpecial: '', languagePair: '', priority: '', wordCountMatrix: createEmptyWordCountMatrix(), customerChargeItems: [], wordCountMatrixSource: 'project', wordCountByDirection: [], wordCountSubOrderCount: 0, projectStatus: 'confirmed', projectManagerId: '', projectManagerName: '', projectSpecialistId: '', projectAssistantId: '', layoutSpecialistId: '', customerReceptionTime: '', customerDeadlineTime: '', sentToClientTime: '', clientFeedback: '', remarks: '', pmConfirmedBy: '', majorProjectManagerConfirmation: '', translatorId: '', translatorName: '', assignedTranslators: [], translatorAssignmentTime: '', translatorDeliveryProgress: 0, preReviewQcProgress: 0, review1Progress: 0, review2Progress: 0, postReviewQcProgress: 0, layoutProgress: 0, consolidationProgress: 0, referenceFilePathOne: '' })
+const createEmptyProjectForm = () => ({...emptyProjectContactDetails(),fileExtractionMode:"full",selectedSourceFiles: [], pendingOriginalFileSplit:null, motherSplitReviewed:false, motherSplitReview:null, pendingFolderImport:null, folderRootPathVersion:0, folderRoot:false, simpleRequirementWordCountMatrix:{}, pendingSubOrderDetails:{}, pendingSubOrderDefaults:{}, childFieldDifferences:{}, createWithSubOrders: false, filePathDraft: null, wordCountPendingDraft: null, paymentConfirmation: null, statementRequired: true, statementRequiredExplicit: false, quotationDraft: null, documentNotes:{quotation:'',statement:'',invoice:''}, originalStoragePath: '', customerType: null, id: '', orderNo: '', projectDate:'', projectDateAdjustments:[], projectName: '', sourceFileName: '', initialSubOrderNamesText: '', subjectPrefix: '', emailSubjectPreview: '', serviceContent: '', taskType: '笔译项目', consultationId: '', clientId: '', subClientId: '', secondSubClientId: '', secondSubClientShortName: '', contactName: '', clientName: '', clientShortName: '', clientCode: '', subClientName: '', subClientShortName: '', subClientCode: '', customerOrderNo: '', clientManager: '', clientManagerId: localStorage.getItem('user_id') || '', clientManagerChangeReason: '', managerContact: '', fileTypeSecondary: '', projectContractType: '', projectContractStatus: '', contractPath: '', contractFiles: [], quotationRequired: false, quotationStatus: '', quotationPath: '', customerRequirementProfessional: '', customerRequirementSpecial: '', languagePair: '', priority: '', wordCountMatrix: createEmptyWordCountMatrix(), customerChargeItems: [], wordCountMatrixSource: 'project', wordCountByDirection: [], wordCountSubOrderCount: 0, projectStatus: 'confirmed', projectManagerId: '', projectManagerName: '', projectSpecialistId: '', projectAssistantId: '', layoutSpecialistId: '', customerReceptionTime: '', customerDeadlineTime: '', sentToClientTime: '', clientFeedback: '', remarks: '', pmConfirmedBy: '', majorProjectManagerConfirmation: '', translatorId: '', translatorName: '', assignedTranslators: [], translatorAssignmentTime: '', translatorDeliveryProgress: 0, preReviewQcProgress: 0, review1Progress: 0, review2Progress: 0, postReviewQcProgress: 0, layoutProgress: 0, consolidationProgress: 0, referenceFilePathOne: '' })
 const createEmptySubOrderForm = () => ({ certificate:undefined, serviceContent:'', customerRequirementProfessional:'', customerRequirementSpecial:'', inheritedFields:[], childFieldDifferences:{}, id: '', parentProjectId: '', subOrderNo: '', subProjectName: '', fileTypeSecondary: '', languagePair: '', priority: '', wordCountMatrix: createEmptyWordCountMatrix(), wordCountMatrixSource: 'suborder', wordCountByDirection: [], wordCountParentOrderNo: null, wordCountMatchesParent: false, customerChargeItems: [], customerDeadlineTime: '', sentToClientTime: '', clientFeedback: '', translatorId: '', translatorName: '', assignedTranslators: [], translatorAssignmentTime: '', status: 'pending_confirmation', translatorDeliveryProgress: 0, preReviewQcProgress: 0, reviewProgress: 0, review1Progress: 0, review2Progress: 0, postReviewQcProgress: 0, layoutProgress: 0, consolidationProgress: 0, networkFilePath: '', remarks: '' })
 const loading = ref(false)
 const directionHistoryVisible=ref(false)
@@ -1391,6 +1399,12 @@ async function openSubClientDirectory(keyword) {
   if (!failure) subClientQueryVisible.value = false
 }
 const submitLoading = ref(false)
+const contractBusy = ref(false)
+function contractReady() {
+  if (!contractBusy.value) return true
+  ElMessage.warning('客户合同正在加载或上传，请完成后再操作')
+  return false
+}
 const submitAction = ref('')
 let submitLocked = false
 const projectCreateIdempotencyKey = ref('')
@@ -1720,6 +1734,11 @@ watch(()=>arrangementMode.value?arrangementColumnKeys.value:visibleColumnKeys.va
   }
 })
 const form = reactive(createEmptyProjectForm())
+// 两种新增页签切换时会重新挂载商务信息，不能重新填入用户已主动移除的合同。
+const contractDefaultsFor = ref('')
+watch(() => form.clientId, client => {
+  if (contractDefaultsFor.value !== client) contractDefaultsFor.value = ''
+})
 function onSourceEdited(path) {
   if (form.id || form.pendingFolderImport || hasActualWordCounts(form.wordCountMatrix)) {
     remindSourceRecount(path, !!form.pendingFolderImport || currentProjectSubOrders.value.length > 0)
@@ -1808,8 +1827,9 @@ const { beginDraft, pauseDraft, clearDraft, startFreshDraft, persistDraft } = us
   retentionMs: null,
   draftComparison: ({ orderNo, ...values }) => values,
   validateDraft: (draft,key) => draft.ownerId === localStorage.getItem('user_id') && (key === 'create' ? !draft.form?.id : String(draft.form?.id || '') === String(key).slice(5)),
-  canRestoreCloud:()=>!submitLocked && (!pendingCreationKey.value || pendingCreationKey.value !== projectCreateIdempotencyKey.value),
+  canRestoreCloud:()=>!submitLocked && !contractBusy.value && (!pendingCreationKey.value || pendingCreationKey.value !== projectCreateIdempotencyKey.value),
   captureContext:()=>({tab:projectDialogTab.value,folderCreationFlow:folderCreationFlow.value,
+    contractDefaultsFor:form.id ? undefined : contractDefaultsFor.value,
     creationKey:form.id ? undefined : projectCreateIdempotencyKey.value,
     pendingCreation:!form.id && pendingCreationKey.value === projectCreateIdempotencyKey.value}),
   restoreContext:(context,key)=>{folderCreationFlow.value=Boolean(context.folderCreationFlow);if(String(key).startsWith('edit:'))projectDialogTab.value='basic';else if(['basic','parentchildren','suborders','files','progress'].includes(context.tab))projectDialogTab.value=context.tab},
@@ -1820,12 +1840,16 @@ const { beginDraft, pauseDraft, clearDraft, startFreshDraft, persistDraft } = us
     // 编辑草稿只恢复同一订单的录入内容，订单身份始终来自当前详情接口。
     if (String(key).startsWith('edit:')) {
       if (!form.id || String(form.id) !== String(key).slice(5) || String(draft.id || '') !== String(form.id)) return
-      draft = { ...draft, id: form.id, orderNo: form.orderNo, updatedAt: form.updatedAt }
+      // 旧版编辑草稿没有合同字段，保留同一客户刚读取的合同资料。
+      const contracts = draft.clientId === form.clientId
+        ? { contractPath: form.contractPath, contractFiles: form.contractFiles } : {}
+      draft = { ...contracts, ...draft, id: form.id, orderNo: form.orderNo, updatedAt: form.updatedAt }
     }
     draft={...draft,motherSplitReview:form.motherSplitReview}
     if(form.motherSplitReview?.required && draft.sourceFileName===form.motherSplitReview.originalName){draft.sourceFileName=form.sourceFileName;draft.projectName=form.projectName}
     // 新增草稿只恢复录入内容，不能把旧记录 ID 恢复成编辑态。
     if (key === 'create') {
+      contractDefaultsFor.value = context?.contractDefaultsFor || ''
       if (context?.creationKey) {
         projectCreateIdempotencyKey.value = context.creationKey
         pendingCreationKey.value = context.pendingCreation ? context.creationKey : ''
@@ -1836,7 +1860,7 @@ const { beginDraft, pauseDraft, clearDraft, startFreshDraft, persistDraft } = us
     }
     const orderNo = form.orderNo
     assignReactive(form, createEmptyProjectForm, draft)
-    // 恢复同名联系人草稿时也要读取最新名录，保留草稿中确实编辑的字段及其版本。
+    // 恢复草稿时重新挂载合同和联系人，避免上个客户的请求覆盖草稿。
     contactFormRevision.value++
     if (!form.id) {
       form.orderNo = orderNo
@@ -1895,7 +1919,7 @@ const subOrderRules = { subProjectName: [{ required: true, validator: (_rule,val
   const message = subOrderForm.folderInfo ? (value?.trim() ? '' : '请填写文件夹名称') : translationFileNameError(value, {allowMissingExtension:hasChildren})
   callback(message ? new Error(message) : undefined)
 }, trigger: ['blur','change'] }] }
-const NULLABLE_FIELDS = ['sourceFileName', 'emailSubjectPreview', 'serviceContent', 'taskType', 'consultationId', 'clientId', 'subClientId', 'projectManagerId', 'customerOrderNo', 'customerReceptionTime', 'customerDeadlineTime', 'sentToClientTime', 'pmConfirmedBy', 'translatorId', 'translatorAssignmentTime', 'clientFeedback', 'referenceFilePathOne', 'fileTypeSecondary', 'projectContractType', 'projectContractStatus', 'quotationStatus', 'quotationPath', 'customerRequirementProfessional', 'customerRequirementSpecial', 'languagePair', 'priority', 'remarks', 'subProjectName']
+const NULLABLE_FIELDS = ['sourceFileName', 'emailSubjectPreview', 'serviceContent', 'taskType', 'consultationId', 'clientId', 'subClientId', 'projectManagerId', 'customerOrderNo', 'customerReceptionTime', 'customerDeadlineTime', 'sentToClientTime', 'pmConfirmedBy', 'translatorId', 'translatorAssignmentTime', 'clientFeedback', 'referenceFilePathOne', 'fileTypeSecondary', 'projectContractType', 'projectContractStatus', 'contractPath', 'quotationStatus', 'quotationPath', 'customerRequirementProfessional', 'customerRequirementSpecial', 'languagePair', 'priority', 'remarks', 'subProjectName']
 const normalizeStatus = (status) => normalizeProjectStatus('translation',status)
 const getStatusLabel = (status) => projectStatusOptions.find(item => item.value === normalizeStatus(status))?.label || status || '-'
 const getStatusType = (status) => ({
@@ -2508,6 +2532,7 @@ const clearSearch = () => {
   resetFilterModel(searchForm, translationFilterFields)
 }
 const resetProjectForm = () => {
+  contractDefaultsFor.value = ''
   fileCountOptions.value = {}
   singleImageReport.value = null
   importedOrderIds.value.clear()
@@ -2581,6 +2606,10 @@ async function reuseProjectInformation(row){
     if(generation!==reuseGeneration||owner!==localStorage.getItem('user_id')||form.id||!dialogVisible.value||!reuseProjectVisible.value)return
     const values=reusableTranslationValues(source,createEmptyProjectForm(),files?.[0])
     const preserved={orderNo:form.orderNo,initialSubOrderNamesText:form.initialSubOrderNamesText,createWithSubOrders:form.createWithSubOrders,pendingSubOrderDetails:form.pendingSubOrderDetails,pendingSubOrderDefaults:form.pendingSubOrderDefaults,pendingFolderImport:form.pendingFolderImport,folderRoot:form.folderRoot}
+    if (form.clientId && form.clientId === values.clientId) {
+      preserved.contractPath = form.contractPath
+      preserved.contractFiles = form.contractFiles
+    }
     const next={...createEmptyProjectForm(),...values,...preserved}
     next.clientManagerChangeReason=next.clientManagerId&&next.clientManagerId!==clientManagerBaseline.value?`复用项目 ${source.orderNo} 的客户经理`:''
     Object.assign(form,next)
@@ -2729,6 +2758,7 @@ const changeProjectStatus = async (row, value) => {
   }
 }
 const handleSubmit = async (sendAfterSave = false, emergency = false, sendChat = false) => {
+  if (!contractReady()) return
   // 用户主动清空后的空白状态只需清除草稿，不创建空业务订单。
   if(!submitLocked&&!form.id&&!sendAfterSave&&!emergency&&!sendChat&&clearedCreateFingerprint.value&&clearedCreateFingerprint.value===createContentFingerprint()){
     clearDraft();dialogVisible.value=false;ElMessage.success('清空状态已保存');return

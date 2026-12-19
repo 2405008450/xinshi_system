@@ -1,5 +1,11 @@
 # 数据字典
 
+## 客户合同
+
+`customer_contract` 的主键为 UUID 类型的 `id`，`module` 为 translation、interpretation、annotation 或 recruitment。通用合同通过 `client_id` 关联母客户，每个客户每类项目唯一。项目合同仅填写对应的 `translation_id`、`interpretation_id`、`annotation_id` 或 `recruitment_id`，各自唯一且指向同类项目。五种归属互斥，删除归属记录时级联清理合同引用。子客户项目按当前母客户归档。
+
+`path` 保存通用合同路径或笔译项目路径。其他三类项目继续读取项目原表的 `contract_path`。`files` 为按序保存的业务附件引用 JSON 数组，原件存入已有的附件存储。`revision` 为乐观锁版本，`updated_at` 为带时区的修改时间。通过 `tools/apply_customer_contract_migration.py` 幂等建表，不修改原有项目表。
+
 ## 二级子客户（2026-12-13）
 
 `sub_client_hierarchy` 只保存二级子客户与一级子客户的一对一上级关系。每个一级子客户可以有多个二级子客户。两列均为 UUID，引用 `sub_client.id`。`sub_client_id` 是二级档案的主键，删除该档案时级联删除关联。`parent_sub_client_id` 必填且有索引，外键延迟至事务结束时检查，不能删除仍有下级的一级档案。检查约束禁止自身关联。服务端锁定上级，核对同属一个母客户并限制层级。

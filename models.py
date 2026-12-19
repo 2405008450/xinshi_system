@@ -535,6 +535,9 @@ class TranslationProject(Base):
 
     from project_customer_sources import customer_source_property as _source_property
     client_source = _source_property('translation')
+    from customer_contracts import contract_property as _contract_property
+    contract_path = _contract_property('translation', 'path')
+    contract_files = _contract_property('translation', 'files')
 
     __table_args__ = (
         ForeignKeyConstraint(['client_id'], ['client.id'], ondelete='RESTRICT', name='fk_translation_project_client'),

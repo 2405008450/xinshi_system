@@ -305,6 +305,7 @@
       class="client-form-dialog"
       width="min(960px, calc(100vw - 32px))"
       top="5vh"
+      :before-close="beforeClientClose"
       @close="handleDialogClose"
       @closed="handleDialogClosed"
     >
@@ -327,7 +328,7 @@
           </el-descriptions-item>
           <el-descriptions-item label="来源">{{ form.id ? operatorSourceText(form) : '保存后记录当前登录用户' }}</el-descriptions-item>
         </el-descriptions>
-        <el-tabs v-model="clientActiveTab" class="client-editor-tabs app-nested-tabs">
+        <el-tabs v-model="clientActiveTab" class="client-editor-tabs app-nested-tabs" :before-leave="canLeaveFinance">
         <el-tab-pane label="基本信息" name="basic">
         <AppForm number-scope="client" number-field="client_code" :number-active="dialogVisible && !form.id"
           ref="formRef"
@@ -445,7 +446,7 @@
         </div>
         </el-tab-pane>
         <el-tab-pane label="财务信息" name="finance">
-          <CustomerFinancePanel v-if="clientActiveTab === 'finance'" :key="form.id || 'new'"
+          <CustomerFinancePanel v-if="clientActiveTab === 'finance'" ref="editorFinance" :key="form.id || 'new'"
             :client-id="form.id" :can-write="canWrite" :project-modules="editorProjectModules"
             v-model:temporary-modules="temporaryFinanceModules"
             :initial-section="editorFinanceSection" :initial-module="editorFinanceModule" :initial-sub-client-id="editorFinanceSubClientId" />
@@ -474,7 +475,7 @@
         </el-tabs>
       </div>
       <template #footer>
-        <el-button :disabled="submitLoading" @click="dialogVisible = false">取消</el-button>
+        <el-button :disabled="submitLoading" @click="beforeClientClose()">取消</el-button>
         <el-button type="primary" :loading="submitLoading" @click="handleSubmit">确定</el-button>
       </template>
     </DraggableFormDialog>
@@ -658,6 +659,13 @@ function closeCandidate() {
 }
 const dialogVisible = ref(false)
 const clientActiveTab = ref('basic')
+const editorFinance = ref(null)
+const canLeaveFinance = () => editorFinance.value?.canLeaveContracts() ?? true
+async function beforeClientClose(done) {
+  if (!await canLeaveFinance()) return
+  if (done) done()
+  else dialogVisible.value = false
+}
 // 临时页签只属于本次编辑，切换主选项卡时保留，不参与客户保存和草稿。
 const editorProjectModules = ref()
 const temporaryFinanceModules = ref([])
@@ -1191,6 +1199,7 @@ const handleSubmit = async () => {
       if (submitLoading.value) return
       submitLoading.value = true
       try {
+        if (editorFinance.value && !await editorFinance.value.saveContracts()) return
         const submitData = { ...form, client_manager: form.contact_names[0]?.trim() || '', contact_people: peopleFor(form), manager_contact: peopleFor(form)[0]?.contact_method || '' }
         delete submitData.operator_name
         delete submitData.client_source_origin

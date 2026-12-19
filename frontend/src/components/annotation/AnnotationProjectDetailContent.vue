@@ -47,7 +47,7 @@
         <el-descriptions-item label="创建人">{{ textValue(displayRow.createdByName) }}</el-descriptions-item>
         <el-descriptions-item label="文件路径" :span="2">{{ textValue(displayRow.projectPath) }}</el-descriptions-item>
         <el-descriptions-item v-if="displayRow.quotationPath" label="历史报价单路径" :span="2">{{ displayRow.quotationPath }}</el-descriptions-item>
-        <el-descriptions-item v-if="displayRow.contractPath" label="历史合同路径" :span="2">{{ displayRow.contractPath }}</el-descriptions-item>
+        <el-descriptions-item v-if="displayRow.contractPath" label="客户合同路径" :span="2">{{ displayRow.contractPath }}</el-descriptions-item>
         <el-descriptions-item label="关联咨询编号">{{ textValue(displayRow.consultationCode) }}</el-descriptions-item>
         <el-descriptions-item label="客户咨询时间">{{ formatDateTime(displayRow.customerConsultationTime) }}</el-descriptions-item>
         <el-descriptions-item label="客户确认时间">{{ formatDateTime(displayRow.customerConfirmationTime) }}</el-descriptions-item>

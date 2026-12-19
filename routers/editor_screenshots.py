@@ -4,7 +4,7 @@ from fastapi.responses import Response
 from sqlalchemy.orm import Session
 from database import get_db
 from models import AppUser
-from routers.auth import get_current_user
+from routers.auth import get_current_user, require_any_permission
 from editor_screenshot_models import EditorScreenshot as Image,EditorScreenshotBlob as Blob
 import editor_screenshot_service as service
 from chat_image_policy import UPLOAD_MAX_BYTES, ORIGINAL_MAX_BYTES, make_chat_thumbnail
@@ -40,6 +40,20 @@ async def upload_design_file(file: UploadFile = File(...), retention: str = Form
     content = await file.read(service.MAX_DESIGN_FILE_BYTES + 1)
     try:
         return await run_in_threadpool(service.save_design_file, db, user.id, content, file.filename, retention)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    finally:
+        await file.close()
+
+
+@router.post('/contract-file', status_code=201)
+async def upload_contract_file(file: UploadFile = File(...), db: Session = Depends(get_db),
+                               user: AppUser = Depends(require_any_permission('clients:write', 'projects:write'))):
+    from contract_attachments import save_contract_file
+    from editor_attachment_files import MAX_ATTACHMENT_BYTES
+    try:
+        content = await file.read(MAX_ATTACHMENT_BYTES + 1)
+        return await run_in_threadpool(save_contract_file, db, user.id, content, file.filename)
     except ValueError as error:
         raise HTTPException(422, str(error)) from error
     finally:

@@ -1,6 +1,8 @@
 // 复用业务字段；新项目的身份、编号、草稿及发送/审计记录始终独立。
 export function reusableTranslationValues(source, emptyForm, pathGroup){
-  const excluded=new Set(['id','orderNo','initialSubOrderNamesText','createWithSubOrders','pendingSubOrderDetails','pendingSubOrderDefaults','childFieldDifferences','filePathDraft','wordCountPendingDraft','wordCountMatrixSource','wordCountSubOrderCount','clientManagerChangeReason','paymentConfirmation','paymentDraft','paymentVersion','quotationDraft','emailSubjectPreview','pmConfirmedBy','majorProjectManagerConfirmation','assignedTranslators'])
+  const excluded=new Set(['id','orderNo','initialSubOrderNamesText','createWithSubOrders','pendingSubOrderDetails','pendingSubOrderDefaults','childFieldDifferences','filePathDraft','wordCountPendingDraft','wordCountMatrixSource','wordCountSubOrderCount','clientManagerChangeReason','paymentConfirmation','paymentDraft','paymentVersion','quotationDraft','emailSubjectPreview','pmConfirmedBy','majorProjectManagerConfirmation','assignedTranslators',
+    // 合同取当前客户档案，不能复用历史项目的合同文件和路径。
+    'contractPath','contractFiles'])
   const clone=value=>JSON.parse(JSON.stringify(value))
   const values=Object.fromEntries(Object.keys(emptyForm).filter(key=>!excluded.has(key)&&source[key]!==undefined).map(key=>[key,clone(source[key])]))
   values.clientId=source.clientId||source.client_id||source.client?.id||''

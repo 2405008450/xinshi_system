@@ -150,20 +150,21 @@ class RecruitmentProjectBase(BaseModel):
         return self
 
 
-class RecruitmentProjectCreate(RecruitmentProjectBase):
+class RecruitmentProjectWrite(RecruitmentProjectBase):
+    contract_files: Optional[list[str]] = None
+
     @field_validator("project_path", "quotation_path", "contract_path")
     @classmethod
     def validate_network_paths(cls, value):
         return validate_managed_path(value)
 
 
-class RecruitmentProjectUpdate(RecruitmentProjectBase):
+class RecruitmentProjectCreate(RecruitmentProjectWrite):
+    pass
+
+
+class RecruitmentProjectUpdate(RecruitmentProjectWrite):
     expected_updated_at: Optional[datetime] = None
-
-    @field_validator("project_path", "quotation_path", "contract_path")
-    @classmethod
-    def validate_network_paths(cls, value):
-        return validate_managed_path(value)
 
 
 class RecruitmentProjectStatusUpdate(BaseModel):
@@ -206,6 +207,10 @@ class RecruitmentProjectResponse(RecruitmentProjectBase):
     created_at: datetime
     updated_at: datetime
     model_config = ConfigDict(from_attributes=True)
+
+
+class RecruitmentProjectDetailResponse(RecruitmentProjectResponse):
+    contract_files: list[str] = Field(default_factory=list)
 
 
 class RecruitmentNamePreviewRequest(BaseModel):

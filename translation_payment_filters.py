@@ -4,13 +4,35 @@ from uuid import UUID
 
 from sqlalchemy import select,exists,and_,or_,false,func,case
 from models import TranslationProject,FinanceRecord,FinancePayment
+from translation_page_payments import translation_page_payments
 
 
 def payment_record_condition(db):
     recorded=exists(select(1).select_from(FinancePayment).join(
         FinanceRecord,FinanceRecord.id==FinancePayment.finance_id
     ).where(FinanceRecord.project_id==TranslationProject.id).correlate(TranslationProject))
+    if 'translation_page_payments' in db.info:
+        # recorded 已包含全部付款阶段。银行退定金提示等查出同组母单后统一补入。
+        from translation_payment_confirmation import TranslationPaymentConfirmation as Confirmation, ready
+        if ready(db):
+            return or_(recorded, exists(select(1).where(
+                Confirmation.project_id == TranslationProject.id,
+                Confirmation.is_paid.is_(True)).correlate(TranslationProject)))
+        return recorded
     return or_(recorded,payment_status_condition(db,'paid'))
+
+
+def payment_candidate_flags(db, candidates):
+    if 'translation_page_payments' not in db.info:
+        return candidates
+    from incoming_payments import index, possible_deposit_refund, prime_translation_payments
+    rows = list(candidates)
+    prime_translation_payments(db, (row[0] for row in rows))
+    linked = index(db)
+    def paid(uid, recorded):
+        row = linked.get(str(uid))
+        return recorded or (possible_deposit_refund(row) and row['target'].get('module') == 'translation')
+    return ((uid, client, number, paid(uid, recorded), *rest) for uid, client, number, recorded, *rest in rows)
 
 
 def payment_amount_mismatches(item, confirmation):
@@ -39,9 +61,12 @@ def settlement_payment_states(db, projects):
     from translation_customer_finance import monthly_tax_projects, settlement_group_key
     from translation_document_requirements import GROUPED_SETTLEMENT_MODES
 
+    page = db.info.get('translation_page_payments')
     groups = {}
     monthly_groups = {}
     for project in projects:
+        if page:
+            page.projects[project.id] = project
         groups[project.id] = (project.id,)
         key=settlement_group_key(project)
         if key[3] not in GROUPED_SETTLEMENT_MODES:
@@ -50,16 +75,25 @@ def settlement_payment_states(db, projects):
         if not client or not month:
             continue
         if key not in monthly_groups:
-            monthly_groups[key]=tuple(sorted({project.id,*(peer.id for peer in monthly_tax_projects(db,project))}))
+            peers = monthly_tax_projects(db,project)
+            if page:
+                page.projects.update((peer.id, peer) for peer in peers)
+            monthly_groups[key]=tuple(sorted({project.id,*(peer.id for peer in peers)}))
         groups[project.id]=monthly_groups[key]
     ids = sorted({uid for group in groups.values() for uid in group})
     # 银行进账在下面一次覆盖每个项目，SQL 仅查原始登记。
-    state = case((payment_status_condition(db,'full',include_incoming=False),'full'),
-                 (payment_status_condition(db,'mid',include_incoming=False),'mid'),
-                 (payment_status_condition(db,'deposit',include_incoming=False),'deposit'),else_='unpaid')
-    states = {}
-    for offset in range(0,len(ids),1000):
-        states.update(db.query(TranslationProject.id,state).filter(TranslationProject.id.in_(ids[offset:offset+1000])).all())
+    if page:
+        from incoming_payments import prime_translation_payments
+        prime_translation_payments(db, ids)
+        page.load_payments(db, ids)
+        states = dict(page.stages)
+    else:
+        state = case((payment_status_condition(db,'full',include_incoming=False),'full'),
+                     (payment_status_condition(db,'mid',include_incoming=False),'mid'),
+                     (payment_status_condition(db,'deposit',include_incoming=False),'deposit'),else_='unpaid')
+        states = {}
+        for offset in range(0,len(ids),1000):
+            states.update(db.query(TranslationProject.id,state).filter(TranslationProject.id.in_(ids[offset:offset+1000])).all())
     from incoming_payments import index, possible_deposit_refund, status
     linked = index(db)
     on_board = set()
@@ -108,8 +142,14 @@ def attach_payment_status(db,result,*,settlement_states,check_amount=True):
             if roots[0] not in peers:
                 peers[roots[0]]=set(roots)
     ids.update(UUID(root) for roots in peers.values() for root in roots)
-    amounts={str(uid):amount for uid,amount in db.query(FinanceRecord.project_id,func.sum(FinancePayment.actual_amount)).join(FinancePayment,FinancePayment.finance_id==FinanceRecord.id).filter(FinanceRecord.project_id.in_(ids)).group_by(FinanceRecord.project_id)}
-    confirmations={str(row.project_id):record_value(row) for row in db.query(TranslationPaymentConfirmation).filter(TranslationPaymentConfirmation.project_id.in_(ids))} if ready(db) else {}
+    page = db.info.get('translation_page_payments')
+    if page:
+        page.load_payments(db, ids)
+        amounts = page.amounts
+        confirmations = {str(uid):record_value(page.confirmations[uid]) for uid in ids if page.confirmations[uid]}
+    else:
+        amounts={str(uid):amount for uid,amount in db.query(FinanceRecord.project_id,func.sum(FinancePayment.actual_amount)).join(FinancePayment,FinancePayment.finance_id==FinanceRecord.id).filter(FinanceRecord.project_id.in_(ids)).group_by(FinanceRecord.project_id)}
+        confirmations={str(row.project_id):record_value(row) for row in db.query(TranslationPaymentConfirmation).filter(TranslationPaymentConfirmation.project_id.in_(ids))} if ready(db) else {}
     def registered(root):
         state=confirmations.get(root,{})
         if state.get('is_paid') and state.get('payment_option')=='full':
@@ -117,7 +157,7 @@ def attach_payment_status(db,result,*,settlement_states,check_amount=True):
         code=state.get('full_payment_currency') if state.get('full_payment_source')=='details' else None
         return {code or 'CNY':amounts[root]} if amounts.get(root) else {}
     received_by_source={}
-    reference_totals={}
+    reference_totals = page.reference_totals if page else {}
     for item in items:
         source_id,status,merged=settlement_states[item['id']]
         source_key=str(source_id)
@@ -159,10 +199,15 @@ def attach_payment_status(db,result,*,settlement_states,check_amount=True):
             reference_key = confirmation.get('full_payment_total_key') or f"billing:{item['payment_currency']}"
             from translation_payment_confirmation import project_totals
             if merged or reference_key.startswith(('statement:', 'monthly:', 'orders:')):
-                if source_id not in reference_totals:
-                    reference_totals[source_id]=project_totals(db,source_id)['items']
-                selected = next((total for total in reference_totals[source_id] if total['key'] == reference_key), None)
-                reference_item = {**item, 'billing_totals': {selected['currency']: selected['amount']} if selected else {}}
+                scope = (source_id, reference_key)
+                if scope not in reference_totals:
+                    if page and source_id in page.projects:
+                        reference_totals[scope] = page.reference(db, source_id, reference_key, confirmation)
+                    else:
+                        totals = project_totals(db, source_id)['items']
+                        reference_totals[scope] = next((t['amount'] for t in totals if t['key'] == reference_key), None)
+                expected = reference_totals[scope]
+                reference_item = {**item, 'billing_totals': {reference_key.partition(':')[2]:expected}}
                 reference = {'full_payment_total_key': f"billing:{reference_key.partition(':')[2]}"}
                 item['payment_amount_mismatch']=payment_amount_mismatches(reference_item,reference)
             else:

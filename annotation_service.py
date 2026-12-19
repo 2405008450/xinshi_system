@@ -1041,6 +1041,9 @@ def update_annotation_project(
     assert_fresh(project, payload.expected_updated_at)
     from annotation_inheritance_service import snapshot, mark_changes, apply_restore, propagate
     before = snapshot(project)
+    # 旧版表单可能未提交合同资料。先保留当前值，再按用户选择恢复上级订单的资料。
+    if 'contract_path' not in payload.model_fields_set:
+        payload.contract_path = project.contract_path
     payload = apply_restore(db, parent, project, payload)
     if "paired_collection_annotation" in (project.project_types or []) and "paired_collection_annotation" not in payload.project_types:
         from annotation_paired_models import PairedWorkspace

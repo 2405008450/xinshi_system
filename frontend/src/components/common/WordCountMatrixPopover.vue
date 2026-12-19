@@ -1,6 +1,7 @@
 <template>
   <el-popover :title="title"
     ref="popoverRef"
+    :persistent="opened"
     v-model:visible="visible"
     trigger="click"
     placement="bottom-end"
@@ -204,6 +205,8 @@ function clearPendingSplit() {
 }
 const emit = defineEmits(['update:modelValue', 'update:translators', 'saved', 'update:pendingDraft','certificate','bank-variant','update:sourcePath','clear-split'])
 const visible = ref(false)
+// 首次点击前不创建整张统计矩阵。关闭时保留已挂载的控件及进行中的文件统计。
+const opened = ref(false)
 const loading = ref(false)
 const saving = ref(false)
 const draftState = reactive({ matrix: null, baseline: null })
@@ -390,6 +393,7 @@ const rows = computed(() => {
 const hasEditableRows = computed(() => rows.value.some(row => !rowReadonly(row)))
 
 async function loadMatrix() {
+  opened.value = true
   editing.value = false
   pauseDraft()
   matrixOwner = localStorage.getItem('user_id') || ''

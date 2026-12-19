@@ -74,11 +74,12 @@
     <el-alert v-if="error" :title="error" type="error" :closable="false">
       <el-button link type="primary" :disabled="loading" @click="load()">重试</el-button>
     </el-alert>
-    <p v-if="canWrite&&!statementClientView" class="finance-help">工作量统计之后的字段可直接填写，修改后自动保存，与“价格与付款”窗口同步。</p>
+    <p v-if="overviewRows && !error" class="finance-help" role="status">已显示项目基本信息，正在加载工作量、计价、付款状态和订单总数…</p>
+    <p v-else-if="canWrite&&!statementClientView&&!overviewRows" class="finance-help">点击需要修改的单元格即可编辑，修改后自动保存，与“价格与付款”窗口同步。</p>
     <el-alert v-if="tableError" type="error" :closable="false" :title="tableError"><el-button link type="primary" @click="tableEditing.flush()">重试保存</el-button><el-button link type="primary" @click="discardTableDrafts">放弃未保存内容并重新加载</el-button></el-alert>
     <div v-if="filters.clientOrderCount==='multiple'" class="finance-client-group-toolbar"><span>按当前筛选结果统计：{{total}} 个多订单客户，共 {{groupOrderTotal}} 个母订单；每页 10 个客户。</span><el-button link @click="collapseClientGroups(false)">全部展开</el-button><el-button link @click="collapseClientGroups(true)">全部收起</el-button></div>
     <AppForm :model="tableEditing.states" label-position="top" class="finance-sheet-form" data-auto-draft="off">
-    <el-table v-loading="loading||editorLoading" ref="statementTableRef" @selection-change="onStatementSelection" @sort-change="sortFinanceRows" @expand-change="onStatementExpandChange" :data-native-table-scroll="statementClientView?true:undefined" :height="statementClientView?'min(440px, 50vh)':undefined" class="finance-project-table" :class="{'finance-project-table--order-controls':!statementClientView}" :data="tableRows" :span-method="clientGroupSpan" :row-class-name="({row})=>row._clientGroup?'finance-client-group-row':keepsSplitChildren(row)?'finance-order-split-row':''" row-key="id" border :default-expand-all="!statementClientView" :expand-row-keys="statementClientView?statementExpandedIds:undefined" scrollbar-always-on empty-text="暂无笔译项目">
+    <el-table v-loading="(loading&&!overviewRows)||editorLoading" ref="statementTableRef" @selection-change="onStatementSelection" @sort-change="sortFinanceRows" @expand-change="onStatementExpandChange" :data-native-table-scroll="statementClientView?true:undefined" :height="statementClientView?'min(440px, 50vh)':undefined" class="finance-project-table" :class="{'finance-project-table--order-controls':!statementClientView}" :data="tableRows" :span-method="clientGroupSpan" :row-class-name="({row})=>row._clientGroup?'finance-client-group-row':keepsSplitChildren(row)?'finance-order-split-row':''" row-key="id" border :default-expand-all="!statementClientView" :expand-row-keys="statementClientView?statementExpandedIds:undefined" scrollbar-always-on empty-text="暂无笔译项目">
       <OrderedTableColumns settings-key="translation-customer-finance" preserve-fixed>
       <el-table-column v-if="statementClientView" type="selection" :selectable="canSelectStatementProject" reserve-selection width="44" />
       <el-table-column type="index" :label="statementClientView?'序号 / 账期':'序号'" class-name="finance-order-index-cell" :fixed="fixedColumns.length?'left':false" :width="statementClientView?142:orderTree.width" :index="index => (page-1)*listPageSize+index+1">
@@ -106,17 +107,23 @@
       </el-table-column>
       <el-table-column v-for="column in visibleColumns" :key="column.key" :label="column.label" show-sub-client :width="statementClientView && column.statementWidth || column.width" :fixed="fixedColumns.includes(column.key)?'left':false" :prop="column.key" :sortable="!statementClientView && ['clientShortName','clientManager'].includes(column.key) ? 'custom' : false">
         <template #header><div class="finance-column-heading"><ConfiguredColumnHeaderFilter v-if="headerFilterDefinitions[column.key] && !(requireStatementForSelection && column.key==='statementRequired')" :definition="headerFilterDefinitions[column.key]" :model-value="filters[column.key]" @update:model-value="filters[column.key]=$event" @change="search" @clear="search" /><span v-else>{{column.key==='statementRequired' && statementClientView ? '对账单' : column.label}}</span><button v-if="['orderNo','projectName'].includes(column.key)" type="button" class="finance-pin-toggle" :aria-label="`${fixedColumns.includes(column.key)?'取消固定':'固定'}${column.label}`" :title="`${fixedColumns.includes(column.key)?'取消固定':'固定'}${column.label}`" :aria-pressed="fixedColumns.includes(column.key)" @click.stop="toggleFixedColumn(column.key)">{{fixedColumns.includes(column.key)?'◆':'◇'}}</button></div></template>
-        <template #default="{row}"><span v-if="row._clientGroup" /><IncomingStatus v-else-if="column.key==='paymentStatus'" :row="row">{{cell(row,column.key)}}</IncomingStatus><span v-else-if="readOnlyPreview">{{cell(row,column.key)}}</span>
+        <template #default="{row}"><span v-if="row._clientGroup" />
+          <template v-else-if="overviewRows">
+            <span v-if="overviewFields.has(column.key)" class="finance-cell">{{cell(row,column.key)}}</span>
+            <span v-else class="finance-pending">{{error?'待重试':'加载中…'}}</span>
+          </template>
+          <IncomingStatus v-else-if="column.key==='paymentStatus'" :row="row">{{cell(row,column.key)}}</IncomingStatus><span v-else-if="readOnlyPreview">{{cell(row,column.key)}}</span>
           <div v-else-if="specialSettlementView && ['totalPrice','totalInclTax'].includes(column.key)">
             {{cell(row,column.key)}}<OrderPriceDetails :order="row" :side="column.key==='totalPrice'?'excl':'incl'" />
           </div>
           <div v-else-if="column.key==='paymentMethod'" class="finance-statement-payment">
-            <el-select v-if="canWrite && row.id===row.rootId && !specialSettlementView" :model-value="paymentMethodFor(row)" size="small"
+            <DeferredFinanceSelect v-if="canWrite && row.id===row.rootId && !specialSettlementView" :model-value="paymentMethodFor(row)" size="small"
+              :defer-editor="progressive" :display-label="settlementModeLabels[paymentMethodFor(row)]"
               :disabled="savingTableDocuments.has(row.id)" :aria-label="`${row.orderNo} 结算模式`"
               @change="saveTablePaymentMethod(row,$event)">
               <el-option v-for="method in paymentMethods" :key="method.value" :value="method.value" :label="method.label"
                 :disabled="settlementModeDisabled(row,method.value)" />
-            </el-select>
+            </DeferredFinanceSelect>
             <span v-else>{{row.id!==row.rootId?'随母订单：':''}}{{settlementModeLabels[paymentMethodFor(row)]}}</span>
             <small v-if="row.subClientShortName">{{row.subClientShortName}} · {{row.subClientCode}}</small>
             <el-button v-if="isGroupedSettlement(paymentMethodFor(row)) && row.clientId" link type="primary"
@@ -152,21 +159,22 @@
             <template v-if="!statementClientView">
               <div class="finance-document-flag finance-document-flag--invoice">
                 <span>发票：</span>
-                <el-select v-if="canWrite&&row.id===row.rootId" :model-value="(usesSubClientDocumentSettings(row)?row.subClientInvoiceRequired:row.invoiceRequirementOverride) ?? 'auto'" size="small"
+                <DeferredFinanceSelect v-if="canWrite&&row.id===row.rootId" :model-value="(usesSubClientDocumentSettings(row)?row.subClientInvoiceRequired:row.invoiceRequirementOverride) ?? 'auto'" size="small"
+                  :defer-editor="progressive" :display-label="invoiceRequirementLabel(row)"
                   :disabled="savingTableDocuments.has(row.id)" :aria-label="`${row.orderNo} 是否需发票`"
                   @change="saveTableInvoiceRequired(row,$event)">
                   <el-option label="需" :value="true" />
                   <el-option label="无需" :value="false" />
                   <el-option v-if="(usesSubClientDocumentSettings(row)?row.subClientInvoiceRequired:row.invoiceRequirementOverride)==null" :label="row.invoiceRequired==null?'待判断':row.invoiceRequired?'需（按计费口径）':'无需（按计费口径）'" value="auto" disabled />
-                </el-select>
+                </DeferredFinanceSelect>
                 <span v-else>{{row.invoiceRequired==null?'待判断':row.invoiceRequired?'需':'无需'}}</span>
               </div>
               <small v-if="row.customerDocumentSources?.quotationRequired||row.customerDocumentSources?.statementRequired||row.customerDocumentSources?.invoiceRequired">部分单据设置来自客户管理</small>
               <el-button v-if="row.clientId&&row.id===row.rootId" link type="primary" @click="openCustomerFinanceSettings('settings',row.clientId)">客户单据设置</el-button>
             </template>
           </div>
-          <FinanceAmountCell :client-id="row.clientId||clientId" v-else-if="column.key==='totalPrice'" :excl="pricingAmounts(row).totalsExclTax" :incl="pricingAmounts(row).totalsInclTax" :project="pricingAmounts(row).billingTotals"><template #default="{camelField}"><CustomerFinanceTableCell :key="camelField" :field="camelField" :row="row" :state="tableEditing.stateFor(row)" :readonly="!canWrite" @commit="tableEditing.commit(row,$event)" @saved="onTablePriceSaved" /></template></FinanceAmountCell>
-          <FinanceManagerRolesCell v-else-if="column.key==='clientManager'" :row="row"/><CustomerFinanceTableCell v-else-if="!specialSettlementView&&tableFields.includes(column.key)&&(canWrite||['totalPrice','totalInclTax','explanation'].includes(column.key)||column.key==='unitPrice'&&row.priceAggregate)" :field="column.key" :row="row" :billing-editable="canWrite" :billing-loading="tableBillingPeriodLoading===row.id" @billing-period="openTableBillingPeriod(row)" @retry-certificate="retryCertificate" :state="tableEditing.stateFor(row)" :prepare="tableEditing.flush" :readonly="!canWrite || (!!row.fixedPricingFrom && !['totalPrice','totalInclTax','adjustedTotal'].includes(column.key))" @edit-order="openAggregateOrder(row.rootId,$event)" @saved="onTablePriceSaved" @commit="tableEditing.commit(row,$event)" />
+          <FinanceAmountCell :defer-editor="progressive" :client-id="row.clientId||clientId" v-else-if="column.key==='totalPrice'" :excl="pricingAmounts(row).totalsExclTax" :incl="pricingAmounts(row).totalsInclTax" :project="pricingAmounts(row).billingTotals"><template #default="{camelField}"><CustomerFinanceTableCell :defer-editor="progressive" :key="camelField" :field="camelField" :row="row" :state="tableEditing.stateFor(row)" :readonly="!canWrite" @commit="tableEditing.commit(row,$event)" @saved="onTablePriceSaved" /></template></FinanceAmountCell>
+          <FinanceManagerRolesCell v-else-if="column.key==='clientManager'" :row="row"/><CustomerFinanceTableCell :defer-editor="progressive" v-else-if="!specialSettlementView&&tableFields.includes(column.key)&&(canWrite||['totalPrice','totalInclTax','explanation'].includes(column.key)||column.key==='unitPrice'&&row.priceAggregate)" :field="column.key" :row="row" :billing-editable="canWrite" :billing-loading="tableBillingPeriodLoading===row.id" @billing-period="openTableBillingPeriod(row)" @retry-certificate="retryCertificate" :state="tableEditing.stateFor(row)" :prepare="tableEditing.flush" :readonly="!canWrite || (!!row.fixedPricingFrom && !['totalPrice','totalInclTax','adjustedTotal'].includes(column.key))" @edit-order="openAggregateOrder(row.rootId,$event)" @saved="onTablePriceSaved" @commit="tableEditing.commit(row,$event)" />
           <FinanceOrderNumbers v-else-if="column.key==='orderNo'" :row="row" :visible-order-ids="visibleOrderIds" />
           <WordCountMatrixPopover v-else-if="column.key==='wordCount'" :bank-order="canSelectBankVariant && showCertificateField(row) ? row : null" :model-value="row.wordCountMatrix||{}" :entity-type="row.id===row.rootId?'project':'suborder'" :entity-id="row.id" title="项目工作量统计" :read-only="!canWrite || statementClientView || row.wordCountMatrixSource === 'suborder_aggregate'">
           <template #reference><el-button link type="primary" :aria-label="`${row.orderNo} 工作量统计`" :title="getWordCountSummary(row).title"><span>{{getWordCountSummary(row).primary}}</span><el-tag v-if="getWordCountSummary(row).extraCount" size="small" type="info" class="finance-word-count-extra">+{{getWordCountSummary(row).extraCount}}</el-tag><el-tag v-if="getWordCountSummary(row).sourceLabel" size="small" type="info">子订单累计</el-tag></el-button></template>
@@ -198,7 +206,7 @@
       <el-table-column v-if="statementClientView&&!specialSettlementView" label="操作" width="90" align="center" fixed="right"><template #default="{row}"><el-button v-if="!row._clientGroup" link type="primary" @click="openStatementProjectInvoice(row)">发票</el-button></template></el-table-column>
       <el-table-column v-if="!statementClientView" label="操作" width="68" align="center" fixed="right">
         <template #default="{row}">
-          <ProjectListRowActions v-if="!row._clientGroup" :editable="false" :show-start-request="false"
+          <ProjectListRowActions v-if="!row._clientGroup && !overviewRows" :editable="false" :show-start-request="false"
             :extra-actions="financeRowActions(row)" @extra-command="handleFinanceRowAction(row,$event)" />
         </template>
       </el-table-column>
@@ -206,7 +214,7 @@
     </el-table>
 
     </AppForm>
-    <el-pagination :disabled="editorLoading" v-model:current-page="page" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" @size-change="page=1;load()" :total="total" layout="slot, sizes, prev, pager, next, jumper" @current-change="load"><span v-if="!statementClientView">{{appliedBillingMonth||'全部月份'}} · </span><span>{{filters.clientOrderCount==='multiple'?`共 ${total} 个客户（${groupOrderTotal} 个母订单）`:`共 ${total} 条`}}</span></el-pagination>
+    <el-pagination v-show="!overviewRows" :disabled="editorLoading" v-model:current-page="page" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" @size-change="page=1;load()" :total="total" layout="slot, sizes, prev, pager, next, jumper" @current-change="load"><span v-if="!statementClientView">{{appliedBillingMonth||'全部月份'}} · </span><span>{{filters.clientOrderCount==='multiple'?`共 ${total} 个客户（${groupOrderTotal} 个母订单）`:`共 ${total} 条`}}</span></el-pagination>
     <section v-if="statementClientView&&projectPreview" class="finance-project-preview">
       <h3>对账单预览</h3>
       <div v-for="preview in projectPreview.settlement_previews || [projectPreview]" :key="`${preview.sub_client_code||preview.client_code}:${preview.month}`">
@@ -216,8 +224,11 @@
     </section>
     <SpecialSettlementPayment v-if="specialSettlementView&&!hideSpecialPayment" :client-id="String(clientId)" :month="initialMonth"
       :period-number="periodNumber" @saved="emit('special-payment-saved')" />
-    <details v-if="!statementClientView && !embeddedProjects" class="client-subtotals">
+    <details v-if="!statementClientView && !embeddedProjects" class="client-subtotals" @toggle="toggleSubtotals">
       <summary>客户金额小计 <small>当前筛选条件下的全部匹配母订单；不重复累加下级订单</small></summary>
+      <p v-if="subtotalError" role="alert">{{subtotalError}} <el-button link type="primary" @click="loadSubtotals">重试</el-button></p>
+      <p v-else-if="subtotalOpen && progressive && !subtotalReady" role="status">{{error?'请先重试加载主表':'正在汇总当前筛选结果…'}}</p>
+      <template v-else-if="subtotalOpen">
       <el-table :data="subtotalPageRows" border row-key="clientId" empty-text="暂无客户金额">
         <el-table-column prop="clientName" label="客户" min-width="180" />
         <el-table-column prop="projectCount" label="母订单数" width="110" />
@@ -230,6 +241,7 @@
         aria-label="客户金额小计分页" layout="slot, sizes, prev, pager, next, jumper">
         <span>共 {{subtotalPageCount}} 页，{{subtotals.length}} 条</span>
       </el-pagination>
+      </template>
     </details>
     <DraggableFormDialog v-model="editorVisible" help-scope="module" class="customer-finance-dialog" data-auto-draft="off" width="min(1280px, calc(100vw - 32px))" top="5vh" append-to-body :close-on-click-modal="false" :before-close="closeEditor" @opened="locateInvoiceRequirement" @closed="emit('editor-closed')">
       <template #header>
@@ -637,6 +649,7 @@ import FinanceSettingsDisclosure from '@/components/common/FinanceSettingsDisclo
 import FinanceWindowManagers from '@/components/common/FinanceWindowManagers.vue'
 import {parseTranslationServiceContent} from '@/utils/translationServiceContent'
 import FinanceAmountCell from '@/components/common/FinanceAmountCell.vue'
+import DeferredFinanceSelect from '@/components/common/DeferredFinanceSelect.vue'
 import MergedReviewPreview from '@/components/common/MergedReviewPreview.vue'
 import FinanceManagerRolesCell from '@/components/common/FinanceManagerRolesCell.vue'
 import {financeManagerRoleText} from '@/utils/financeManagerRoles'
@@ -788,7 +801,7 @@ function toggleFixedColumn(key){fixedColumns.value=fixedColumns.value.includes(k
 const statuses=getProjectStatusOptions('translation'),canWrite=hasPermission('projects:write'),canWriteClients=hasPermission('clients:write')
 const canSelectBankVariant = canWrite && hasPermission('project_files:read') && hasPermission('project_files:write')
 const emit=defineEmits(['saved','editor-closed','document-requirements-saved','special-payment-saved','statement-selection-change','statement-preview-change'])
-const props=defineProps({statementRootFilter:Array,embeddedProjects:Boolean,hideSpecialPayment:Boolean,clientId:{type:[String,Number],default:''},subClientId:String,clientIds:{type:Array,default:()=>[]},statementPreview:Function,readOnlyPreview:Boolean,editorOnly:Boolean,clientScope:Boolean,collapsible:Boolean,statementClientView:Boolean,hideStatementPreview:Boolean,periodNumber:Number,settlementScope:String,requireStatementForSelection:Boolean,previewMode:String,previewMonths:Array,initialMonth:String,managerQuery:{type:Object,default:()=>({})}})
+const props=defineProps({progressive:Boolean,statementRootFilter:Array,embeddedProjects:Boolean,hideSpecialPayment:Boolean,clientId:{type:[String,Number],default:''},subClientId:String,clientIds:{type:Array,default:()=>[]},statementPreview:Function,readOnlyPreview:Boolean,editorOnly:Boolean,clientScope:Boolean,collapsible:Boolean,statementClientView:Boolean,hideStatementPreview:Boolean,periodNumber:Number,settlementScope:String,requireStatementForSelection:Boolean,previewMode:String,previewMonths:Array,initialMonth:String,managerQuery:{type:Object,default:()=>({})}})
 const statementTableRef=ref(),statementSelected=ref([]),projectPreview=ref(null),previewLoading=ref(false)
 const statementDisplay=useStatementDisplayOptions('translation',()=>props.clientId)
 const presentStatementPreview=statement=>({...statementPresentation(statement,statementDisplay.clientNameMode,statementDisplay.subClientDisplay),hidden_columns:statementDisplay.hiddenColumns,...statementPrecisionParams('translation',statementDisplay,props.clientId||statement.client_id)})
@@ -921,6 +934,41 @@ const filters=reactive({clientOrderCount:'',keyword:'',projectStatus:[],paymentS
 useFilterSession("views/project/translation/CustomerFinance.vue", { page })
 
 const statementBoardOptions=ref([])
+const overviewRows=ref(null)
+const overviewFields=new Set(['orderNo','projectName','projectStatus','clientShortName','languagePair'])
+const subtotalOpen=ref(false),subtotalReady=ref(false),subtotalError=ref('')
+let subtotalQuery=null,subtotalController=null
+function toggleSubtotals(event){
+  subtotalOpen.value=event.target.open
+  if(subtotalOpen.value)void loadSubtotals()
+  else subtotalController?.abort()
+}
+function resetSubtotals(){
+  subtotalController?.abort()
+  subtotalController=null
+  subtotalQuery=null
+  subtotalReady.value=false
+  subtotalError.value=''
+  subtotals.value=[]
+}
+async function loadSubtotals(){
+  if(!props.progressive||!subtotalOpen.value||!subtotalQuery||subtotalReady.value||
+      (subtotalController&&!subtotalController.signal.aborted))return
+  const request=new AbortController()
+  subtotalController=request
+  subtotalError.value=''
+  try{
+    const result=await getCustomerFinancePage({...subtotalQuery,load_stage:'subtotals'},{signal:request.signal})
+    if(request.signal.aborted||request!==subtotalController)return
+    subtotals.value=result.clientSubtotals||[]
+    subtotalReady.value=true
+  }catch(e){
+    if(!request.signal.aborted&&request===subtotalController)subtotalError.value=getLocalizedErrorMessage(e,'客户金额小计加载失败')
+  }finally{
+    if(subtotalController===request)subtotalController=null
+  }
+}
+onBeforeUnmount(()=>subtotalController?.abort())
 const subtotalPageSize = ref(10)
 const subtotalPage = ref(1)
 const subtotalPageCount = computed(() => Math.ceil(subtotals.value.length / subtotalPageSize.value))
@@ -980,6 +1028,7 @@ const clientOrderGroups=computed(()=>{
   })
 })
 const tableRows=computed(()=>{
+  if(overviewRows.value)return overviewRows.value
   if(filters.clientOrderCount!=='multiple'){
     if(props.statementClientView)return rows.value
     return childPagination.value?financeOrderPageRows(rows.value):financeParentOrderRows(rows.value)
@@ -1232,15 +1281,24 @@ async function loadRows(options={}){
   if(editorLoading.value)return
   // 列表查询只读取数据；编辑草稿由各单元格自己的保存动作提交。
   const current=++sequence;controller?.abort();controller=new AbortController();if(!options?.fromTable)loading.value=true;error.value='';loadedSelectionQuery=null
+  overviewRows.value=null
+  if(props.progressive)resetSubtotals()
   try{
     const params=financeParams()
     const paginateChildren=(childOrdersExpanded.value||orderExpansionOverrides.value.size>0)&&!props.statementClientView&&filters.clientOrderCount!=='multiple'
     const signal = controller.signal
+    const query={...params,paginate_children:paginateChildren,count_parent_orders:paginateChildren,
+      expand_all_orders:paginateChildren?childOrdersExpanded.value:undefined,
+      order_expansion_ids:paginateChildren?[...orderExpansionOverrides.value]:undefined,
+      skip:(page.value-1)*listPageSize.value,limit:listPageSize.value}
+    // 与详情并行，只预览可直接在 SQL 中确定的母单。详情先到或查询失效时丢弃预览。
+    if(props.progressive&&!options?.fromTable&&!paginateChildren&&canPreviewParents(params)){
+      void getCustomerFinancePage({...query,load_stage:'overview'},{signal}).then(result=>{
+        if(current===sequence&&!signal.aborted&&loading.value&&result.items?.length)overviewRows.value=result.items
+      }).catch(()=>{ /* 预览失败时仍以完整查询为准。 */ })
+    }
     const data = await readCertificateRows(async () => {
-      const result = await getCustomerFinancePage({...params,paginate_children:paginateChildren,count_parent_orders:paginateChildren,
-        expand_all_orders:paginateChildren?childOrdersExpanded.value:undefined,
-        order_expansion_ids:paginateChildren?[...orderExpansionOverrides.value]:undefined,
-        skip:(page.value-1)*listPageSize.value,limit:listPageSize.value},{signal})
+      const result=await getCustomerFinancePage(props.progressive?{...query,load_stage:'details'}:query,{signal})
       for (const root of result.items || []) {
         if (signal.aborted || current !== sequence) break
         if (!isCertificateClient(root)) continue
@@ -1256,15 +1314,29 @@ async function loadRows(options={}){
         for (const row of certificateOrders(root)) if ('certificateCategory' in row) delete row.certificateReadState
       }
       loadedSelectionQuery=JSON.parse(JSON.stringify(params))
+      overviewRows.value=null
       appliedBillingMonth.value=params.billing_month||''
       childPagination.value=data.paginationUnit==='child_orders'
       orderDisplayOffset.value=data.displayOffset ?? 0
       rows.value=data.items||[];subtotals.value=data.clientSubtotals||[];total.value=data.total||0;clientGroups.value=data.clientGroups||[];groupOrderTotal.value=data.orderTotal||0
+      if(props.progressive){
+        subtotalQuery=JSON.parse(JSON.stringify(query))
+        void loadSubtotals()
+      }
       if(props.statementClientView&&rows.value.length){const options=new Map();for(const row of rows.value)for(const board of [...(row.customerStatements||[]),...(row.statementStatus||[])]){if(!board.boardId)continue;options.set(board.boardId,{value:'board:'+board.boardId,label:`${board.boardName} · ${(board.months||[]).join('、')}${board.periodNumber?` · 第 ${board.periodNumber} 期`:''}`})}statementBoardOptions.value=[...options.values()]}
     }
   }
   catch(e){if(current===sequence&&e.code!=='ERR_CANCELED')error.value=getLocalizedErrorMessage(e,'客户财务列表加载失败')}
   finally{if(current===sequence)loading.value=false}
+}
+function canPreviewParents(params){
+  return !['blank_fields','payment_status','statement_required','statement_presence','statement_period_state',
+    'statement_board_ids','quotation_required','invoice_required','settlement_mode','pricing_mode',
+    'client_order_count','language_direction','period_number','unassigned_period','settlement_scope',
+    'missing_word_count','missing_unit_price','missing_total'].some(key=>{
+      const value=params[key]
+      return Array.isArray(value)?value.length>0:value!=null
+    })
 }
 function search(){if(props.statementClientView){statementTableRef.value?.clearSelection();projectPreview.value=null}clearTimeout(timer);page.value=1;subtotalPage.value=1;clientOrderPages.value={};void load()}
 async function toggleChildOrders(){
@@ -1295,6 +1367,11 @@ function queueFilterSearch(value){clearTimeout(timer);controller?.abort();sequen
 function resetSearch(){excludedCustomers.value='';filters.selectedClientIds=[];filters.selectedSubClientIds=[];clearRowFilters();filters.clientOrderCount='';collapsedClients.value=[];filters.missingWordCount=false;filters.missingUnitPrice=false;filters.missingTotal='';filters.keyword='';filters.projectStatus=[];filters.paymentStatus='';filters.statementRequired=[];filters.paymentMethod='';filters.billingPeriod=undefined;filters.pricingMode='';filters.client='';filters.subClient='';filters.month=props.initialMonth||'';filters.manager='';managerBasis.value='customer';managerIds.value=[];managerScope.value=defaultManagerScope();resetManagerDraft();search()}
 const formatAmounts=(values,client,kind='total')=>Object.entries(values||{}).map(([currency,value])=>`${currency} ${formatFinanceAmount(value,'translation',2,'-',kind,client)}`).join('\n')||'-'
 const languageDirections=value=>String(value||'').split('；').map(direction=>direction.trim()).filter(Boolean)
+function invoiceRequirementLabel(row){
+  const value=usesSubClientDocumentSettings(row)?row.subClientInvoiceRequired:row.invoiceRequirementOverride
+  if(value!=null)return value?'需':'无需'
+  return row.invoiceRequired==null?'待判断':row.invoiceRequired?'需（按计费口径）':'无需（按计费口径）'
+}
 function cell(row,key){
   if(key==='clientManager')return financeManagerRoleText(row)
   if(key==='paymentStatus')return paymentStatusLabel(row)
@@ -2920,7 +2997,7 @@ usePrimaryManagerRefresh(search,()=>!props.editorOnly)
 .finance-client-group-toolbar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:8px 0;color:var(--el-text-color-secondary);font-size:12px}.finance-client-group-toggle{display:flex;gap:12px;align-items:center;border:0;background:transparent;font:inherit;font-weight:700;color:var(--el-color-primary);cursor:pointer;padding:6px 4px;white-space:nowrap}.finance-client-group-toggle small{font-weight:400;color:var(--el-text-color-secondary)}.finance-project-table :deep(.finance-client-group-row td){background:#e8eef5!important;border-top:2px solid #b9c9dc;border-bottom:1px solid #cbd5e1}.finance-project-table :deep(.finance-client-group-row .cell){overflow:visible}
 </style>
 
-<style scoped>.client-subtotals>summary{cursor:pointer;font-weight:600;padding:10px 0}.client-subtotals>summary small{font-weight:400}</style>
+<style scoped>.client-subtotals>summary{cursor:pointer;font-weight:600;padding:10px 0}.client-subtotals>summary small{font-weight:400}.finance-pending{color:var(--el-text-color-secondary);font-size:12px}</style>
 
 <style>.settlement-mode-change-message .el-message-box__message{white-space:pre-line;overflow-wrap:anywhere}
 .finance-pricing-controls{min-width:0;margin-top:20px;padding-top:16px;border-top:1px solid var(--el-border-color-lighter)}

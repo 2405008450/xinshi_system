@@ -916,6 +916,8 @@ class TranslationProjectBase(BaseModel):
     file_type_secondary: Optional[str] = None
     project_contract_type: Optional[str] = None
     project_contract_status: Optional[str] = None
+    contract_path: Optional[str] = None
+    contract_files: Optional[list[str]] = None
     quotation_required: bool = False
     quotation_status: Optional[str] = None
     quotation_path: Optional[str] = None
@@ -1024,7 +1026,7 @@ class TranslationProjectCreate(TranslationProjectBase):
             raise ValueError('子订单文件名称不能重复')
         return names
 
-    @field_validator('quotation_path', 'network_file_path', 'reference_file_path_one')
+    @field_validator('contract_path', 'quotation_path', 'network_file_path', 'reference_file_path_one')
     @classmethod
     def validate_network_paths(cls, value):
         return validate_managed_path(value)
@@ -1080,6 +1082,8 @@ class TranslationProjectUpdate(BaseModel):
     file_type_secondary: Optional[str] = None
     project_contract_type: Optional[str] = None
     project_contract_status: Optional[str] = None
+    contract_path: Optional[str] = None
+    contract_files: Optional[list[str]] = None
     quotation_required: bool = False
     quotation_status: Optional[str] = None
     quotation_path: Optional[str] = None
@@ -1125,7 +1129,7 @@ class TranslationProjectUpdate(BaseModel):
     assigned_translator_completions: Optional[list[AssignedTranslatorCompletionUpdate]] = None
     expected_updated_at: Optional[datetime] = None
 
-    @field_validator('quotation_path', 'network_file_path', 'reference_file_path_one')
+    @field_validator('contract_path', 'quotation_path', 'network_file_path', 'reference_file_path_one')
     @classmethod
     def validate_network_paths(cls, value):
         return validate_managed_path(value)

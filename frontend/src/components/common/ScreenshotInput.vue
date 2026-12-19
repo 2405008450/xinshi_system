@@ -5,7 +5,7 @@
       <span v-if="screenshotToolsPrefix">{{screenshotToolsPrefix}}</span>
       <label>
         <span>{{ uploading ? '正在上传…' : allowInvoiceFiles ? '上传截图或发票文件' : '导入截图文件' }}</span>
-        <input type="file" :accept="allowInvoiceFiles ? 'image/*,.pdf,application/pdf,.ofd,application/ofd' : 'image/*'" multiple :disabled="uploading" @change="choose" />
+        <input type="file" :accept="allowInvoiceFiles ? 'image/*,.pdf,application/pdf,.ofd,application/ofd' : 'image/*'" :multiple="!singleUpload" :disabled="uploading" @change="choose" />
       </label>
       <label v-if="!imagesOnly" :title="editorAttachmentHint"><span>上传附件</span><input type="file" :accept="editorAttachmentAccept" multiple :disabled="uploading" aria-label="上传附件" @change="choose" /></label>
       <component :is="collapseScreenshotHint ? CollapsibleHint : 'div'" :style="collapseScreenshotHint ? undefined : {display:'contents'}" title="截图／附件提示">
@@ -33,7 +33,7 @@ import { clipboardScreenshotFiles } from '@/utils/screenshotFiles'
 import {isEditorAttachment,editorAttachmentAccept,editorAttachmentHint} from '@/utils/editorAttachmentFiles'
 defineOptions({inheritAttrs:false})
 const ScreenshotText=defineAsyncComponent(()=>import('./ScreenshotText.vue'))
-const props=defineProps({chatEmojis:Boolean,screenshotToolsPrefix:{type:String,default:''},modelValue:[String,Number],type:{type:String,default:'text'},showScreenshotTools:{type:Boolean,default:true},autocomplete:Boolean,allowScreenshots:Boolean,imagesOnly:Boolean,hideScreenshotTools:Boolean,collapseScreenshotHint:Boolean,allowInvoiceFiles:Boolean,invoiceRequestId:String,invoiceOrderNo:String,uploadHelp:String,screenshotLimit:{type:Number,default:9}})
+const props=defineProps({chatEmojis:Boolean,screenshotToolsPrefix:{type:String,default:''},modelValue:[String,Number],type:{type:String,default:'text'},showScreenshotTools:{type:Boolean,default:true},autocomplete:Boolean,allowScreenshots:Boolean,imagesOnly:Boolean,singleUpload:Boolean,hideScreenshotTools:Boolean,collapseScreenshotHint:Boolean,allowInvoiceFiles:Boolean,invoiceRequestId:String,invoiceOrderNo:String,uploadHelp:String,screenshotLimit:{type:Number,default:9}})
 const desktopInvoiceDrag=Boolean(window.xinshiDesktop?.prepareInvoiceFile && window.xinshiDesktop?.dragStatementFile)
 const emit=defineEmits(['update:modelValue','input','change','uploading-change','attachment-added'])
 const attrs=useAttrs(),control=ref(),root=ref(),enabled=ref(true),chat=ref(false),uploading=ref(false),error=ref('')
@@ -68,6 +68,10 @@ const reservedReference = 'screenshot://00000000-0000-0000-0000-000000000000#' +
 async function add(files) {
   if (!files.length || !enabled.value || readonly.value) return
   if (props.imagesOnly && files.some(file=>isEditorAttachment(file) || !file.type.startsWith('image/'))) { error.value='请导入截图图片'; return }
+  if (props.singleUpload && (files.length !== 1 || uploading.value)) {
+    error.value = uploading.value ? '请等待当前截图上传完成' : '每次只能上传一张截图，请分次上传'
+    return
+  }
   pendingFiles.push(...files)
   if (uploading.value) return
   error.value = ''
@@ -98,7 +102,7 @@ async function add(files) {
       start++
       end = start
       emit('update:modelValue', savedValue)
-      emit('attachment-added')
+      emit('attachment-added', attachment.reference)
       await nextTick()
     }
   } catch (e) {

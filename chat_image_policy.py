@@ -17,7 +17,7 @@ _THUMBNAIL_CACHE: OrderedDict[str, tuple[bytes, str]] = OrderedDict()
 _THUMBNAIL_CACHE_LOCK = Lock()
 
 
-def normalize_chat_image(content: bytes, content_type: str) -> tuple[bytes, str]:
+def normalize_chat_image(content: bytes, content_type: str, *, keep_original=False) -> tuple[bytes, str]:
     if not content:
         raise ValueError('图片内容为空')
     if len(content) > UPLOAD_MAX_BYTES:
@@ -32,7 +32,7 @@ def normalize_chat_image(content: bytes, content_type: str) -> tuple[bytes, str]
             source.verify()
         with Image.open(BytesIO(content)) as source:
             animated = getattr(source, 'is_animated', False)
-            if animated and len(content) > ORIGINAL_MAX_BYTES:
+            if animated and not keep_original and len(content) > ORIGINAL_MAX_BYTES:
                 raise ValueError('动图超过 10MB，请缩小文件后重试；系统不会将动图转为静态图')
             # 解码每一帧，避免只验证文件头而保存截断的图片。
             for frame in range(getattr(source, 'n_frames', 1)):
@@ -40,7 +40,7 @@ def normalize_chat_image(content: bytes, content_type: str) -> tuple[bytes, str]
                 if source.width * source.height > MAX_PIXELS:
                     raise ValueError('图片像素尺寸过大，请裁剪后重试')
                 source.load()
-            if len(content) <= ORIGINAL_MAX_BYTES:
+            if keep_original or len(content) <= ORIGINAL_MAX_BYTES:
                 return content, mime
             source.seek(0)
             image = ImageOps.exif_transpose(source)

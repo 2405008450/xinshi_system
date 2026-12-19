@@ -185,11 +185,21 @@ def project_totals(db,project_id):
 
 def attach(db,projects):
     projects=projects or []
-    values={row.project_id:row for row in db.query(TranslationPaymentConfirmation).filter(TranslationPaymentConfirmation.project_id.in_([project.id for project in projects])).all()} if projects and ready(db) else {}
+    if not projects:
+        return
+    from incoming_payments import index, confirmation, prime_translation_payments
+    ids = [project.id for project in projects]
+    page = db.info.get('translation_page_payments')
+    if page:
+        page.load_confirmations(db, ids)
+        prime_translation_payments(db, ids)
+        values = page.confirmations
+    else:
+        values={row.project_id:row for row in db.query(TranslationPaymentConfirmation).filter(TranslationPaymentConfirmation.project_id.in_(ids)).all()} if ready(db) else {}
+    payments = index(db)
     for project in projects:
         row=values.get(project.id)
-        from incoming_payments import index, confirmation
-        linked=index(db).get(str(project.id))
+        linked=payments.get(str(project.id))
         project.payment_confirmation={**record_value(row),**confirmation(linked)} if linked else record_value(row)
 
 
