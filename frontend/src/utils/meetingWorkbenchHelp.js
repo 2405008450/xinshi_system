@@ -1,6 +1,7 @@
 import {meetingDec14HelpSections} from './dec14CollaborationHelp.js'
 import {reportSubmissionHelp,attendancePopoverHelp} from './dec02AfternoonHelp.js'
-export const meetingWorkbenchHelpUpdatedAt='2026-12-14'
+const reportImage=(name,alt)=>({src:`/help/20261219/report-${name}.png`,alt,caption:alt+'（演示数据，点击放大）'})
+export const meetingWorkbenchHelpUpdatedAt='2026-12-19'
 const meetingShot=(name,caption)=>({src:`/help/20261202/${name}.jpg`,alt:caption,caption:caption+'（演示数据，点击放大）'})
 export const meetingWorkbenchHelpSections=[
  ...meetingDec14HelpSections,
@@ -88,7 +89,15 @@ meetingWorkbenchHelpSections.push(
  {id:'reports-period-order',group:'工作报告',title:'收到的报告：日期、打卡与任务类型汇总',paragraphs:[
   '收到的工作报告按UTC+8：18:00前默认昨日（自然日），18:00起默认今日；可切换今日、昨日、前日、大前天、上周、上个月或全部日期，也可手动选择日期范围。多日报告按部门、人员、日期排列。',
   '报告顶部显示对应日期的实际上下班打卡时间，可展示多段记录；班次与实际打卡分开核对。',
-  '按任务类型排序后，按大类、子类、具体任务整理，分别汇总耗时；同一任务在同一大类内不重复计时。可恢复原顺序，总计时间仍覆盖完整报告。']},
+  '点击晚餐、工作时间请假或休息时间的标题展开明细，再次点击收起。搜索框旁的“项目”和“非项目”始终统计整份报告，查询或勾选“仅看中午加班”不会改变这两项数字。',
+  '笔译项目、口译项目、标注项目、招聘项目和其他项目归入“项目”。一项任务只要选中其中一种，就只算一次项目，其余任务归入“非项目”。点击有记录的蓝色统计值，按原始序号核对任务和耗时，点“关闭”返回。'],
+  images:[reportImage('overview','展开晚餐、请假和休息时间，或点击蓝色统计值'),reportImage('project','项目详情中两条笔译记录共用时 1 小时 15 分钟'),reportImage('other','非项目详情中交付沟通和资料归档共用时 35 分钟')]},
+ {id:'reports-type-details',group:'工作报告',title:'按任务类型排序、查看合并记录与逐项反馈',steps:[
+  '点击“按任务类型排序”，项目工作排在最前面。任务按分类中首次出现的顺序重新编号，可能与原始序号不同。',
+  '同一序号出现在多个分类时，点击橙色的“第…项同时勾选了…个分类”查看所选分类。图中交付沟通在两个子类各显示 15 分钟，在沟通与协作大类和报告总计中都只计 15 分钟。核对总耗时请看报告顶部。',
+  '在“项目 / 任务”列点击蓝色名称。序号“1、2”表示两条记录合并展示，详情可分别查看每条的任务、耗时和成果。',
+  '点击“恢复原顺序”，找到要沟通的任务，点击“反馈此项”。原始第 4 项默认收起，点击“展开详情”查看，点击“收起详情”折叠。搜索命中该项时会自动展开。'],
+  images:[reportImage('sorted','分类排序、展开多选说明及恢复原顺序'),reportImage('merged','点击产品手册，分别核对 30 分钟和 45 分钟的记录'),reportImage('fourth','原始第 4 项右侧的展开详情与反馈此项'),reportImage('expanded','查看资料归档的工作成果后可收起详情')]},
  {id:'reports-feedback-audience',group:'工作报告',title:'工作项反馈：指定人员、部门或全部',steps:[
   '选择报告中的具体工作项，在反馈/回复区域填写沟通内容；同一工作项可多次往返回复。',
   '接收范围可选报告作者及当前参与人、所有人、按部门选择或指定人员（多选）；按部门或人员发送时先完成对应选择。',

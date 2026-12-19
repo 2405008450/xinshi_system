@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {summarizeReportTypes,reportItemsSortedByType} from '../src/utils/workReportTypeSummary.js'
+import {categoryNumber,summarizeReportTypes,reportItemsSortedByType,reportWorkTotals} from '../src/utils/workReportTypeSummary.js'
 import {buildWorkTypeOptions,requiresProjectIdentity,projectCategory} from '../src/utils/workReportForm.js'
 test('招聘平台第五级分别汇总，第四级与各上级不重复计时',()=>{
  const prefix='资源与渠道::人才资源开拓::招聘平台::国外平台::'
@@ -73,4 +73,48 @@ test('按第一任务类型稳定排序，每个原始明细只出现一次并�
  assert.deepEqual(management.map(row=>row.index),[0,2])
  assert.equal(Math.abs(sorted.indexOf(management[0])-sorted.indexOf(management[1])),1)
  assert.deepEqual(summarizeReportTypes([]),[])
+})
+test('项目工作及其子类整体排在最前，空分类的历史任务也保留',()=>{
+ const row=type=>({display_metadata:{report_types:type?[type]:[]},duration_minutes:5})
+ const items=[row('财务工作::对账'),row('标注项目'),row('非项目工作::行政'),row('项目工作::笔译项目::复核'),row('招聘项目'),row()]
+ const groups=summarizeReportTypes(items)
+ assert.equal(groups[0].type,'项目工作')
+ assert.deepEqual(new Set(groups[0].children.map(c=>c.label)),new Set(['标注项目','笔译项目','招聘项目']))
+ assert.equal(groups[0].minutes,15)
+ assert.equal(groups.find(g=>g.type==='未分类').minutes,5)
+ assert.deepEqual(new Set(reportItemsSortedByType(items).slice(0,3).map(r=>r.index)),new Set([1,3,4]))
+})
+test('10 项任务分列 12 行时多选任务共用序号，累计时间不重复',()=>{
+ const items=Array.from({length:10},(_,index)=>({task_name:String(index),duration_minutes:30,
+   display_metadata:{report_types:index===3?['沟通与协作::邮件','沟通与协作::系统群聊','沟通与协作::微信']:['标注项目']}}))
+ const groups=summarizeReportTypes(items)
+ const rows=groups.flatMap(group=>group.children.flatMap(child=>child.tasks))
+ assert.equal(rows.length,12)
+ assert.deepEqual([...new Set(rows.map(row=>row.numbers))],items.map((_,i)=>String(i+1)))
+ assert.deepEqual(rows.filter(row=>row.multiple.length).map(row=>row.numbers),['10','10','10'])
+ assert.equal(rows.at(-1).multiple[0].categories.length,3)
+ assert.equal(groups[1].minutes,30)
+ assert.deepEqual([1,2,10,11,20,21].map(categoryNumber),['一','二','十','十一','二十','二十一'])
+})
+
+test('相同任务合并时只有实际多选的记录在另一分类复用序号',()=>{
+ const items=[['笔译项目'],['笔译项目','管理工作'],['笔译项目']].map((report_types,index)=>({duration_minutes:index+1,display_metadata:{report_types}}))
+ const groups=summarizeReportTypes(items)
+ assert.deepEqual(groups[0].children[0].tasks[0].records.map(record=>record.item),items)
+ assert.equal(groups[1].children[0].tasks[0].records[0].item,items[1])
+ assert.equal(groups[0].children[0].tasks[0].numbers,'1、2、3')
+ assert.equal(groups[0].children[0].tasks[0].multiple[0].number,2)
+ assert.equal(groups[1].children[0].tasks[0].numbers,'2')
+})
+test('项目与非项目按原始任务互斥统计，混合多选只计一次',()=>{
+ const items=['笔译项目','项目工作::口译项目::复核','标注项目','招聘项目','其他项目','配音项目','字幕项目','新咨询对接','开发任务','财务工作::其他对账','非项目工作::笔译项目','公证项目','认证项目']
+   .map(type=>({duration_minutes:10,display_metadata:{report_types:[type]}}))
+ items.push({duration_minutes:30,display_metadata:{report_types:['沟通与协作::邮件','笔译项目','招聘项目']}})
+ const [project,other]=reportWorkTotals(items)
+ assert.deepEqual(project.records.map(r=>r.number),[1,2,3,4,5,14])
+ assert.equal(project.minutes,80)
+ assert.equal(other.records.length,8)
+ assert.equal(other.minutes,80)
+ assert.equal(project.records.at(-1).item,items.at(-1))
+ assert.deepEqual(reportWorkTotals().map(group=>group.minutes),[0,0])
 })

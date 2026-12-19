@@ -1,6 +1,6 @@
 <template>
-  <TechnicalTaskReference v-if="row.display_metadata?.technical_task_id" :task-id="row.display_metadata.technical_task_id" :label="screenshotPreview(text)" :kind="kind === 'project' ? 'details' : 'progress'" />
-  <el-popover :title="target?.sourceType==='technical'?'开发任务详情':kind==='task'?'任务详情':target?.sourceType==='consultation'?'咨询详情':'项目详情'" v-else ref="popover" v-model:visible="visible" trigger="click" placement="left" :width="760" :z-index="zIndex" :popper-options="popoverOptions" popper-class="report-item-detail-popover" @show="load" @hide="cancel">
+  <TechnicalTaskReference v-if="!records && row.display_metadata?.technical_task_id" :task-id="row.display_metadata.technical_task_id" :label="screenshotPreview(text)" :kind="kind === 'project' ? 'details' : 'progress'" />
+  <el-popover :title="target?.sourceType==='technical'?'开发任务详情':kind==='task'?detailTitle:target?.sourceType==='consultation'?'咨询详情':'项目详情'" v-else ref="popover" v-model:visible="visible" trigger="click" placement="left" :width="760" :z-index="zIndex" :popper-options="popoverOptions" popper-class="report-item-detail-popover" @show="load" @hide="cancel">
     <template #reference><el-button type="primary" link class="report-item-link" :aria-label="`${kind==='project'?'查看项目':'查看任务'}：${screenshotPreview(text)}`" @click.stop="raise">{{screenshotPreview(text)}}</el-button></template>
     <div ref="panel" class="report-item-detail" v-loading="loading">
       <el-alert v-if="error" :title="error" type="warning" :closable="false"><el-button link @click="load">重新加载</el-button></el-alert>
@@ -9,17 +9,20 @@
         <el-descriptions :column="2" border size="small"><el-descriptions-item v-for="field in technicalFields" :key="field.key" :label="field.label">{{state.detail[field.key]??'-'}}</el-descriptions-item></el-descriptions>
       </template>
       <template v-else-if="kind==='task'">
-        <header><strong>任务详情</strong><el-button link @click="visible=false">关闭</el-button></header>
-        <el-descriptions :column="2" border size="small">
-          <el-descriptions-item label="项目 / 任务">{{row.task_name||'-'}}</el-descriptions-item>
-          <el-descriptions-item label="订单号"><ReportItemLink v-if="identity.orderNo" :row="row" kind="project" :text="identity.orderNo" /><span v-else>-</span></el-descriptions-item>
-          <el-descriptions-item label="客户名" :span="2">{{reportClientName(row)||'-'}}</el-descriptions-item>
-          <el-descriptions-item label="任务类型" :span="2">{{(row.display_metadata?.report_types||[row.task_type]).map(value=>value.replaceAll('::',' / ')).join('、')}}</el-descriptions-item>
-          <el-descriptions-item label="具体任务" :span="2"><ScreenshotText :text="row.progress_content || '-'" /></el-descriptions-item>
-          <el-descriptions-item label="工作量">{{row.display_metadata?.quantity??'-'}} {{row.display_metadata?.quantity_unit_other||row.display_metadata?.quantity_unit||''}}</el-descriptions-item>
-          <el-descriptions-item label="耗时">{{durationLabel(row.duration_minutes)}}</el-descriptions-item>
-          <el-descriptions-item label="工作成果" :span="2"><ScreenshotText :text="row.result_content || '-'" /></el-descriptions-item>
-        </el-descriptions>
+        <header><strong>{{detailTitle}}</strong><el-button link @click="visible=false">关闭</el-button></header>
+        <section v-for="{item: task, number, categories, orderNo} in taskRecords" :key="number" class="report-task-record">
+          <strong v-if="number">第 {{ number }} 项</strong>
+          <el-descriptions :column="2" border size="small">
+            <el-descriptions-item label="项目 / 任务">{{task.task_name||'-'}}</el-descriptions-item>
+            <el-descriptions-item label="订单号"><ReportItemLink v-if="orderNo" :row="task" kind="project" :text="orderNo" /><span v-else>-</span></el-descriptions-item>
+            <el-descriptions-item label="客户名" :span="2">{{reportClientName(task)||'-'}}</el-descriptions-item>
+            <el-descriptions-item label="任务类型" :span="2">{{categories?.join('、') || (task.display_metadata?.report_types||[task.task_type]).map(value=>value.replaceAll('::',' / ')).join('、')}}</el-descriptions-item>
+            <el-descriptions-item label="具体任务" :span="2"><ScreenshotText :text="task.progress_content || '-'" /></el-descriptions-item>
+            <el-descriptions-item label="工作量">{{task.display_metadata?.quantity??'-'}} {{task.display_metadata?.quantity_unit_other||task.display_metadata?.quantity_unit||''}}</el-descriptions-item>
+            <el-descriptions-item label="耗时">{{durationLabel(task.duration_minutes)}}</el-descriptions-item>
+            <el-descriptions-item label="工作成果" :span="2"><ScreenshotText :text="task.result_content || '-'" /></el-descriptions-item>
+          </el-descriptions>
+        </section>
       </template>
       <template v-else>
         <AssociatedProjectDetailPanel v-if="target&&target.sourceType!=='consultation'" title="项目详情" :source-type="target.sourceType" :project-id="target.projectId" :state="state" @retry="load" @close="visible=false" @enter="enterProject" />
@@ -46,7 +49,8 @@ import TechnicalTaskReference from '@/components/common/TechnicalTaskReference.v
 const TranslationProjectWindow=defineAsyncComponent(()=>import('@/views/project/translation/ProjectDetails.vue'))
 const translationEditorId=ref(''),translationEditorZIndex=ref(2200)
 const AssociatedProjectDetailPanel=defineAsyncComponent(()=>import('@/components/project/AssociatedProjectDetailPanel.vue'))
-const props=defineProps({row:{type:Object,required:true},kind:{type:String,default:'project'},text:{type:String,required:true}})
+const props=defineProps({row:{type:Object,required:true},records:Array,detailTitle:{type:String,default:'任务详情'},kind:{type:String,default:'project'},text:{type:String,required:true}})
+const taskRecords=computed(()=>(props.records||[{item:props.row}]).map(record=>({ ...record, orderNo:reportProjectIdentity(record.item).orderNo })))
 const router=useRouter(),visible=ref(false),loading=ref(false),error=ref(''),zIndex=ref(2100),target=ref(null)
 const state=reactive({loading:false,detail:null,error:'',extras:{}})
 const popover=ref(),panel=ref()
@@ -60,7 +64,7 @@ let sequence=0,controller
 function raise(event){zIndex.value=chatOverlayZIndex(event.currentTarget)}
 function cancel(){sequence++;controller?.abort();loading.value=false}
 async function load(){
-  cancel();if(props.kind==='task'&&identity.value.sourceType!=='technical')return
+  cancel();if(props.kind==='task'&&(props.records||identity.value.sourceType!=='technical'))return
   const serial=sequence;controller=new AbortController();const signal=controller.signal
   loading.value=true;error.value='';target.value=null;Object.assign(state,{detail:null,error:'',extras:{}})
   try{
@@ -94,6 +98,9 @@ watch(()=>[props.row,identity.value.projectId,identity.value.orderNo,identity.va
 onBeforeUnmount(()=>{cancel();observer.disconnect()})
 </script>
 <style scoped>
+.report-task-record + .report-task-record{margin-top:16px}
+.report-task-record>strong{display:block;margin-bottom:6px}
+.report-item-link :deep(span){min-width:0;white-space:normal;overflow-wrap:anywhere}
 .report-item-link{white-space:pre-wrap;text-align:left;height:auto;line-height:1.5;max-width:100%;overflow-wrap:anywhere;user-select:text}.report-item-detail{max-height:min(560px,calc(100vh - 140px));overflow-y:auto;white-space:pre-wrap;overflow-wrap:anywhere}.report-item-detail header{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}
 </style>
 <style>.report-item-detail-popover{width:min(760px,calc(100vw - 32px))!important;max-width:calc(100vw - 32px)}</style>

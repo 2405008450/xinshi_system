@@ -8,13 +8,16 @@
       <div class="toolbar-primary">
         <div class="toolbar-status">
           <ReportSubmissionStatus :report="report" />
+          <el-popover title="填写说明" v-if="editable" trigger="click" placement="bottom-start" width="min(380px, calc(100vw - 32px))" persistent>
+            <template #reference><el-button link type="primary" size="small">填写说明</el-button></template>
+            <div class="report-writing-guide">
+              <div>直接填写单元格，按 Tab 切换。重复订单归入二级，系统记录为灰底只读。</div>
+              <div>报告归属所选日期，保存与提交时间另行记录。</div>
+              <div class="report-autosave-state" role="status">{{autosaveLabel}}</div>
+            </div>
+          </el-popover>
           <el-tag v-if="dirtyCount" size="small" :type="reportCloud.state==='synced'?'success':'warning'">{{reportCloud.state==='synced'?'草稿已自动保存':'编辑内容待同步'}}</el-tag>
         </div>
-        <span v-if="editable" class="sheet-tip">
-          <el-icon class="sheet-tip__icon"><InfoFilled /></el-icon>
-          直接填写单元格，Tab 切换；重复订单归入二级，系统记录为灰底只读。报告归属所选日期，保存与提交时间另行记录。
-        </span>
-        <span v-if="editable" class="report-autosave-state" role="status">{{autosaveLabel}}</span>
       </div>
       <div class="toolbar-actions">
         <el-button size="small" @click="helpVisible=true">帮助</el-button>
@@ -42,7 +45,7 @@
       </template>
     </el-alert>
     <CollapsibleHint v-if="amending"><el-alert  title="工作报告首次提交后，仅可再修改并提交一次。请核对本次修改内容后再提交。" type="info" :closable="false" /></CollapsibleHint>
-    <div v-if="editable" class="report-autosave-state" role="status">{{autosaveLabel}}</div><el-alert v-if="localDraftError||reportCloud.error" :title="localDraftError||reportCloud.error" type="warning" :closable="false" />
+    <el-alert v-if="localDraftError||reportCloud.error" :title="localDraftError||reportCloud.error" type="warning" :closable="false" />
     <el-button v-if="editable && reportCloud.state==='conflict'" type="warning" :loading="saving" :disabled="loading" @click="handleConflictRecovery">处理草稿冲突</el-button>
     <el-button v-if="conflictBackup" link @click="downloadConflictBackup">下载冲突前备份</el-button>
     <el-alert v-if="submitNotice" :title="submitNotice" :type="submitNoticeType" show-icon :closable="false" class="report-submit-notice" />
@@ -747,13 +750,13 @@ defineExpose({prepareClose(){if(saving.value||validating.value)return false;cach
 </script>
 
 <style scoped>
-.report-identity{display:flex;flex-wrap:wrap;gap:10px 20px;align-items:center;padding:6px 0 10px}.report-date{display:flex;align-items:center;flex-wrap:wrap;gap:8px}.report-date :deep(.el-date-editor){width:150px}.report-departments{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.daily-report-panel{min-width:0}.report-toolbar{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:6px}.toolbar-primary{display:flex;align-items:center;gap:10px;flex:1;min-width:0;flex-wrap:wrap}.toolbar-status,.toolbar-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.toolbar-actions{justify-content:flex-end;flex-shrink:0}.sheet-tip{display:inline-flex;align-items:center;gap:4px;font-size:12px;line-height:1.4;color:var(--el-color-info)}.sheet-tip__icon{flex-shrink:0;font-size:14px}.supplement-section{margin-top:8px;border:1px solid var(--el-border-color-lighter);border-radius:6px;background:var(--el-bg-color);overflow:hidden}.supplement-trigger{display:flex;align-items:center;width:100%;min-height:38px;padding:7px 12px;border:0;background:var(--el-fill-color-light);color:var(--el-text-color-primary);cursor:pointer;text-align:left}.supplement-trigger:hover{background:var(--el-fill-color)}.supplement-trigger:focus-visible{outline:2px solid var(--el-color-primary);outline-offset:-2px}.supplement-trigger__title{font-size:14px;font-weight:600}.supplement-trigger__status{margin-left:8px;padding:1px 7px;border-radius:10px;background:var(--el-color-primary-light-9);color:var(--el-color-primary);font-size:12px}.supplement-trigger__hint{margin-left:auto;color:var(--el-text-color-secondary);font-size:12px}.supplement-trigger__arrow{margin-left:6px;transition:transform .2s}.supplement-trigger__arrow.is-expanded{transform:rotate(180deg)}.supplement-form{padding:10px 12px 12px}.supplement-form :deep(.el-form-item){margin-bottom:0}
+.report-identity{display:flex;flex-wrap:wrap;gap:10px 20px;align-items:center;padding:6px 0 10px}.report-date{display:flex;align-items:center;flex-wrap:wrap;gap:8px}.report-date :deep(.el-date-editor){width:150px}.report-departments{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.daily-report-panel{min-width:0}.report-toolbar{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:6px}.toolbar-primary{display:flex;align-items:center;gap:10px;flex:1;min-width:0;flex-wrap:wrap}.toolbar-status,.toolbar-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.toolbar-actions{justify-content:flex-end;flex-shrink:0}.sheet-tip{display:inline-flex;align-items:center;gap:4px;font-size:12px;line-height:1.4;color:var(--el-color-info)}.supplement-section{margin-top:8px;border:1px solid var(--el-border-color-lighter);border-radius:6px;background:var(--el-bg-color);overflow:hidden}.supplement-trigger{display:flex;align-items:center;width:100%;min-height:38px;padding:7px 12px;border:0;background:var(--el-fill-color-light);color:var(--el-text-color-primary);cursor:pointer;text-align:left}.supplement-trigger:hover{background:var(--el-fill-color)}.supplement-trigger:focus-visible{outline:2px solid var(--el-color-primary);outline-offset:-2px}.supplement-trigger__title{font-size:14px;font-weight:600}.supplement-trigger__status{margin-left:8px;padding:1px 7px;border-radius:10px;background:var(--el-color-primary-light-9);color:var(--el-color-primary);font-size:12px}.supplement-trigger__hint{margin-left:auto;color:var(--el-text-color-secondary);font-size:12px}.supplement-trigger__arrow{margin-left:6px;transition:transform .2s}.supplement-trigger__arrow.is-expanded{transform:rotate(180deg)}.supplement-form{padding:10px 12px 12px}.supplement-form :deep(.el-form-item){margin-bottom:0}
 @media(max-width:768px){.report-toolbar{align-items:flex-start;flex-direction:column}.toolbar-primary{width:100%}.toolbar-actions{width:100%;justify-content:flex-start}}
 </style>
 
 <style scoped>.report-feedback-section{margin-top:20px;padding:16px;border:1px solid #dbe3ec;border-radius:8px}</style>
 
-<style scoped>.report-autosave-state{font-size:12px;color:#64748b;white-space:nowrap}</style>
+<style scoped>.report-writing-guide{display:grid;gap:8px;line-height:1.6;white-space:normal}.report-autosave-state{font-size:13px;color:#475569;border-top:1px solid var(--el-border-color-lighter);padding-top:8px}</style>
 <style scoped>.unfinished-content{padding:12px}.unfinished-content>.sheet-tip{margin-bottom:10px}</style>
 
 <style scoped>.report-dinner-with-status{display:flex;flex-direction:column;gap:10px;min-height:100%;height:100%;box-sizing:border-box}.report-submission-corner{display:flex;justify-content:flex-end;margin-top:auto;padding-top:4px}</style>
