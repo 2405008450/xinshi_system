@@ -35,7 +35,7 @@
       <div><small>保存后同步至客户关联订单。订单差异按单号和版本记录在下方。</small></div>
     </div>
     </template>
-    <details v-if="clientId" @toggle="historyOpen=$event.target.open;historyOpen && loadHistory()">
+    <details v-if="clientId" @toggle="historyOpen=$event.target.open;historyOpen && !historyLoading && !historyReady && loadHistory()">
       <summary>{{ historyOnly?'笔译':'' }}单据需求与结算模式修改记录</summary>
       <el-alert v-if="historyError" :title="historyError" type="error" :closable="false" />
       <el-table v-loading="historyLoading" :data="history.items" empty-text="暂无修改记录">
@@ -68,13 +68,19 @@ const historyFields={statement_default:'对账单',quotation_required:'报价单
 const historyLabels={required:'需',not_required:'无需',true:'需',false:'无需',...settlementModeLabels}
 const historyValue=value=>historyLabels[value]||'未设置'
 let historySequence=0
+const historyReady=ref(false)
+function invalidateHistory(){
+  historyReady.value=false
+  if(historyOpen.value)void loadHistory()
+}
 async function loadHistory(){
   const current=++historySequence,id=props.clientId
+  historyReady.value=false
   historyLoading.value=true
   historyError.value=''
   try{
     const data=await getStatementPreferenceHistory(id,historyPage.value,listPageSize.value)
-    if(current===historySequence&&id===props.clientId)history.value=data
+    if(current===historySequence&&id===props.clientId){history.value=data;historyReady.value=true}
   }catch(e){
     if(current===historySequence&&id===props.clientId)historyError.value=getLocalizedErrorMessage(e,'修改记录加载失败')
   }finally{if(current===historySequence)historyLoading.value=false}
@@ -109,19 +115,28 @@ async function persist(patch){
       preference.value=data
       notifyInvoiceParties({kind:'customer-statement-settings',clientId:String(id)})
       historyPage.value=1
-      if(historyOpen.value)void loadHistory()
+      invalidateHistory()
       window.dispatchEvent(new CustomEvent('customer-statement-preference-saved',{detail:{clientId:id}}))
     }
   }catch(e){
     if(seq===sequence)error.value=getLocalizedErrorMessage(e,'客户财务设置保存失败，请重新加载')
   }finally{if(seq===sequence)saving.value=false}
 }
-watch(()=>props.clientId,load,{immediate:true})
+watch(()=>props.clientId,id=>{
+  historySequence++
+  historyReady.value=false
+  historyLoading.value=false
+  historyPage.value=1
+  history.value={items:[],total:0}
+  historyError.value=''
+  if(id&&historyOpen.value)void loadHistory()
+  void load()
+},{immediate:true})
 function refreshAfterProjectSync(event){
-  if(event.detail?.clientId===props.clientId&&!saving.value){void load();if(historyOpen.value)void loadHistory()}
+  if(event.detail?.clientId===props.clientId&&!saving.value){void load();invalidateHistory()}
 }
 function refreshOrderHistory(event){
-  if(historyOpen.value&&event.detail?.clientId===String(props.clientId))void loadHistory()
+  if(event.detail?.clientId===String(props.clientId))invalidateHistory()
 }
 function automaticSettings(event){if(['translation-finance','customer-statement-settings','statement-subject'].includes(event.detail?.kind))refreshAfterProjectSync(event)}
 connectInvoiceParties()

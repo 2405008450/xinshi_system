@@ -501,8 +501,8 @@
           </PaymentRegistrationFields>
           </div>
           </el-tab-pane>
-          <el-tab-pane v-if="hasSettlementTab && !settlementChild" :label="settlementModeLabels[editor.paymentMethod]" name="merged">
-        <section v-if="showMergedSettlement" v-loading="paymentSummaryLoading" class="finance-pricing-region finance-order-summary" data-dialog-field-search-group>
+          <el-tab-pane v-if="hasSettlementTab && !settlementChild" :label="settlementModeLabels[editor.paymentMethod]" name="merged" lazy>
+        <section v-loading="paymentSummaryLoading" class="finance-pricing-region finance-order-summary" data-dialog-field-search-group>
             <h3 class="finance-pricing-region-title" data-dialog-field-search-group-title>{{ editor.paymentMethod==='sub_client'?'子客户·费用汇总':'多订单·费用汇总' }}</h3>
             <el-alert v-if="paymentSummaryError" :title="paymentSummaryError" type="warning" :closable="false">
               <el-button link @click="loadPaymentSummary">重新加载</el-button>
@@ -553,10 +553,10 @@
               </MergedReviewPreview>
             </el-alert>
             <el-alert v-if="mergedEditError" type="error" :title="mergedEditError" :closable="false" />
-            <details v-if="!paymentSummaryError" class="finance-merged-details">
-              <summary>合并结算订单明细（{{ mergedReviewRows.length }}）</summary>
+            <MergedOrderDetails v-if="!paymentSummaryError" :key="editor.id + editor.paymentMethod"
+              :orders="mergedReviewRows" class="finance-merged-details" v-slot="{ rows: visibleOrders }">
               <small v-if="canWrite && !localTarget" class="finance-help">下拉选项更改后立即保存；汇总订单的计费口径随子订单更新。</small>
-            <el-table :data="mergedReviewRows" row-key="id" border max-height="360"
+            <el-table :data="visibleOrders" row-key="id" border max-height="360"
               class="finance-merged-orders" aria-label="合并结算订单">
               <el-table-column prop="orderNo" label="订单号" min-width="145">
                 <template #default="{row}">{{row.orderNo}}<FinancePageSplitHint :row="row" /></template>
@@ -594,10 +594,10 @@
                 <template #default="{row}">{{row.id!==row.rootId||row.paymentStatus==='unpaid'||row.paymentActualTotal==null?'—':row.paymentReceivedTotals?Object.entries(row.paymentReceivedTotals).map(([code,value])=>code+' '+formatFinanceAmount(value,'translation',2,'-','total',row.clientId||editor.clientId)).join(' / '):`${row.paymentCurrency} ${formatFinanceAmount(row.paymentActualTotal,'translation',2,'-','total',row.clientId||editor.clientId)}`}}</template>
               </el-table-column>
             </el-table>
-            </details>
+            </MergedOrderDetails>
           </section>
           <PaymentRegistrationFields :client-id="editor.clientId"
-            v-if="showMergedSettlement && paymentSummary && !paymentSummaryLoading && !paymentSummaryError"
+            v-if="paymentSummary && !paymentSummaryLoading && !paymentSummaryError"
             :key="`${editor.id}:${editorVisible}`"
             class="finance-pricing-region"
             :section-prefix="editor.paymentMethod==='sub_client'?'子客户 · ':'多订单 · '"
@@ -650,6 +650,7 @@ import FinanceWindowManagers from '@/components/common/FinanceWindowManagers.vue
 import {parseTranslationServiceContent} from '@/utils/translationServiceContent'
 import FinanceAmountCell from '@/components/common/FinanceAmountCell.vue'
 import DeferredFinanceSelect from '@/components/common/DeferredFinanceSelect.vue'
+import MergedOrderDetails from '@/components/common/MergedOrderDetails.vue'
 import MergedReviewPreview from '@/components/common/MergedReviewPreview.vue'
 import FinanceManagerRolesCell from '@/components/common/FinanceManagerRolesCell.vue'
 import {financeManagerRoleText} from '@/utils/financeManagerRoles'
@@ -697,6 +698,8 @@ import {requestPricingModeSwitch} from '@/utils/pricingModeSwitch'
 import {billingTaxLabel,effectiveBillingTaxMode,hasFixedFeeAmount} from '@/utils/billingTaxMode'
 import {saveCustomerFinanceTable} from '@/api/translationCustomerFinance'
 import {useFinanceTableEditing} from '@/composables/useFinanceTableEditing'
+import {createFinanceOrderViews} from '@/utils/financeOrderViews'
+import {onPageInvalidated} from '@/utils/sharedPageReads'
 import {financeDisplayIndexes,financeOrderPageRows,financeParentOrderRows,indexFinanceClientOrders,sliceFinanceClientOrders} from '@/utils/financeClientOrderPagination'
 import TableExpandButton from '@/components/common/TableExpandButton.vue'
 import WordCountMatrixPopover from '@/components/common/WordCountMatrixPopover.vue'
@@ -1010,6 +1013,16 @@ const tableEditing=useFinanceTableEditing(onTablePriceSaved)
 watch(rows,values=>tableEditing.syncRows(values),{flush:'sync'})
 const clientGroups=ref([]),groupOrderTotal=ref(0),collapsedClients=ref([]),childPagination=ref(false)
 const orderDisplayOffset = ref(0)
+const orderViews=createFinanceOrderViews()
+const stopViewInvalidation=onPageInvalidated(orderViews.reset)
+window.addEventListener('finance-page-invalidated',orderViews.reset)
+document.addEventListener('visibilitychange',orderViews.reset)
+onBeforeUnmount(()=>{
+  stopViewInvalidation()
+  window.removeEventListener('finance-page-invalidated',orderViews.reset)
+  document.removeEventListener('visibilitychange',orderViews.reset)
+  orderViews.reset()
+})
 const childOrdersExpanded=ref(false)
 const orderExpansionOverrides=ref(new Set())
 const isOrderExpanded=id=>childOrdersExpanded.value!==orderExpansionOverrides.value.has(id)
@@ -1282,7 +1295,6 @@ async function loadRows(options={}){
   // 列表查询只读取数据；编辑草稿由各单元格自己的保存动作提交。
   const current=++sequence;controller?.abort();controller=new AbortController();if(!options?.fromTable)loading.value=true;error.value='';loadedSelectionQuery=null
   overviewRows.value=null
-  if(props.progressive)resetSubtotals()
   try{
     const params=financeParams()
     const paginateChildren=(childOrdersExpanded.value||orderExpansionOverrides.value.size>0)&&!props.statementClientView&&filters.clientOrderCount!=='multiple'
@@ -1291,13 +1303,15 @@ async function loadRows(options={}){
       expand_all_orders:paginateChildren?childOrdersExpanded.value:undefined,
       order_expansion_ids:paginateChildren?[...orderExpansionOverrides.value]:undefined,
       skip:(page.value-1)*listPageSize.value,limit:listPageSize.value}
+    const view=props.progressive?orderViews.begin(query,!!options?.switchOrders):null
+    if(props.progressive&&!view.same)resetSubtotals()
     // 与详情并行，只预览可直接在 SQL 中确定的母单。详情先到或查询失效时丢弃预览。
-    if(props.progressive&&!options?.fromTable&&!paginateChildren&&canPreviewParents(params)){
+    if(props.progressive&&!view.data&&!options?.fromTable&&!paginateChildren&&canPreviewParents(params)){
       void getCustomerFinancePage({...query,load_stage:'overview'},{signal}).then(result=>{
         if(current===sequence&&!signal.aborted&&loading.value&&result.items?.length)overviewRows.value=result.items
       }).catch(()=>{ /* 预览失败时仍以完整查询为准。 */ })
     }
-    const data = await readCertificateRows(async () => {
+    const data = view?.data ?? await readCertificateRows(async () => {
       const result=await getCustomerFinancePage(props.progressive?{...query,load_stage:'details'}:query,{signal})
       for (const root of result.items || []) {
         if (signal.aborted || current !== sequence) break
@@ -1313,12 +1327,13 @@ async function loadRows(options={}){
       for (const root of data.items || []) if (isCertificateClient(root)) {
         for (const row of certificateOrders(root)) if ('certificateCategory' in row) delete row.certificateReadState
       }
+      view?.save(data)
       loadedSelectionQuery=JSON.parse(JSON.stringify(params))
       overviewRows.value=null
       appliedBillingMonth.value=params.billing_month||''
       childPagination.value=data.paginationUnit==='child_orders'
       orderDisplayOffset.value=data.displayOffset ?? 0
-      rows.value=data.items||[];subtotals.value=data.clientSubtotals||[];total.value=data.total||0;clientGroups.value=data.clientGroups||[];groupOrderTotal.value=data.orderTotal||0
+      rows.value=data.items||[];if(!view?.same)subtotals.value=data.clientSubtotals||[];total.value=data.total||0;clientGroups.value=data.clientGroups||[];groupOrderTotal.value=data.orderTotal||0
       if(props.progressive){
         subtotalQuery=JSON.parse(JSON.stringify(query))
         void loadSubtotals()
@@ -1343,13 +1358,18 @@ async function toggleChildOrders(){
   if(!await tableEditing.flush())return
   childOrdersExpanded.value=!childOrdersExpanded.value
   orderExpansionOverrides.value.clear()
-  search()
+  clearTimeout(timer)
+  page.value=1
+  clientOrderPages.value={}
+  if(props.progressive&&filters.clientOrderCount==='multiple'&&loadedSelectionQuery&&
+     JSON.stringify(loadedSelectionQuery)===JSON.stringify(financeParams())&&rows.value.length&&total.value<=listPageSize.value)return
+  await load({switchOrders:true})
 }
 async function toggleOrderExpansion(id){
   if(loading.value||editorLoading.value||!await tableEditing.flush())return
   const overrides=orderExpansionOverrides.value
   if(!overrides.delete(id))overrides.add(id)
-  if(filters.clientOrderCount!=='multiple')await load({skipFlush:true})
+  if(filters.clientOrderCount!=='multiple')await load({skipFlush:true,switchOrders:true})
 }
 function sortFinanceRows(change){
   financeSort.value=customerFinanceSort(change)
@@ -2750,7 +2770,7 @@ async function onLinkedPaymentSaved(result){
 watch(()=>JSON.stringify([filters.projectStatus,props.initialMonth,props.previewMonths,props.previewMode,props.managerQuery]),()=>{projectPreview.value=null})
 watch(projectPreview,value=>{if(!value)emit('statement-preview-change',null)},{flush:'sync'})
 let preservePreviewRefresh=false
-watch(rows,(value,old)=>{if(!preservePreviewRefresh&&JSON.stringify(value)!==JSON.stringify(old))projectPreview.value=null},{flush:'sync'})
+watch(rows,(value,old)=>{if(projectPreview.value&&!preservePreviewRefresh&&JSON.stringify(value)!==JSON.stringify(old))projectPreview.value=null},{flush:'sync'})
 watch([statementSelected,rows],()=>{if(props.statementClientView)emit('statement-selection-change')},{flush:'post'})
 watch(()=>props.clientIds.join(','),()=>{if(props.statementClientView)search()})
 const clientSummary = computed(() => ({
@@ -2907,7 +2927,6 @@ usePrimaryManagerRefresh(search,()=>!props.editorOnly)
 .finance-merged-summary-actions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin-left:auto}
 .finance-merged-summary-actions .el-button{margin-left:0}
 .finance-merged-details{margin-top:12px}
-.finance-merged-details summary{cursor:pointer;padding:8px 0;font-weight:600;color:var(--el-color-primary)}
 .finance-merged-details .finance-merged-orders{margin-bottom:0}
 .finance-merged-total :deep(.el-form-item__label),.finance-merged-total :deep(.el-textarea__inner){font-weight:700}
 .finance-merged-difference :deep(.el-select__wrapper){box-shadow:0 0 0 1px var(--el-color-warning) inset}

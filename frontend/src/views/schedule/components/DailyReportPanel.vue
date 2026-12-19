@@ -50,7 +50,7 @@
     <el-button v-if="conflictBackup" link @click="downloadConflictBackup">下载冲突前备份</el-button>
     <el-alert v-if="submitNotice" :title="submitNotice" :type="submitNoticeType" show-icon :closable="false" class="report-submit-notice" />
     <ReportDailyNotices :idle-minutes="report.idle_minutes" :has-lunch-work="hasLunchWork" />
-    <DailyReportEditor ref="sheetRef" :region-date="reportDate" :expanded-regions="expandedRegions" :region-status="regionStatus" :rows="report.items" :editable="editable && !saving" :loading="loading" :history="taskHistory" :categories="editorContext.work_categories" :common-types="editorContext.common_types||[]" @common-change="editorContext.common_types=$event" :layout-department="editorContext.is_layout_department" :task-presets="editorContext.layout_task_presets" :can-add-project-category="editorContext.can_add_project_category" :category-storage-ready="editorContext.category_storage_ready" @categories-change="Object.assign(editorContext,$event)" @dirty-change="onEditorChange" allow-copy-unfinished @copy-unfinished="copyUnfinished" @remember="rememberTask">
+    <DailyReportEditor ref="sheetRef" :initial-row-count="3" :region-date="reportDate" :expanded-regions="expandedRegions" :region-status="regionStatus" :rows="report.items" :editable="editable && !saving" :loading="loading" :history="taskHistory" :categories="editorContext.work_categories" :common-types="editorContext.common_types||[]" @common-change="editorContext.common_types=$event" :layout-department="editorContext.is_layout_department" :task-presets="editorContext.layout_task_presets" :can-add-project-category="editorContext.can_add_project_category" :category-storage-ready="editorContext.category_storage_ready" @categories-change="Object.assign(editorContext,$event)" @dirty-change="onEditorChange" allow-copy-unfinished @copy-unfinished="copyUnfinished" @remember="rememberTask">
       <template #idle><ReportIdleTime ref="idleTimeRef" :report-date="reportDate" v-model:minutes="report.idle_minutes" v-model:confirmed="report.idle_declaration_confirmed" :declaration-text="report.idle_declaration_text||''" :editable="editable&&!saving" :before-open="validateTaskSheet" @change="confirmIdle" /></template>
       <template #work-time-leave><ReportWorkTimeLeave ref="workTimeLeaveRef" v-model="report.work_time_leave" :editable="editable&&!saving" @change="onIdleChange" /></template>
       <template #meal-record><div class="report-dinner-with-status"><ReportDinner ref="dinnerRef" v-model="report.dinner" :editable="editable&&!saving" @change="onIdleChange" /><div class="report-submission-corner"><ReportSubmissionStatus :report="report" /></div></div></template>
@@ -463,14 +463,14 @@ watch([() => props.annotationProject, () => props.reportDate, loadedDate, loadin
   handledAnnotationProject = project
   const rows = sheetRef.value.getRows()
   if(project.technicalTask || project.conversationName){
-    // 空报告的编辑器自带一行占位，自动带入时复用它的位置。
-    if(rows.length===1 && isEmptyReportRow(rows[0]))rows.pop()
-    rows.push(project.technicalTask ? technicalChatReportRow(project.technicalTask) : conversationReportRow(project))
+    // 空报告从首行带入，保留其余空行供继续填写。
+    const targetIndex=rows.every(isEmptyReportRow) ? 0 : rows.length
+    rows[targetIndex]=project.technicalTask ? technicalChatReportRow(project.technicalTask) : conversationReportRow(project)
     report.items=rows
     await nextTick()
     onEditorChange(Math.max(1,dirtyCount.value))
     emit('annotation-project-applied',project.technicalTask?.id || 'conversation')
-    await sheetRef.value?.focusReportRow(rows.length-1,'textarea[aria-label$="具体任务"]')
+    await sheetRef.value?.focusReportRow(targetIndex,'textarea[aria-label$="具体任务"]')
     return
   }
   const type = project.type || 'annotation'

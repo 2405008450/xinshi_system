@@ -497,7 +497,7 @@
           </el-tab-pane>
 
           <!-- Tab 4: 操作与审计时间轴 -->
-          <el-tab-pane label="操作与审计日志" name="logs">
+          <el-tab-pane label="操作与审计日志" name="logs" lazy>
             <div class="audit-list">
               <div v-for="log in detail.action_logs || []" :key="log.id" class="audit-card">
                 <div class="audit-card__head">

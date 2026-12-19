@@ -123,7 +123,7 @@
               </div>
             </el-tab-pane>
 
-            <el-tab-pane :label="`公司请假（未来30天 · ${leaveRecords.length}）`" name="leave">
+            <el-tab-pane :label="`公司请假（未来30天 · ${leaveRecords.length}）`" name="leave" lazy>
               <el-table
                 v-if="leaveRecords.length"
                 :data="leaveRecords"

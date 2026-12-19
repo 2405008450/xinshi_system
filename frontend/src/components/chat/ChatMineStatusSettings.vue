@@ -8,6 +8,7 @@
       </label>
       <p>默认开启。在“会话分组与日期文件夹”中隐藏分组后，近期群聊和全部群聊也会隐藏该分组下的会话。关闭后仅隐藏分组。</p>
       <strong>我的项目 · 默认状态</strong>
+      <el-button v-if="!loading&&!failed" link @click="load">刷新项目类型</el-button>
       <p v-if="loading">正在读取项目类型…</p>
       <p v-else-if="failed">项目类型加载失败 <el-button link @click="load">重试</el-button></p>
       <template v-else-if="modules.length">
@@ -28,7 +29,7 @@ import ChatMineStatusFilters from './ChatMineStatusFilters.vue'
 
 const { mineStatuses, syncHiddenGroups } = useChatFolderPreferences()
 const expanded = ref(false), modules = ref([]), loading = ref(false), failed = ref(false)
-let controller
+let controller, loaded = false
 async function load() {
   controller?.abort()
   const current = new AbortController()
@@ -39,14 +40,14 @@ async function load() {
     const data = await chatRequest('sessions/history', {
       params: { mine: true, groups_only: true, limit: 1 }, signal: current.signal,
     })
-    if (!current.signal.aborted) modules.value = data.mineModules || []
+    if (!current.signal.aborted) { modules.value = data.mineModules || []; loaded = true }
   } catch {
     if (!current.signal.aborted) failed.value = true
   } finally {
     if (controller === current) loading.value = false
   }
 }
-watch(expanded, open => open ? load() : controller?.abort())
+watch(expanded, open => { if (open && !loaded) void load() })
 onBeforeUnmount(() => controller?.abort())
 </script>
 <style scoped>

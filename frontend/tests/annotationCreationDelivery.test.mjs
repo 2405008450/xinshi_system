@@ -12,7 +12,7 @@ function scenario({edit=false,choice=true}={}){
   const created=[],updated=[],sent=[]
   const ref=value=>({value})
   const context={
-    nextTick:async()=>{},editorTab:ref('form'),submitLoading:ref(false),submitLocked:false,
+    nextTick:async()=>{},editorTab:ref('form'),contractBusy:ref(false),submitLoading:ref(false),submitLocked:false,
     form:{id:edit?'existing':'',projectName:'测试项目',priceItems:[]},
     formRef:ref({validate:async()=>true,applyServerErrors:error=>{throw error}}),
     materialEditorRef:ref({validate:()=>true,changes:()=>({}),saved(){}}),

@@ -33,10 +33,13 @@ def totals_for_reports(db, reports):
         DailyReport.report_date >= min(starts), DailyReport.report_date <= max(ends),
     ).all()
     totals = defaultdict(int)
+    declared_days = defaultdict(int)
     for user_id, day, minutes in records:
         for period in ('week', 'month'):
             start, _ = period_bounds(day, period)
-            totals[user_id, period, start] += minutes
+            key = user_id, period, start
+            totals[key] += minutes
+            declared_days[key] += 1
     result = {}
     for report in reports:
         entry = {}
@@ -44,6 +47,7 @@ def totals_for_reports(db, reports):
             start, end = period_bounds(report.report_date, period)
             key = report.user_id, period, start
             entry[period + '_idle_minutes'] = totals.get(key)
+            entry[period + '_average_idle_minutes'] = totals[key] / declared_days[key] if key in totals else None
             entry[period + '_date_from'] = start
             entry[period + '_date_to'] = end
         result[report.id] = entry

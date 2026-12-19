@@ -52,7 +52,8 @@ export const incomingPaymentsHelp={
     '公司账户查户名、交易时间、应收金额和付款计划。展开可查看全称或前缀命中哪家客户、哪些结算单元符合交易时间、款项对应哪一期，以及是否已有收款。重名、二级子客户或识别有冲突时，先人工核实。',
     '中行、招行、农行、支付宝和个人微信先按户名核对应收。未找到可自动登记的应收时，再按渠道规则核对已有的付款登记。工行和店铺公司微信按截图金额与付款登记核对。若某一步未执行，展开后可查看原因。',
     '“未匹配结算单元”表示没有确定对应的应收款。“没有同金额的付款登记”表示该付款方式、币种有登记，但没有同额记录。此时仍应单独看第二行的客户名结果。标有“当前档案”的旧流水只补查户名，不重新入账。',
-    '展开“进账截图”，拖入或粘贴截图。系统自动保存截图和备注，还原原表，同批截图全部提取成功后自动存档。收起分区不会中断上传或提取。读取期间可查看当前阶段、已用时间和预计剩余时间。预计时间会随排队和识别进度变化，完成后以本次实际耗时为准。失败时按提示重新读取已保存的截图。',
+    '展开“进账截图”，每次只拖入、粘贴或导入一张。系统只提取刚上传的截图，成功后自动存档。收起分区不会中断上传或提取。请等当前上传或提取结束再操作下一张，其他账户的截图不会排队。备注自动保存，修改备注、展开账户或关闭窗口都不会触发提取。',
+    '账户内的“再次提取”只处理本账户最近一张有效存档。要重读更早的截图，先点“历史记录”，找到对应原图再点该条的“再次提取”。遇到异常先查看已保存的结果，核对账户和截图后再重试。',
     '截图框下方有“历史记录”和“再次提取”。“再次提取”直接读取旁边标明时间和文件编号的最近一份有效存档。删除这份文件后，按钮自动改为读取上一份仍在的存档。没有可用存档时按钮不可用。',
     '在“进账截图与原表还原”右上角搜索本次还原的表格。用空格分隔多个词，例如“广州 358”，可查到同一行内同时含有这两个词的记录。搜索后保留原图和原行号，点击“显示全部”恢复整表。',
     '广发流水按表头和分隔线定位户名。末行截图缺少底边时，系统会尝试利用两侧边线复读。若姓名本身被截断，请补传完整原图。补字后，在原表点“户名已复读，查看初次识别”可对照原文。若提示复读结果不一致，请对照原图人工核实。旧截图漏字时，在“历史记录”中选择对应文件并点击“再次提取”，系统会重新识别并匹配。“再次核对”沿用已提取的文字。',
@@ -204,7 +205,7 @@ export const incomingQueryHelp={
     '对照原图检查红字。交易时间可能只识别出部分年月日或时分秒，未显示的部分不要自行补齐。核对金额时留意千分位、小数点，以及支付金额与用户实付金额是否一致。',
     '出现“再次提取结果冲突”时点击“查看冲突对比”。左侧保留原核对记录，右侧显示本次提取，红色指出差异。先查原图、流水号和原匹配说明，避免将同一笔再次登记。',
     '在“高级筛选”中按存疑确认结果、负责人填写状态或最终确认填写人查记录。多人协作可选“多人待确认”或“多人已填写”。“清空高级条件”保留外面的筛选。'
-  ],images:[lateShot('eve-live','查最新匹配情况和补发通知是两个独立操作'),lateShot('eve-batch','按银行查找提取批次，继续加载更早记录'),lateShot('eve-compare','对照原记录与重新提取的金额'),lateShot('eve-advanced','筛选负责人填写状态、填写人和付款阶段')]
+  ],images:[lateShot('dec19-bank','单张截图导入、历史记录和当前账户再次提取'),lateShot('eve-live','查最新匹配情况和补发通知是两个独立操作'),lateShot('eve-batch','按银行查找提取批次，继续加载更早记录'),lateShot('eve-compare','对照原记录与重新提取的金额'),lateShot('eve-advanced','筛选负责人填写状态、填写人和付款阶段')]
 }
 export const incomingAssignmentHelp={
   id:'incoming-assignment-dec19',group:'查账追账',title:'我的待核流水、通知回执与旧项目登记',
@@ -225,10 +226,24 @@ export const incomingThreadHelp={
     '点击“@多人并发通知”选择人员，输入内容后点击“回复并通知”并核对人数。只讨论可点“发送回复”。讨论结束后由最终负责人回到待核列表确认负责，聊天回复不会完成入账。'
   ],images:[lateShot('eve-start','选择主负责人并核对入群提示'),lateShot('eve-threads','搜索进账子会话并筛选回复状态'),lateShot('eve-pane','展开一笔流水，核对被提及的消息并选择通知对象')]
 }
-export const financeDec17Sections=[statementLayoutHelp,incomingPaymentsHelp,incomingMatchingHelp,incomingQueryHelp,incomingAssignmentHelp,incomingThreadHelp,settlementAmountsHelp,statementInvoiceEntryHelp,invoiceRecipientsHelp,financeNoticesHelp]
+export const financeLoadingHelp={
+  id:'finance-loading-dec19',group:'价格与付款',title:'笔译财务分步加载与合并结算翻页',
+  steps:[
+    '打开笔译财务主表后，可先按订单号、客户简称、项目名称、状态和翻译方向辨认订单。显示“加载中…”时，工作量、价格、付款状态及总数仍在读取，请等明细出现再核对。若显示“待重试”，点错误提示下的“重试”。',
+    '点击“展开子订单”查看下级订单，点“折叠子订单”回到母订单。同一窗口切换时可复用刚查看的数据。要重新读取，请点“查询”。点击“客户金额小计”才汇总当前筛选范围，汇总时不重复累加下级金额。',
+    '在笔译或口译的“价格与付款”中，切到适用的合并结算页签，点击“合并结算订单明细”展开。超过 10 条可在底部点页码或选择每页 10、20、50 条。笔译按母订单翻页，子订单跟随母订单。',
+    '换页只改变可见明细。费用汇总、付款和保存校验仍覆盖全部订单。图中共有 13 条，第 2 页显示最后 3 条。'
+  ],images:[lateShot('dec19-loading','先看订单信息，等待计价和付款数据'),lateShot('dec19-retry','明细读取失败时点击重试'),lateShot('dec19-merged','展开合并结算订单明细并查看底部分页'),lateShot('dec19-page','点击第 2 页核对剩余订单')]
+}
+export const financeDec17Sections=[financeLoadingHelp,statementLayoutHelp,incomingPaymentsHelp,incomingMatchingHelp,incomingQueryHelp,incomingAssignmentHelp,incomingThreadHelp,settlementAmountsHelp,statementInvoiceEntryHelp,invoiceRecipientsHelp,financeNoticesHelp]
 export function dec17ModuleHelp(path='',title=''){
   const scope=path+' '+title
   return [
+    ...(/mail-settings|邮件设置/.test(scope)?[{
+      id:'mail-reload-dec19',group:'邮件设置',title:'收件策略加载失败时重新加载',
+      steps:['切换“邮件组”“项目默认收件组”或“工作报告收件策略”查看对应设置。收件策略在打开页签时读取。','若出现加载失败提示，点击该页签内的“重新加载”。等设置显示后再核对收件人，避免把未加载的策略当成空配置。'],
+      images:[lateShot('dec19-mail','在工作报告收件策略内重新加载')]
+    }]:[]),
     ...(/finance|invoice|statement|财务|对账单/.test(scope)?financeDec17Sections:[]),
     ...(/translation|interpretation|annotation|recruitment|笔译|口译|标注|招聘/.test(scope)?[settlementAmountsHelp]:[]),
     ...(/translation|笔译|clients|客户管理/.test(scope)?[certificateRulesHelp,certificateRecheckHelp]:[]),

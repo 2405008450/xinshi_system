@@ -2,7 +2,7 @@
   <div class="report-editor-shell">
     <div v-if="!unfinished&&!planning&&!singleTask" :key="regionDate" :class="$slots['meal-record']?'report-meal-regions':'report-lunch-region'">
     <details v-if="$slots.idle" class="report-meal-region" :open="expandedRegions.includes('idle')">
-      <summary>休息时间 · {{regionStatus.idle}}</summary>
+      <summary :class="{'required-region':editable}">休息时间 · {{regionStatus.idle}}</summary>
       <slot name="idle" />
     </details>
     <component :is="$slots['meal-record']?'details':'div'" ref="lunchRegion" :class="{'report-meal-region':!!$slots['meal-record']}" :open="expandedRegions.includes('lunch')">
@@ -18,7 +18,7 @@
     </div>
     </component>
     <details v-if="$slots['meal-record']" class="report-meal-region report-dinner-region" :open="expandedRegions.includes('dinner')">
-      <summary>晚餐 · {{regionStatus.dinner}}</summary>
+      <summary :class="{'required-region':editable}">晚餐 · {{regionStatus.dinner}}</summary>
       <slot name="meal-record" />
     </details>
     <details v-if="$slots['work-time-leave']" class="report-meal-region" :open="expandedRegions.includes('leave')">
@@ -84,7 +84,7 @@ function revealLunch(){
     lunchRegion.value.querySelector('summary')?.focus()
   }
 }
-const props=defineProps({regionDate:String,expandedRegions:{type:Array,default:()=>[]},regionStatus:{type:Object,default:()=>({})},rows:{type:Array,default:()=>[]},singleTask:Boolean,planning:Boolean,unfinished:Boolean,allowCopyUnfinished:Boolean,editable:Boolean,loading:Boolean,layoutDepartment:Boolean,taskPresets:{type:Array,default:()=>[]},categories:{type:Object,default:()=>defaultWorkCategories},canAddProjectCategory:Boolean,categoryStorageReady:Boolean,commonTypes:{type:Array,default:()=>[]},history:{type:Array,default:()=>[]}})
+const props=defineProps({initialRowCount:{type:Number,default:1},regionDate:String,expandedRegions:{type:Array,default:()=>[]},regionStatus:{type:Object,default:()=>({})},rows:{type:Array,default:()=>[]},singleTask:Boolean,planning:Boolean,unfinished:Boolean,allowCopyUnfinished:Boolean,editable:Boolean,loading:Boolean,layoutDepartment:Boolean,taskPresets:{type:Array,default:()=>[]},categories:{type:Object,default:()=>defaultWorkCategories},canAddProjectCategory:Boolean,categoryStorageReady:Boolean,commonTypes:{type:Array,default:()=>[]},history:{type:Array,default:()=>[]}})
 const emit=defineEmits(['dirty-change','remember','categories-change','copy-unfinished','common-change'])
 const model=reactive({rows:[]}),form=ref(),dirty=ref(0)
 const addCount=ref(5),childCount=ref(1),lunchChoice=ref(false),lunchConfirmed=ref(false),projectFilter=ref(''),appliedProjectFilter=ref(''),onlyLunch=ref(false)
@@ -149,7 +149,12 @@ function openCustom(row){if(locked(row))return;customTarget=row;const value=row.
 async function applyCustom(value){if(!model.rows.includes(customTarget))return;const parts=value.split('::'),direct=categoryValue(parts[0],parts[1]);await updateTypes(customTarget,[...customTarget.display_metadata.report_types.filter(type=>type!==direct&&!value.startsWith(type+'::')),value])}
 
 const units=['个','份','页','字','次','人','其他']
-watch(()=>props.rows,rows=>{model.rows=rows.map(row=>{const value=normalizeReportRow(row,{editable:props.editable});value.display_metadata.custom_work_types={...(value.display_metadata.custom_work_types||{})};return value});if(!model.rows.length&&props.editable&&!props.singleTask)model.rows.push(normalizeReportRow(newReportRow(),{editable:true}));ensureReportKeys(model.rows);syncReportChildren(model.rows);lunchChoice.value=model.rows.some(row=>row.display_metadata.lunch_overtime);lunchConfirmed.value=lunchChoice.value&&model.rows.filter(row=>row.display_metadata.lunch_overtime).every(row=>row.display_metadata.lunch_overtime_confirmed===true);dirty.value=0},{immediate:true})
+watch(()=>props.rows,rows=>{
+  const initialRows=rows.length || !props.editable || props.singleTask
+    ? rows
+    : Array.from({length:props.initialRowCount},newReportRow)
+  model.rows=initialRows.map(row=>{const value=normalizeReportRow(row,{editable:props.editable});value.display_metadata.custom_work_types={...(value.display_metadata.custom_work_types||{})};return value})
+  ensureReportKeys(model.rows);syncReportChildren(model.rows);lunchChoice.value=model.rows.some(row=>row.display_metadata.lunch_overtime);lunchConfirmed.value=lunchChoice.value&&model.rows.filter(row=>row.display_metadata.lunch_overtime).every(row=>row.display_metadata.lunch_overtime_confirmed===true);dirty.value=0},{immediate:true})
 const total=computed(()=>model.rows.reduce((sum,row)=>sum+(Number(row.duration_minutes)||0),0))
 const locked=row=>!props.editable||row.source_type==='system_event'
 function changed(){if(!props.editable)return;syncReportChildren(model.rows);dirty.value++;emit('dirty-change',dirty.value)}
@@ -278,6 +283,8 @@ defineExpose({focusFirstError:()=>form.value?.locateFirstError(),getRows,validat
 <style scoped>
 .report-meal-region{padding:0;overflow-wrap:anywhere}
 .report-meal-region>summary{cursor:pointer;padding:10px 12px;font-weight:600;color:#334155;font-size:14px;line-height:1.5}
+.required-region::before{content:'*';color:var(--el-color-danger);margin-right:4px}
+.report-dinner-region :deep(.dinner-choice .el-form-item__label::before){display:none}
 .report-meal-region[open]{padding:0 12px 12px}
 .report-meal-region[open]>summary{margin:0 -12px 10px;border-bottom:1px solid #e2e8f0}
 .report-meal-region :deep(.report-idle-time){margin:0;padding:0;border:0}

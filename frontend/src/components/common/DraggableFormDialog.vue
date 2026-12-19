@@ -119,11 +119,17 @@ function minimumWindowHeight(){
 const geometry=useWindowGeometry(()=>dialogRef.value?.dialogContentRef?.$el||dialogRef.value?.$el?.querySelector?.('.el-dialog'),{maximizeBounds,minimumHeight:minimumWindowHeight})
 let targetObserver
 const refreshTargetBounds=()=>{if(geometry.state.maximized&&props.maximizeTarget)geometry.refreshBounds()}
-function observeTarget(){
+function stopTargetObservation(){
   targetObserver?.disconnect()
-  if(!props.maximizeTarget)return
+  targetObserver=null
+  window.removeEventListener('scroll',refreshTargetBounds,true)
+}
+function observeTarget(){
+  stopTargetObservation()
+  if(!props.modelValue||!props.maximizeTarget||!geometry.state.maximized||minimized.value)return
   const target=document.querySelector(props.maximizeTarget)
   if(!target)return
+  window.addEventListener('scroll',refreshTargetBounds,true)
   targetObserver=new ResizeObserver(refreshTargetBounds)
   targetObserver.observe(target)
   if(target.parentElement)targetObserver.observe(target.parentElement)
@@ -145,7 +151,8 @@ function closeMinimized(){const done=()=>{minimized.value=false;emit('update:mod
 function handleOpened(){contentElement.value=dialogRef.value?.dialogContentRef?.$el;geometry.fit();if(restoring.value){restoring.value=false;return}resetUnmanagedWindow(contentElement.value,true);emit('opened')}
 function handleClosed(){if(!minimized.value){resetUnmanagedWindow(contentElement.value);emit('closed')}}
 watch(()=>props.modelValue,value=>{if(!value){resetUnmanagedWindow(contentElement.value);minimized.value=false;restoring.value=false;geometry.reset();contentElement.value=null}})
-onBeforeUnmount(()=>{flushAutoDrafts();minimized.value=false;targetObserver?.disconnect();window.removeEventListener('scroll',refreshTargetBounds,true)})
+watch([()=>props.modelValue,()=>props.maximizeTarget,()=>geometry.state.maximized,minimized],observeTarget,{flush:'post'})
+onBeforeUnmount(()=>{flushAutoDrafts();minimized.value=false;stopTargetObservation()})
 watch(()=>props.modelValue,visible=>{if(!visible)flushAutoDrafts()},{flush:'sync'})
 
 const resetPosition = () => {geometry.reset();return nextTick(() => dialogRef.value?.resetPosition?.())}
@@ -184,7 +191,6 @@ const handleOpen = async () => {
 
 // 按需挂载的全局小窗初始即打开，Element Plus 此时不会触发 open 事件。
 onMounted(() => {
-  window.addEventListener('scroll',refreshTargetBounds,true)
   if (props.modelValue) handleOpen()
 })
 

@@ -45,5 +45,19 @@ test('工作台、会议、财务和聊天的入口提供可读取的操作图',
       images.add(image.src)
     }
   }
-  assert.equal(images.size,17)
+  assert.equal(images.size,18)
+})
+
+import {customerManagementHelpSections} from '../src/utils/customerManagementHelp.js'
+
+test('报告、笔译财务、进账截图、合同和邮件策略操作图可从对应帮助读取',()=>{
+  const sections=[...customerManagementHelpSections,...financeWorkflowSections,
+    ...workReportHelpSections,...buildModuleHelp('/workbench','工作台'),
+    ...buildModuleHelp('/system/mail-settings','项目邮件设置')]
+  const paths=new Set(sections.flatMap(s=>s.images||[]).map(i=>i.src))
+  for(const name of ['loading','retry','merged','page','three','average','bank','contract','files','mail']){
+    const src='/help/20261219/dec19-'+name+'.png'
+    assert.ok(paths.has(src),src)
+    assert.equal(readFileSync(new URL('../public'+src,import.meta.url)).subarray(0,8).toString('hex'),'89504e470d0a1a0a')
+  }
 })

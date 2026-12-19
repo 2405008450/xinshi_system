@@ -130,6 +130,7 @@ function reset() {
   keyword.value = ''
   query()
 }
+let loaded = false
 async function query(nextPage = 1) {
   cancelQuery()
   const request = sequence
@@ -140,6 +141,7 @@ async function query(nextPage = 1) {
     const params = { keyword: keyword.value.trim(), page: nextPage, size: pageSize.value }
     const result = await api.get(url, { params, signal: controller.signal })
     if (request !== sequence) return
+    loaded = true
     rows.value = result.items
     total.value = result.total
     page.value = nextPage
@@ -176,7 +178,7 @@ async function save() {
     saving.value = false
   }
 }
-watch(expanded, value => { if(value)query() })
+watch(expanded, value => { if(value&&!loading.value&&(!loaded||failed.value))query(page.value) })
 onBeforeUnmount(cancelQuery)
 </script>
 

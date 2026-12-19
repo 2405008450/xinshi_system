@@ -44,6 +44,8 @@ def test_idle_totals_are_permission_scoped_unpaginated_and_live(environment):
     item = result['items'][0]
     assert item['idle_minutes'] == 61 and item['has_lunch_work']
     assert item['week_idle_minutes'] == 121 and item['month_idle_minutes'] == 121
+    assert item['week_average_idle_minutes'] == 121 / 3
+    assert item['month_average_idle_minutes'] == 60.5
     assert item['week_date_from'] == date(2026,10,26) and item['week_date_to'] == date(2026,11,1)
     assert item['month_date_from'] == date(2026,10,1) and item['month_date_to'] == date(2026,10,31)
     week = statistics(db, viewer, date(2026,11,1), 'week', page_size=1)
@@ -63,6 +65,8 @@ def test_idle_totals_are_permission_scoped_unpaginated_and_live(environment):
     db.commit()
     revised = access.received_reports(db, viewer, date(2026,10,31), date(2026,10,31), None, 1, 1)
     assert revised['items'][0]['week_idle_minutes'] == 70 and revised['idle_over_limit_count'] == 0
+    assert revised['items'][0]['week_average_idle_minutes'] == 70 / 3
+    assert revised['items'][0]['month_average_idle_minutes'] == 35
     assert statistics(db, viewer, date(2026,10,31), 'week', sender_id=owner.id)['items'][0]['idle_minutes'] == 70
 
 
@@ -80,6 +84,8 @@ def test_unfilled_and_zero_remain_different_and_totals_ignore_page_size(environm
     assert records['items'][0]['month_idle_minutes'] == 61
     missing = access.received_reports(db, viewer, date(2026,11,1), date(2026,11,1), None, 1, 20)['items'][0]
     assert missing['idle_minutes'] is None and missing['week_idle_minutes'] is None
+    assert missing['week_average_idle_minutes'] is None
+    assert missing['month_average_idle_minutes'] == 30.5
     zero = statistics(db, viewer, date(2026,11,2), 'day')['items'][0]
     assert zero['idle_minutes'] == 0 and zero['declared_count'] == 1
     empty = statistics(db, viewer, date(2026,11,4), 'day')['items'][0]

@@ -16,9 +16,11 @@ const skipped=/^\/(?:auth|notifications|saved-data-sync|project-status-sync|tran
 const owner=()=>localStorage.getItem('user_id')||''
 // setupState包含按需计算的界面属性；隐藏工具尚未初始化时，读取它们可能抛错。
 // 同步只收集能安全读取的业务数据，单个展示属性不能中断列表请求。
-function readableEntries(value){
+function readableEntries(value,keys){
   const entries=[]
-  for(const [key,descriptor] of Object.entries(Object.getOwnPropertyDescriptors(value))){
+  const descriptors=keys?keys.map(key=>[key,Object.getOwnPropertyDescriptor(value,key)]):Object.entries(Object.getOwnPropertyDescriptors(value))
+  for(const [key,descriptor] of descriptors){
+    if(!descriptor)continue
     if(!descriptor.enumerable||!('value' in descriptor))continue
     if(isRef(descriptor.value)&&isReadonly(descriptor.value))continue
     try{entries.push([key,value[key]])}catch{}
@@ -97,6 +99,7 @@ export function resolveSavedConflict(model,path,accept){
 function apply(entry,data,replay=false){
   const old=entry.snapshot,next=clone(data),previous=savedRecords(old),latest=savedRecords(next),current=targets()
   if(replay&&entry.visibleOnly&&!activeMetadata.has(entry))return
+  if(replay&&entry.url==='/translation-customer-finance/page')globalThis.window?.dispatchEvent?.(new Event('finance-page-invalidated'))
   for(const [id,before] of previous){const after=latest.get(id);if(!after)continue;for(const target of current.get(id)||[]){const binding=bindingByModel.get(target);mergeSavedRecord(target,binding?pathValue(before,binding.path):before,binding?pathValue(after,binding.path):after,(path,a,b,c)=>conflict(target,path,a,b,c))}}
   syncViewCollections(old,next)
   for(const item of entry.collections){const target=item.weak.deref();if(!target){entry.collections.delete(item);continue}let before=pathValue(old,item.path),after=pathValue(next,item.path);if(Array.isArray(before)&&Array.isArray(after)){if(item.prepare){before=item.prepare(before);after=item.prepare(after)}else if(item.keyStyle==='camel'){before=before.map(row=>convertSavedLike(row,{projectName:''}));after=after.map(row=>convertSavedLike(row,{projectName:''}))}const holder={items:target};mergeSavedRecord(holder,{items:before},{items:after},(path,a,b,c)=>conflict(target,path,a,b,c));if(holder.items!==target)target.splice(0,target.length,...holder.items)}}
@@ -171,6 +174,8 @@ async function refresh(entries){
 export function savedDataChanged(resources){
   if(!started)return
   const affected=new Set(resources)
+  if([...sources.values()].some(entry=>entry.url==='/translation-customer-finance/page'&&
+     entry.resources.some(name=>name==='__all__'||affected.has(name))))globalThis.window?.dispatchEvent?.(new Event('finance-page-invalidated'))
   // 列选项转成 label/value 后可能不再直接引用原响应。收到相关保存通知时仍须失效。
   for(const entry of sources.values()){
     if(entry.invalidateOptions&&(entry.resources.includes('__all__')||entry.resources.some(name=>affected.has(name)))){
@@ -182,9 +187,9 @@ export function savedDataChanged(resources){
   for(const name of affected)pendingResources.add(name)
   clearTimeout(updateTimer);updateTimer=setTimeout(()=>{const changed=new Set(pendingResources);pendingResources.clear();const entries=activeSources().filter(entry=>entry.resources.includes('__all__')||entry.resources.some(name=>changed.has(name)));if(entries.length)void refresh(entries)},180)
 }
-async function check(){
+async function check(currentEntries){
   if(!started||document.hidden||checking)return
-  const entries=activeSources(),names=[...new Set(entries.flatMap(entry=>entry.resources))];if(!names.length)return
+  const entries=currentEntries??activeSources(),names=[...new Set(entries.flatMap(entry=>entry.resources))];if(!names.length)return
   checking=true
   try{
     const {versions}=await request({url:'/saved-data-sync/versions',method:'post',data:{resources:names},savedSyncReplay:true})
@@ -201,7 +206,7 @@ async function check(){
 }
 function schedule(){
   if(!started)return
-  clearTimeout(queued);queued=setTimeout(()=>{if(document.hidden){watchResources([]);return}const names=[...new Set(activeSources().flatMap(entry=>entry.resources))];watchResources(names.slice(0,500));void check()},200)
+  clearTimeout(queued);queued=setTimeout(()=>{if(document.hidden){watchResources([]);return}const entries=activeSources(),names=[...new Set(entries.flatMap(entry=>entry.resources))];watchResources(names.slice(0,500));void check(entries)},200)
 }
 export function installSavedDataRegistry(app,{send,watch:watcher,onEvent,onResume}){
   request=send;watchResources=watcher;started=true
@@ -213,13 +218,19 @@ export function installSavedDataRegistry(app,{send,watch:watcher,onEvent,onResum
 
 // 旧表单有些将记录ID放在外层。只在明确的关联ID与唯一字段投影同时匹配时绑定，绝不按名称猜记录。
 export function bindSavedForm(instance,model){
+  const prior=boundModels.get(instance.uid)
+  if(prior&&prior.model!==model)unbindSavedForm(instance)
   if(!model||typeof model!=='object'||manuallySyncedModels.has(model)||Array.isArray(model)||model instanceof Map||model.id)return
-  if(boundModels.get(instance.uid)?.model===model)return
+  if(prior?.model===model)return
   const meta=model[SAVED_SOURCE]
   if(meta){const binding={model,instance,source:meta.entry,path:meta.path,id:String(model.id||'')};boundModels.set(instance.uid,binding);schedule();return}
   const ids=new Set();let parent=instance.parent
   for(let depth=0;parent&&depth<7;parent=parent.parent,depth++){
-    for(const source of [parent.props,parent.setupState])for(const [key,value] of readableEntries(source||{}))if(/^(?:id|recordId|projectId|clientId|editId|editingId|editingProjectId|currentProjectId)$/i.test(key)&&typeof unref(value)==='string'&&unref(value))ids.add(unref(value))
+    for(const source of [parent.props,parent.setupState]){
+      if(!source)continue
+      const keys=Object.keys(source).filter(key=>/^(?:id|recordId|projectId|clientId|editId|editingId|editingProjectId|currentProjectId)$/i.test(key))
+      for(const [,value] of readableEntries(source,keys))if(typeof unref(value)==='string'&&unref(value))ids.add(unref(value))
+    }
   }
   if(!ids.size)return
   const choices=[]
@@ -230,7 +241,11 @@ export function bindSavedForm(instance,model){
     if(matching.length>=3&&same>=3)choices.push({id,path,score:same,model,instance})
     for(const [key,item] of Object.entries(value))if(item&&typeof item==='object'&&!Array.isArray(item))compare(item,id,[...path,key],depth+1)
   }
-  for(const entry of [...sources.values()].sort((a,b)=>b.last-a.last))for(const [id,record] of savedRecords(entry.snapshot))if(ids.has(id))compare(record,id)
+  // 优先查已登记的 ID 索引，避免每次表单更新都遍历所有窗口的完整响应。
+  for(const entry of [...sources.values()].sort((a,b)=>b.last-a.last)){
+    if(entry.owner!==owner()||![...ids].some(id=>entry.records.has(id)))continue
+    for(const [id,record] of savedRecords(entry.snapshot))if(ids.has(id))compare(record,id)
+  }
   choices.sort((a,b)=>b.score-a.score);const chosen=choices[0]
   if(!chosen||choices.some(item=>item.score===chosen.score&&(item.id!==chosen.id||JSON.stringify(item.path)!==JSON.stringify(chosen.path))))return
   boundModels.set(instance.uid,chosen);bindingByModel.set(model,chosen);schedule()

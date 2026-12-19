@@ -1,6 +1,6 @@
 <template>
   <AppForm ref="form" :model="value" class="report-dinner" aria-label="晚餐时间表单" @submit.prevent>
-    <el-form-item v-if="editable" label="是否用晚餐？" prop="eaten" :rules="[{required:true,validator:(_rule,_value,done)=>done(typeof value.eaten==='boolean'?undefined:new Error('请选择是否用晚餐')),trigger:'change'}]"><el-radio-group :model-value="value.eaten" aria-label="是否用晚餐" @update:model-value="changeChoice"><el-radio :value="true">有</el-radio><el-radio :value="false">无</el-radio></el-radio-group></el-form-item>
+    <el-form-item v-if="editable" class="dinner-choice" label="是否用晚餐？" prop="eaten" :rules="[{required:true,validator:(_rule,_value,done)=>done(typeof value.eaten==='boolean'?undefined:new Error('请选择是否用晚餐')),trigger:'change'}]"><el-radio-group :model-value="value.eaten" aria-label="是否用晚餐" @update:model-value="changeChoice"><el-radio :value="true">有</el-radio><el-radio :value="false">无</el-radio></el-radio-group></el-form-item>
     <span v-else>是否用晚餐？</span>
     <el-tag v-if="!editable">{{modelValue==null?'未记录':value.eaten?'有用晚餐':'未用晚餐'}}</el-tag>
     <span v-if="editable&&modelValue==null" class="dinner-basis">必填：请选择有或无</span>

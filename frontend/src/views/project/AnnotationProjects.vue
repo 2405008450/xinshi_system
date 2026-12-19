@@ -363,7 +363,7 @@
         @retry="customerProgress.reload" @edit="customerProgress.edit" @delete="openProgressDeleteDialog"
       />
         </el-tab-pane>
-        <el-tab-pane label="项目沟通" name="chat">
+        <el-tab-pane label="项目沟通" name="chat" lazy>
           <template #label><span>项目沟通</span><el-button v-if="canWrite" link type="primary" style="margin-left:14px" @click.stop="progressDeliveryRef.openDefaults()" @keydown.stop>默认@</el-button></template>
           <div v-if="separateChatOpened" class="project-chat-reuse"><span>该项目会话已在独立窗口打开</span><el-button type="primary" link @click="openProjectChat(activeProgressProject)">切换到会话</el-button></div>
           <ProjectChatPanel

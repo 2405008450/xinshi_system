@@ -1,0 +1,95 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {createSharedPageReads,invalidatePageReads} from '../src/utils/sharedPageReads.js'
+import {createFinanceOrderViews} from '../src/utils/financeOrderViews.js'
+
+const config=(extra={})=>({method:'get',url:'/projects',headers:{Authorization:'a'},...extra})
+function setup(t){
+  const calls=[]
+  const reads=createSharedPageReads(c=>new Promise((resolve,reject)=>calls.push({c,resolve,reject})),
+    c=>c.url+'?'+new URLSearchParams(c.params),()=>new Error('已取消'))
+  t.after(reads.dispose)
+  return {read:reads.request,calls}
+}
+test('同一查询共享在途请求，响应、表单对象和后续刷新相互独立',async t=>{
+  const {read,calls}=setup(t)
+  const first=config(),second=config()
+  const a=read(first),b=read(second)
+  await Promise.resolve()
+  assert.equal(calls.length,1)
+  calls[0].resolve({data:{items:[{key:1}]}})
+  const [x,y]=await Promise.all([a,b])
+  assert.equal(x.config,first)
+  assert.equal(y.config,second)
+  x.data.items[0].key=2
+  assert.equal(y.data.items[0].key,1)
+  const refresh=read(first)
+  await Promise.resolve()
+  assert.equal(calls.length,2)
+  calls[1].resolve({data:'new'})
+  await refresh
+})
+test('一个窗口退出不取消其他窗口，最后一个退出即中止底层请求',async t=>{
+  const {read,calls}=setup(t)
+  const a=new AbortController(),b=new AbortController()
+  const first=read(config({signal:a.signal})), second=read(config({signal:b.signal}))
+  await Promise.resolve()
+  a.abort()
+  await assert.rejects(first,/已取消/)
+  assert.equal(calls[0].c.signal.aborted,false)
+  b.abort()
+  await assert.rejects(second,/已取消/)
+  assert.equal(calls[0].c.signal.aborted,true)
+  calls[0].resolve({data:'ignored'})
+})
+test('用户、参数、超时、保存前后、文件和写入请求不合并',async t=>{
+  const {read,calls}=setup(t)
+  const work=[read(config()),read(config({headers:{Authorization:'b'}})),read(config({params:{page:2}})),read(config({timeout:500}))]
+  invalidatePageReads()
+  work.push(read(config()),read(config({responseType:'blob'})),read(config({responseType:'blob'})),
+    read(config({method:'post'})),read(config({method:'post'})))
+  await Promise.resolve()
+  assert.equal(calls.length,work.length)
+  calls.forEach(c=>c.resolve({data:'ok'}))
+  await Promise.all(work)
+})
+test('共享请求失败后每个订阅者收到独立错误，下一次可重试',async t=>{
+  const {read,calls}=setup(t)
+  const a=config(),b=config()
+  const p=Promise.allSettled([read(a),read(b)])
+  await Promise.resolve()
+  calls[0].reject(Object.assign(new Error('offline'),{response:{status:503,data:{detail:'busy'}}}))
+  const [x,y]=await p
+  assert.notEqual(x.reason,y.reason)
+  assert.equal(x.reason.config,a)
+  assert.equal(y.reason.response.config,b)
+  const retry=read(a)
+  await Promise.resolve()
+  calls[1].resolve({data:'ok'})
+  assert.equal((await retry).data,'ok')
+})
+test('切换母子订单复用当前窗口同条件同页，刷新、切换用户、权限和筛选后作废',t=>{
+  const owner={user_id:'a'}
+  globalThis.localStorage={getItem:k=>owner[k]}
+  t.after(()=>delete globalThis.localStorage)
+  const views=createFinanceOrderViews()
+  const q={skip:0,limit:10,paginate_children:false,only_mine:true}
+  const open={...q,paginate_children:true,expand_all_orders:true}
+  views.begin(q,false).save('parents')
+  views.begin(open,true).save('children')
+  assert.equal(views.begin(q,true).data,'parents')
+  assert.equal(views.begin(open,true).data,'children')
+  assert.equal(views.begin({...open,skip:10},true).data,undefined)
+  assert.equal(views.begin({...open,order_expansion_ids:['a']},true).data,undefined)
+  const late=views.begin(q,true)
+  views.reset()
+  late.save('old')
+  assert.equal(views.begin(q,true).data,undefined)
+  for(const change of [()=>{owner.user_id='b'},()=>{owner.user_roles='different'},()=>{q.keyword='changed'}]){
+    views.begin(q,true).save('old')
+    change()
+    assert.equal(views.begin(q,true).data,undefined)
+  }
+  views.begin(q,true).save('old')
+  assert.equal(views.begin(q,false).data,undefined)
+})

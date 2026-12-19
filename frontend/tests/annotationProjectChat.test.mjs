@@ -13,7 +13,7 @@ test('标注项目进度弹窗提供纯文本项目沟通页签', () => {
   assert.match(annotationPage, /class="progress-dialog-project__label">项目名称<\/span>/)
   assert.match(annotationPage, /activeProgressProject\?\.orderNo/)
   assert.match(annotationPage, /<el-tab-pane label="进度记录" name="progress">/)
-  assert.match(annotationPage, /<el-tab-pane label="项目沟通" name="chat">/)
+  assert.match(annotationPage, /<el-tab-pane label="项目沟通" name="chat" lazy>/)
   assert.match(annotationPage, /project-type="annotation"/)
   assert.match(annotationPage, /:text-only="true"/)
   assert.match(annotationPage, /:always-enabled="true"/)

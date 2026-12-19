@@ -14,7 +14,7 @@
         <el-tab-pane :label="`已读（${readerStats.seenCount ?? '-'}）`" name="seen">
           <div class="chat-reader-list"><div v-for="reader in readerStats.seenUsers || []" :key="reader.id" class="chat-reader-row"><strong>{{ reader.name }}</strong><time>{{ formatBusinessDateTime(reader.seenAt) }}</time></div><p v-if="!readerStats.seenUsers?.length" class="chat-reader-hint">暂无阅读记录</p></div>
         </el-tab-pane>
-        <el-tab-pane :label="`未读（${readerStats.unreadCount ?? '-'}）`" name="unread">
+        <el-tab-pane :label="`未读（${readerStats.unreadCount ?? '-'}）`" name="unread" lazy>
           <div class="chat-reader-list"><div v-for="reader in readerStats.unreadUsers || []" :key="reader.id" class="chat-reader-row"><strong>{{ reader.name }}</strong></div><p v-if="readerStats.unreadCount == null" class="chat-reader-hint">未读名单暂未加载</p><p v-else-if="!readerStats.unreadCount" class="chat-reader-hint">全部人员已读</p></div>
         </el-tab-pane>
       </el-tabs>

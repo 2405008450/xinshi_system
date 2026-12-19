@@ -2,7 +2,7 @@
   <section>
     <h2>组织架构</h2>
     <el-tabs v-model="active">
-      <el-tab-pane label="部门与人员" name="departments"><Departments /></el-tab-pane>
+      <el-tab-pane label="部门与人员" name="departments" lazy><Departments /></el-tab-pane>
       <el-tab-pane v-if="canReadUsers" label="人员管理" name="people" lazy><Users :office-city-id="typeof route.query.office_city_id==='string'?route.query.office_city_id:''" :office-active-only="route.query.active_only==='true'" @clear-office-filter="clearOfficeFilter" /></el-tab-pane>
       <el-tab-pane v-if="canManageOffboarding" label="离职管理" name="offboarding" lazy><Offboarding /></el-tab-pane>
       <el-tab-pane v-if="canConfigureReports" label="工作报告与任务查看设置" name="report-settings" lazy><WorkReportSettings /></el-tab-pane>

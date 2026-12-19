@@ -10,6 +10,7 @@ import {draftSubmitSnapshot,completeDraftSubmit} from '@/utils/autoDrafts'
 import {rememberSavedRead,savedReadPromise} from '@/utils/savedDataRegistry'
 import {numberLeaseHeaders} from '@/utils/businessNumberLeases'
 import { retryDelayMs, withRetryMark } from '@/utils/requestRetry'
+import { createSharedPageReads, invalidatePageReads } from '@/utils/sharedPageReads'
 import { createLocalRequestQueue } from '@/utils/localRequestQueue'
 import { captureUnsavedSave, completeUnsavedSave } from '@/utils/windowUnsavedState'
 
@@ -27,7 +28,13 @@ const localRequestQueue = createLocalRequestQueue({
   hostname: typeof window === 'undefined' ? '' : window.location.hostname,
   canceledError: config => new axios.CanceledError('请求已取消', config),
 })
-api.defaults.adapter = config => localRequestQueue(config, sendRequest)
+const reads = createSharedPageReads(
+  config => localRequestQueue(config, sendRequest),
+  config => api.getUri(config),
+  config => new axios.CanceledError('请求已取消', config),
+)
+api.defaults.adapter = reads.request
+if (import.meta.hot) import.meta.hot.dispose(reads.dispose)
 
 // 请求拦截器
 api.interceptors.request.use(
@@ -58,6 +65,10 @@ api.interceptors.request.use(
 api.interceptors.response.use(
   response => {
     trackChatResponse(response.config)
+    if (['post','put','patch','delete'].includes(response.config.method) &&
+        !response.config.savedSyncReplay && !/^\/?(?:chat|notifications|saved-data-sync|project-status-sync|auth)\//.test(response.config.url)) {
+      invalidatePageReads()
+    }
     // 版本查询是只读 POST，每次显示新列表都会触发，不能由它清除刚加载的筛选项。
     if (['post', 'put', 'patch', 'delete'].includes(response.config?.method) && !response.config?.url?.endsWith('/language-reserves/lookup') && response.config?.url !== '/saved-data-sync/versions') { clearListResults(); invalidateOptionCache() }
     completeUnsavedSave(response.config?.windowUnsavedSubmission,response.data)

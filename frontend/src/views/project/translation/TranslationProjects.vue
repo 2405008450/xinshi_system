@@ -254,7 +254,7 @@
         <el-empty v-else description="请先选择项目" />
       </el-tab-pane>
 
-      <el-tab-pane label="项目文件" name="files">
+      <el-tab-pane label="项目文件" name="files" lazy>
         <ProjectFilesTab
           :project-id="fileProjectId"
           @source-edited="value => remindSourceRecount(value, true)"
@@ -264,7 +264,7 @@
         />
       </el-tab-pane>
 
-      <el-tab-pane label="翻译/审核进度" name="progress">
+      <el-tab-pane label="翻译/审核进度" name="progress" lazy>
         <el-descriptions v-if="currentProject" :column="2" border>
           <el-descriptions-item label="译员安排">{{ currentProject.translatorAssignee || currentProject.translatorId || currentProject.translator_id || '-' }}</el-descriptions-item>
           <el-descriptions-item label="译员安排时间">{{ formatDisplayDateTime(currentProject.translatorAssignmentTime || currentProject.translator_assignment_time) }}</el-descriptions-item>
@@ -280,7 +280,7 @@
         <el-empty v-else description="请先选择项目" />
       </el-tab-pane>
 
-      <el-tab-pane label="日志记录" name="logs">
+      <el-tab-pane label="日志记录" name="logs" lazy>
         <AppForm data-auto-draft="off" :inline="true" :model="logFilters" size="small" class="log-filter-bar">
           <el-form-item label="类型">
             <el-select v-model="logFilters.direction" clearable placeholder="全部" style="width: 120px">

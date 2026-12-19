@@ -53,7 +53,13 @@ const {fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField
 const source=`client-invoice-${Math.random().toString(36).slice(2)}`
 let seq=0,alive=true,revision=0,original=''
 const signature=()=>JSON.stringify(form)
-async function load(){const current=++seq;if(!props.clientId){data.value=null;return}loading.value=true;error.value='';try{const value=await getClientInvoiceProfile(props.clientId,props.subClientId);if(alive&&current===seq)data.value=value}catch(e){if(alive&&current===seq)error.value=getLocalizedErrorMessage(e,'客户开票信息加载失败')}finally{if(current===seq)loading.value=false}}
+async function load(){const current=++seq;if(!props.clientId){data.value=null;return}loading.value=true;error.value='';try{const value=await getClientInvoiceProfile(props.clientId,props.subClientId);if(alive&&current===seq){
+  data.value=value
+  if(value?.subject_keys?.length>1){
+    const result=await getInvoiceSubjects()
+    if(alive&&current===seq)subjects.value=result.items||[]
+  }
+}}catch(e){if(alive&&current===seq)error.value=getLocalizedErrorMessage(e,'客户开票信息加载失败')}finally{if(current===seq)loading.value=false}}
 async function edit(){saveError.value='';try{subjects.value=(await getInvoiceSubjects()).items||[];const fresh=await getClientInvoiceProfile(props.clientId,props.subClientId);data.value=fresh;revision=fresh.revision;Object.assign(form,{party:{...emptyInvoiceParty(),...fresh.party},subject_key:fresh.subject_key,subject_keys:fresh.subject_keys||[fresh.subject_key].filter(Boolean),parties:(fresh.parties||[]).slice(1),invoice_type:fresh.invoice_type||'electronic_normal'});original=signature();clearFieldSearch();visible.value=true}catch(e){ElMessage.error(getLocalizedErrorMessage(e,'开票信息加载失败'))}}
 function subjectForSave() {
   // 共享设置允许保留开票备选项并清空默认主体。单独修改开票资料时保留该选择。
@@ -64,9 +70,17 @@ function subjectForSave() {
 async function save(){if(saving.value||!await formRef.value?.validate().catch(()=>false))return;saving.value=true;try{data.value=await saveClientInvoiceProfile(props.clientId,{revision,party:form.party,subject_key:subjectForSave(),subject_keys:form.subject_keys,parties:[form.party,...form.parties],invoice_type:form.invoice_type},props.subClientId);visible.value=false;original=signature();notifyInvoiceParties({kind:'client',clientId:String(props.clientId),source});ElMessage.success('客户开票信息已保存，与发票窗口同步')}catch(e){saveError.value=getLocalizedErrorMessage(e,'开票信息保存失败')}finally{saving.value=false}}
 async function beforeClose(done){if(saving.value)return;if(signature()!==original){try{await ElMessageBox.confirm('开票资料有未保存修改，是否放弃？','关闭客户开票信息',{type:'warning'})}catch{return}}done()}
 function close(){void beforeClose(()=>visible.value=false)}
-function changed(event){if(event.detail?.source===source)return;if(event.detail?.kind==='subject'||String(event.detail?.clientId)===String(props.clientId))void load()}
-watch(()=>[props.clientId,props.subClientId],()=>{visible.value=false;void load()},{immediate:true})
-onMounted(()=>{void getInvoiceSubjects().then(result=>subjects.value=result.items||[]);connectInvoiceParties();window.addEventListener(invoicePartiesEvent,changed)})
+function invalidateProfile(){
+  seq++
+  data.value=null
+  loading.value=false
+  error.value=''
+  if(!props.collapsible||expanded.value||visible.value)void load()
+}
+function changed(event){if(event.detail?.source===source)return;if(event.detail?.kind==='subject'||String(event.detail?.clientId)===String(props.clientId))invalidateProfile()}
+watch(expanded,open=>{if(open&&!data.value&&!loading.value)void load()})
+watch(()=>[props.clientId,props.subClientId],()=>{visible.value=false;invalidateProfile()},{immediate:true})
+onMounted(()=>{connectInvoiceParties();window.addEventListener(invoicePartiesEvent,changed)})
 onBeforeUnmount(()=>{alive=false;seq++;window.removeEventListener(invoicePartiesEvent,changed)})
 </script>
 <style scoped>
