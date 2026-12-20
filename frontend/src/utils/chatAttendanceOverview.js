@@ -42,15 +42,32 @@ export function filterWeeklyShifts(rows,{name='',shift='',department=''}={}){
    || String(a.shift||'').localeCompare(String(b.shift||''),'zh-CN'))
 }
 
-export function groupWeeklyPage(rows,page=1,size=10){
+function groupByDepartment(rows){
  const groups=new Map()
- for(const row of rows.slice((page-1)*size,page*size)){
-  if(!groups.has(row.department))groups.set(row.department,[])
-  groups.get(row.department).push(row)
+ for(const row of rows){
+  const department=row.department||'未分配部门'
+  if(!groups.has(department))groups.set(department,[])
+  groups.get(department).push(row)
  }
  return [...groups].map(([department,records])=>({department,records}))
 }
 
+export function groupWeeklyPage(rows,page=1,size=10){
+ return groupByDepartment(rows.slice((page-1)*size,page*size))
+}
+
+const isNightDuty=row=>!!row.night_duty||String(row.shift).includes('夜间')
+
 export function sortWeekendShifts(rows){
- return [...rows].sort((a,b)=>Number(!!a.night_duty||String(a.shift).includes('夜间'))-Number(!!b.night_duty||String(b.shift).includes('夜间'))||compareDepartment(a.department||'未分配部门',b.department||'未分配部门')||a.day.localeCompare(b.day)||a.name.localeCompare(b.name,'zh-CN'))
+ return [...rows].sort((a,b)=>Number(isNightDuty(a))-Number(isNightDuty(b))
+  ||compareDepartment(a.department||'未分配部门',b.department||'未分配部门')
+  ||a.day.localeCompare(b.day)||a.name.localeCompare(b.name,'zh-CN'))
+}
+
+export function groupWeekendShifts(rows){
+ const sorted=sortWeekendShifts(rows)
+ return [false,true].map(night=>({
+  night,
+  departments:groupByDepartment(sorted.filter(row=>isNightDuty(row)===night))
+ })).filter(section=>section.departments.length)
 }

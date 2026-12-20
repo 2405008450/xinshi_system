@@ -1,5 +1,6 @@
 <template>
   <div class="finance-billing-filters">
+    <slot name="keyword" />
     <el-form-item label="账单月份"><el-date-picker :model-value="month" type="month" value-format="YYYY-MM" placeholder="全部月份" clearable @update:model-value="changeMonth" /></el-form-item>
     <el-form-item><el-checkbox v-model="showPeriod" @change="togglePeriod">显示账期</el-checkbox></el-form-item>
     <el-form-item v-if="showPeriod" label="账期">

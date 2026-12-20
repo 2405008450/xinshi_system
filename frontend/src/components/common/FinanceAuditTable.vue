@@ -11,7 +11,7 @@
         <slot v-else-if="column.key==='followupCount'||column.key==='followupPeople'" :name="column.key" :row="row"/>
         <span v-else-if="column.key==='customer'">{{row.customerName}}</span>
         <div v-else-if="column.key==='subClient'"><slot name="sub-client" :row="row"><div v-for="child in row.subClients" :key="child.id">{{child.name}}</div><span v-if="!row.subClients.length">-</span></slot></div>
-        <template v-else-if="column.key==='pricing'">{{row.pricingModes.map(mode=>row.module==='recruitment'&&['metric','workload'].includes(mode)?'按人数':pricing[mode]||mode).join('／')}} · {{row.methods.map(mode=>modes[mode]||mode).join('／')}}</template>
+        <template v-else-if="column.key==='pricing'">{{row.pricingModes.map(mode=>row.module==='recruitment'&&['metric','workload'].includes(mode)?'按人数':pricing[mode]||mode).join('／')}} · <DispatchCycle v-if="row.unit.dispatch_cycle" :cycle="row.unit.dispatch_cycle"/><template v-else>{{row.methods.map(mode=>modes[mode]||mode).join('／')}}</template></template>
         <div v-else-if="column.key==='settlement'" class="audit-settlement">
           <el-button v-if="row.type==='statement'" link type="primary" @click="emit('statement',statementTarget(row))">{{row.label}}</el-button>
           <template v-else-if="row.type==='merged'">
@@ -49,6 +49,7 @@
   </el-table>
 </template>
 <script setup>
+import DispatchCycle from '@/components/common/DispatchCycle.vue'
 import {formatFinanceMoney} from '@/utils/financeAmountDisplay'
 import {formatFinanceGapMoney} from '@/utils/financeGap'
 import IncomingStatus from '@/components/common/IncomingStatus.vue'

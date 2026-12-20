@@ -12,6 +12,7 @@ export const PROJECT_LIST_COLUMN_WIDTHS = Object.freeze({
   longText: 130,
   projectStatus: 104,
   clientShortName: 116,
+  clientNamePath: 196,
   personName: 96,
   languageDirection: 110,
   workload: 104,

@@ -19,6 +19,13 @@ const convertKeys = (value, converter) => {
 const fromApi = (value) => convertKeys(value, toCamelCase)
 const toApi = (value) => convertKeys(value, toSnakeCase)
 
+export const getMonthlyOrderOptions = (id) => api.get(`/projects/recruitment/${id}/monthly-orders`)
+export const generateMonthlyOrder = async (id, month, previous) => {
+  const result = await api.post(`/projects/recruitment/${id}/monthly-orders`, null, { params: { month, previous } })
+  invalidateOptionCache('source-projects:recruitment:')
+  return fromApi(result)
+}
+
 export const getRecruitmentProjects = (params, config = {}) => (
   api.get('/projects/recruitment/', { ...config, params }).then(fromApi)
 )
@@ -30,7 +37,9 @@ export const getRecruitmentProjectPage = (params, config = {}) => (
 )
 export const getRecruitmentProject = (id, config = {}) => api.get(`/projects/recruitment/${id}`, config).then(fromApi)
 export const createRecruitmentProject = async (data, idempotencyKey) => {
-  const payload = toApi(data)
+  const { financeDraft, ...project } = data
+  const payload = toApi(project)
+  if (financeDraft) payload.finance_draft = financeDraft
   const key = resolveIdempotencyKey(projectCreateState, payload, idempotencyKey)
   const response = await api.post('/projects/recruitment/', payload, {
     headers: { 'X-Idempotency-Key': key },

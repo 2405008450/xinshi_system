@@ -4,10 +4,12 @@
   <template v-else-if="row.payload.settlement.pricing_mode==='fixed'">在总价／项目金额列填写固定收费</template>
   <template v-else>
    <div v-for="(rate,index) in state.draft.rates" :key="index" class="inline-business-rate">
+    <small v-if="personalRate(rate)">{{people(rate)[0]?.name}}</small>
     <template v-if="field==='price'">
      <el-select v-if="module==='annotation'&&row.pricing_scope_choices?.length" :model-value="scopeKey(rate)" size="small" aria-label="项目子类型及语种" :disabled="locked" @change="bindScope(rate,$event)"><el-option v-for="scope in row.pricing_scope_choices" :key="scopeKey(scope)" :value="scopeKey(scope)" :label="scope.label"/></el-select><el-select v-else-if="module==='annotation'" v-model="rate.project_type" size="small" aria-label="项目子类型" placeholder="项目子类型" :disabled="locked" @change="saveRate(rate)"><el-option v-for="option in types" :key="option.value" v-bind="option"/></el-select>
      <ReadonlyField v-if="module==='annotation'&&row.pricing_scope_choices?.length" :model-value="rate.direction" source="auto"/><el-input v-else-if="module!=='recruitment'" v-model="rate.direction" size="small" :aria-label="'收费类型 '+(index+1)" placeholder="收费类型" :disabled="locked" @blur="saveRate(rate)" @keyup.enter="saveRate(rate)"/>
-     <template v-if="module==='recruitment'&&state.draft.salary_pricing">
+     <span v-if="rate.dispatch_salary">客户薪资 {{rate.currency}} {{rate.amount}}／人（含加班费）</span>
+     <template v-else-if="module==='recruitment'&&state.draft.salary_pricing">
       <el-select v-model="rate.salary_period" size="small" aria-label="薪资类型" :disabled="locked" @change="saveRate(rate)"><el-option label="月薪" value="monthly"/><el-option label="年薪" value="annual"/></el-select>
       <ReadonlyField :model-value="formatFinanceAmount(rate.salary_basis,module,null,'候选人薪资待填写','total',row)" source="auto"/>
       <label>倍数<el-input-number v-model="rate.salary_multiplier" :precision="6" :min="0" :controls="false" :disabled="locked" aria-label="薪资倍数" @blur="saveRate(rate)" @keyup.enter="saveRate(rate)"/></label>
@@ -20,9 +22,9 @@
       <label>不含税<FinanceNumberInput :module="module" :client-id="row.client_id" kind="unit_price" v-model="rate.taxPrices.unitPriceExclTax" :precision="6" :min="0" :controls="false" :disabled="locked" :aria-label="'不含税客户单价 '+(index+1)" @blur="saveRate(rate)" @keyup.enter="saveRate(rate)"/></label>
       <label>含税<FinanceNumberInput :module="module" :client-id="row.client_id" kind="unit_price" v-model="rate.taxPrices.unitPriceInclTax" :precision="6" :min="0" :controls="false" :disabled="locked" :aria-label="'含税客户单价 '+(index+1)" @blur="saveRate(rate)" @keyup.enter="saveRate(rate)"/></label>
      </template>
-     <div class="inline-business-actions"><el-button v-if="index===state.draft.rates.length-1&&canAdd" link type="primary" :disabled="locked||state.draft.rates.length>=100" @click="add">新增明细</el-button><el-button link type="danger" :disabled="locked" @click="remove(index)">移除明细</el-button></div>
+     <div v-if="!rate.dispatch_salary&&!personalRate(rate)" class="inline-business-actions"><el-button v-if="index===state.draft.rates.length-1&&canAdd" link type="primary" :disabled="locked||state.draft.rates.length>=100" @click="add">新增明细</el-button><el-button link type="danger" :disabled="locked" @click="remove(index)">移除明细</el-button></div>
     </template>
-    <template v-else><small>明细 {{index+1}} · {{rate.direction||'收费类型待填写'}}</small><ReadonlyField v-if="module==='recruitment'&&state.draft.salary_pricing" :model-value="String(rate.quantity??0)+' 人'" source="auto"/><label v-else><el-input-number v-model="rate.quantity" :precision="module==='recruitment'?0:4" :min="0" :controls="false" :disabled="locked" :aria-label="(module==='recruitment'?'人数 ':'验收工作量 ')+(index+1)" @blur="saveRate(rate)" @keyup.enter="saveRate(rate)"/>{{module==='recruitment'?'人':rate.unit}}</label><el-button v-if="module==='recruitment'&&rate.salary_candidate_ids?.length" link @click="emit('candidates',rate)">查看候选人</el-button></template>
+    <template v-else><small>明细 {{index+1}} · {{rate.direction||'收费类型待填写'}}</small><ReadonlyField v-if="module==='recruitment'&&(state.draft.salary_pricing||rate.dispatch_salary||personalRate(rate))" :model-value="String(rate.quantity??0)+' 人'" source="auto"/><label v-else><el-input-number v-model="rate.quantity" :precision="module==='recruitment'?0:4" :min="0" :controls="false" :disabled="locked" :aria-label="(module==='recruitment'?'人数 ':'验收工作量 ')+(index+1)" @blur="saveRate(rate)" @keyup.enter="saveRate(rate)"/>{{module==='recruitment'?'人':rate.unit}}</label><el-button v-if="module==='recruitment'&&rate.salary_candidate_ids?.length" link @click="emit('candidates',rate)">查看候选人</el-button></template>
    </div>
    <el-button v-if="canAdd&&!state.draft.rates.length" link type="primary" :disabled="locked||state.draft.rates.length>=100" @click="add">新增明细</el-button>
   </template>
@@ -40,6 +42,7 @@ const emit=defineEmits(['commit','reload','candidates'])
 const locked=computed(()=>props.disabled||props.state.saving)
 const canAdd=computed(()=>props.field==='price'&&!(props.module==='recruitment'&&props.state.draft.salary_pricing&&props.row.candidate_salaries?.length))
 const currencies=['CNY','USD','EUR','HKD','GBP','JPY','KRW','AUD','CAD','SGD'],units=['条','个','项','字','页','份','秒','分钟','小时','天','人']
+const personalRate=rate=>props.row.project_subtype==='全职外派'&&rate.salary_candidate_ids?.length===1
 const people=rate=>(props.row.candidate_salaries||[]).filter(person=>rate.salary_candidate_ids?.includes(person.id))
 const scopeKey=row=>JSON.stringify([row.project_type||'',row.source_language_id||'',row.target_language_id||''])
 function bindScope(rate,key){const scope=props.row.pricing_scope_choices.find(item=>scopeKey(item)===key);if(scope){Object.assign(rate,scope,{direction:scope.label});delete rate.label;delete rate.language_display;saveRate(rate)}}

@@ -1,3 +1,4 @@
+import {breakdown} from './dispatchSalary.js'
 import {additionalFeeRates} from './additionalServiceFees.js'
 import {quotationLineCents,quotationMoney} from './quotation.js'
 import {salaryUnit} from './recruitmentSalaryPricing.js'
@@ -21,7 +22,10 @@ export function businessAmounts(model,basis='legacy',aggregate=null,adjust=true)
       const tax=row.taxPrices||{},suffix=basis==='incl_tax'?'InclTax':'ExclTax'
       let manual=basis==='legacy'?null:tax['total'+suffix]
       let unit=basis==='legacy'?row.amount:tax['unitPrice'+suffix]
-      if(model.salary_pricing&&!fixed){
+      if(model.dispatchPricing&&!fixed){
+        manual=null
+        unit=basis==='legacy'||basis===model.settlement.tax_basis?breakdown(row.dispatch_salary).total:undefined
+      }else if(model.salary_pricing&&!fixed){
         manual=null
         unit=basis==='legacy'||basis===(model.settlement?.tax_basis||'legacy')?salaryUnit(row,model):undefined
       }

@@ -129,7 +129,7 @@ def adjust(db, kind, project_id, business_date, reason, expected_order_no, expec
     project = db.query(model).filter(model.id == project_id).with_for_update().populate_existing().first()
     if not project:
         raise HTTPException(404, '项目不存在')
-    if getattr(project, 'parent_project_id', None):
+    if getattr(project, 'parent_project_id', None) or (kind == 'recruitment' and '.' in project.order_no):
         raise HTTPException(422, '子订单日期跟随母订单，请在母订单窗口调整项目日期')
     if not expected_order_no or project.order_no != expected_order_no:
         raise HTTPException(409, '项目订单号已变化，请重新打开编辑窗口后调整')
@@ -160,6 +160,12 @@ def adjust(db, kind, project_id, business_date, reason, expected_order_no, expec
             child.sub_order_no = new_number + old[len(previous):]
             child.updated_at = now().replace(tzinfo=None)
             renamed_children.append(dict(id=str(child.id), before=old, after=child.sub_order_no))
+    elif kind == 'recruitment':
+        from recruitment_service import dispatch_children
+        for child in dispatch_children(db, project.id).with_for_update().all():
+            if not child.order_no.startswith(previous + '.'):
+                raise HTTPException(409, '月度子订单编号与主订单不一致，请先核对编号')
+            affected.append((child, child.order_no, new_number + child.order_no[len(previous):]))
     elif kind == 'annotation':
         from annotation_models import AnnotationProject
         pending = [project.id]

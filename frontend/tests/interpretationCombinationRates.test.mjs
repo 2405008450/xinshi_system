@@ -3,6 +3,15 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {financeDraft,interpretationFinanceTotals,interpretationFinancePayload,financeSummary} from '../src/utils/interpretationCustomerFinance.js'
 
+test('手填加班基准单价独立于常规单价，保存回显后保留两种税口径',()=>{
+ const draft=financeDraft({has_overtime:true,overtime:{pricing_mode:'multiplier',base_unit:'小时',currency:'USD',amount:0,
+   multiplier:1.5,quantity:2,tax_prices:{unit_price_excl_tax:100,unit_price_incl_tax:106}}})
+ const saved=financeDraft(interpretationFinancePayload(draft))
+ assert.deepEqual(interpretationFinanceTotals(saved,'excl_tax'),{USD:'300.00'})
+ assert.deepEqual(interpretationFinanceTotals(saved,'incl_tax'),{USD:'318.00'})
+ assert.equal(saved.overtime.base_unit,'小时')
+})
+
 test('不同单位组合、倍数加班及独立加班使用相同计价规则',()=>{
  const rates=[{direction:'中文 ↔ 英语',amount:1000,currency:'CNY',unit:'天',quantity:1,tax_prices:{unit_price_excl_tax:1000,unit_price_incl_tax:1100}},{direction:'中文 ↔ 英语',amount:600,currency:'CNY',unit:'半天',quantity:1,tax_prices:{unit_price_excl_tax:600,unit_price_incl_tax:660}}]
  const draft=financeDraft({rates,settlement:{tax_basis:'excl_tax'}})

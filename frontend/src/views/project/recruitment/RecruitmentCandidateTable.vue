@@ -1,7 +1,7 @@
 <template>
   <div v-if="layout === 'cards'" v-loading="loading" class="candidate-card-list">
-    <el-empty v-if="!rows.length && !loading" description="暂无简历人选，可点击右上角新增" :image-size="72" />
-    <article v-for="row in rows" :key="row.id" class="candidate-card">
+    <el-empty v-if="!rows.length && !loading" :description="financeFocus ? '暂无简历人选，请先在招聘项目中新增候选人' : '暂无简历人选，可点击右上角新增'" :image-size="72" />
+    <article v-for="(row,index) in rows" :key="row.id" class="candidate-card">
       <header class="candidate-card__header">
         <div class="candidate-card__identity">
           <strong>{{ row.candidateName || '未命名候选人' }}</strong>
@@ -52,7 +52,7 @@
           </div>
         </section>
 
-        <RecruitmentCandidateSalary :candidate-id="row.id" :can-write="canWrite" :initial-open="financeFocus" @saved="emit('salary-saved')"/><details><summary>沟通记录</summary>
+        <RecruitmentCandidateSalary :dispatch="dispatch" :candidate-name="row.candidateName" :candidate-id="row.id" :can-write="canWrite" :initial-open="financeFocus && (!allCandidates || index===0)" :focus-period="index===0 ? salaryPeriod : undefined" @saved="emit('salary-saved')"/><details><summary>沟通记录</summary>
         <section class="candidate-detail-section">
           <div class="candidate-detail-section__heading">
             <strong>沟通记录（{{ row.communications?.length || 0 }}）</strong>
@@ -106,7 +106,7 @@
     <el-table-column label="简历人选姓名" min-width="180" fixed="left">
       <template #default="{ row }">
         <div class="candidate-name-cell">
-          <span>{{ row.candidateName || '-' }}</span><RecruitmentCandidateSalary :candidate-id="row.id" :can-write="canWrite"/>
+          <span>{{ row.candidateName || '-' }}</span><RecruitmentCandidateSalary :dispatch="dispatch" :candidate-name="row.candidateName" :candidate-id="row.id" :can-write="canWrite"/>
           <el-popover trigger="click" placement="bottom-start" :width="150">
             <template #reference><el-button link type="primary" class="resume-actions">简历操作</el-button></template>
             <div class="resume-action-list">
@@ -251,6 +251,9 @@ const props = defineProps({
   resumeSources: { type: Array, default: () => [] },
   layout: { type: String, default: 'table' },
   financeFocus:Boolean,
+  dispatch:Boolean,
+  allCandidates:Boolean,
+  salaryPeriod:String,
 })
 const emit = defineEmits(['edit', 'delete', 'refresh', 'row-updated', 'source-created','salary-saved'])
 
@@ -415,7 +418,7 @@ const copyResumePath = async (path) => {
 </script>
 
 <style scoped>
-.candidate-tracking-table{width:100%}.candidate-name-cell,.communication-header{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}.candidate-name-cell{position:relative;min-height:38px}.resume-actions{align-self:flex-start;font-size:12px}.resume-action-list{display:flex;flex-direction:column;align-items:flex-start}.resume-action-list .el-button{margin-left:0}.communication-cell{display:flex;flex-direction:column;align-items:flex-start;gap:4px}.communication-preview{display:flex;height:auto;max-width:100%;flex-direction:column;align-items:flex-start;white-space:normal;text-align:left}.communication-preview span:last-child{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2;word-break:break-word}.add-communication{font-size:12px}.empty-value{color:var(--el-text-color-placeholder)}.interview-cell{display:flex;min-height:48px;flex-direction:column;align-items:flex-end;justify-content:space-between}.interview-cell>span{align-self:flex-start}.popover-editor{display:flex;flex-direction:column;gap:12px}.popover-editor h4{margin:0}.popover-footer{display:flex;justify-content:flex-end}.detail-text{max-height:360px;overflow-y:auto;white-space:pre-wrap;word-break:break-word}
+.candidate-tracking-table{width:100%}.candidate-name-cell,.communication-header{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}.candidate-name-cell{position:relative;min-height:38px;flex-wrap:wrap}.candidate-name-cell > .candidate-salary{order:1;flex:0 0 100%;max-width:100%}.resume-actions{align-self:flex-start;font-size:12px}.resume-action-list{display:flex;flex-direction:column;align-items:flex-start}.resume-action-list .el-button{margin-left:0}.communication-cell{display:flex;flex-direction:column;align-items:flex-start;gap:4px}.communication-preview{display:flex;height:auto;max-width:100%;flex-direction:column;align-items:flex-start;white-space:normal;text-align:left}.communication-preview span:last-child{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2;word-break:break-word}.add-communication{font-size:12px}.empty-value{color:var(--el-text-color-placeholder)}.interview-cell{display:flex;min-height:48px;flex-direction:column;align-items:flex-end;justify-content:space-between}.interview-cell>span{align-self:flex-start}.popover-editor{display:flex;flex-direction:column;gap:12px}.popover-editor h4{margin:0}.popover-footer{display:flex;justify-content:flex-end}.detail-text{max-height:360px;overflow-y:auto;white-space:pre-wrap;word-break:break-word}
 .candidate-card-list{display:flex;flex-direction:column;gap:12px;width:100%}.candidate-card{overflow:hidden;border:1px solid var(--el-border-color-lighter);border-radius:9px;background:var(--el-bg-color)}.candidate-card__header{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 14px;background:var(--el-fill-color-extra-light)}.candidate-card__identity{display:flex;align-items:center;gap:14px;min-width:0}.candidate-card__identity strong{color:var(--el-text-color-primary);font-size:15px}.candidate-card__identity span{color:var(--el-text-color-secondary);font-size:12px}.candidate-card__actions{display:flex;align-items:center;gap:4px;flex:none}.candidate-card__body{display:flex;flex-direction:column;gap:14px;padding:14px}.candidate-detail-section{padding:14px;border:1px solid var(--el-border-color-lighter);border-radius:8px;background:var(--el-fill-color-blank)}.candidate-detail-section__heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;color:var(--el-text-color-secondary);font-size:12px}.candidate-detail-section__heading strong{color:var(--el-text-color-primary);font-size:14px}.candidate-basic-grid{display:grid;grid-template-columns:minmax(160px,.6fr) minmax(240px,1fr);gap:12px}.candidate-field{display:flex;flex-direction:column;gap:6px}.candidate-field>span{color:var(--el-text-color-secondary);font-size:12px}.candidate-field>b{font-size:14px;font-weight:500}.vertical-editor{display:flex;flex-direction:column;gap:10px}.vertical-editor__footer{display:flex;justify-content:flex-end}.communication-create-editor{margin-bottom:12px;padding:12px;border-radius:8px;background:var(--el-color-primary-light-9)}.communication-collapse{border-top:0}.communication-collapse :deep(.el-collapse-item__header){height:auto;min-height:44px;line-height:1.5}.communication-collapse :deep(.el-collapse-item__content){padding:12px}.interview-editor-section :deep(.el-textarea__inner){line-height:1.65}
 @media(max-width:720px){.candidate-card__header,.candidate-card__identity{align-items:flex-start;flex-direction:column}.candidate-card__actions{width:100%;flex-wrap:wrap}.candidate-basic-grid{grid-template-columns:1fr}.candidate-card__body{padding:10px}.candidate-detail-section{padding:12px}}
 </style>

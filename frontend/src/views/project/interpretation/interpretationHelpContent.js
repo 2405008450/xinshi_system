@@ -1,10 +1,12 @@
+import {projectEntryHelp,overtimeHelp} from '@/utils/dec20OperationsHelp.js'
 import {pricingScopeHelp} from '@/utils/dec08PricingScopeHelp'
 import {resumeWorkflowHelp} from '@/utils/workflowNov30Help'
 import {interpreterPricingHelpSection} from '@/utils/nov30HelpContent'
 import {projectConsultationHelp} from '@/utils/projectConsultationHelp'
 import {projectSubClientHelp} from '@/utils/subClientEntryHelp'
-export const interpretationHelpUpdatedAt='2026-12-13'
+export const interpretationHelpUpdatedAt='2026-12-20'
 export const interpretationHelpSections=[
+ projectEntryHelp,overtimeHelp,
  projectSubClientHelp,
  projectConsultationHelp,
  {id:'project-basics',group:'项目填写',title:'新增与编辑：先填写什么',steps:[

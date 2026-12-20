@@ -14,7 +14,7 @@ def project(row):
         'invoice_required','invoice_status','invoice_proofs','invoice_customer_sent','page_split',
         'currency','totals_excl_tax','totals_incl_tax','calculated_totals_excl_tax','calculated_totals_incl_tax',
         'adjusted_totals','adjusted_total','adjusted_total_incl_tax','discounted_totals',
-        'billing_month','first_billing_period','second_billing_period','statement_status','project_status',
+        'dispatch_cycle','billing_month','first_billing_period','second_billing_period','statement_status','project_status',
         'possible_deposit_refund','deposit_amount','prior_received','deposit_refund_board',
     )} | dict(first_billing_period=first,client_short_name=row.get('parent_client_short_name') or row.get('client_short_name'),
              payment_method=row.get('payment_method') or row.get('settlement_mode') or setting.get('payment_method') or 'individual',
@@ -77,6 +77,9 @@ def business_units(rows, boards, covered):
         key=(row.get('client_id'),row.get('sub_client_id'),row.get('billing_month'),mode,
              (row.get('payload') or {}).get('settlement',{}).get('period_number'),
              row['id'] if mode not in ('monthly','sub_client') else None)
+        if cycle:=row.get('dispatch_cycle'):
+            if cycle['is_parent']:continue
+            key=(row['client_id'],cycle['parent_id'],cycle['units'][0]['key'],mode)
         groups[key].append(row)
     for key,members in groups.items():
         first=members[0];mode=key[3]
@@ -89,7 +92,7 @@ def business_units(rows, boards, covered):
             states.append('full' if member.get('paid_full') or confirmation.get('is_paid') and confirmation.get('payment_option')=='full' or any(item.get('stage_type')=='final' for item in payments) else 'mid' if any(item.get('stage_type')=='mid' for item in payments) else 'deposit' if confirmation.get('is_paid') or any(float(item.get('actual_amount') or 0)>0 for item in payments) else 'unpaid')
         label='已付全款' if all(value=='full' for value in states) else '部分已付款' if any(value!='unpaid' for value in states) else '未付款'
         result.append({**first,'id':'audit:'+':'.join(str(value) for value in key),
-                       'ledger_kind':'merged' if mode in ('monthly','sub_client') else 'project',
+                       'ledger_kind':'merged' if first.get('dispatch_cycle') or mode in ('monthly','sub_client') else 'project',
                        'ledger_label':first.get('project_name'),'items':members,'ledger_payment_label':label,
                        'payment_status':'full' if label=='已付全款' else 'unpaid' if label=='未付款' else 'mid' if 'mid' in states else 'deposit',
                        'ledger_root_ids':[row['id'] for row in members],

@@ -27,7 +27,7 @@ class Actor(TestBase):
 
 
 def project_class(name, table):
-    return type(name, (TestBase,), dict(__tablename__=table, id=mapped_column(Uuid, primary_key=True), order_no=mapped_column(String, unique=True), project_status=mapped_column(String), project_name=mapped_column(String), email_subject_preview=mapped_column(String), parent_project_id=mapped_column(Uuid, nullable=True), updated_at=mapped_column(DateTime), created_at=mapped_column(DateTime)))
+    return type(name, (TestBase,), dict(__tablename__=table, id=mapped_column(Uuid, primary_key=True), order_no=mapped_column(String, unique=True), idempotency_key=mapped_column(String), project_status=mapped_column(String), project_name=mapped_column(String), email_subject_preview=mapped_column(String), parent_project_id=mapped_column(Uuid, nullable=True), updated_at=mapped_column(DateTime), created_at=mapped_column(DateTime)))
 
 
 PROJECTS = {kind: project_class(kind.title(), kind+'_project') for kind in ('translation','interpretation','annotation','recruitment')}
@@ -65,6 +65,7 @@ def db(monkeypatch):
     TestBase.metadata.create_all(engine)
     BusinessNumberLease.__table__.create(engine)
     monkeypatch.setattr(service, 'project_model', lambda kind: PROJECTS[kind])
+    monkeypatch.setattr('recruitment_service.RecruitmentProject', PROJECTS['recruitment'])
     monkeypatch.setattr(service, 'ProjectOperationAudit', Audit)
     monkeypatch.setattr(audits, 'ProjectOperationAudit', Audit)
     monkeypatch.setattr(audits, 'AppUser', Actor)
@@ -101,11 +102,14 @@ def test_four_project_dates_renumber_with_server_actor_audit_and_old_number_prot
     assert allocate(db,kind,old[:10],1)!=old
 
 
-@pytest.mark.parametrize('kind',['translation','annotation'])
+@pytest.mark.parametrize('kind',['translation','annotation','recruitment'])
 def test_descendants_follow_root_and_failed_attempt_is_atomic(db,kind):
     actor,row=seed(db,kind);old=row.order_no
     if kind=='translation':
         child=Child(id=uuid4(),parent_project_id=row.id,sub_order_no=old+'.001.002')
+    elif kind == 'recruitment':
+        child=PROJECTS[kind](id=uuid4(), idempotency_key=f'dispatch-month:{row.id}:2027-01',
+                             order_no=old+'.001', updated_at=now().replace(tzinfo=None))
     else:
         child=PROJECTS[kind](id=uuid4(),parent_project_id=row.id,order_no=old+'.001',updated_at=now().replace(tzinfo=None))
     db.add(child);db.commit()

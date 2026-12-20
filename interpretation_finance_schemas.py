@@ -84,7 +84,16 @@ class Overtime(Money):
     multiplier: Decimal = Field(default=Decimal('1'), gt=0, le=100, max_digits=8, decimal_places=4)
     quantity: Decimal = Field(default=Decimal('1'), ge=0, max_digits=10, decimal_places=4)
     base_rate_index: int = Field(default=0, ge=0, le=99)
+    # 手填基准价使用 tax_prices 的两种单价。旧记录没有 base_unit，仍引用常规单价。
+    base_unit: Literal['月', '周', '天', '半天', '小时'] | None = None
     rates: list[Rate] = Field(default_factory=list, max_length=100)
+
+    @model_validator(mode='after')
+    def check_manual_base(self):
+        if self.pricing_mode == 'multiplier' and self.base_unit:
+            if not self.tax_prices or (self.tax_prices.unit_price_excl_tax is None and self.tax_prices.unit_price_incl_tax is None):
+                raise ValueError('请填写加班费基准单价（不含税或含税）')
+        return self
 
 
 class SettlementAmountAdjustment(StrictInput):

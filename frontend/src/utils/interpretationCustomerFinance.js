@@ -44,7 +44,11 @@ export function interpretationOvertimeRates(draft){
  const row=draft?.overtime
  if(!draft?.has_overtime||!row||!row.pricing_mode||row.pricing_mode==='total')return []
  if(row.pricing_mode==='rates')return row.rates||[]
- const base=draft.rates?.[row.base_rate_index||0]
+ const manual=taxPriceForm(row.taxPrices||row.tax_prices)
+ const base=row.base_unit
+   ? {direction:'手填基准单价',currency:row.currency,unit:row.base_unit,amount:manual.unitPriceExclTax??manual.unitPriceInclTax,taxPrices:manual}
+   : draft.rates?.[row.base_rate_index||0]
+ if(row.base_unit && base.amount==null)return []
  if(!base)return []
  const multiplier=Number(row.multiplier??1),prices=taxPriceForm(base.taxPrices||base.tax_prices)
  return [{...base,group_adjustments:[],combined_adjustments:[],amount:Number(base.amount||0)*multiplier,quantity:Number(row.quantity??1),taxPrices:{...prices,totalExclTax:null,totalInclTax:null,unitPriceExclTax:prices.unitPriceExclTax==null?null:prices.unitPriceExclTax*multiplier,unitPriceInclTax:prices.unitPriceInclTax==null?null:prices.unitPriceInclTax*multiplier}}]

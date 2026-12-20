@@ -249,6 +249,10 @@ def sheet_specs(module, mode):
 
 def project_rows(module, mode, project, custom_labels=None):
     labels = enum_labels(module)
+    if module == "recruitment" and read(project, "project_subtype") == "全职外派":
+        from recruitment_schemas import DISPATCH_STATUS_LABEL
+        for field in ("project_status", "from_status", "to_status"):
+            labels[field] = {**labels[field], "probation": DISPATCH_STATUS_LABEL}
     base = values(project, project_fields(module), labels, custom_labels)
     if mode in {"reconciliation", "personnel"}:
         if mode == "personnel":

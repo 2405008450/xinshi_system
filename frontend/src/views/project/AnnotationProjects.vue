@@ -157,7 +157,7 @@
             @show="loadDetail(row.id)"
           >
             <template #reference>
-              <el-button type="primary" link class="business-clickable-cell" @click.stop>{{ textValue(row.parentClientShortName || row.clientShortName) }}</el-button>
+              <el-button type="primary" link class="business-clickable-cell" @click.stop>{{ textValue(formatClientWithSubClient(row, row.clientShortName)) }}</el-button>
             </template>
             <div v-loading="detailLoadingId === row.id">
               <el-descriptions :column="1" border size="small">
@@ -567,7 +567,7 @@
               </div>
             </el-form-item>
           </section>
-          <InternalProjectRolesForm v-model="form.roleAssignments" :role-codes="['project_specialist', 'project_assistant']" />
+          <InternalProjectRolesForm v-if="dialogVisible" v-model="form.roleAssignments" :role-codes="['project_specialist', 'project_assistant']" />
         </AppForm>
           </el-tab-pane>
           <el-tab-pane v-if="form.orderLevel < (supportsGrandchildOrders ? 2 : 1)" :label="form.orderLevel === 1 ? '三级订单' : '子订单'" name="children" lazy>
@@ -609,6 +609,7 @@
 </template>
 
 <script setup>
+import { formatClientWithSubClient } from '@/utils/clientManagementWindow'
 import ProjectContractFields from '@/components/common/ProjectContractFields.vue'
 import ProjectSubClientFields from '@/components/common/ProjectSubClientFields.vue'
 import { projectSubClientFields, projectSubClientPayload } from '@/utils/projectSubClientPayload'
@@ -890,8 +891,8 @@ const regionDisplayLevel=ref(readAnnotationRegionLevel(localStorage,regionPrefer
 watch(regionDisplayLevel,value=>saveAnnotationRegionLevel(localStorage,regionPreferenceKey,value))
 
 const staticTableColumns = [
-  { key:'orderNo',label:'订单号',width:176 },{ key:'projectName',label:'项目名称',minWidth:PROJECT_LIST_COLUMN_WIDTHS.projectName,clickHint:'点击项目名称查看项目进度' },{ key:'projectTypes',label:'项目子类型',width:116 },{ key:'clientManagerName',label:'客户经理',width:112 },{ key:'projectManagerName',label:'项目经理',width:112 },{ key:'taskDescription',label:'具体任务',minWidth:PROJECT_LIST_COLUMN_WIDTHS.longText,clickHint:'点击具体任务查看或编辑完整内容' },{ key:'projectStatus',label:'项目进度',width:PROJECT_LIST_COLUMN_WIDTHS.projectStatus,clickHint:'点击项目进度录入或查看节点' },{ key:'latestCustomerProgressNote',label:'最新客户进度',minWidth:200,clickHint:'点击查看客户进度' },{ key:'latestCustomerProgressEffectiveOn',label:'客户进度时间',width:PROJECT_LIST_COLUMN_WIDTHS.dateTime,type:'datetime' },{ key:'priority',label:'优先次序',width:90 },{ key:'clientShortName',label:'客户简称',width:PROJECT_LIST_COLUMN_WIDTHS.clientShortName,clickHint:'点击客户简称查看关联信息' },
-  {key:'subClientShortName',label:'子客户简称',width:150},{ key:'clientCode',label:'客户编号',width:100 },{ key:'clientFullName',label:'客户全称',minWidth:150 },{ key:'subClientContact',label:'子客户/联系人',width:120 },{ key:'customerOrderNo',label:'客户单号/项目标识',width:130 },{ key:'languageItemsDisplay',label:'语言方向',width:126,clickHint:'点击查看语种地区及人才储备' },{ key:'regionSummary',label:'地区（城市/区县/街道）',minWidth:150 },{ key:'potentialDemand',label:'（潜在）需求量',width:120 },{ key:'customerPriceSummary',label:'客户单价（初步）',width:170 },{ key:'assigneeSummary',label:'标注人员安排',width:130 },{ key:'taskDispatchedAt',label:'任务派发时间',width:120,type:'datetime' },{ key:'taskSubmittedAt',label:'任务提交时间',width:120,type:'datetime' },{ key:'projectPath',label:'项目路径',minWidth:150 },{ key:'quotationPath',label:'报价单路径',minWidth:150 },{ key:'contractPath',label:'合同路径',minWidth:150 },
+  { key:'orderNo',label:'订单号',width:176 },{ key:'projectName',label:'项目名称',minWidth:PROJECT_LIST_COLUMN_WIDTHS.projectName,clickHint:'点击项目名称查看项目进度' },{ key:'projectTypes',label:'项目子类型',width:116 },{ key:'clientManagerName',label:'客户经理',width:112 },{ key:'projectManagerName',label:'项目经理',width:112 },{ key:'taskDescription',label:'具体任务',minWidth:PROJECT_LIST_COLUMN_WIDTHS.longText,clickHint:'点击具体任务查看或编辑完整内容' },{ key:'projectStatus',label:'项目进度',width:PROJECT_LIST_COLUMN_WIDTHS.projectStatus,clickHint:'点击项目进度录入或查看节点' },{ key:'latestCustomerProgressNote',label:'最新客户进度',minWidth:200,clickHint:'点击查看客户进度' },{ key:'latestCustomerProgressEffectiveOn',label:'客户进度时间',width:PROJECT_LIST_COLUMN_WIDTHS.dateTime,type:'datetime' },{ key:'priority',label:'优先次序',width:90 },{ key:'clientShortName',label:'客户简称',width:PROJECT_LIST_COLUMN_WIDTHS.clientNamePath,clickHint:'点击客户简称查看关联信息' },
+  { key:'clientCode',label:'客户编号',width:100 },{ key:'clientFullName',label:'客户全称',minWidth:150 },{ key:'subClientContact',label:'子客户/联系人',width:120 },{ key:'customerOrderNo',label:'客户单号/项目标识',width:130 },{ key:'languageItemsDisplay',label:'语言方向',width:126,clickHint:'点击查看语种地区及人才储备' },{ key:'regionSummary',label:'地区（城市/区县/街道）',minWidth:150 },{ key:'potentialDemand',label:'（潜在）需求量',width:120 },{ key:'customerPriceSummary',label:'客户单价（初步）',width:170 },{ key:'assigneeSummary',label:'标注人员安排',width:130 },{ key:'taskDispatchedAt',label:'任务派发时间',width:120,type:'datetime' },{ key:'taskSubmittedAt',label:'任务提交时间',width:120,type:'datetime' },{ key:'projectPath',label:'项目路径',minWidth:150 },{ key:'quotationPath',label:'报价单路径',minWidth:150 },{ key:'contractPath',label:'合同路径',minWidth:150 },
 ]
 const { fields:projectCustomFields, load:loadProjectCustomFields } = useAnnotationCustomFields('project')
 const mergedProjectFieldLabels = new Set(['项目经理', '跟进状态'])
@@ -901,9 +902,9 @@ const tableColumns = computed(()=>[...staticTableColumns,...customTableColumns.v
 // 订单号承担详情入口，固定显示；其余字段继续保留用户自己的配置。
 const configurableTableColumns = computed(() => tableColumns.value.filter((column) => column.key !== 'orderNo'))
 const legacyDefaultColumns = ['orderNo','projectName','projectTypes','clientManagerName','projectManagerName','taskDescription','projectStatus','priority','clientShortName','languageItemsDisplay','potentialDemand','customerPriceSummary','taskDispatchedAt','taskSubmittedAt']
-const defaultColumns = ['orderNo','projectName','taskDescription','projectManagerName','projectStatus','clientShortName','subClientShortName','languageItemsDisplay','regionSummary','taskSubmittedAt']
+const defaultColumns = ['orderNo','projectName','taskDescription','projectManagerName','projectStatus','clientShortName','languageItemsDisplay','regionSummary','taskSubmittedAt']
 const selectedDefaultColumns = defaultColumns
-const { selectedKeys: visibleColumnKeys, isVisible, reset: resetColumns } = useTableColumns(props.orderScope === 'child' ? 'annotation-child-orders-v1' : 'annotation-details-v6',configurableTableColumns,selectedDefaultColumns,{keyAliases:{areaLabels:'regionSummary',languageRegion:'regionSummary'},legacyDefaultKeys:[defaultColumns.filter(key=>key!=='subClientShortName'),legacyDefaultColumns,['projectName','taskDescription','projectManagerName','projectStatus','clientShortName','languageItemsDisplay','taskSubmittedAt'],['projectName','languageItemsDisplay','projectStatus','projectManagerName','taskSubmittedAt']]})
+const { selectedKeys: visibleColumnKeys, isVisible, reset: resetColumns } = useTableColumns(props.orderScope === 'child' ? 'annotation-child-orders-v1' : 'annotation-details-v6',configurableTableColumns,selectedDefaultColumns,{keyAliases:{subClientShortName:'clientShortName',areaLabels:'regionSummary',languageRegion:'regionSummary'},legacyDefaultKeys:[legacyDefaultColumns,['projectName','taskDescription','projectManagerName','projectStatus','clientShortName','languageItemsDisplay','taskSubmittedAt'],['projectName','languageItemsDisplay','projectStatus','projectManagerName','taskSubmittedAt']]})
 const visibleTableColumns = computed(() => tableColumns.value.filter((item) => item.key !== 'orderNo' && isVisible(item.key)))
 
 const loading=ref(true), dialogVisible=ref(false), submitLoading=ref(false), advancedVisible=ref(false)

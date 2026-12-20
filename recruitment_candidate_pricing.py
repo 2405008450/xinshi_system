@@ -18,6 +18,8 @@ def candidates(db, projects):
             ).filter(RecruitmentCandidate.project_id.in_(missing)).order_by(RecruitmentCandidate.created_at,RecruitmentCandidate.id).all()
             for person,salary in rows:
                 cache[person.project_id].append(dict(id=str(person.id),name=person.candidate_name,
+                    actual_onboard_date=person.actual_onboard_date.isoformat() if person.actual_onboard_date else None,
+                    dispatch_salary=(salary.history[-1].get('after') or {}).get('dispatch_salary') if salary and salary.history else None,
                     monthly_salary=str(salary.monthly_salary) if salary and salary.monthly_salary is not None else None,
                     annual_salary=str(salary.annual_salary) if salary and salary.annual_salary is not None else None,
                     currency=salary.currency if salary else 'CNY',onboarded=bool(person.actual_onboard_date or person.stage=='onboarded')))

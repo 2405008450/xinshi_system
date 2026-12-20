@@ -17,6 +17,16 @@ def test_combination_and_overtime_share_authoritative_totals(overtime,excl,incl)
  values=calculate(data.model_dump(mode='json'))
  assert values['totals_excl_tax']=={'CNY':excl};assert values['totals_incl_tax']=={'CNY':incl}
 
+def test_manual_overtime_without_regular_rates():
+ data=FinanceWrite(revision=0,rates=[],has_overtime=True,overtime=dict(
+     amount=0,pricing_mode='multiplier',base_unit='小时',currency='USD',multiplier='1.5',quantity=2,
+     tax_prices=dict(unit_price_excl_tax=100,unit_price_incl_tax=106)))
+ values=calculate(data.model_dump(mode='json'))
+ assert values['totals_excl_tax']=={'USD':'300.00'}
+ assert values['totals_incl_tax']=={'USD':'318.00'}
+ with pytest.raises(ValueError,match='请填写加班费基准单价'):
+  FinanceWrite(revision=0,has_overtime=True,overtime=dict(amount=0,pricing_mode='multiplier',base_unit='小时'))
+
 def test_statement_includes_combination_overtime_once():
  from interpretation_statements import project_rows
  from datetime import datetime

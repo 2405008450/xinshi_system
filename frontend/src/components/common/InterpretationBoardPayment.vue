@@ -2,13 +2,14 @@
   <section v-loading="loading||saving" class="oral-board-payment" data-dialog-field-search-group data-dialog-field-search-group-title="对账单付款情况">
     <el-alert v-if="error" :title="error" type="error" :closable="false"><el-button link @click="load">重新加载</el-button></el-alert>
     <AppForm v-if="form" ref="formRef" :model="form" :disabled="!canWrite||saving||loading" label-position="top" data-auto-draft="off">
-      <PaymentRegistrationFields :plan-only="planOnly" :module="module" :client-id="clientId" v-model="form" :section-prefix="sectionPrefix" :draft-totals="totals" summary-label="对账单" :history-url="`${url}/history?mode=${mode}&module=${module}`" :currency-options="interpretationCurrencies" :show-deposit-currency="false" :can-confirm="canManageHr()&&canWrite" :confirm-disabled="dirty||saving" @confirm-payment="confirmPayment" />
+      <PaymentRegistrationFields :plan-only="planOnly" :module="module" :client-id="clientId" v-model="form" :section-prefix="sectionPrefix" :draft-totals="totals" summary-label="对账单" :history-url="`${url}/history?mode=${mode}&module=${module}`" :currency-options="interpretationCurrencies" :show-deposit-currency="false" :can-confirm="canManageHr()&&canWrite" :confirm-disabled="dirty||saving" @confirm-payment="confirmPayment"><template v-if="dispatchCycle" #plan-entry><DispatchCycle :cycle="dispatchCycle"/></template></PaymentRegistrationFields>
       <CollapsibleHint><p class="payment-help">{{notice}}</p></CollapsibleHint>
       <el-button v-if="canWrite" type="primary" :disabled="!dirty" @click="save">{{planOnly?'保存付款计划':'保存本对账单付款'}}</el-button>
     </AppForm>
   </section>
 </template>
 <script setup>
+import DispatchCycle from '@/components/common/DispatchCycle.vue'
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import {computed,onBeforeUnmount,ref,watch} from 'vue'
@@ -19,7 +20,7 @@ import {canManageHr} from '@/utils/permission'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 import AppForm from './AppForm.vue'
 import PaymentRegistrationFields from './PaymentRegistrationFields.vue'
-const props=defineProps({clientId:[String,Number],projectId:String,boardId:String,mode:String,version:Number,canWrite:Boolean,module:{type:String,default:'interpretation'},sectionPrefix:{type:String,default:''}})
+const props=defineProps({dispatchCycle:Object,clientId:[String,Number],projectId:String,boardId:String,mode:String,version:Number,canWrite:Boolean,module:{type:String,default:'interpretation'},sectionPrefix:{type:String,default:''}})
 const emit=defineEmits(['saved','state-change'])
 const form=ref(null),formRef=ref(),totals=ref([]),notice=ref(''),revision=ref(0),loading=ref(false),saving=ref(false),error=ref('')
 const url=computed(()=>`/interpretation-customer-finance/statement-payments/${props.projectId}/${props.boardId}`)

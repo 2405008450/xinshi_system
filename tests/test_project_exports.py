@@ -95,6 +95,16 @@ def test_annotation_parent_child_rates_and_custom_fields():
     assert "密码" not in values
 
 
+def test_recruitment_dispatch_label_is_scoped_to_each_project():
+    projects = [project(project_subtype=subtype, project_status='probation',
+                        progress_records=[NS(from_status='probation', to_status='sourcing')])
+                for subtype in ('全职外派', '全职猎头', None)]
+    book = workbook('recruitment', 'projects', projects)
+    for sheet, field in [('项目', '项目状态'), ('项目进度', '原项目状态')]:
+        headers, *records = book[sheet].values
+        assert [item[headers.index(field)] for item in records] == ['已派遣/执行中', '已入职保用期', '已入职保用期']
+
+
 def test_recruitment_export_contains_every_followup_without_cartesian_duplicates():
     candidate = NS(id=uuid4(), candidate_name="李四", stage="onboarded", actual_onboard_date=date(2026, 10, 8),
                    communications=[NS(sequence_no=1, communication_date=date(2026, 10, 7), details="已联系"),
@@ -279,7 +289,7 @@ def test_annotation_parent_child_and_grandchild_export_scopes(monkeypatch):
 @pytest.mark.parametrize("module", service.MODULE_LABELS)
 def test_real_router_protects_static_export_paths_and_returns_download(monkeypatch, module):
     router = import_module(f"routers.{module}_projects").router
-    paths = [route.path for route in router.routes]
+    paths = [route.path for route in router.routes if hasattr(route, "path")]
     export_path = f"/projects/{module}/export"
     assert paths.index(export_path) < paths.index(f"/projects/{module}/{{project_id}}")
     app = FastAPI()

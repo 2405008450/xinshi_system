@@ -182,14 +182,19 @@ export function filterTranslationSubOrdersByStatus(subOrders, selectedStatuses) 
   ))
 }
 
-export function getProjectStatusOptions(projectType) {
+const dispatchStatuses = PROJECT_STATUS_OPTIONS.recruitment.map(item =>
+  item.value === 'probation' ? { ...item, label: '已派遣/执行中' } : item
+)
+
+export function getProjectStatusOptions(projectType, subtype) {
+  if (projectType === 'recruitment' && subtype === '全职外派') return dispatchStatuses
   return PROJECT_STATUS_OPTIONS[projectType] || PROJECT_STATUS_OPTIONS.translation
 }
 
-export function getProjectStatusLabel(projectType, status) {
+export function getProjectStatusLabel(projectType, status, subtype) {
   const normalized = normalizeProjectStatus(projectType, status)
   if (projectType === 'recruitment' && normalized === 'full_time_dispatch') return '全职外派（历史状态）'
-  const typed = getProjectStatusOptions(projectType).find((item) => item.value === normalized)
+  const typed = getProjectStatusOptions(projectType, subtype).find((item) => item.value === normalized)
   return typed?.label || LABEL_BY_VALUE[normalized] || status || '-'
 }
 

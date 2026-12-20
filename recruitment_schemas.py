@@ -23,6 +23,8 @@ PROJECT_STATUSES = {
     "closed": "项目结案",
 }
 
+DISPATCH_STATUS_LABEL = "已派遣/执行中"
+
 CANDIDATE_STAGES = {
     "screening": "待筛选",
     "recommended": "已推荐",

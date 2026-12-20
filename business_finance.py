@@ -17,12 +17,14 @@ from interpretation_finance_schemas import StrictInput, InterpretationSettlement
 import project_customer_finance as source
 from business_finance_payment import Registration, registration, history_snapshot, prepare_project_payment
 from tax_prices import TaxPrices
+from dispatch_salary import DispatchSalary
 
 Module = source.Module
 router = APIRouter(prefix='/business-finance', tags=['标注招聘财务'])
 
 
 class Price(StrictInput):
+    dispatch_salary: DispatchSalary | None = None
     project_subtype: str | None = Field(default=None,max_length=100)
     source_language_id: UUID | None = None
     target_language_id: UUID | None = None
@@ -40,7 +42,16 @@ class Price(StrictInput):
     tax_prices: TaxPrices | None = None
 
 
+import dispatch_settlement as cycles
+
+
+class CycleWrite(StrictInput):
+    months: int = Field(ge=1, le=12, strict=True)
+    revision: int = Field(ge=0)
+
+
 class Write(StrictInput):
+    dispatch_cycle: CycleWrite | None = Field(default=None, exclude=True)
     # 老窗口可能回传快照中的来源标记，保存时仅读取服务端原值。
     choice_snapshot: dict | None = Field(default=None,alias='_project_settlement_choices',exclude=True)
     explicit_snapshot: bool | None = Field(default=None,alias='_settlement_mode_explicit',exclude=True)
@@ -86,7 +97,7 @@ def initial(module, project):
                     currency=project.service_fee_currency or 'CNY', unit='人', quantity=getattr(project,'headcount_min',None) if getattr(project,'headcount_min',None) is not None else getattr(project,'headcount_max',None),tax_prices=source.tax_snapshot(project.tax_prices))]
     result=dict(revision=0, rates=rates, settlement=InterpretationSettlement().model_dump(mode='json'), settlement_adjustments=[], explanation='', salary_basis=None)
     if module=='recruitment':
-        result.update(salary_pricing=project.service_fee_type!='fixed',salary_period='annual' if project.service_fee_type=='annual_salary_rate' else 'monthly',salary_multiplier=str(Decimal(str(project.service_fee_rate))/100) if project.service_fee_type=='annual_salary_rate' and project.service_fee_rate is not None else str(project.service_fee_multiplier) if project.service_fee_multiplier is not None else None)
+        result.update(salary_pricing=getattr(project,'project_subtype',None)!='全职外派' and project.service_fee_type!='fixed',salary_period='annual' if project.service_fee_type=='annual_salary_rate' else 'monthly',salary_multiplier=str(Decimal(str(project.service_fee_rate))/100) if project.service_fee_type=='annual_salary_rate' and project.service_fee_rate is not None else str(project.service_fee_multiplier) if project.service_fee_multiplier is not None else None)
     return result
 
 
@@ -125,6 +136,8 @@ def subject_defaults(db,project,payload,module):
 
 
 def month(project,payload):
+    if (getattr(project,'idempotency_key',None) or '').startswith(cycles.PREFIX):
+        return project.idempotency_key.split(':')[-1]
     if payload.get('settlement',{}).get('billing_month'):return payload['settlement']['billing_month']
     match=re.match(r'^[A-Z]+-(\d{4}|\d{2})(\d{2})\d{2}-',project.order_no or '')
     if match:return (match[1] if len(match[1])==4 else '20'+match[1])+'-'+match[2]
@@ -202,6 +215,7 @@ def records(db,module,projects):
     preload_subjects(db,{client_id(project) for project in projects})
     if module=='recruitment':
         from recruitment_candidate_pricing import candidates
+        cycles.preload(db,projects)
         candidates(db,[project.id for project in projects])
     values=raw_records(db,module,projects)
     from business_reference_prices import batch_references,apply
@@ -277,6 +291,11 @@ def context(db,module,project,payload=None,stored=None,*,_ancestors=None,amounts
         from business_finance_hierarchy import attach
         attach(db,project,value,_ancestors or set())
     if module=='recruitment':
+        cycle=cycles.cycle(db, project)
+        if cycle:
+            value['dispatch_cycle']=cycle
+            if cycle.get('month'):
+                value['first_billing_period']={'month':cycle['month'],'number':None}
         value['project_subtype']=getattr(project,'project_subtype',None)
         value['position_title']=project.position_title
         value['candidate_salaries']=candidates(db,[project.id])[project.id]
@@ -329,6 +348,7 @@ def page(module:Module,keyword:str='',client_id:UUID|None=None,only_mine:bool=Fa
     else:
         saved=records(db,module,selected)
         items=[context(db,module,project,stored=saved[project.id]) for project in selected]
+    if module=='recruitment' and not summary_only:cycles.summarize(db,items)
     total=len(projects)
     if filter_after:
         from interpretation_finance_filters import payment_values
@@ -343,10 +363,32 @@ def page(module:Module,keyword:str='',client_id:UUID|None=None,only_mine:bool=Fa
     return dict(items=items,total=total)
 
 
+@router.get('/recruitment/draft')
+def recruitment_draft(client_id: UUID | None = None, sub_client_id: UUID | None = None,
+                      position_title: str = '', project_subtype: str | None = None,
+                      headcount: int | None = Query(None, ge=0), order_no: str = '',
+                      db=Depends(get_db), user=Depends(source.access)):
+    from business_reference_prices import defaults
+    from interpretation_settlement_settings import effective
+    if sub_client_id and not db.query(SubClient.id).filter_by(id=sub_client_id, parent_client_id=client_id).first():
+        raise HTTPException(422, '请选择当前客户下的子客户')
+    project = SimpleNamespace(client_id=client_id, sub_client_id=sub_client_id, sub_client=None,
+        position_title=position_title, project_subtype=project_subtype, headcount_min=headcount,
+        headcount_max=None, order_no=order_no, created_at=business_now(), tax_prices=None,
+        service_fee_type=None, service_fee_currency=None, service_fee_multiplier=None)
+    payload = defaults(db, 'recruitment', project, initial('recruitment', project))
+    payload = effective(db, project, payload, module='recruitment')
+    payload = subject_defaults(db, project, payload, 'recruitment')
+    payload['payment_registration'] = registration(payload)
+    return dict(module='recruitment', revision=0, client_id=client_id, sub_client_id=sub_client_id,
+                billing_month=month(project, payload), headcount_min=headcount, payload=payload)
+
+
 @router.get('/{module}/project/{uid}')
 def read(module:Module,uid:UUID,db=Depends(get_db),user=Depends(source.access)):
     value=context(db,module,source.owner(db,module,uid))
-    if value['settlement_mode']=='individual':
+    if value.get('dispatch_cycle'):cycles.summarize(db,[value])
+    elif value['settlement_mode']=='individual':
         from payment_plan_storage import individual_statement_totals
         value['payment_plan_statement_totals']=individual_statement_totals(db,module,uid,value['client_id'])
     from client_primary_managers import attach_finance_manager_roles
@@ -389,12 +431,23 @@ def merged_settlement(module:Module,uid:UUID,db=Depends(get_db),user=Depends(sou
 
 @router.put('/{module}/project/{uid}')
 def put(module:Module,uid:UUID,data:Write,db=Depends(get_db),user=Depends(source.access)):
+    save_finance(module, uid, data, db, user)
+    db.commit()
+    return read(module,uid,db,user)
+
+
+def save_finance(module, uid, data, db, user):
     from permission_service import user_has_permission
     if not user_has_permission(db,user.id,'projects:write'):raise HTTPException(403,'没有项目财务编辑权限')
     project=source.owner(db,module,uid)
     from business_reference_prices import client_id,project_saved
     if client_id(project):db.query(Client).filter_by(id=client_id(project)).with_for_update().one()
     project=source.owner(db,module,uid,True);previous=record(db,module,uid)
+    if data.dispatch_cycle:
+        if module!='recruitment':raise HTTPException(422,'仅适用于全职外派')
+        cycles.save(db,project,data.dispatch_cycle.months,data.dispatch_cycle.revision)
+    if module=='recruitment' and project.project_subtype=='全职外派':
+        data.settlement.payment_method='individual'
     if data.revision!=previous.revision:raise HTTPException(409,'财务数据已更新，请重新加载')
     if module=='annotation' and data.aggregate_version is not None:
         if context(db,module,project)['aggregate_version']!=data.aggregate_version:raise HTTPException(409,'子订单财务已变化，请重新加载母订单后保存')
@@ -407,6 +460,30 @@ def put(module:Module,uid:UUID,data:Write,db=Depends(get_db),user=Depends(source
         data.settlement.invoice_requirement_override=data.settlement.invoice_required
     payload=data.model_dump(mode='json',exclude={'aggregate_version'});payload['invoice']=previous.payload.get('invoice',{})
     if previous.payload.get('quotation') is not None:payload['quotation']=previous.payload['quotation']
+    dispatch = (module == 'recruitment' and project.project_subtype == '全职外派'
+                and not data.salary_pricing and data.settlement.pricing_mode != 'fixed')
+    plans = any(rate.dispatch_salary for rate in data.rates)
+    if plans and (not dispatch or not all(rate.dispatch_salary for rate in data.rates)):
+        raise HTTPException(422,'全职外派客户薪资不能与其他单价混用')
+    if dispatch:
+        from recruitment_candidate_pricing import candidates
+        roster = {item['id'] for item in candidates(db,[uid])[uid] if item.get('actual_onboard_date')}
+        linked = [str(person) for price in data.rates for person in price.salary_candidate_ids]
+        if len(roster)>=2 or linked:
+            if set(linked)!=roster or len(linked)!=len(roster) or any(len(price.salary_candidate_ids)!=1 or price.quantity!=1 for price in data.rates):
+                raise HTTPException(409,'实际入职人选已变化，请重新打开并逐人核对客户金额')
+            for rate in payload['rates']:
+                if rate.get('tax_prices'):
+                    rate['tax_prices'].update(total_excl_tax=None,total_incl_tax=None)
+        if linked or plans:
+            payload['settlement_adjustments']=[]
+    for rate, price in zip(payload['rates'],data.rates):
+        if not price.dispatch_salary:
+            rate.pop('dispatch_salary',None)
+            continue
+        amount=str(price.dispatch_salary.amount())
+        basis=data.settlement.tax_basis
+        rate.update(amount=amount,unit='人',tax_prices=None if basis=='legacy' else {'unit_price_'+basis:amount})
     if module=='recruitment':
         for rate in payload['rates']:
             rate.update(direction=project.position_title or '招聘服务费',project_subtype=getattr(project,'project_subtype',None))
@@ -430,8 +507,6 @@ def put(module:Module,uid:UUID,data:Write,db=Depends(get_db),user=Depends(source
     sync_project(db,user,project,previous.payload,payload,module=module)
     append(db,module,project,payload,user,prior_payload=previous.payload)
     project_saved(db,user,module,project,previous.payload,payload)
-    db.commit()
-    return read(module,uid,db,user)
 
 
 class SettlementWrite(StrictInput):
@@ -496,6 +571,18 @@ def save_billing_period(module:Module,uid:UUID,data:BillingPeriodWrite,db=Depend
     return context(db,module,project)
 
 
+@router.patch('/recruitment/project/{uid}/dispatch-cycle')
+def save_cycle(uid:UUID,data:CycleWrite,db=Depends(get_db),user=Depends(source.access)):
+    from permission_service import user_has_permission
+    from business_reference_prices import client_id
+    if not user_has_permission(db,user.id,'projects:write'):raise HTTPException(403,'没有项目财务编辑权限')
+    project=source.owner(db,'recruitment',uid)
+    if client_id(project):db.query(Client).filter_by(id=client_id(project)).with_for_update().one()
+    cycles.save(db,project,data.months,data.revision)
+    db.commit()
+    return cycles.cycle(db,project)
+
+
 @router.patch('/{module}/project/{uid}/settlement')
 def save_settlement(module:Module,uid:UUID,data:SettlementWrite,db=Depends(get_db),user=Depends(source.access)):
     from permission_service import user_has_permission
@@ -503,6 +590,7 @@ def save_settlement(module:Module,uid:UUID,data:SettlementWrite,db=Depends(get_d
     project=source.owner(db,module,uid,True);previous=record(db,module,uid)
     if previous.revision!=data.revision:raise HTTPException(409,'财务数据已更新，请重新加载')
     if module=='annotation' and context(db,module,project).get('billed_by_parent'):raise HTTPException(422,'子订单随母订单结算，请在母订单调整结算模式')
+    if module=='recruitment' and project.project_subtype=='全职外派':raise HTTPException(422,'全职外派请设置付款周期')
     if data.payment_method=='sub_client' and not project.sub_client_id:raise HTTPException(422,'请先关联子客户')
     payload=deepcopy(previous.payload);payload['settlement']['payment_method']=data.payment_method
     payload['_settlement_mode_explicit']=True
@@ -574,14 +662,18 @@ def invoice_scope(db,module,uid):
     query=source.project_query(db,module).outerjoin(SubClient,model.sub_client_id==SubClient.id).filter(func.coalesce(model.client_id,SubClient.parent_client_id)==UUID(anchor['client_id'])) if anchor['client_id'] else source.project_query(db,module).filter(model.id==uid)
     projects=query.order_by(model.order_no).all();saved=records(db,module,projects)
     rows=[context(db,module,item,stored=saved[item.id]) for item in projects]
-    rows=[item for item in rows if not item.get('billed_by_parent') and (item['id']==str(uid) if mode in ('individual','special') else item['settlement_mode']==mode and item['billing_month']==anchor['billing_month'] and (mode!='sub_client' or item['sub_client_id']==anchor['sub_client_id']))]
+    cycle=anchor.get('dispatch_cycle')
+    if cycle:
+        ids={i['id'] for i in (cycles.current(cycle) or {}).get('items',[])}
+        rows=[item for item in rows if item['id'] in ids]
+    else:rows=[item for item in rows if not item.get('billed_by_parent') and (item['id']==str(uid) if mode in ('individual','special') else item['settlement_mode']==mode and item['billing_month']==anchor['billing_month'] and (mode!='sub_client' or item['sub_client_id']==anchor['sub_client_id']))]
     items=[dict(first_billing_period=item.get('first_billing_period'),second_billing_period=item.get('second_billing_period'),id=item['id'],order_no=item['order_no'],project_name=item['project_name'],client_id=item['client_id'],sub_client_id=item['sub_client_id'],revision=item['revision'],required=item['payload']['settlement']['invoice_required'],pricing=invoice_pricing(item),totals=item['totals_incl_tax'],invoice_status=item['payload'].get('invoice',{}).get('invoice_status','unissued'),proofs=item['payload'].get('invoice',{}).get('proofs',''),**invoice_values(item['payload'],item['settlement_mode'])) for item in rows]
     total={}
     for item in items:
         if item['required']:
             for code,value in item['totals'].items():total[code]=total.get(code,Decimal(0))+Decimal(value)
     missing={code for item in rows if item['payload']['settlement']['invoice_required'] for code in item['amount_currencies'] if code not in item['totals_incl_tax']}
-    return dict(mode=mode,month=anchor['billing_month'],client_name=anchor['client_name'],items=items,pending_currencies=sorted(missing),totals={code:format(value,'.2f') for code,value in total.items() if code not in missing})
+    return dict(dispatch_cycle=cycle,mode=mode,month=anchor['billing_month'],client_name=anchor['client_name'],items=items,pending_currencies=sorted(missing),totals={code:format(value,'.2f') for code,value in total.items() if code not in missing})
 
 
 @router.get('/{module}/project/{uid}/invoice')
@@ -645,6 +737,7 @@ def ledger(module:Literal['interpretation','annotation','recruitment'],client_id
     from client_primary_managers import attach_finance_manager_roles
     attach_finance_manager_roles(db,result)
     from interpretation_board_payments import ledger_units
+    result=[row for row in result if not row.get('dispatch_cycle',{}).get('is_parent')]
     units,covered=ledger_units(db,result,module,include_individual=True)
     from finance_audit_presentation import business_units
     audit_units=business_units(result,units,covered)

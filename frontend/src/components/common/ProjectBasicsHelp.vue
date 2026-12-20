@@ -1,5 +1,6 @@
-<template><ProjectOperationHelp :title="label+'项目操作帮助'" :module-label="label" :intro="'查阅'+label+'项目的会话、查询、统计与日常协作入口。'" :sections="sections" updated-at="2026-12-12" :id-prefix="module+'-basics-help-'"/></template>
+<template><ProjectOperationHelp :title="label+'项目操作帮助'" :module-label="label" :intro="'查阅'+label+'项目的会话、查询、统计与日常协作入口。'" :sections="sections" updated-at="2026-12-20" :id-prefix="module+'-basics-help-'"/></template>
 <script setup>
+import {recruitmentDec20,projectEntryHelp} from '@/utils/dec20OperationsHelp.js'
 import {computed} from 'vue'
 import ProjectOperationHelp from './ProjectOperationHelp.vue'
 import {projectConsultationHelp} from '@/utils/projectConsultationHelp'
@@ -7,6 +8,8 @@ import {annotationQuickDirectionsHelp,annotationEvaluationHelp,annotationTranscr
 const props=defineProps({module:{type:String,default:'recruitment'}})
 const label=computed(()=>props.module==='annotation'?'标注':'招聘')
 const sections=computed(()=>[
+ projectEntryHelp,
+ ...(props.module==='recruitment'?recruitmentDec20:[]),
  projectConsultationHelp,
  ...(props.module==='annotation'?[annotationQuickDirectionsHelp,annotationEvaluationHelp,annotationTranscriptionHelp]:[]),
  {id:'project-overview',group:'项目全流程',title:'模块用途、订单与业务归属',paragraphs:[`本模块维护${label.value}项目从需求登记、客户与负责人确认、执行安排、进度反馈到结算及归档的过程。母子订单、人员安排、会话及工作报告是相关但不同的记录。`,'从页面查询栏先确认日期、状态与负责人范围，再查看列表或进入新增／编辑；订单号由系统规则生成，具体客户和项目资料按实际填写。']},

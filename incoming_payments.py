@@ -1257,6 +1257,9 @@ def candidates(db,user,client_id=None,details=False,*,summary=False,on_unit=None
                 settlementPeriodNumber=int(next(iter(numbers))) if len(numbers)==1 else None,
                 paymentMethod=mode,auditStatementMode=mode,statementBoardId=unit.get('ledger_board_id'),subClientId=first.get('sub_client_id'),
                 label=label+' · '+str(unit.get('ledger_label') or projects[roots[0]].order_no)+' · '+projects[roots[0]].order_no)
+            if cycle:=unit.get('dispatch_cycle'):
+                target['dispatch_cycle']=cycle
+                target['label']=label+' · '+str(cycle['months'])+'个月付款 · '+'、'.join(i['order_no'] for i in cycle['units'][0]['items'])
             if missing:
                 target['missing_projects'] = missing
             # 合并单元的第一行可能是其他子客户，必须检查每个实际计费根订单。

@@ -266,7 +266,7 @@
           已收定金 {{currency(row)}} {{displayMoney(row.target,row.target.deposit_amount)}}，本次已收全款
         </div>
         <div v-if="summary&&row.removed_target&&!row.target">原匹配 · {{row.removed_target.clientName}} {{row.removed_target.label}} {{stageLabel(row)}}</div>
-        <div v-if="row.target">{{row.target.clientName}} · {{row.target.label}} · {{row.target.period}} · {{stageLabel(row)}}</div>
+        <DispatchCycle v-if="row.target?.dispatch_cycle" :cycle="row.target.dispatch_cycle"/><div v-if="row.target">{{row.target.clientName}} · {{row.target.label}} · {{row.target.period}} · {{stageLabel(row)}}</div>
         <div v-if="row.target?.match_basis">{{basisText(row.target)}}</div>
         <IncomingMissingProjects :projects="row.target?.missing_projects"/>
         <details v-if="row.previousExtractions?.length" :key="[row.receipt,row.image,row.line,row.extracted_at].join('/')" class="entry-history">
@@ -535,6 +535,7 @@
   </Teleport>
 </template>
 <script setup>
+import DispatchCycle from '@/components/common/DispatchCycle.vue'
 import {formatFinanceAmount,financeClientId,financeSummaryModule} from '@/utils/financeAmountDisplay'
 import {formatFinanceGap} from '@/utils/financeGap'
 // 客户关联的应收、实收、差额只在显示时格式化，原始银行流水和核对入账参数保留实际精度。

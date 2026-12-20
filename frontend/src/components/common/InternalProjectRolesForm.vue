@@ -1,6 +1,7 @@
 <template>
-  <section class="internal-roles-section">
-    <div class="internal-roles-section__title">内部协作角色</div>
+  <el-collapse class="internal-roles-section">
+    <el-collapse-item name="roles">
+    <template #title><span class="internal-roles-section__title">内部协作角色</span></template>
     <CollapsibleHint><div class="internal-roles-section__hint">留空后，该角色任务将进入工作台认领池。</div></CollapsibleHint>
     <el-row :gutter="16">
       <el-col v-for="role in roles" :key="role.code" :xs="24" :md="8">
@@ -25,7 +26,8 @@
         </el-form-item>
       </el-col>
     </el-row>
-  </section>
+    </el-collapse-item>
+  </el-collapse>
 </template>
 
 <script setup>
@@ -81,7 +83,7 @@ onMounted(() => Promise.all(roles.value.map((role) => loadCandidates(role.code))
 </script>
 
 <style scoped>
-.internal-roles-section { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--el-border-color-lighter); }
+.internal-roles-section { margin-top: 20px;  }
 .internal-roles-section__title { color: var(--el-text-color-primary); font-size: 15px; font-weight: 600; }
 .internal-roles-section__hint { margin: 5px 0 14px; color: var(--el-text-color-secondary); font-size: 12px; }
 </style>

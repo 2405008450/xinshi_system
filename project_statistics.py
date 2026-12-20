@@ -114,8 +114,17 @@ def report(db, module, *, start, end, granularity='month', date_basis='order', c
             from annotation_schemas import ANNOTATION_PROJECT_STATUS_LABELS
             labels=dict(ANNOTATION_PROJECT_STATUS_LABELS)
         elif module=='recruitment':
-            from recruitment_schemas import PROJECT_STATUSES
+            from recruitment_schemas import PROJECT_STATUSES, DISPATCH_STATUS_LABEL
+            from pricing_scope_metadata import read_many
+            from uuid import UUID
             labels=dict(PROJECT_STATUSES)
+            metadata = read_many(db, 'recruitment_project', [
+                UUID(item['id']) for item in selected if item['status'] == 'probation'
+            ])
+            for item in selected:
+                if item['status'] == 'probation' and metadata[UUID(item['id'])].get('project_subtype') == '全职外派':
+                    item['status'] = 'dispatch_active'
+                    labels['dispatch_active'] = DISPATCH_STATUS_LABEL
         else:
             from translation_project_export_service import STATUS_LABELS
             labels=dict(STATUS_LABELS)

@@ -51,8 +51,17 @@ def overtime_lines(payload):
     if not payload.get('has_overtime') or overtime.get('pricing_mode','total')=='total':return []
     if overtime['pricing_mode']=='rates':return overtime.get('rates',[])
     index=overtime.get('base_rate_index',0)
-    if index>=len(payload.get('rates',[])):raise HTTPException(422,'请选择有效的加班费基准单价')
-    row=deepcopy(payload['rates'][index]);row['group_adjustments']=[];row['combined_adjustments']=[];factor=Decimal(str(overtime.get('multiplier',1)))
+    if overtime.get('base_unit'):
+        prices = overtime.get('tax_prices') or {}
+        amount = prices.get('unit_price_excl_tax')
+        if amount is None: amount = prices.get('unit_price_incl_tax')
+        if amount is None: raise HTTPException(422,'请填写加班费基准单价')
+        row = dict(direction='手填基准单价', unit=overtime['base_unit'], currency=overtime['currency'],
+                   amount=amount, tax_prices=prices)
+    else:
+        if index>=len(payload.get('rates',[])):raise HTTPException(422,'请填写加班费基准单价')
+        row=deepcopy(payload['rates'][index])
+    row['group_adjustments']=[];row['combined_adjustments']=[];factor=Decimal(str(overtime.get('multiplier',1)))
     row['amount']=str(Decimal(str(row['amount']))*factor);row['quantity']=overtime.get('quantity',1)
     prices=row.get('tax_prices') or {}
     row['tax_prices']={key:(str(Decimal(str(value))*factor) if value is not None else None) for key,value in prices.items() if key.startswith('unit_price_')}

@@ -24,7 +24,7 @@
           <el-button @click="search">查询</el-button><el-button @click="resetAuditFilters">重置</el-button>
           <AdvancedFilterPopover v-model:visible="advanced" :count="[filters.mode,filters.issue,filters.pricing].filter(Boolean).length" @clear="clearAdvanced">
             <el-form-item label="检查条件"><el-select v-model="filters.issue" clearable placeholder="全部条件" style="width:210px"><el-option v-for="row in issues" :key="row.value" v-bind="row"/></el-select></el-form-item>
-            <el-form-item label="结算模式"><el-select v-model="filters.mode" clearable placeholder="全部模式" style="width:210px"><el-option v-for="(text,key) in modes" :key="key" :value="key" :label="text"/></el-select></el-form-item>
+            <el-form-item label="结算模式"><el-select v-model="filters.mode" clearable placeholder="全部模式" style="width:210px"><el-option v-for="n in (module==='all'||module==='recruitment'?12:0)" :key="'dispatch-'+n" :value="'dispatch-'+n" :label="n+'个月付款'"/><el-option v-for="(text,key) in modes"  :key="key" :value="key" :label="text"/></el-select></el-form-item>
             <el-form-item label="计价方式"><el-select v-model="filters.pricing" clearable placeholder="全部方式" style="width:210px">
               <el-option value="metric" :label="module==='recruitment'?'人数':'工作量／人数'"/><el-option value="fixed" label="固定收费"/><el-option value="aggregate" label="子订单汇总"/>
             </el-select></el-form-item>

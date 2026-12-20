@@ -1,5 +1,6 @@
+import {projectEntryHelp} from '@/utils/dec20OperationsHelp.js'
 import {certificateRecheckHelp,settlementAmountsHelp,projectContactSaveHelp} from '@/utils/dec17OperationsHelp'
-import {certificateRulesHelp,certificateHelpUpdatedAt} from '@/utils/translationCertificateHelp'
+import {certificateRulesHelp} from '@/utils/translationCertificateHelp'
 import {dispatchFlowHelp,financeDec16Help,projectContextDec16Help,paymentDec16Help} from '@/utils/dec16OperationsHelp'
 import {pricingScopeHelp,projectSubtypeSelectionHelp,chatHeadingIdentityHelp} from '@/utils/dec08PricingScopeHelp'
 import {dec08TranslationHelp} from '@/utils/dec08TranslationHelp'
@@ -17,9 +18,10 @@ import {hiddenNavigationHelp} from '@/utils/hiddenNavigationHelp'
 import {projectConsultationHelp} from '@/utils/projectConsultationHelp'
 import {dec12TranslationHelp} from '@/utils/dec12ProjectHelp'
 
-export const translationHelpUpdatedAt = certificateHelpUpdatedAt
+export const translationHelpUpdatedAt = '2026-12-20'
 
 export const translationHelpSections = [
+ projectEntryHelp,
  certificateRulesHelp,certificateRecheckHelp,settlementAmountsHelp,projectContactSaveHelp,
  dispatchFlowHelp,financeDec16Help,projectContextDec16Help,paymentDec16Help,
   ...dec12TranslationHelp,

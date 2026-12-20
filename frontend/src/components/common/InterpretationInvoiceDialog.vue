@@ -9,7 +9,7 @@
     </template>
     <div ref="body" v-loading="loading">
       <el-alert v-if="error" type="error" :title="error" :closable="false" />
-      <div v-if="scope">
+      <div v-if="scope"><DispatchCycle v-if="scope.dispatch_cycle&&!compactOrder" :cycle="scope.dispatch_cycle"/>
         <el-alert v-if="scope.pending_currencies?.length" type="warning" :closable="false" :title="scope.pending_currencies.join('、')+' 有项目尚未填写含税金额，合计待补充。'"/>
 
         <div v-if="scope.mode==='special'" class="invoice-actions">
@@ -61,6 +61,7 @@
 </template>
 
 <script setup>
+import DispatchCycle from '@/components/common/DispatchCycle.vue'
 import { createUuid } from '@/utils/uuid'
 import ProjectBillingPeriods from './ProjectBillingPeriods.vue'
 import {formatFinanceMoney} from '@/utils/financeAmountDisplay'
@@ -110,8 +111,8 @@ const targetId=computed(()=>props.projectId)
 const selection=reactive({id:''}),draft=reactive({invoice_status:'unissued',proofs:'',subject_key:null,invoice_type:'electronic_normal',buyer_index:0})
 const {fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField,clearFieldSearch}=useDialogFieldSearch(body)
 const current=computed(()=>scope.value?.items.find(item=>item.id===selection.id))
-const grouped=computed(()=>!props.compactOrder&&['monthly','sub_client'].includes(scope.value?.mode))
-const title=computed(()=>grouped.value?`发票开具 · ${settlementModeLabels[scope.value.mode]}`:current.value?`发票开具 · ${current.value.order_no}`:'发票开具')
+const grouped=computed(()=>!props.compactOrder&&(!!scope.value?.dispatch_cycle||['monthly','sub_client'].includes(scope.value?.mode)))
+const title=computed(()=>grouped.value?`发票开具 · ${scope.value.dispatch_cycle?scope.value.dispatch_cycle.months+'个月付款':settlementModeLabels[scope.value.mode]}`:current.value?`发票开具 · ${current.value.order_no}`:'发票开具')
 const dirty=computed(()=>!!current.value&&(draft.invoice_status!==current.value.invoice_status||draft.proofs!==current.value.proofs||draft.subject_key!==(current.value.subject_key||null)||draft.invoice_type!==(current.value.invoice_type||'electronic_normal')||draft.buyer_index!==(current.value.buyer_index||0)))
 const busy=computed(()=>saving.value||uploading.value)
 let controller

@@ -3834,3 +3834,8 @@ id UUID 主键，account 收款账户代码，draft_key 在编时等于账户代
 - `finance_notice_section` 的 `id UUID` 为主键，`module VARCHAR(20)` 固定为 `finance`，`section_key VARCHAR(80)` 唯一。`title VARCHAR(100)` 为栏目名称，`parent_id UUID` 通过同模块自关联外键限制父级，`sort_order INTEGER` 为同级顺序。按模块、父级和顺序建立索引。`has_content BOOLEAN`、`is_active BOOLEAN` 表示是否有正文、是否启用。`content_json JSONB` 保存正文，`search_text TEXT` 用于检索。`updated_by UUID` 关联用户，`updated_at TIMESTAMPTZ` 和 `structure_updated_at TIMESTAMPTZ` 分别记录正文与结构变更时间。
 - `finance_notice_attachment` 的 `id UUID` 为主键，`section_id UUID` 为带索引的栏目外键。`original_name VARCHAR(255)`、`storage_name VARCHAR(80)`、`content_type VARCHAR(255)`、`file_size INTEGER` 分别记录原文件名、唯一存储名、文件类型及字节数。单件须大于零且不超过 20 MiB。`uploaded_by UUID` 关联用户，`uploaded_at TIMESTAMPTZ` 记录上传时间。附件存入须知目录下的独立 `finance` 子目录。
 - `tools/apply_finance_notices_migration.py` 只检查和创建以上两张表，支持重复执行。接口按 UTC+8 返回时间，启动时不执行迁移。
+
+### recruitment_dispatch_payment（全职外派子订单付款请求）
+
+id 为 UUID 主键。project_id、candidate_id 关联招聘子订单及独立人选，candidate_id 与 month（YYYY-MM）唯一。order_no、project_name、candidate_name、currency、amount 为申请时快照，due 是付款期限。requester_id、requester、requested_at 记录申请账号、姓名及时间。paid_by、payer、paid_at 记录付款登记账号、姓名和时间，paid_at 为空表示未付。proof 为付款截图引用，revision 用于并发控制，history 保留修改前快照。时间使用带时区时间戳，业务显示为 UTC+8。
+客户薪资在 project_customer_finance_history.after._ledger.rates[].dispatch_salary，人选月薪公式在 recruitment_candidate_salary.history[].after.dispatch_salary，包含 mode、rate、quantity、overtime，月薪含加班费写入 monthly_salary。

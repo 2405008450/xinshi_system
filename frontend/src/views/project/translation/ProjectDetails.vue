@@ -631,6 +631,38 @@
                     </div>
                   </el-collapse-item>
 
+                  <el-collapse-item name="roles">
+                    <template #title><div class="project-basic-collapse__title">内部协作角色</div></template>
+                    <div class="project-basic-collapse__body">
+                      <el-row :gutter="16">
+                        <el-col
+                          v-for="role in projectRoleFieldConfigs"
+                          :key="role.roleCode"
+                          :xs="24"
+                          :md="8"
+                        >
+                          <el-form-item :label="role.label" :data-field-key="role.fieldKey">
+                            <el-select
+                              v-model="form[role.formKey]"
+                              filterable
+                              clearable
+                              :placeholder="`未绑定时进入${role.label}角色池`"
+                              style="width: 100%"
+                              :loading="projectRoleOptionsLoading"
+                            >
+                              <el-option
+                                v-for="user in projectRoleCandidateOptions[role.roleCode] || []"
+                                :key="user.id"
+                                :label="user.is_on_leave ? `${user.full_name || user.username}（${user.assignment_disabled_reason || '请假中'}）` : (user.full_name || user.username)"
+                                :value="user.id"
+                                :disabled="user.is_on_leave && String(user.id) !== String(form[role.formKey])"
+                              />
+                            </el-select>
+                          </el-form-item>
+                        </el-col>
+                      </el-row>
+                    </div>
+                  </el-collapse-item>
                   <el-collapse-item name="execution">
                     <template #title>
                       <div class="project-basic-collapse__title">
@@ -642,33 +674,7 @@
                       <el-row :gutter="16">
                   <el-col :xs="24" :md="12"><el-form-item label="优先级" data-field-key="priority"><el-select v-model="form.priority" clearable style="width: 100%"><el-option v-for="item in priorityOptions" :key="item" :label="item" :value="item" /></el-select></el-form-item></el-col>
                 </el-row>
-                <el-row :gutter="16">
-                  <el-col
-                    v-for="role in projectRoleFieldConfigs"
-                    :key="role.roleCode"
-                    :xs="24"
-                    :md="8"
-                  >
-                    <el-form-item :label="role.label" :data-field-key="role.fieldKey">
-                      <el-select
-                        v-model="form[role.formKey]"
-                        filterable
-                        clearable
-                        :placeholder="`未绑定时进入${role.label}角色池`"
-                        style="width: 100%"
-                        :loading="projectRoleOptionsLoading"
-                      >
-                        <el-option
-                          v-for="user in projectRoleCandidateOptions[role.roleCode] || []"
-                          :key="user.id"
-                          :label="user.is_on_leave ? `${user.full_name || user.username}（${user.assignment_disabled_reason || '请假中'}）` : (user.full_name || user.username)"
-                          :value="user.id"
-                          :disabled="user.is_on_leave && String(user.id) !== String(form[role.formKey])"
-                        />
-                      </el-select>
-                    </el-form-item>
-                  </el-col>
-                </el-row>
+
                 <el-row :gutter="16">
                   <el-col :xs="24"><el-form-item label="客户反馈" data-field-key="clientFeedback"><el-input v-model="form.clientFeedback" /></el-form-item></el-col>
                 </el-row>

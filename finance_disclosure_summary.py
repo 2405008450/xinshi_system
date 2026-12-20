@@ -6,7 +6,7 @@ SUMMARY_FIELDS = (
     'sub_client_name', 'sub_client_full_name', 'sub_client_short_name', 'sub_client_code',
     'client_manager', 'client_manager_name', 'current_client_manager','client_primary_manager_names','manager_roles',
     'project_status', 'billing_month', 'settlement_mode', 'revision',
-    'billing_totals', 'billed_by_parent', 'effective_period_number',
+    'dispatch_cycle','billing_totals', 'billed_by_parent', 'effective_period_number',
     'possible_deposit_refund', 'deposit_amount', 'prior_received',
 )
 

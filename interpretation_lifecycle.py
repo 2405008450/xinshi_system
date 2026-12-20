@@ -85,7 +85,7 @@ def save_assignments(db,project,payload_items,id_map):
         if details.get('has_overtime'):
             if not overtime:raise HTTPException(422,'请填写译员加班费')
             if overtime.get('pricing_mode')=='rates' and (not overtime.get('rates') or any(rate.get('direction') not in allowed for rate in overtime['rates'])):raise HTTPException(422,'译员加班费组合单价必须使用已选择的口译方向')
-            if overtime.get('pricing_mode')=='multiplier' and overtime.get('base_rate_index',0)>=len(details.get('rates',[])):raise HTTPException(422,'请选择有效的译员加班费基准单价')
+            if overtime.get('pricing_mode')=='multiplier' and not overtime.get('base_unit') and overtime.get('base_rate_index',0)>=len(details.get('rates',[])):raise HTTPException(422,'请填写译员加班费基准单价')
         data[key]=details
     record.assignment_data=data
     _,end=bounds(project)

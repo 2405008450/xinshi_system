@@ -1,6 +1,22 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {filterWeeklyShifts,groupWeeklyPage,sortWeekendShifts} from '../src/utils/chatAttendanceOverview.js'
+import {filterWeeklyShifts,groupWeeklyPage,sortWeekendShifts,groupWeekendShifts} from '../src/utils/chatAttendanceOverview.js'
+
+test('周末日间和夜间分别按部门分组，同部门按日期排列，空分区不显示',()=>{
+ const rows=[
+  {name:'甲',department:'客户部',day:'2026-12-20',shift:'周末夜间值班（单独）'},
+  {name:'乙',department:'客户部',day:'2026-12-20'},
+  {name:'丙',department:'IT部',day:'2026-12-19',night_duty:true},
+  {name:'丁',department:'客户部',day:'2026-12-19'},
+  {name:'戊',day:'2026-12-19'}
+ ]
+ assert.deepEqual(groupWeekendShifts(rows),[
+  {night:false,departments:[{department:'客户部',records:[rows[3],rows[1]]},{department:'未分配部门',records:[rows[4]]}]},
+  {night:true,departments:[{department:'IT部',records:[rows[2]]},{department:'客户部',records:[rows[0]]}]}
+ ])
+ assert.deepEqual(groupWeekendShifts([rows[0]]).map(section=>section.night),[true])
+ assert.deepEqual(groupWeekendShifts([]),[])
+})
 
 test('本周班次在每个部门内先按早早、早、晚、晚晚排序，再按姓名排序，分页不打乱顺序',()=>{
  const rows=['IT部','HR部'].flatMap(department=>

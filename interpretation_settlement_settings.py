@@ -147,7 +147,10 @@ def effective(db,project,payload,module='interpretation'):
     """仅覆盖已配置的默认项；特殊结算保留独立的项目单据设置。"""
     result=deepcopy(payload);setting=result.get('settlement') or {}
     client_id=project.client_id or (project.sub_client.parent_client_id if project.sub_client else None)
-    if not client_id:return result
+    if not client_id:
+        if module=='recruitment' and getattr(project,'project_subtype',None)=='全职外派':
+            setting['payment_method']='individual'
+        return result
     values=state(db,client_id,module)
     from interpretation_statements import billing_month
     parent=preferences(values,'client',client_id)
@@ -163,7 +166,9 @@ def effective(db,project,payload,module='interpretation'):
     for key in explicit:
         if key in (child if party=='sub_client' else parent).get('_project_defaults', ()):
             selected.pop(key,None)
-    if not payload.get('_settlement_mode_explicit') and selected.get('payment_method'):
+    if module=='recruitment' and getattr(project,'project_subtype',None)=='全职外派':
+        setting['payment_method']='individual'
+    elif not payload.get('_settlement_mode_explicit') and selected.get('payment_method'):
         setting['payment_method']=selected['payment_method']
     elif not payload.get('_settlement_mode_explicit') and project.sub_client_id:
         setting['payment_method']='sub_client'

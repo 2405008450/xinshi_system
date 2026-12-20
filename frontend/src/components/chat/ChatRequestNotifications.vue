@@ -63,6 +63,7 @@ async function open(item) {
     try{await props.feed.read(item)}catch{ElMessage.warning('标记已读失败，请稍后重试')}
     return
   }
+  if (item.notification_type === 'dispatch_paid') { await props.feed.read(item); return }
   if (item.notification_type === 'work_report_reminder') {
     try {
       const reportDate = item.title.match(/\d{4}-\d{2}-\d{2}$/)?.[0]

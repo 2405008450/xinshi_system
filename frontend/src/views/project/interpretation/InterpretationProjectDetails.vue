@@ -490,7 +490,7 @@
               <el-col :xs="24" :md="12"><el-form-item label="评价备注"><el-input v-model="form.clientRatingNote" /></el-form-item></el-col>
             </el-row>
           </section>
-          <InternalProjectRolesForm v-model="form.roleAssignments" />
+          <InternalProjectRolesForm v-if="dialogVisible" v-model="form.roleAssignments" />
             </el-tab-pane>
             <el-tab-pane label="译员要求与安排" name="interpreters">
               <div class="interpreter-workspace">
@@ -865,8 +865,7 @@ const tableColumns = [
   { key: 'taskDescription', label: '工作内容', minWidth: PROJECT_LIST_COLUMN_WIDTHS.longText },
   { key: 'currentClientManager', label: '现客户经理', width: 116 },
   { key: 'projectStatus', label: '项目状态', width: PROJECT_LIST_COLUMN_WIDTHS.projectStatus },
-  { key: 'clientShortName', label: '客户简称', width: PROJECT_LIST_COLUMN_WIDTHS.clientShortName, clickHint: '点击客户简称查看关联信息' },
-  {key:'subClientShortName',label:'子客户简称',width:150},
+  { key: 'clientShortName', label: '客户简称', width: PROJECT_LIST_COLUMN_WIDTHS.clientNamePath, clickHint: '点击客户简称查看关联信息' },
   { key: 'clientCode', label: '客户编号', width: 96 },
   { key: 'clientFullName', label: '客户全称', minWidth: 150 },
   { key: 'clientDomain', label: '客户领域', width: 110 },
@@ -902,11 +901,11 @@ const tableColumns = [
   { key: 'updatedAt', label: '更新时间', width: PROJECT_LIST_COLUMN_WIDTHS.dateTime },
 ]
 const defaultColumns = [
-  'orderNo', 'projectName', 'taskDescription', 'currentClientManager', 'projectStatus', 'clientShortName','subClientShortName',
+  'orderNo', 'projectName', 'taskDescription', 'currentClientManager', 'projectStatus', 'clientShortName',
   'languageDirectionsDisplay', 'customerBudget', 'assignedInterpretersDisplay',
 ]
 const { selectedKeys: visibleColumnKeys, isVisible, reset: resetColumns } = useTableColumns(
-  'interpretation-details-v5', tableColumns, defaultColumns, {legacyDefaultKeys:defaultColumns.filter(key=>key!=='subClientShortName')}
+  'interpretation-details-v5', tableColumns, defaultColumns, {keyAliases:{subClientShortName:'clientShortName'}}
 )
 const visibleTableColumns = computed(() => tableColumns.filter((item) => item.key !== 'orderNo' && isVisible(item.key)))
 

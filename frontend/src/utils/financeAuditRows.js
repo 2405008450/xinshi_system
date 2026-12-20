@@ -65,7 +65,8 @@ export function buildFinanceAuditRows(units,{months=[],keyword='',statuses=[],mo
     if(!projects.length)continue
     const unitMonths=get(unit,'ledgerMonths')||get(unit,'months')||[]
     const method=projects[0].paymentMethod
-    if(mode&&!projects.some(row=>row.paymentMethod===mode))continue
+    const cycle=get(unit,'dispatchCycle')
+    if(mode&&(cycle?mode!=='dispatch-'+cycle.months:!projects.some(row=>row.paymentMethod===mode)))continue
     if(!matchesSearchFields([get(unit,'ledgerLabel'),...projects.flatMap(row=>[row.projectName,row.orderNo,row.clientShortName,row.subClientName])],keyword))continue
     const statusRow={...unit,payment_status:get(unit,'paymentStatus'),paid_full:get(unit,'paidFull'),received_totals:get(unit,'ledgerReceivedTotals')||get(unit,'receivedTotals'),payment_difference:get(unit,'ledgerPaymentDifference')||get(unit,'paymentDifference')}
     if(!matchesLedgerPaymentStatus(statusRow,statuses))continue

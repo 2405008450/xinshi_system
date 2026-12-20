@@ -1,3 +1,4 @@
+import {financeDec20} from './dec20OperationsHelp.js'
 import {financeDec17Sections,certificateRecheckHelp} from './dec17OperationsHelp.js'
 import {certificateRulesHelp} from './translationCertificateHelp.js'
 import {financeDec16Help,dispatchFlowHelp,paymentDec16Help} from './dec16OperationsHelp.js'
@@ -18,7 +19,7 @@ import {invoiceTaxHelpSection} from './nov30HelpContent.js'
 // 帮助与实际入口共用术语；截图使用系统开发测试客户，不展示真实客户资料。
 import { customerManagementAccess } from './customerManagementHelp.js'
 
-export const financeHelpUpdatedAt = '2026-12-19'
+export const financeHelpUpdatedAt = '2026-12-20'
 
 export const financeWorkflowOverview = {
   id: 'workflow-overview',
@@ -122,6 +123,7 @@ export const financeEntryComparison = [
 ]
 
 export const financeWorkflowSections = [
+ ...financeDec20,
  ...financeDec17Sections,
  {...certificateRulesHelp, summary:'', table:{headers:certificateRulesHelp.headers,rows:certificateRulesHelp.rows},
   paragraphs:[certificateRulesHelp.summary,...certificateRulesHelp.paragraphs]},
@@ -152,7 +154,7 @@ export const financeWorkflowSections = [
     '历史付款中的日期、备注及币种会保留。切换全款与分期时，先核对确认提示中将清除的明细；确认清除会记入历史。金额与项目计费不一致时按提示填写付款差异说明。',
     '标注财务先显示项目管理中的客户报价，财务收费明细填写货币、金额、计量单位和验收工作量，自动计算小计。货币默认 CNY，可按实际约定调整。',
     '招聘先核对项目登记的服务费类型。固定金额填写收费明细；年薪比例或月薪倍数需要补全薪酬基数及验收人数，再核对计算单价和项目金额。',
-    '「项目客户报价」用于核对项目来源，财务验收工作量和收费明细在当前财务窗口保存并记录。字段设置控制主表展示内容，各列漏斗可组合筛选项目。',
+    '标注财务可通过「项目客户报价」核对项目来源。字段设置控制主表展示内容，各列漏斗可组合筛选项目。',
     '两类财务顶部均有对账单、发票、特殊结算、查账追账和字段设置。行内操作定位本项目，集中入口沿用当前业务模块；开票需求、付款及单据历史在各自窗口办理。',
   ]},
   {id:'statement-requirement-independent',title:'对账单需求与计费口径',paragraphs:['是否需要对账单按客户、子客户设置及项目明确选项判断。切换含税或不含税计费口径不会自动改变对账单需求；发票按计费口径判断的原规则继续生效。']},

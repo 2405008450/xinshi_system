@@ -44,7 +44,7 @@
               :row="row"
               title="招聘项目详情"
               :items="detailItems"
-              :status-label="statusLabel"
+              :status-label="value => statusLabel(value, row)"
               :status-type="statusType"
               :editable="canWrite && !deleteMode"
               :save-field="(field, value) => saveDetailTextField(row, field, value)"
@@ -77,13 +77,13 @@
               class="status-switch-tag"
               :class="{ 'is-updating': projectStatusSavingIds.has(row.id) }"
             >
-              <span class="status-switch-text">{{ statusLabel(row.projectStatus) }}</span>
+              <span class="status-switch-text">{{ statusLabel(row.projectStatus, row) }}</span>
               <el-icon class="status-switch-caret"><CaretBottom /></el-icon>
             </el-tag>
             <template #dropdown>
               <el-dropdown-menu>
                 <el-dropdown-item
-                  v-for="item in statusOptions"
+                  v-for="item in projectStatuses(row)"
                   :key="item.value"
                   :command="item.value"
                   :disabled="item.value === row.projectStatus || projectStatusSavingIds.has(row.id)"
@@ -96,7 +96,7 @@
               </el-dropdown-menu>
             </template>
           </el-dropdown>
-          <el-tag v-else-if="column.key === 'projectStatus'" :type="statusType(row.projectStatus)">{{ statusLabel(row.projectStatus) }}</el-tag>
+          <el-tag v-else-if="column.key === 'projectStatus'" :type="statusType(row.projectStatus)">{{ statusLabel(row.projectStatus, row) }}</el-tag>
           <el-button v-else-if="column.key === 'candidateCount'" type="primary" link class="business-clickable-cell candidate-count-link" @click="openCandidates(row)">
             <span>{{ row.candidateCount || 0 }} 人</span><el-icon><ArrowRight /></el-icon>
           </el-button>
@@ -109,12 +109,21 @@
           <span v-else>{{ displayValue(row[column.key]) }}</span>
         </template>
       </el-table-column>
-      <el-table-column v-if="!deleteMode" label="操作" :width="PROJECT_LIST_COLUMN_WIDTHS.actions" fixed="right" align="center"><template #default="{ row }"><ProjectListRowActions :editable="canWrite" :show-start-request="canWrite" :conversation-project="{module:'recruitment',id:row.id}" :start-request-label="resourceRequestActionLabel(row.id)" @edit="openEdit(row)" @start-request="startResourceRequest(row)" /></template></el-table-column>
+      <el-table-column v-if="!deleteMode" label="操作" :width="PROJECT_LIST_COLUMN_WIDTHS.actions" fixed="right" align="center">
+        <template #default="{ row }">
+          <ProjectListRowActions :editable="canWrite" :show-start-request="canWrite"
+            :conversation-project="{module:'recruitment',id:row.id}" :start-request-label="resourceRequestActionLabel(row.id)"
+            :extra-actions="monthlyActions(row)" @extra-command="handleMonthlyOrder(row, $event)"
+            @edit="openEdit(row)" @start-request="startResourceRequest(row)" />
+        </template>
+      </el-table-column>
     </OrderedTableColumns>
 </el-table>
     </div>
     <el-pagination v-model:current-page="pagination.page" v-model:page-size="pagination.limit" :total="pagination.total" :page-sizes="[10, 20, 50]" layout="total, sizes, prev, pager, next, jumper" class="pagination" @current-change="handlePageChange" @size-change="handleSizeChange" />
 
+    <BusinessFinanceEditor v-if="financeRow && editorVisible" editor-only module-override="recruitment"
+      :editor-row="financeRow" @draft-saved="saveFinanceDraft" @saved="fetchData" @editor-closed="financeRow=null" />
     <DraggableFormDialog v-model="editorVisible" width="min(1080px, calc(100vw - 32px))" top="5vh" class="recruitment-editor" @closed="onEditorClosed">
       <template #header>
         <DialogFieldSearchHeader
@@ -144,12 +153,21 @@
                 <ClientNameGuidance />
 </el-form-item></el-col><el-col :xs="24" :md="8"><el-form-item label="客户全称" prop="clientName"><ClientFullNameInput existing-only v-model="form.clientName" :client-id="form.clientId" include-sub-clients @select="handleClientSelect" /></el-form-item></el-col></el-row>
             <ProjectSubClientFields :project="form" @change="values=>Object.assign(form,values)" :active="editorVisible" />
-            <ProjectClientContactFields :active="editorVisible" v-model:contact-job-title="form.clientContactJobTitle" v-model:contact-department="form.clientContactDepartment" v-model:contact-company="form.clientContactCompany" :client-id="form.clientId" :sub-client-id="form.secondSubClientId || form.subClientId" v-model:contact-name="form.contactName" v-model:contact-method="form.clientContactMethod" v-model:contact-description="form.clientContactDescription" v-model:contact-version="form.clientContactVersion" v-model:contacts-visible="form.clientContactsVisible" />
+            <ProjectClientContactFields :active="editorVisible" v-model:contact-job-title="form.clientContactJobTitle" v-model:contact-department="form.clientContactDepartment" v-model:contact-company="form.clientContactCompany" :client-id="form.clientId" :sub-client-id="form.secondSubClientId || form.subClientId" v-model:contact-name="form.contactName" v-model:contact-method="form.clientContactMethod" v-model:contact-description="form.clientContactDescription" v-model:contact-version="form.clientContactVersion" v-model:contacts-visible="form.clientContactsVisible">
+              <template #afterName>
+                <el-col :xs="24" :md="12">
+                  <el-form-item label="价格与付款">
+                    <el-button type="primary" plain :loading="financeLoading" :disabled="saving" @click="openFinance">价格与付款</el-button>
+                    <span v-if="!form.id && form.financeDraft">已暂存，随项目保存</span>
+                  </el-form-item>
+                </el-col>
+              </template>
+            </ProjectClientContactFields>
             <ProjectCustomerRequirements module="recruitment" :project="form" @apply="values => Object.assign(form, values)" />
             <el-form-item label="补充说明"><ProjectSupplementInput v-model="form.remarks" :rows="3" /></el-form-item>
             <el-row :gutter="16">
               <el-col :xs="24" :md="12"><el-form-item label="订单号"><ReadonlyField :model-value="form.orderNo" source="auto" placeholder="保存后自动生成" /></el-form-item></el-col>
-              <el-col :xs="24" :md="12"><el-form-item label="项目状态" prop="projectStatus"><el-select v-model="form.projectStatus" style="width:100%"><el-option v-for="item in statusOptions" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item></el-col>
+              <el-col :xs="24" :md="12"><el-form-item label="项目状态" prop="projectStatus"><el-select v-model="form.projectStatus" style="width:100%"><el-option v-for="item in projectStatuses(form)" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item></el-col>
             </el-row>
             <el-row :gutter="16">
               <el-col :span="24">
@@ -165,7 +183,7 @@
               </el-col>
             </el-row>
             <el-row :gutter="16">
-              <el-col :xs="24" :md="12"><el-form-item label="项目子类型" prop="projectSubtype"><el-select v-model="form.projectSubtype" clearable placeholder="请选择项目子类型"><el-option v-for="label in ['全职外派','兼职猎头','全职猎头']" :key="label" :label="label" :value="label"/></el-select></el-form-item></el-col>
+              <el-col :xs="24" :md="12"><el-form-item label="项目子类型" prop="projectSubtype"><el-select v-model="form.projectSubtype" clearable placeholder="请选择项目子类型"><el-option v-for="item in subtypeOptions" :key="item.value" :label="item.label" :value="item.value"/></el-select></el-form-item></el-col>
               <el-col :xs="24" :md="12"><el-form-item label="职位名称/类型" prop="positionTitle"><el-input v-model="form.positionTitle" placeholder="例如：法语翻译、海外销售" /></el-form-item></el-col>
               <el-col :xs="24" :md="12"><el-form-item label="招聘人数" prop="headcountMin"><div class="number-range"><el-input-number v-model="form.headcountMin" :min="0" :controls="false" placeholder="最低人数" /><span class="range-separator">—</span><el-input-number v-model="form.headcountMax" :min="form.headcountMin || 0" :controls="false" placeholder="最高人数" /><span class="range-unit">人</span></div></el-form-item></el-col>
             </el-row>
@@ -203,38 +221,32 @@
             </el-row>
           </div>
 
-          <div class="form-section unified-form-section"><h3>服务费用与扩展信息</h3>
-            <el-row :gutter="16">
-              <el-col :xs="24" :md="8"><el-form-item label="结算方式"><el-select v-model="form.serviceFeeType" clearable placeholder="选择结算方式" style="width:100%"><el-option label="固定金额" value="fixed" /><el-option label="年薪比例" value="annual_salary_rate" /><el-option label="月薪倍数" value="monthly_salary_multiple" /><el-option label="其他" value="other" /></el-select></el-form-item></el-col>
-              <el-col :xs="24"><TaxPriceFields module="recruitment" :client-id="form.clientId" v-model="form.taxPrices" prefix="taxPrices" @change="value=>form.serviceFeeAmount=value.totalExclTax??value.totalInclTax??taxUnitAmount(value,form.serviceFeeAmount)" /></el-col>
-              <el-col v-if="form.serviceFeeType==='annual_salary_rate'" :xs="24" :md="16"><el-form-item label="年薪比例" prop="serviceFeeRate"><el-input-number v-model="form.serviceFeeRate" :min="0" :max="100" :precision="2" :controls="false" placeholder="请输入比例" /><span class="suffix">%</span></el-form-item></el-col>
-              <el-col v-if="form.serviceFeeType==='monthly_salary_multiple'" :xs="24" :md="16"><el-form-item label="月薪倍数" prop="serviceFeeMultiplier"><el-input-number v-model="form.serviceFeeMultiplier" :min="0" :precision="2" :controls="false" placeholder="请输入倍数" /><span class="suffix">倍</span></el-form-item></el-col>
-            </el-row>
-            <el-form-item label="费用说明"><el-input v-model="form.serviceFeeNote" /></el-form-item>
-            <el-row :gutter="16"><el-col :xs="24" :md="12"><el-form-item label="客户咨询时间"><el-date-picker v-model="form.customerConsultationTime" type="datetime" value-format="YYYY-MM-DDTHH:mm:ss" style="width:100%" format="YYYY-MM-DD HH:mm" time-format="HH:mm" :show-now="true" :show-confirm="true" :show-footer="true" /></el-form-item></el-col><el-col :xs="24" :md="12"><el-form-item label="客户确认时间"><el-date-picker v-model="form.customerConfirmationTime" type="datetime" value-format="YYYY-MM-DDTHH:mm:ss" style="width:100%" format="YYYY-MM-DD HH:mm" time-format="HH:mm" :show-now="true" :show-confirm="true" :show-footer="true" /></el-form-item></el-col></el-row>
-            <el-form-item label="项目路径"><PathInput v-model="form.projectPath" @open="openPath(form.projectPath)" @copy="copyPath(form.projectPath)" /></el-form-item>
-            <el-form-item label="报价单路径"><PathInput v-model="form.quotationPath" @open="openPath(form.quotationPath)" @copy="copyPath(form.quotationPath)" /></el-form-item>
-            <ProjectContractFields v-if="editorVisible" module="recruitment" :client-id="form.clientId" :project-id="form.id"
-              v-model:path="form.contractPath" v-model:files="form.contractFiles" :disabled="saving"
-              @uploading-change="contractBusy = $event" />
+          <el-collapse v-if="editorVisible" class="form-section unified-form-section">
+            <el-collapse-item name="extended">
+              <template #title><h3>扩展信息</h3></template>
+              <el-row :gutter="16"><el-col :xs="24" :md="12"><el-form-item label="客户咨询时间"><el-date-picker v-model="form.customerConsultationTime" type="datetime" value-format="YYYY-MM-DDTHH:mm:ss" style="width:100%" format="YYYY-MM-DD HH:mm" time-format="HH:mm" :show-now="true" :show-confirm="true" :show-footer="true" /></el-form-item></el-col><el-col :xs="24" :md="12"><el-form-item label="客户确认时间"><el-date-picker v-model="form.customerConfirmationTime" type="datetime" value-format="YYYY-MM-DDTHH:mm:ss" style="width:100%" format="YYYY-MM-DD HH:mm" time-format="HH:mm" :show-now="true" :show-confirm="true" :show-footer="true" /></el-form-item></el-col></el-row>
+              <el-form-item label="项目路径"><PathInput v-model="form.projectPath" @open="openPath(form.projectPath)" @copy="copyPath(form.projectPath)" /></el-form-item>
+              <el-form-item label="报价单路径"><PathInput v-model="form.quotationPath" @open="openPath(form.quotationPath)" @copy="copyPath(form.quotationPath)" /></el-form-item>
+              <ProjectContractFields v-if="editorVisible" module="recruitment" :client-id="form.clientId" :project-id="form.id"
+                v-model:path="form.contractPath" v-model:files="form.contractFiles" :disabled="saving"
+                @uploading-change="contractBusy = $event" />
 
-            <el-form-item label="标题前缀">
-              <el-input v-model="form.subjectPrefix" maxlength="50" show-word-limit clearable placeholder="可选，例如：紧急、请优先处理" />
-            </el-form-item>
-            <el-form-item label="会话标题预览">
-              <div class="subject-preview-field">
-                <el-input v-model="form.emailSubjectPreview" type="textarea" :rows="2" />
-                <div class="subject-preview-toolbar">
-                  <span>按“标题前缀、订单号、客户简称、客户单号/标识、项目名称”顺序生成</span>
-                  <el-button class="soft-action-button" :icon="MagicStick" @click="generateEmailSubject">生成会话标题</el-button>
+              <el-form-item label="标题前缀">
+                <el-input v-model="form.subjectPrefix" maxlength="50" show-word-limit clearable placeholder="可选，例如：紧急、请优先处理" />
+              </el-form-item>
+              <el-form-item label="会话标题预览">
+                <div class="subject-preview-field">
+                  <el-input v-model="form.emailSubjectPreview" type="textarea" :rows="2" />
+                  <div class="subject-preview-toolbar">
+                    <span>按“标题前缀、订单号、客户简称、客户单号/标识、项目名称”顺序生成</span>
+                    <el-button class="soft-action-button" :icon="MagicStick" @click="generateEmailSubject">生成会话标题</el-button>
+                  </div>
                 </div>
-              </div>
-            </el-form-item>
-            <el-form-item label="发圈请求"><el-input v-model="form.socialPostRequest" type="textarea" :rows="2" /></el-form-item>
-            <el-form-item label="资源请求"><el-input v-model="form.resourceRequest" type="textarea" :rows="2" /></el-form-item>
-          </div>
+              </el-form-item>
+            </el-collapse-item>
+          </el-collapse>
 
-          <InternalProjectRolesForm v-model="form.roleAssignments" />
+          <InternalProjectRolesForm v-if="editorVisible" v-model="form.roleAssignments" />
 
           <div v-if="form.id" class="form-section unified-form-section candidate-section">
             <div class="section-heading">
@@ -245,7 +257,7 @@
               </div>
             </div>
             <RecruitmentCandidateTable
-              :rows="candidateRows" :loading="candidateLoading" :can-write="canWrite" :resume-sources="resumeSources"
+              :dispatch="activeProject?.projectSubtype==='全职外派'" :rows="candidateRows" :loading="candidateLoading" :can-write="canWrite" :resume-sources="resumeSources"
               layout="cards"
               @edit="openCandidateEditor" @delete="removeCandidate" @refresh="loadCandidates"
               @row-updated="replaceCandidate" @source-created="addResumeSource"
@@ -285,7 +297,7 @@
           @conflict="refreshProgressProject"
         />
       </div>
-      <ProjectProgressEntryForm v-if="canWrite" ref="recruitmentProgressEntryRef" :show-submit="false" :disabled="progressLoading || progressUpdating || !!editingProgressId" v-model="progressEntryForm" :statuses="statusOptions" :saving="progressSaving" @submit="addProgress" />
+      <ProjectProgressEntryForm v-if="canWrite" ref="recruitmentProgressEntryRef" :show-submit="false" :disabled="progressLoading || progressUpdating || !!editingProgressId" v-model="progressEntryForm" :statuses="projectStatuses(activeProject)" :saving="progressSaving" @submit="addProgress" />
       <el-timeline v-loading="progressLoading">
         <el-timeline-item v-for="item in progressRows" :key="item.id" :timestamp="formatDateTime(item.occurredAt)" :type="item.isSystem ? 'primary' : 'success'" placement="top">
           <el-card shadow="never">
@@ -301,7 +313,7 @@
             </template>
             <template v-else>
               <div class="progress-card-heading">
-                <div v-if="item.fromStatus || item.toStatus"><b>{{ item.fromStatus ? statusLabel(item.fromStatus) : '创建项目' }}</b><span> → </span><b>{{ item.toStatus ? statusLabel(item.toStatus) : '补充记录' }}</b></div>
+                <div v-if="item.fromStatus || item.toStatus"><b>{{ item.fromStatus ? statusLabel(item.fromStatus, activeProject) : '创建项目' }}</b><span> → </span><b>{{ item.toStatus ? statusLabel(item.toStatus, activeProject) : '补充记录' }}</b></div>
                 <span v-else></span>
                 <el-button v-if="canWrite && !item.isSystem" type="primary" link :disabled="progressSaving || progressUpdating" @click="startEditProgress(item)">编辑</el-button>
               </div>
@@ -324,7 +336,7 @@
     <DraggableFormDialog v-model="candidateVisible" :title="`${activeProject?.projectName || activeProject?.orderNo || ''} 简历人选跟进情况表`" width="min(980px, calc(100vw - 32px))" top="5vh" append-to-body class="candidate-list-dialog">
       <div class="candidate-toolbar"><span>共 {{ candidateRows.length }} 人</span><el-button v-if="canWrite" type="primary" @click="openCandidateEditor()">新增候选人</el-button></div>
       <RecruitmentCandidateTable
-        :rows="candidateRows" :loading="candidateLoading" :can-write="canWrite" :resume-sources="resumeSources"
+        :dispatch="activeProject?.projectSubtype==='全职外派'" :rows="candidateRows" :loading="candidateLoading" :can-write="canWrite" :resume-sources="resumeSources"
         layout="cards"
         @edit="openCandidateEditor" @delete="removeCandidate" @refresh="loadCandidates"
         @row-updated="replaceCandidate" @source-created="addResumeSource"
@@ -337,7 +349,7 @@
         <el-form-item label="候选人姓名" prop="candidateName"><el-input v-model="candidateForm.candidateName" /></el-form-item>
         <el-form-item label="联系方式" prop="contactInfo"><el-input v-model="candidateForm.contactInfo" placeholder="至少填写一种联系方式" /></el-form-item>
         <el-form-item label="简历路径" prop="resumePath"><el-input v-model="candidateForm.resumePath" placeholder="填写以个人名字命名的文件夹路径" /><small>这里填写以个人名字命名的文件夹路径。</small></el-form-item>
-        <el-row :gutter="16"><el-col :xs="24" :md="12"><el-form-item label="简历来源"><el-select :model-value="candidateForm.resumeSourceId" filterable clearable :loading="candidateSourceSaving" :disabled="candidateSourceSaving" style="width:100%" @update:model-value="selectCandidateResumeSource"><el-option v-for="source in resumeSources" :key="source.id" :label="source.label" :value="source.id" /><el-option label="自定义添加" value="__add_resume_source__" /></el-select></el-form-item></el-col><el-col :xs="24" :md="12"><el-form-item label="入职日期"><el-date-picker v-model="candidateForm.actualOnboardDate" value-format="YYYY-MM-DD" style="width:100%" /></el-form-item></el-col></el-row>
+        <el-row :gutter="16"><el-col :xs="24" :md="12"><el-form-item label="简历来源"><el-select :model-value="candidateForm.resumeSourceId" filterable clearable :loading="candidateSourceSaving" :disabled="candidateSourceSaving" style="width:100%" @update:model-value="selectCandidateResumeSource"><el-option v-for="source in resumeSources" :key="source.id" :label="source.label" :value="source.id" /><el-option label="自定义添加" value="__add_resume_source__" /></el-select></el-form-item></el-col><el-col :xs="24" :md="12"><el-form-item label="实际入职日期"><el-date-picker v-model="candidateForm.actualOnboardDate" value-format="YYYY-MM-DD" style="width:100%" /></el-form-item></el-col></el-row>
         <div v-for="(interview, index) in candidateForm.interviews" :key="interview.localKey" class="candidate-interview-editor">
           <div class="candidate-interview-editor__heading">
             <span>{{ candidateInterviewLabel(interview.roundNo) }}日期与详情</span>
@@ -396,17 +408,17 @@ import {emptyProjectContactDetails,projectContactPayload} from '@/utils/projectC
 
 import ClientNameGuidance from '@/components/common/ClientNameGuidance.vue'
 import {useProjectStatusSync} from '@/composables/useProjectStatusSync'
-import TaxPriceFields from '@/components/common/TaxPriceFields.vue'
-import {taxPriceForm,taxUnitAmount,taxPriceSummary} from '@/utils/taxPrices'
+const BusinessFinanceEditor = defineAsyncComponent(() => import('./BusinessFinance.vue'))
 import ProjectClientManagerField from '@/components/common/ProjectClientManagerField.vue'
 import ProjectClientManagerHistory from '@/components/common/ProjectClientManagerHistory.vue'
 const clientManagerBaseline = ref(localStorage.getItem('user_id') || '')
 import OrderedTableColumns from '@/components/common/OrderedTableColumns.vue'
 import { recruitmentProjectDetailItems, formatDate, formatDateTime, headcountText, languageText, fullPeriodText, periodText, feeText } from '@/utils/recruitmentProjectDetail'
 import ProjectExportMenu from '@/components/common/ProjectExportMenu.vue'
-import { defineAsyncComponent, computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { defineAsyncComponent, computed, h, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { getProjectStatusOptions, getProjectStatusLabel } from '@/utils/projectStatus'
+import { ElMessage, ElMessageBox, ElRadio, ElRadioGroup } from 'element-plus'
 import { ArrowRight, CaretBottom, Check, FullScreen, MagicStick, Plus } from '@element-plus/icons-vue'
 import BusinessDetailPopover from '@/components/common/BusinessDetailPopover.vue'
 import InlineTextField from '@/components/common/InlineTextField.vue'
@@ -445,6 +457,7 @@ import InterpreterTalentSelect from './interpretation/InterpreterTalentSelect.vu
 import { getProjectLanguages } from '@/api/projectLanguages'
 import {
   createRecruitmentCandidate, createRecruitmentProject, createRecruitmentResumeSource,
+  getMonthlyOrderOptions, generateMonthlyOrder,
   deleteRecruitmentCandidate, deleteRecruitmentProject, getRecruitmentCandidates,
   getRecruitmentProgress, getRecruitmentProject, getRecruitmentProjectPage,
   getRecruitmentProjects, getRecruitmentResumeSources, patchRecruitmentProjectStatus, previewRecruitmentProjectName, updateRecruitmentCandidate,
@@ -456,6 +469,42 @@ import ReadonlyField from '@/components/common/ReadonlyField.vue'
 import { countActiveFilters, createFilterModel, isBlankFilter, resetFilterModel, serializeFieldFilters } from '@/utils/listFieldFilters'
 
 const canWrite = hasPermission('projects:write')
+const generatingOrders = reactive(new Set())
+const monthlyActions = row => canWrite && row.projectSubtype === '全职外派' && !row.orderNo.includes('.')
+  ? [{ command: 'monthly-order', label: '生成子订单', disabled: generatingOrders.has(row.id) }]
+  : []
+
+async function handleMonthlyOrder(row, command) {
+  if (command !== 'monthly-order' || generatingOrders.has(row.id)) return
+  generatingOrders.add(row.id)
+  try {
+    const { months, previous } = await getMonthlyOrderOptions(row.id)
+    const selected = ref(months[0])
+    if (!previous) {
+      await ElMessageBox({
+        title: '首次生成子订单',
+        message: () => h('div', [
+          h('div', `请选择 ${row.orderNo} 的起始月份，之后每次生成顺延一个月。`),
+          h(ElRadioGroup, {
+            modelValue: selected.value,
+            'onUpdate:modelValue': value => { selected.value = value },
+          }, () => months.map((value, index) => h(ElRadio, {
+            key: value, value, label: `${index ? '下个月' : '本月'}（${value}）`,
+          }))),
+        ]),
+        showCancelButton: true, cancelButtonText: '取消', confirmButtonText: '生成子订单',
+      })
+    }
+    const child = await generateMonthlyOrder(row.id, selected.value, previous)
+    ElMessage.success(`已生成 ${child.month} 子订单 ${child.orderNo}`)
+    pagination.page = 1
+    await fetchData()
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') ElMessage.error(error?.detail || '生成子订单失败，请刷新后重试')
+  } finally {
+    generatingOrders.delete(row.id)
+  }
+}
 const route = useRoute()
 const router = useRouter()
 const { load: loadResourceRequestStatuses, actionLabel: resourceRequestActionLabel } = useResourceRequestStatuses('recruitment')
@@ -463,26 +512,26 @@ const ResourceRequestEditor=defineAsyncComponent(()=>import('@/views/resource/Re
 const resourceRequestSource=ref(null)
 const startResourceRequest=row=>{if(!resourceRequestSource.value)resourceRequestSource.value={sourceType:'recruitment',sourceProjectId:row.id}}
 const highlightedProjectId = ref('')
-const statusOptions = [
-  ['pending_setup','新建待立项'],['sourcing','立项启动（寻访阶段）'],['recommending','简历推荐中'],['interviewing','面试进行中'],['offer_negotiation','Offer谈判阶段'],['pending_onboard','候选人待入职'],['probation','已入职保用期'],['cancelled','项目取消'],['closed','项目结案'],
-].map(([value,label]) => ({ value,label }))
+const subtypeOptions = ['全职外派','兼职猎头','全职猎头'].map(value => ({ label: value, value }))
+const projectStatuses = project => getProjectStatusOptions('recruitment', project?.projectSubtype)
+const statusOptions = projectStatuses().map(item => item.value === 'probation'
+  ? { ...item, label: '已入职保用期 / 已派遣/执行中' } : item)
 const candidateStageOptions = [['screening','待筛选'],['recommended','已推荐'],['interviewing','面试中'],['offer','Offer阶段'],['pending_onboard','待入职'],['onboarded','已入职'],['rejected','已淘汰']].map(([value,label]) => ({value,label}))
-const statusLabel = (value) => statusOptions.find((item) => item.value === value)?.label || (value === 'full_time_dispatch' ? '全职外派（历史状态）' : value) || '-'
+const statusLabel = (value, project) => getProjectStatusLabel('recruitment', value, project?.projectSubtype)
 const statusType = (value) => ({ pending_setup:'info', sourcing:'primary', recommending:'warning', interviewing:'warning', offer_negotiation:'warning', pending_onboard:'primary', probation:'success', full_time_dispatch:'success', cancelled:'danger', closed:'success' }[value] || 'info')
 const candidateStageLabel = (value) => candidateStageOptions.find((item) => item.value === value)?.label || value || '-'
 
 // 顺序严格对应业务字段清单；序号、操作是结构列，不参与字段设置。
 const tableColumns = [
-  {key:'orderNo',label:'订单号',width:PROJECT_LIST_COLUMN_WIDTHS.orderNo,tooltip:false,clickHint:'点击订单号查看项目详情'},
+  {key:'orderNo',label:'订单号',width:PROJECT_LIST_COLUMN_WIDTHS.orderNo + 36,tooltip:false,clickHint:'点击订单号查看项目详情'},
   {key:'projectSubtype',label:'项目子类型',width:130},
   {key:'projectName',label:'项目名称',minWidth:PROJECT_LIST_COLUMN_WIDTHS.projectName,tooltip:false,clickHint:'点击项目名称查看项目进度'},
   {key:'jobDescription',label:'职位描述',minWidth:PROJECT_LIST_COLUMN_WIDTHS.longText,tooltip:false,clickHint:'点击职位描述查看完整内容'},
   {key:'positionTitle',label:'职位名称/类型',width:118},
   {key:'headcount',label:'招聘人数',width:PROJECT_LIST_COLUMN_WIDTHS.shortCount},
   {key:'clientManagerName',label:'现客户经理',width:PROJECT_LIST_COLUMN_WIDTHS.personName},
-  {key:'projectStatus',label:'项目状态',width:PROJECT_LIST_COLUMN_WIDTHS.projectStatus},
-  {key:'clientShortName',label:'客户简称',width:PROJECT_LIST_COLUMN_WIDTHS.clientShortName,clickHint:'点击客户简称查看关联信息'},
-  {key:'subClientShortName',label:'子客户简称',width:150},
+  {key:'projectStatus',label:'项目状态',width:PROJECT_LIST_COLUMN_WIDTHS.projectStatus + 34},
+  {key:'clientShortName',label:'客户简称',width:PROJECT_LIST_COLUMN_WIDTHS.clientNamePath,clickHint:'点击客户简称查看关联信息'},
   {key:'clientCode',label:'客户编号',width:96},
   {key:'clientName',label:'客户全称',minWidth:135},
   {key:'clientDomain',label:'客户领域',width:110},
@@ -507,11 +556,11 @@ const tableColumns = [
   {key:'updatedAt',label:'更新时间',width:PROJECT_LIST_COLUMN_WIDTHS.dateTime},
 ]
 const defaultColumnKeys = [
-  'orderNo','projectSubtype','projectName','jobDescription','headcount','projectStatus','clientShortName','subClientShortName',
+  'orderNo','projectSubtype','projectName','jobDescription','headcount','projectStatus','clientShortName',
   'languageSummary','targetOnboard','employmentPeriod','workLocation','candidateCount',
 ]
 const dateTimeColumnKeys = new Set(['customerConsultationTime', 'customerConfirmationTime', 'createdAt', 'updatedAt'])
-const { selectedKeys: visibleColumnKeys, isVisible, reset: resetColumns } = useTableColumns('recruitment-details-v5', tableColumns, defaultColumnKeys,{legacyDefaultKeys:defaultColumnKeys.filter(key=>key!=='subClientShortName')})
+const { selectedKeys: visibleColumnKeys, isVisible, reset: resetColumns } = useTableColumns('recruitment-details-v5', tableColumns, defaultColumnKeys,{keyAliases:{subClientShortName:'clientShortName'}})
 const visibleColumns = computed(() => tableColumns.filter((item) => isVisible(item.key)))
 const summarizeDetail = (value, maxLength = 80) => {
   const text = String(value || '').replace(/\s+/g, ' ').trim()
@@ -554,6 +603,7 @@ const recruitmentFilterFields=[
   {key:'jobDescription',label:'职位描述',type:'text'},{key:'positionTitle',label:'职位名称/类型',type:'text'},
   {key:'headcount',label:'招聘人数',type:'number-range',wide:true,min:0},
   {key:'clientManagerName',apiKey:'client_manager_id',label:'客户经理',type:'select',options:()=>activeUsers.value.map((user)=>({label:userLabel(user),value:user.id}))},
+  {key:'projectSubtype',label:'项目子类型',type:'select',options:subtypeOptions},
   {key:'projectStatus',label:'项目状态',type:'select',options:statusOptions},
   {key:'clientShortName',label:'客户简称',type:'text'},{key:'clientCode',label:'客户编号',type:'text'},
   {key:'clientName',label:'客户全称',type:'text'},{key:'clientDomain',label:'客户领域',type:'text'},
@@ -601,7 +651,42 @@ const clearAdvanced = () => { resetFilterModel(searchForm,recruitmentAdvancedFil
 const handlePageChange = () => { exitDeleteMode(); fetchData() }
 const handleSizeChange = () => { exitDeleteMode(); pagination.page=1; fetchData() }
 
-const emptyForm = () => ({...emptyProjectContactDetails(),id:'',orderNo:'', projectDate:'', projectDateAdjustments:[],projectName:'',jobDescription:'',projectSubtype:'',positionTitle:'',headcountMin:null,headcountMax:null,projectStatus:'pending_setup',clientId:'',...projectSubClientFields(),clientSelection:'',clientShortName:'',clientCode:'',clientName:'',clientDomain:'',contactName:'',customerOrderNo:'',clientManagerId:localStorage.getItem('user_id')||'',clientManagerChangeReason:'',managerContact:'',targetOnboardType:'date',targetOnboardDate:'',employmentRange:[],workLocation:'',serviceFeeType:'',serviceFeeCurrency:'CNY',serviceFeeAmount:null,taxPrices:taxPriceForm(),serviceFeeRate:null,serviceFeeMultiplier:null,serviceFeeNote:'',customerConsultationTime:'',customerConfirmationTime:'',projectPath:'',quotationPath:'',contractPath:'',contractFiles:[],remarks:'',subjectPrefix:'',emailSubjectPreview:'',socialPostRequest:'',resourceRequest:'',languageDirections:[],roleAssignments:[]})
+const emptyForm = () => ({...emptyProjectContactDetails(),id:'',orderNo:'', projectDate:'', projectDateAdjustments:[],projectName:'',jobDescription:'',projectSubtype:'',positionTitle:'',headcountMin:null,headcountMax:null,projectStatus:'pending_setup',clientId:'',...projectSubClientFields(),clientSelection:'',clientShortName:'',clientCode:'',clientName:'',clientDomain:'',contactName:'',customerOrderNo:'',clientManagerId:localStorage.getItem('user_id')||'',clientManagerChangeReason:'',managerContact:'',targetOnboardType:'date',targetOnboardDate:'',employmentRange:[],workLocation:'',financeDraft:null,customerConsultationTime:'',customerConfirmationTime:'',projectPath:'',quotationPath:'',contractPath:'',contractFiles:[],remarks:'',subjectPrefix:'',emailSubjectPreview:'',languageDirections:[],roleAssignments:[]})
+const financeRow = ref(null)
+const financeLoading = ref(false)
+const financeScope = () => JSON.stringify([form.clientId, form.secondSubClientId || form.subClientId,
+  form.subClientShortName, form.secondSubClientShortName, form.positionTitle, form.projectSubtype, form.headcountMin, form.headcountMax])
+function saveFinanceDraft(payload) {
+  form.financeDraft = { scope: financeScope(), payload }
+}
+async function openFinance() {
+  if (financeLoading.value) return
+  const id = form.id
+  const scope = financeScope()
+  financeLoading.value = true
+  try {
+    if (id) {
+      const row = await projectApi.get(`/business-finance/recruitment/project/${id}`)
+      if (editorVisible.value && form.id === id) financeRow.value = { ...row, project_subtype: form.projectSubtype }
+      return
+    }
+    const reuse = form.financeDraft?.scope === scope
+    if (form.financeDraft && !reuse) {
+      await ElMessageBox.confirm('客户、职位、子类型或人数已变化。重新按当前资料填写价格与付款？原暂存内容会在再次暂存后替换。', '核对价格与付款')
+    }
+    const row = await projectApi.get('/business-finance/recruitment/draft', { params: {
+      client_id: form.clientId || undefined, sub_client_id: form.secondSubClientId || form.subClientId || undefined,
+      order_no: form.orderNo, position_title: form.positionTitle, project_subtype: form.projectSubtype || undefined,
+      headcount: form.headcountMin ?? form.headcountMax ?? undefined,
+    } })
+    if (!editorVisible.value || form.id || scope !== financeScope()) return
+    if (reuse) row.payload = { ...row.payload, ...form.financeDraft.payload }
+    financeRow.value = { ...row, client_name: form.clientShortName, project_name: form.projectName,
+      project_status: form.projectStatus, project_subtype: form.projectSubtype, order_no: form.orderNo || '新增招聘项目' }
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') ElMessage.error(error?.detail || '价格与付款加载失败')
+  } finally { financeLoading.value = false }
+}
 const contractBusy = ref(false)
 const form = reactive(emptyForm()); const formRef=ref(); const editorBodyRef=ref(); const editorVisible=ref(false); const jobDescriptionEditorVisible=ref(false); const saving=ref(false); const nameLoading=ref(false); const nameManuallyEdited=ref(false); const editorTitle=computed(()=>form.id?'编辑招聘项目':'新增招聘项目')
 const { beginDraft, pauseDraft, clearDraft, startFreshDraft } = useFormDraft({
@@ -616,7 +701,7 @@ const showManagerContactInput=computed(() => !form.clientId && Boolean(form.clie
 let submitLocked=false
 const {fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField,clearFieldSearch}=useDialogFieldSearch(editorBodyRef)
 let autoNameTimer=null; let namePreviewRequestId=0
-const rules = { clientName:[{required:true,pattern:/\S/,message:'请输入客户全称',trigger:['blur','change']}], clientShortName:[{required:true,pattern:/\S/,message:'请输入客户简称',trigger:['blur','change']}], projectStatus:[{required:true,message:'请选择项目状态',trigger:'change'}], positionTitle:[{required:true,message:'请输入职位名称/类型',trigger:'blur'}], headcountMin:[{required:true,message:'请输入招聘人数',trigger:'change'}], employmentRange:[{required:true,message:'请选择拟履职周期',trigger:'change'}], workLocation:[{required:true,message:'请输入任职工作属地',trigger:'blur'}], serviceFeeAmount:[{trigger:'change',validator:(_rule,value,callback)=>form.serviceFeeType==='fixed'&&value==null?callback(new Error('固定金额服务费必须填写金额')):callback()}], serviceFeeRate:[{trigger:'change',validator:(_rule,value,callback)=>form.serviceFeeType==='annual_salary_rate'&&value==null?callback(new Error('年薪比例服务费必须填写比例')):callback()}], serviceFeeMultiplier:[{trigger:'change',validator:(_rule,value,callback)=>form.serviceFeeType==='monthly_salary_multiple'&&value==null?callback(new Error('月薪倍数服务费必须填写倍数')):callback()}] }
+const rules = { clientName:[{required:true,pattern:/\S/,message:'请输入客户全称',trigger:['blur','change']}], clientShortName:[{required:true,pattern:/\S/,message:'请输入客户简称',trigger:['blur','change']}], projectStatus:[{required:true,message:'请选择项目状态',trigger:'change'}], positionTitle:[{required:true,message:'请输入职位名称/类型',trigger:'blur'}], headcountMin:[{required:true,message:'请输入招聘人数',trigger:'change'}], employmentRange:[{required:true,message:'请选择拟履职周期',trigger:'change'}], workLocation:[{required:true,message:'请输入任职工作属地',trigger:'blur'}] }
 const resolveManagerByName = (name) => {
   const exact = activeUsers.value.filter((user) => userLabel(user) === String(name || '').trim())
   if (exact.length === 1) return exact[0].id
@@ -642,7 +727,7 @@ const clearSelectedClient = () => {
   Object.assign(form,{clientId:'',...projectSubClientFields(),clientShortName:'',clientCode:'',clientName:'',clientDomain:'',managerContact:''})
 }
 const resetForm = () => { jobDescriptionEditorVisible.value=false; Object.assign(form,emptyForm()); nameManuallyEdited.value=false; namePreviewRequestId+=1; formRef.value?.clearValidate(); clearFieldSearch() }
-const onEditorClosed = () => { pauseDraft(); resetForm() }
+const onEditorClosed = () => { financeRow.value=null; pauseDraft(); resetForm() }
 const resetEditorScroll=async()=>{await nextTick();editorBodyRef.value?.scrollTo({top:0,behavior:'auto'})}
 const clearNewProject=async()=>{
   if(form.id||saving.value||submitLocked)return
@@ -658,9 +743,9 @@ const clearNewProject=async()=>{
   ElMessage.success('已清空当前新增内容及草稿')
 }
 const openAdd = async () => { resetForm(); resetRecruitmentProjectIdempotency(); clientManagerBaseline.value=localStorage.getItem('user_id')||''; editorVisible.value=true; await resetEditorScroll(); await beginDraft('create') }
-const openEdit = async (row,useProvidedDetail=false) => { try { const item=useProvidedDetail?row:await getRecruitmentProject(row.id); const clientSelection=item.subClientId?`sub:${item.subClientId}`:(item.clientId?`client:${item.clientId}`:''); const selectedClient=clientOptions.value.find((option)=>option.value===clientSelection); Object.assign(form,emptyForm(),item,{...projectSubClientFields(item),contractPath:item.contractPath||'',contractFiles:[...(item.contractFiles||[])],taxPrices:taxPriceForm(item.taxPrices),employmentRange:item.employmentStart&&item.employmentEnd?[item.employmentStart,item.employmentEnd]:[],clientSelection,managerContact:selectedClient?.managerContact||item.managerContact||''}); form.clientManagerId=item.clientManagerId||'';form.clientManagerChangeReason='';clientManagerBaseline.value=form.clientManagerId;form.subjectPrefix=(extractSubjectPrefix(item.emailSubjectPreview,{...form,managerContact:''})||extractSubjectPrefix(item.emailSubjectPreview,form)); nameManuallyEdited.value=Boolean(item.projectName); activeProject.value=item; candidateRows.value=[]; editorVisible.value=true; await resetEditorScroll(); await beginDraft(`edit:${item.id}`); void loadCandidates() } catch(error){ElMessage.error(error?.detail||'项目详情加载失败')} }
+const openEdit = async (row,useProvidedDetail=false) => { try { const item=useProvidedDetail?row:await getRecruitmentProject(row.id); const clientSelection=item.subClientId?`sub:${item.subClientId}`:(item.clientId?`client:${item.clientId}`:''); const selectedClient=clientOptions.value.find((option)=>option.value===clientSelection); Object.assign(form,emptyForm(),item,{...projectSubClientFields(item),contractPath:item.contractPath||'',contractFiles:[...(item.contractFiles||[])],employmentRange:item.employmentStart&&item.employmentEnd?[item.employmentStart,item.employmentEnd]:[],clientSelection,managerContact:selectedClient?.managerContact||item.managerContact||''}); form.clientManagerId=item.clientManagerId||'';form.clientManagerChangeReason='';clientManagerBaseline.value=form.clientManagerId;form.subjectPrefix=(extractSubjectPrefix(item.emailSubjectPreview,{...form,managerContact:''})||extractSubjectPrefix(item.emailSubjectPreview,form)); nameManuallyEdited.value=Boolean(item.projectName); activeProject.value=item; candidateRows.value=[]; editorVisible.value=true; await resetEditorScroll(); await beginDraft(`edit:${item.id}`); void loadCandidates() } catch(error){ElMessage.error(error?.detail||'项目详情加载失败')} }
 const clean = (value) => value===''?null:value
-const buildPayload = () => ({...projectContactPayload(form),projectName:clean(form.projectName),jobDescription:clean(form.jobDescription),positionTitle:clean(form.positionTitle),projectSubtype:clean(form.projectSubtype),headcountMin:form.headcountMin,headcountMax:form.headcountMax??form.headcountMin,projectStatus:form.projectStatus,clientId:clean(form.clientId),...projectSubClientPayload(form),clientShortName:clean(form.clientShortName?.trim()),clientCode:clean(form.clientCode?.trim()),clientName:clean(form.clientName?.trim()),managerContact:clean(form.managerContact?.trim()),contactName:clean(form.contactName),customerOrderNo:clean(form.customerOrderNo),clientManagerId:clean(form.clientManagerId),clientManagerChangeReason:clean(form.clientManagerChangeReason),targetOnboardType:form.targetOnboardType,targetOnboardDate:form.targetOnboardType==='anytime'?null:clean(form.targetOnboardDate),employmentStart:form.employmentRange?.[0]||null,employmentEnd:form.employmentRange?.[1]||null,workLocation:clean(form.workLocation),taxPrices:form.taxPrices,serviceFeeType:clean(form.serviceFeeType),serviceFeeCurrency:clean(form.serviceFeeCurrency),serviceFeeAmount:form.serviceFeeType==='fixed'?form.serviceFeeAmount:null,serviceFeeRate:form.serviceFeeType==='annual_salary_rate'?form.serviceFeeRate:null,serviceFeeMultiplier:form.serviceFeeType==='monthly_salary_multiple'?form.serviceFeeMultiplier:null,serviceFeeNote:clean(form.serviceFeeNote),customerConsultationTime:clean(form.customerConsultationTime),customerConfirmationTime:clean(form.customerConfirmationTime),projectPath:clean(form.projectPath),quotationPath:clean(form.quotationPath),contractPath:clean(form.contractPath),contractFiles:form.contractFiles,remarks:clean(form.remarks),emailSubjectPreview:clean(form.emailSubjectPreview),expectedUpdatedAt:form.updatedAt||null,socialPostRequest:clean(form.socialPostRequest),resourceRequest:clean(form.resourceRequest),roleAssignments:form.roleAssignments,languageDirections:form.languageDirections.filter((item)=>item.sourceLanguageId).map((item)=>({...item,targetLanguageId:item.directionType==='translation'?item.targetLanguageId:null}))})
+const buildPayload = () => ({...projectContactPayload(form),projectName:clean(form.projectName),jobDescription:clean(form.jobDescription),positionTitle:clean(form.positionTitle),projectSubtype:clean(form.projectSubtype),headcountMin:form.headcountMin,headcountMax:form.headcountMax??form.headcountMin,projectStatus:form.projectStatus,clientId:clean(form.clientId),...projectSubClientPayload(form),clientShortName:clean(form.clientShortName?.trim()),clientCode:clean(form.clientCode?.trim()),clientName:clean(form.clientName?.trim()),managerContact:clean(form.managerContact?.trim()),contactName:clean(form.contactName),customerOrderNo:clean(form.customerOrderNo),clientManagerId:clean(form.clientManagerId),clientManagerChangeReason:clean(form.clientManagerChangeReason),targetOnboardType:form.targetOnboardType,targetOnboardDate:form.targetOnboardType==='anytime'?null:clean(form.targetOnboardDate),employmentStart:form.employmentRange?.[0]||null,employmentEnd:form.employmentRange?.[1]||null,workLocation:clean(form.workLocation),customerConsultationTime:clean(form.customerConsultationTime),customerConfirmationTime:clean(form.customerConfirmationTime),projectPath:clean(form.projectPath),quotationPath:clean(form.quotationPath),contractPath:clean(form.contractPath),contractFiles:form.contractFiles,remarks:clean(form.remarks),emailSubjectPreview:clean(form.emailSubjectPreview),expectedUpdatedAt:form.updatedAt||null,roleAssignments:form.roleAssignments,languageDirections:form.languageDirections.filter((item)=>item.sourceLanguageId).map((item)=>({...item,targetLanguageId:item.directionType==='translation'?item.targetLanguageId:null}))})
 const projectNamePayload = () => ({
   employmentStart: form.employmentRange?.[0] || null,
   employmentEnd: form.employmentRange?.[1] || null,
@@ -705,7 +790,15 @@ const generateEmailSubject = () => {
 }
 const {pendingReportId,requireReport,completeReport}=useProjectCreationReport('recruitment')
 const requestCancellationReason=async()=>{try{const result=await ElMessageBox.prompt('请填写项目取消原因','项目取消',{inputType:'textarea',inputValidator:value=>!!String(value||'').trim()||'请填写取消原因',closeOnClickModal:false});return result.value.trim()}catch{return null}}
-const saveProject = async (sendAfterSave=false,emergency=false,sendChat=false) => { if(!formRef.value||submitLocked)return; submitLocked=true; const valid=await formRef.value.validate().catch(()=>false); if(!valid||contractBusy.value){ submitLocked=false; return } saving.value=true; try { const payload=buildPayload(); if(form.projectStatus==='cancelled'&&(!form.id||activeProject.value?.projectStatus!=='cancelled')){const note=await requestCancellationReason();if(note==null)return;payload.cancellationReason=note} const wasNew=!form.id; const saved=form.id?await updateRecruitmentProject(form.id,payload):await createRecruitmentProject({...payload,project_date_window_order_no:form.orderNo}); if(wasNew)requireReport(saved); ElMessage.success(form.id?'招聘项目已更新':'招聘项目已创建'); clearDraft(); editorVisible.value=false; if(sendChat||sendAfterSave)await sendConversation(saved?.id||form.id,emergency);  fetchData() } catch(error){
+const saveProject = async (sendAfterSave=false,emergency=false,sendChat=false) => { if(!formRef.value||submitLocked)return; submitLocked=true; const valid=await formRef.value.validate().catch(()=>false); if(!valid||contractBusy.value){ submitLocked=false; return } saving.value=true; try { const payload=buildPayload()
+    if (!form.id && form.financeDraft) {
+      if (form.financeDraft.scope !== financeScope()) {
+        ElMessage.warning('项目资料已变化，请重新打开价格与付款核对并暂存')
+        return
+      }
+      payload.financeDraft = form.financeDraft.payload
+    }
+    if(form.projectStatus==='cancelled'&&(!form.id||activeProject.value?.projectStatus!=='cancelled')){const note=await requestCancellationReason();if(note==null)return;payload.cancellationReason=note} const wasNew=!form.id; const saved=form.id?await updateRecruitmentProject(form.id,payload):await createRecruitmentProject({...payload,project_date_window_order_no:form.orderNo}); if(wasNew)requireReport(saved); ElMessage.success(form.id?'招聘项目已更新':'招聘项目已创建'); clearDraft(); editorVisible.value=false; if(sendChat||sendAfterSave)await sendConversation(saved?.id||form.id,emergency);  fetchData() } catch(error){
         await formRef.value?.applyServerErrors(error)
 ElMessage.error(error?.detail||'保存失败')} finally{saving.value=false;submitLocked=false} }
 const setProjectStatusSaving=(id,saving)=>{const next=new Set(projectStatusSavingIds.value);if(saving)next.add(id);else next.delete(id);projectStatusSavingIds.value=next}

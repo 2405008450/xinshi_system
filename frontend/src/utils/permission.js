@@ -139,6 +139,7 @@ function resolveDefaultPath() {
  * @returns {boolean}
  */
 export function canAccessRoute(route) {
+  if (route.name === 'FinanceManagement' && route.params?.module === 'payments' && !canManageHr()) return false
   if (route.meta?.invoiceReceiverTest) return isInvoiceReceiverTest()
   if (route.meta?.technicalDevelopment) return canViewTechnicalDevelopment()
   if (route.meta?.organizationManagement) return canManageDepartments() || hasPermission('system:users:read') || canConfigureWorkReports()

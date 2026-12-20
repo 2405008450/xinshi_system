@@ -6,10 +6,10 @@ from search_matching import keyword_ilike, keyword_like, keyword_or
 from datetime import datetime, time
 from decimal import Decimal
 from typing import Optional
-from uuid import UUID
+from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import and_, func, or_, select, text
+from sqlalchemy import and_, func, literal, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload, selectinload
 from utils import normalize_email_subject_order_no
@@ -77,7 +77,7 @@ def generate_recruitment_order_no(db: Session, current_time: Optional[datetime] 
     sequence = 1
     if last:
         try:
-            sequence = int(last.rsplit("-", 1)[-1]) + 1
+            sequence = int(last.partition(".")[0].rsplit("-", 1)[-1]) + 1
         except ValueError:
             sequence = 1
     from business_numbering import allocate
@@ -170,6 +170,16 @@ def _apply_filters(
     if created_date_end:
         query = query.filter(RecruitmentProject.created_at <= datetime.combine(created_date_end, time.max))
     field_filters = field_filters or {}
+    if "project_subtype" in field_filters:
+        from pricing_scope_metadata import PricingScopeMetadata, ready
+        subtype = literal(None)
+        if ready(query.session):
+            query = query.outerjoin(PricingScopeMetadata, and_(
+                PricingScopeMetadata.kind == "recruitment_project",
+                PricingScopeMetadata.entity_id == RecruitmentProject.id,
+            ))
+            subtype = PricingScopeMetadata.payload["project_subtype"].as_string()
+        query = apply_scalar_specs(query, field_filters, {"project_subtype": (subtype, "string")})
     query = apply_scalar_specs(query, field_filters, {
         "order_no": (RecruitmentProject.order_no, "string"),
         "project_name": (RecruitmentProject.project_name, "string"),
@@ -421,7 +431,7 @@ def create_recruitment_project(
 ) -> RecruitmentProject:
     if payload.project_status == 'cancelled' and not (payload.cancellation_reason or '').strip():
         raise ValueError('项目取消时请填写原因')
-    data = payload.model_dump(exclude=NESTED_FIELDS)
+    data = payload.model_dump(exclude=NESTED_FIELDS | {'finance_draft'})
     _resolve_client(db, data)
     from project_client_contact_details import save_project_contact_details
     save_project_contact_details(db,data)
@@ -455,6 +465,11 @@ def create_recruitment_project(
         actor_user_id=created_by, operation_source=operation_source,
         snapshot_extra={'work_report_required': True} if operation_source == 'project_form' else None,
     )
+    finance = getattr(payload, 'finance_draft', None)
+    if finance is not None:
+        from business_finance import save_finance
+        db.flush()
+        save_finance('recruitment', project.id, finance, db, db.get(AppUser, created_by))
     db.commit()
     return get_recruitment_project(db, project.id)
 
@@ -474,9 +489,11 @@ def update_recruitment_project(
     if old_status != payload.project_status and payload.project_status == 'cancelled' and not (payload.cancellation_reason or '').strip():
         raise ValueError('项目取消时请填写原因')
     data = payload.model_dump(exclude=NESTED_FIELDS | {VERSION_FIELD})
-    if 'contract_path' not in payload.model_fields_set:
-        data.pop('contract_path', None)
-    if "project_subtype" not in payload.model_fields_set:data.pop("project_subtype",None)
+    for field in ('contract_path', 'project_subtype', 'social_post_request', 'resource_request',
+                  'tax_prices', 'service_fee_type', 'service_fee_currency', 'service_fee_amount',
+                  'service_fee_rate', 'service_fee_multiplier', 'service_fee_note'):
+        if field not in payload.model_fields_set:
+            data.pop(field, None)
     # 来源咨询一经建项即不可通过普通编辑解绑或换绑。
     data.pop("consultation_id", None)
     _resolve_client(db, data)
@@ -533,13 +550,109 @@ def update_recruitment_project_status(
     return get_recruitment_project(db, project.id)
 
 
+DISPATCH_KEY = "dispatch-month:"
+
+
+def dispatch_children(db, parent_id):
+    return db.query(RecruitmentProject).filter(
+        RecruitmentProject.idempotency_key.startswith(f"{DISPATCH_KEY}{parent_id}:")
+    )
+
+
+def dispatch_options(db, project_id, *, lock=False):
+    from fastapi import HTTPException
+    from business_numbering import lock_scope
+    query = db.query(RecruitmentProject).filter_by(id=project_id)
+    if lock:
+        lock_scope(db, 'recruitment')
+        query = query.with_for_update().populate_existing()
+    parent = query.first()
+    if not parent:
+        raise HTTPException(404, '招聘项目不存在')
+    if '.' in parent.order_no or parent.project_subtype != '全职外派':
+        raise HTTPException(422, '仅全职外派主订单可以生成子订单')
+    last = dispatch_children(db, parent.id).with_entities(RecruitmentProject.idempotency_key).order_by(
+        RecruitmentProject.idempotency_key.desc()).first()
+    current = business_now().strftime('%Y-%m')
+    previous = last[0].rsplit(':', 1)[1] if last else None
+    year, month = map(int, (previous or current).split('-'))
+    following = f'{year + month // 12:04d}-{month % 12 + 1:02d}'
+    return parent, {'months': [following] if previous else [current, following], 'previous': previous}
+
+
+def create_dispatch_child(db, project_id, month, previous, actor_id):
+    from fastapi import HTTPException
+    from project_client_manager import apply as assign_manager
+    from project_workbench_service import (
+        assignment_map_from_payload, ensure_project_responsibilities, role_assignments_for_project,
+    )
+    parent, options = dispatch_options(db, project_id, lock=True)
+    if previous != options['previous'] or month not in options['months']:
+        raise HTTPException(409, '可生成的月份已变化，请刷新后重试')
+    number = f'{parent.order_no}.{int(month[-2:]):03d}'
+    if db.query(RecruitmentProject.id).filter_by(order_no=number).first():
+        raise HTTPException(409, f'子订单 {number} 已存在，不能重复使用同一月份编号')
+    fields = (
+        'project_name', 'job_description', 'position_title', 'headcount_min', 'headcount_max',
+        'project_status', 'client_id', 'sub_client_id', 'contact_name', 'customer_order_no',
+        'client_manager_id', 'client_manager_name_snapshot', 'target_onboard_type', 'target_onboard_date',
+        'employment_start', 'employment_end', 'work_location', 'service_fee_type', 'service_fee_currency',
+        'service_fee_amount', 'service_fee_rate', 'service_fee_multiplier', 'service_fee_note',
+        'project_path', 'quotation_path', 'contract_path', 'tax_prices', 'client_source',
+    )
+    now = project_progress_datetime(business_now())
+    child = RecruitmentProject(
+        order_no=number, project_subtype='全职外派', created_by=actor_id, created_at=now, updated_at=now,
+        idempotency_key=f'{DISPATCH_KEY}{parent.id}:{month}',
+        email_subject_preview=normalize_email_subject_order_no(parent.email_subject_preview, number),
+        **{key: getattr(parent, key) for key in fields},
+    )
+    child.language_directions = [
+        RecruitmentProjectLanguageDirection(sequence_no=item.sequence_no, direction_type=item.direction_type,
+            source_language_id=item.source_language_id, target_language_id=item.target_language_id)
+        for item in parent.language_directions
+    ]
+    db.add(child)
+    db.flush()
+    # 每月使用独立候选人记录，复用人才档案，不沿用上月薪资或付款。
+    for person in parent.candidates:
+        if person.stage=='onboarded' or person.actual_onboard_date:
+            db.add(RecruitmentCandidate(project_id=child.id, id=uuid4(),
+                **{key:getattr(person,key) for key in ('person_id','candidate_name','contact_info','resume_path',
+                    'resume_source_id','stage','actual_onboard_date','owner_id','recommended_at')}))
+    if child.client_manager_id:
+        assign_manager(db, 'recruitment', child, child.client_manager_id, '沿用全职外派主单客户经理', actor_id, creating=True)
+    assignments = assignment_map_from_payload(role_assignments_for_project(db, 'recruitment', parent.id))
+    ensure_project_responsibilities(db, 'recruitment', child.id, assignments)
+    _add_progress(db, parent, operator_id=actor_id, note=f'生成 {month} 子订单 {number}', occurred_at=now)
+    _add_progress(db, child, operator_id=actor_id, to_status=child.project_status,
+                  note=f'由主订单 {parent.order_no} 生成 {month} 子订单', occurred_at=now)
+    record_project_operation(db, project_type='recruitment', operation_type='create', project=child,
+        actor_user_id=actor_id, operation_source='dispatch_month', snapshot_extra={
+            'parent_project_id': str(parent.id), 'order_month': month,
+        })
+    db.flush()
+    result = {'id': child.id, 'order_no': number, 'month': month}
+    db.commit()
+    return result
+
+
 def delete_recruitment_project(
     db: Session, project_id: UUID, *, actor_user_id: Optional[UUID] = None,
     operation_source: str = "project_delete",
 ) -> bool:
-    project = db.query(RecruitmentProject).filter(RecruitmentProject.id == project_id).first()
+    from business_numbering import lock_scope
+    from fastapi import HTTPException
+    lock_scope(db, 'recruitment')
+    project = db.query(RecruitmentProject).filter(RecruitmentProject.id == project_id).with_for_update().first()
     if not project:
         return False
+    from recruitment_dispatch_payment import DispatchPayment
+    from sqlalchemy import inspect
+    if inspect(db.connection()).has_table(DispatchPayment.__tablename__) and db.query(DispatchPayment.id).filter_by(project_id=project_id).first():
+        raise HTTPException(409,'该项目已有付款请求，不能删除')
+    if dispatch_children(db, project_id).first():
+        raise HTTPException(409, '请先处理该招聘项目下的月度子订单')
     from project_workbench_service import cancel_pending_project_handovers
     cancel_pending_project_handovers(db, 'recruitment', project_id)
     record_project_operation(
@@ -877,6 +990,9 @@ def delete_candidate(db: Session, candidate_id: UUID) -> bool:
     candidate = db.query(RecruitmentCandidate).filter(RecruitmentCandidate.id == candidate_id).first()
     if not candidate:
         return False
+    from recruitment_dispatch_payment import find
+    from fastapi import HTTPException
+    if find(db,candidate_id):raise HTTPException(409,'该人选已有付款请求，不能删除')
     db.delete(candidate)
     db.commit()
     return True

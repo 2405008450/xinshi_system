@@ -12,7 +12,17 @@
     <FinanceInvoiceWorkspace v-if="multiVisible" v-model="multiVisible" module="multi" @saved="mainTable?.reloadProjects?.()" />
     <BusinessFinanceLedgerDialog v-if="ledgerVisible" v-model="ledgerVisible" @saved="mainTable?.reloadProjects?.()" />
     <RevenueStatisticsDialog v-model="revenueVisible" />
-    <ProjectNotices v-if="activeModule === 'notices'" module="finance" module-label="财务" route-section=""
+    <el-card v-if="activeModule === 'payments' && canManageHr()" shadow="never" class="payment-management">
+      <details>
+        <summary>项目付款</summary>
+        <details v-for="type in projectTypes" @toggle="paymentCategory(type.value,$event)" :key="type.value" class="payment-category">
+          <summary>{{ type.label }}</summary>
+          <DispatchPayments v-if="type.value==='recruitment' && paymentsOpened"/>
+          <RouterLink :to="`/finance-management/${type.value}`">查看{{ type.label }}项目财务</RouterLink>
+        </details>
+      </details>
+    </el-card>
+    <ProjectNotices v-else-if="activeModule === 'notices'" module="finance" module-label="财务" route-section=""
       description="笔译、口译、标注和招聘共用。可按栏目查看和维护计价、结算、开票与收款流程。" />
     <component ref="mainTable" :is="activeComponent" v-else-if="activeComponent" :key="activeModule"
       v-bind="activeModule === 'translation' ? { progressive: true } : {}">
@@ -34,12 +44,16 @@
 <script setup>
 import { computed, defineAsyncComponent, ref } from 'vue'
 import { useRoute } from 'vue-router'
+import { canManageHr } from '@/utils/permission.js'
 import RouteSectionNavigation from '@/components/common/RouteSectionNavigation.vue'
 import FinanceWorkflowHelp from '@/components/common/FinanceWorkflowHelp.vue'
 import RevenueStatisticsDialog from '@/components/common/RevenueStatisticsDialog.vue'
 
 const BusinessFinanceLedgerDialog=defineAsyncComponent(()=>import('@/components/common/BusinessFinanceLedgerDialog.vue'))
 const FinanceInvoiceWorkspace=defineAsyncComponent(()=>import('@/components/common/FinanceInvoiceWorkspace.vue'))
+const DispatchPayments=defineAsyncComponent(()=>import('./recruitment/DispatchPayments.vue'))
+const paymentsOpened=ref(false)
+function paymentCategory(type,event){if(type==='recruitment')paymentsOpened.value=event.target.open}
 const multiVisible=ref(false)
 const ProjectNotices = defineAsyncComponent(() => import('./ProjectNotices.vue'))
 const ledgerVisible=ref(false),mainTable=ref()
@@ -52,10 +66,11 @@ const projectTypes = [
   { value: 'annotation', label: '标注', available: true },
   { value: 'recruitment', label: '招聘', available: true },
 ]
-const sections = [
+const sections = computed(() => [
   ...projectTypes.map(type => ({ path: `/finance-management/${type.value}`, label: type.label })),
+  ...(canManageHr() ? [{ path: '/finance-management/payments', label: '付款管理' }] : []),
   { path: '/finance-management/notices', label: '财务须知' },
-]
+])
 const views = {
   annotation:defineAsyncComponent(()=>import('./BusinessFinance.vue')),
   recruitment:defineAsyncComponent(()=>import('./BusinessFinance.vue')),
@@ -71,5 +86,8 @@ const activeComponent = computed(() => views[activeModule.value])
 <style scoped>
 .finance-workspace { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .finance-workspace .revenue-entry { margin-inline-start: auto; }
+.payment-management summary { cursor: pointer; font-weight: 600; line-height: 32px; color: var(--el-text-color-primary); }
+.payment-category { margin: 8px 0 0 20px; padding: 8px 12px; border: 1px solid var(--el-border-color-light); border-radius: 6px; }
+.payment-category a { display: inline-block; margin: 6px 0 6px 20px; color: var(--el-color-primary); }
 :global(.main-content:has(.finance-workspace)) { padding-bottom: 0; }
 </style>

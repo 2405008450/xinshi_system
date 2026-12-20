@@ -21,6 +21,13 @@ Mode=Literal['individual','monthly','sub_client','special']
 MONTH=r'^\d{4}-(0[1-9]|1[0-2])$'
 
 
+import dispatch_settlement as cycles
+
+
+def dispatch(db, project):
+    return cycles.cycle(db, project) if MODULE.get()=='recruitment' else None
+
+
 def context(db,target,mode=None,lock=False):
     project=sources.owner(db,target)
     if MODULE.get()=='annotation':
@@ -36,6 +43,9 @@ def context(db,target,mode=None,lock=False):
     payload=deepcopy(storage.payload if storage else {})
     ws=deepcopy(payload.get('_oral_workspace') or {'revision':0,'boards':[],'pending':[],'history':[]})
     group=f'{MODULE.get()}:{mode}:{project.sub_client_id if mode=="sub_client" else project.id if mode=="individual" else client.id}'
+    if cycle:=dispatch(db,project):
+        if mode!='individual':raise HTTPException(422,'全职外派请按付款周期对账')
+        if unit:=cycles.current(cycle):group=unit['key']
     return project,client,storage,payload,ws,group,mode
 
 
@@ -93,7 +103,12 @@ def candidates(db,project,client,mode,months):
         from project_customer_finance import project_query
         query=project_query(db,MODULE.get())
     query=query.outerjoin(SubClient,Model.sub_client_id==SubClient.id).filter(func.coalesce(Model.client_id,SubClient.parent_client_id)==client.id)
-    if mode=='individual':query=query.filter(Model.id==project.id)
+    cycle=dispatch(db,project)
+    if cycle:
+        ids=[UUID(item['id']) for item in (cycles.current(cycle) or {}).get('items',[])]
+        query=query.filter(Model.id.in_(ids))
+        months=None
+    elif mode=='individual':query=query.filter(Model.id==project.id)
     if mode=='sub_client':query=query.filter(Model.sub_client_id==project.sub_client_id)
     projects=query.order_by(Model.order_no).all()
     if MODULE.get()=='annotation':
@@ -117,6 +132,7 @@ def candidates(db,project,client,mode,months):
             rows.append(value)
     from client_primary_managers import attach_finance_manager_roles
     attach_finance_manager_roles(db,rows)
+    if cycle:rows.sort(key=lambda row:row['billing_month'])
     return rows
 
 
@@ -187,7 +203,7 @@ def read(target:UUID,mode:Mode|None=None,months:list[str]|None=Query(None),db=De
         allowed={str(uid) for uid, in financial_query(db,db.query(Model.id),Model,user,manager_ids if isinstance(manager_ids,list) else None,only_mine,client_manager,manager_basis=manager_basis,excluded_customers=excluded_customers).all()}
         items=[item for item in items if item['id'] in allowed]
         ws=deepcopy(ws);ws['boards']=[board for board in ws['boards'] if any(row['root_id'] in allowed for row in board['statement']['rows'])]
-    return result(client,ws,group,mode,items)
+    return dict(result(client,ws,group,mode,items), dispatch_cycle=dispatch(db,project))
 
 
 @router.get('/special-invoice-documents')
@@ -221,6 +237,9 @@ def preview(target:UUID,mode:Mode|None=None,months:list[str]=Query(...),project_
     available=candidates(db,project,client,mode,months)
     selected={str(uid) for uid in project_ids} if project_ids else {item['id'] for item in available}
     if not selected or not selected<={item['id'] for item in available}:raise HTTPException(422,'当前范围没有可预览的项目')
+    if cycle:=dispatch(db,project):
+        selected={item['id'] for item in available}
+        months=[item['billing_month'] for item in available]
     statement=sources.template(db,project.id,months[0]);statement['rows']=[]
     for item in available:
         if item['id'] not in selected:continue
@@ -238,6 +257,17 @@ def write(target:UUID,data:Write,db=Depends(get_db),user=Depends(get_current_use
     if data.revision!=ws['revision']:raise HTTPException(409,'对账单已变化，请重新加载')
     before=deepcopy(ws);board=next((item for item in ws['boards'] if item['id']==data.board_id and item['group']==group),None)
     action=data.action;details=data.data
+    cycle=dispatch(db,project)
+    if cycle and action in ('merge','split_board','new_board','move_projects','remove_projects','schedule','add_projects'):
+        raise HTTPException(422,'全职外派按完整结算单元对账，请先作废原单再重新生成')
+    if cycle and action=='generate':
+        unit=cycles.current(cycle)
+        if not unit:raise HTTPException(422,'母订单不参与对账，请先生成子订单')
+        if data.project_ids and {str(uid) for uid in data.project_ids}!={i['id'] for i in unit['items']}:
+            raise HTTPException(409,'请刷新后选择完整结算单元')
+        data.months=[i['month'] for i in unit['items']]
+        data.project_months=None
+        data.period_number=None
     if action in ('generate','add_projects'):
         months=data.months or ([sources.billing_month(project,sources.record(db,target).payload)] if sources.record(db,target) else [])
         if not months:raise HTTPException(422,'请选择月份')
@@ -276,9 +306,10 @@ def write(target:UUID,data:Write,db=Depends(get_db),user=Depends(get_current_use
             template=sources.template(db,project.id,months[0])
             template['rows']=[]
             board=dict(id=str(uuid4()),generated_at=business_now().isoformat(),number=f'IB-{business_now():%y%m%d}-{ws["revision"]+1:03d}',name='、'.join(months)+' 对账单',first_period_selection=True,generation_source=data.generation_source,months=months,period_number=None if mode=='special' else data.period_number,status='active',group=group,mode=mode,statement=template,removed_projects=[])
+            if cycle:board['dispatch_months']=cycle['months']
             ws['boards'].append(board)
         existing={line['root_id'] for line in board['statement']['rows']}
-        for uid in sorted(selected):
+        for uid in (sorted(selected,key=lambda k:selected_sources[k]['billing_month']) if cycle else sorted(selected)):
             if uid in existing:continue
             entity=db.get(sources.model(),UUID(uid));record=sources.record(db,entity.id)
             lines=sources.lines(entity,record.payload if record else {},selected_sources[uid]['payload'].get('settlement',{}).get('tax_basis','legacy'))
@@ -472,7 +503,7 @@ def write(target:UUID,data:Write,db=Depends(get_db),user=Depends(get_current_use
         from special_settlement_amounts import reconcile
         reconcile(before,ws,data.difference_reason,group,data.board_id if action=='difference_reason' else None)
     store(db,user,client,storage,payload,ws,group,action,before,material_board_ids={board['id']} if action in ('generate','add_projects') and board else None)
-    response=result(client,ws,group,mode)
+    response=dict(result(client,ws,group,mode),dispatch_cycle=dispatch(db,project))
     if action=='generate':response['generated_board_ids']=[board['id']]
     return response
 

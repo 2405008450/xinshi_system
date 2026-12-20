@@ -20,8 +20,11 @@
     <InterpretationFinanceEditor ref="financeEditor" :target-id="editorTarget" :can-write="canWrite" hide-trigger @saved="saved" />
     <OrderBillingPeriodDialog v-if="billingTarget" module="interpretation" :project-id="String(billingTarget.id)" :month="billingTarget.billing_month" @close="billingTarget=null" @saved="billingTarget=null;saved()" />
     <AppForm data-auto-draft="off" :model="filters" inline @submit.prevent="search">
-      <el-form-item label="关键词"><el-input v-model="filters.keyword" placeholder="订单号、项目名称、客户名称" clearable @input="queueSearch" @keyup.enter="search" /></el-form-item>
-      <FinanceBillingFilters v-model:month="filters.month" v-model:period="filters.billingPeriod" :periods="periods" @change="search" />
+      <FinanceBillingFilters v-model:month="filters.month" v-model:period="filters.billingPeriod" :periods="periods" @change="search">
+        <template #keyword>
+          <el-form-item label="关键词"><el-input style="width:260px;max-width:100%" v-model="filters.keyword" placeholder="订单号、项目名称、客户名称" clearable @input="queueSearch" @keyup.enter="search" /></el-form-item>
+        </template>
+      </FinanceBillingFilters>
       <el-form-item label="客户经理"><FinanceManagerFilterButton v-model="managerSelection" scope-key="interpretation.main" @change="search"/></el-form-item>
       <el-form-item>
         <el-button type="primary" @click="search">查询</el-button><el-button @click="reset">重置</el-button>

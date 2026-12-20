@@ -73,6 +73,7 @@ def apply(module, payload, refs):
     if module == 'annotation' and result.get('aggregate_children', True) and result.get('_has_children'):
         return result
     for row in result.get('rates', []):
+        if row.get('dispatch_salary') or (module=='recruitment' and not result.get('salary_pricing') and row.get('salary_candidate_ids')):continue
         matches = [ref for ref in refs if key(module, row, result) == key(module, ref, ref)]
         if len(matches) != 1:
             continue
@@ -161,6 +162,7 @@ def save_library(db, user, module, uid, items, version, *, merge=False):
 
 def project_saved(db, user, module, project, before, payload):
     uid = client_id(project)
+    if module=='recruitment' and not payload.get('salary_pricing') and any(rate.get('dispatch_salary') or rate.get('salary_candidate_ids') for rate in payload.get('rates',[])):return
     if not uid or before.get('rates') == payload.get('rates') and all(before.get(k) == payload.get(k) for k in ('salary_pricing', 'salary_period', 'salary_multiplier')):
         return
     from annotation_schemas import ANNOTATION_PROJECT_TYPE_LABELS

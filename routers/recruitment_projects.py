@@ -9,6 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from database import get_db
+from business_finance import Write as FinanceWrite
 from models import AppUser
 from recruitment_models import RecruitmentCandidate, RecruitmentProject, RecruitmentProjectProgress
 from recruitment_candidate_salary import router as salary_router
@@ -34,6 +35,7 @@ from recruitment_schemas import (
     RecruitmentResumeSourceResponse,
 )
 from recruitment_service import (
+    DISPATCH_KEY, dispatch_options, create_dispatch_child,
     add_manual_progress,
     count_recruitment_projects,
     create_candidate,
@@ -89,7 +91,7 @@ RECRUITMENT_TEXT_FIELDS = {
 
 RECRUITMENT_FILTER_FIELDS = {
     "order_no", "project_name", "job_description", "position_title", "headcount",
-    "client_manager_id", "project_status", "client_short_name", "client_code", "client_name",
+    "client_manager_id", "project_status", "project_subtype", "client_short_name", "client_code", "client_name",
     "client_domain", "contact_name", "customer_order_no", "language_id", "target_onboard_date",
     "employment_period", "work_location", "service_fee_amount", "candidate_count",
     "customer_consultation_time", "customer_confirmation_time", "remarks", "created_at", "updated_at",
@@ -100,7 +102,7 @@ def _field_filters(raw: Optional[str]):
     value = parse_field_filters(raw)
     ensure_filter_fields(value, RECRUITMENT_FILTER_FIELDS)
     ranges = {"headcount", "target_onboard_date", "employment_period", "service_fee_amount", "candidate_count", "customer_consultation_time", "customer_confirmation_time", "created_at", "updated_at"}
-    enums = {"client_manager_id", "project_status", "language_id"}
+    enums = {"client_manager_id", "project_status", "project_subtype", "language_id"}
     ensure_filter_operators(value, {field: ({"between"} if field in ranges else {"in"} if field in enums else {"contains"}) for field in RECRUITMENT_FILTER_FIELDS})
     return value
 
@@ -285,18 +287,24 @@ def create_resume_source(
     return create_or_get_resume_source(db, payload.label, current_user.id)
 
 
+class RecruitmentCreateWithFinance(RecruitmentProjectCreate):
+    finance_draft: FinanceWrite | None = None
+
+
 @router.post(
     "/", response_model=RecruitmentProjectDetailResponse, status_code=status.HTTP_201_CREATED,
     dependencies=[Depends(require_any_permission("projects:write"))],
 )
 def create_project(
-    payload: RecruitmentProjectCreate,
+    payload: RecruitmentCreateWithFinance,
     db: Session = Depends(get_db),
     current_user: AppUser = Depends(get_current_user),
     idempotency_key: Optional[str] = Header(
         default=None, alias="X-Idempotency-Key", min_length=8, max_length=128,
     ),
 ):
+    if idempotency_key and idempotency_key.startswith(DISPATCH_KEY):
+        raise HTTPException(422, '该编号前缀仅供月度子订单使用')
     if idempotency_key:
         existing = db.query(RecruitmentProject).filter(
             RecruitmentProject.idempotency_key == idempotency_key
@@ -319,6 +327,25 @@ def create_project(
     except ValueError as exc:
         db.rollback()
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.get("/{project_id}/monthly-orders", dependencies=[Depends(require_any_permission("projects:write"))])
+def monthly_options(project_id: UUID, db: Session = Depends(get_db)):
+    return dispatch_options(db, project_id)[1]
+
+
+@router.post("/{project_id}/monthly-orders", status_code=201,
+             dependencies=[Depends(require_any_permission("projects:write"))])
+def generate_monthly_order(project_id: UUID, month: str, previous: Optional[str] = None,
+                           db: Session = Depends(get_db), current_user: AppUser = Depends(get_current_user)):
+    try:
+        return create_dispatch_child(db, project_id, month, previous, current_user.id)
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, '子订单创建冲突，请刷新后重试')
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(422, str(exc))
 
 
 @router.put(
@@ -579,4 +606,6 @@ def delete_project(
         raise HTTPException(status_code=409, detail="无法删除该招聘项目：仍被资源需求等业务数据引用，请先处理关联记录")
     return None
 
+from recruitment_dispatch_payment import router as dispatch_payment_router
+router.include_router(dispatch_payment_router)
 router.include_router(salary_router)
