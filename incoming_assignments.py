@@ -21,6 +21,7 @@ from schemas import NotificationResponse
 
 router = APIRouter(prefix='/incoming-assignments', tags=['进账核对通知'])
 BANKS = {k: v for group in ACCOUNTS.values() for k, v in group.items()}
+SUPERVISORS = frozenset({'williamzhao', 'lulu', 'ethan'})
 
 
 def managers(db):
@@ -33,7 +34,7 @@ def can_receive(db, user):
 
 
 def supervisor(user):
-    return (user.username or '').casefold() in {'williamzhao','ethan'} and user.is_active and not user.is_deleted
+    return (user.username or '').casefold() in SUPERVISORS and user.is_active and not user.is_deleted
 
 
 def review_kind(row):
@@ -133,13 +134,17 @@ def recipients(db, rows):
     owners = {}
     participants = {}
     wallet_cache = {'clients':directory}
+    owner_rows = {}
     for row in rows:
+        row.pop('manager_reason', None)
+        row.pop('assigned_client', None)
         name = row.get('match_name') or row.get('payer') or ''
         ids = payments.payer_ids(directory, name)
         delivery = row.get('delivery') or {}
         if delivery.get('thread_owners') and delivery.get('fingerprint')==identity(row):
             participants[route_key(row)] = delivery['thread_owners']
         uid = ids[0] if len(ids)==1 else None
+        ambiguous = len(ids)>1
         target = row.get('target') or {}
         # 代付户名可能属于其他客户。关联登记按项目归属通知，保留已确定的子客户。
         if row.get('registered_link') and target.get('client'):
@@ -160,10 +165,14 @@ def recipients(db, rows):
                 candidates.update(str(i) for hit in row['similar'] for i in payments.payer_ids(directory, hit['name']))
             if len(candidates)==1:
                 uid = next(iter(candidates))
+            ambiguous = len(candidates)>1
         if uid and str(uid) in getattr(directory, 'full_names', {}):
             uid = UUID(str(uid))
             row['assigned_client'] = directory.full_names[str(uid)]
             owners[route_key(row)] = (UUID(str(payments.client_root(directory,uid))), uid)
+            owner_rows[route_key(row)] = row
+        else:
+            row['manager_reason'] = '匹配到多个客户，需指定' if ambiguous else '未匹配客户'
     if not owners and not participants:
         return {}
     states = responsibility_states(db, {root for root, _ in owners.values()})[0] if owners else {}
@@ -175,6 +184,8 @@ def recipients(db, rows):
             primary = states.get(('sub_client', directory.parents[str(uid)]), {}).get('primaries')
         primary = primary or states.get(('client', str(root)), {}).get('primaries', [])
         result[key] = (str(uid), {m['id']: people[m['id']] for m in primary if m.get('id') in people})
+        if not result[key][1]:
+            owner_rows[key]['manager_reason'] = '客户主负责人无法接收通知' if primary else '客户未设置主负责人'
     for key, invited in participants.items():
         uid, assigned = result.get(key,(None,{}))
         result[key] = (uid, {**assigned, **{i:people[i] for i in invited if i in people}})
@@ -211,11 +222,26 @@ def decorate_rows(db, rows, user, *, saved_only=False):
     for row in rows:
         delivery = row.get('delivery') or {}
         if saved_only:
-            uid = delivery.get('client')
-            people = delivery.get('managers', {}) if delivery.get('fingerprint') == identity(row) else {}
+            saved = delivery if delivery.get('fingerprint') == identity(row) else {}
+            uid = saved.get('client')
+            people = saved.get('managers', {})
+            row['manager_reason'] = saved.get('manager_reason')
         else:
             uid, people = routing.get(route_key(row),(None,{}))
-        row.update(registration_review=registration_review(row), review_kind=kind(row), assignable=pending(row), assignment_token=identity(row),
+        matched = bool(uid or row.get('matched_client') or row.get('no_projects')
+                       or (row.get('target') or {}).get('client'))
+        ambiguous = row.get('manager_reason') == '匹配到多个客户，需指定'
+        if matched and not uid and not ambiguous and row.get('manager_reason') == '未匹配客户':
+            row.pop('manager_reason')
+        if not people and not row.get('manager_reason'):
+            if matched:
+                row['manager_reason'] = '未记录客户主负责人'
+            elif _summary_status(row) == '未匹配客户':
+                row['manager_reason'] = '未匹配客户'
+            else:
+                row['manager_reason'] = '未记录客户归属'
+        row.update(can_designate=not uid and not delivery.get('client') and (not matched or ambiguous),
+                   registration_review=registration_review(row), review_kind=kind(row), assignable=pending(row), assignment_token=identity(row),
                    primary_managers=people, notified=bool(delivery.get('sent_at') and people
                    and delivery.get('client')==uid and delivery.get('fingerprint')==identity(row)
                    and people.keys() <= delivery.get('managers',{}).keys()))
@@ -268,6 +294,7 @@ def dispatch_image(db, receipt, image, rows, routing, remind_line=None):
             old = {}
         entry['delivery'] = dict(**{k:old[k] for k in ('thread_owners','thread_ref','final') if k in old},
                                  client=uid, status=kind(row), fingerprint=identity(row), managers=people,
+                                 manager_reason=row.get('manager_reason') if not people else None,
                                  events=old.get('events', []), notes=old.get('notes', []), sent_at=old.get('sent_at') or
                                  (moment.isoformat() if people else None))
         for owner in people:
@@ -319,7 +346,7 @@ def commit_and_publish(db, pushes, rows):
     if rows or pushes:
         recipients.update(uid for uid, in db.query(AppUser.id).filter(
             AppUser.is_active.is_(True), AppUser.is_deleted.is_(False),
-            AppUser.username.in_(['williamzhao','ethan']) |
+            AppUser.username.in_(SUPERVISORS) |
             department_condition(db, ['行政部','行政部门'])))
     db.commit()
     if recipients:
@@ -398,7 +425,7 @@ def inbox(db=Depends(get_db), user=Depends(read)):
                     possible_income=row.get('possible_income') or row.get('unverified_amount'), manager_id=owner, manager=name, bank=BANKS[row['account']],
                     notice_id=str(notice_id(row['image'], owner, user.id)))
         final = row['delivery'].get('final')
-        item.update(final=final,thread_ref=row['delivery'].get('thread_ref'))
+        item.update(final=final,thread_ref=row['delivery'].get('thread_ref'),own_assignment=owner==str(user.id))
         if final and pending(row) and owner!=final['owner_id']:
             matched.append(dict(item,reviewer=final['actor'],label='已填写，待核对入账',filled_only=True,
                                 match_note=final['text'],matched_at=final['at']))
@@ -471,7 +498,7 @@ def annotate(uid: UUID, image: UUID, line: int, data: Note, db=Depends(get_db), 
     raise HTTPException(409, '待核流水已变化，请刷新')
 
 
-def record_event(receipt, row, user, manager, action, result=''):
+def record_event(receipt, row, user, manager, action, result='', *, manager_id=None):
     entries = list(receipt.results[payments.KEY])
     index = next(i for i, entry in enumerate(entries)
                  if entry['line'] == row['line'] and entry['image'] == row['image'])
@@ -485,7 +512,7 @@ def record_event(receipt, row, user, manager, action, result=''):
                  action=action, at=now().isoformat(), result=result)
     delivery['events'] = [*events, event]
     if action in ('匹配成功','确认关联','新系统以前的项目') and not delivery.get('final'):
-        delivery['final'] = dict(owner_id=str(user.id),owner=manager,actor_id=str(user.id),
+        delivery['final'] = dict(owner_id=str(manager_id or user.id),owner=manager,actor_id=str(user.id),
                                  actor=event['actor'],at=event['at'],text=entries[index].get('match_note') or result)
     entries[index] = dict(entries[index], delivery=delivery)
     receipt.results = {**receipt.results, payments.KEY: entries}
@@ -541,7 +568,7 @@ def confirm_link(uid: UUID, image: UUID, line: int, data: Review, fingerprint: s
         raise HTTPException(409,'当前关联已变化，请刷新')
     result = payments.review(db,user,receipt,image,line,row['target']['key'],data.version,action='review',
                              match_note=data.match_note)
-    record_event(receipt,row,user,manager,'确认关联',result['target']['label'])
+    record_event(receipt,row,user,manager,'确认关联',result['target']['label'],manager_id=manager_id)
     commit_image(db,receipt,image)
     return dict(saved=True)
 
@@ -549,7 +576,7 @@ def confirm_link(uid: UUID, image: UUID, line: int, data: Review, fingerprint: s
 @router.post('/{uid}/{image}/{line}/finish')
 def finish(uid: UUID, image: UUID, line: int, data: Note, manager_id: UUID,
            db=Depends(get_db), user=Depends(write)):
-    if manager_id!=user.id:
+    if manager_id!=user.id and not supervisor(user):
         raise HTTPException(403,'请由最终负责人在自己的核对列表填写')
     if not data.text.strip():
         raise HTTPException(422,'请填写最终核对说明')
@@ -625,7 +652,7 @@ def confirm_legacy(uid: UUID, image: UUID, line: int, data: Note, manager_id: UU
         raise HTTPException(409,'请先确认负责并填写核对说明')
     if _summary_status(row) != '客户无项目':
         raise HTTPException(409, '仅可对客户无项目的流水登记旧项目，请刷新后核实')
-    record_event(receipt, row, user, manager, '新系统以前的项目', note)
+    record_event(receipt, row, user, manager, '新系统以前的项目', note, manager_id=manager_id)
     entries = list(receipt.results[payments.KEY])
     index = next(i for i, r in enumerate(entries) if r['image'] == str(image) and r['line'] == line)
     event = entries[index]['delivery']['events'][-1]
@@ -647,7 +674,7 @@ def match_assigned(db, user, receipt, assignment, image, line, data):
     values = data.model_dump()
     directory = payments.client_directory(db)
     client = row['delivery']['client']
-    if row.get('registered_link') or (row.get('reason') == ROUND_REVIEW and not data.match_name):
+    if data.registration_only or row.get('registered_link') or (row.get('reason') == ROUND_REVIEW and not data.match_name):
         if not client or (row.get('target') and not payments.unit_matches_client(directory, client, row['target'])):
             raise HTTPException(409,'请由行政部核实原付款登记的客户归属')
         # 只能改关联已有实收，不能借此重新登记收款。
@@ -673,6 +700,6 @@ def match_assigned(db, user, receipt, assignment, image, line, data):
         i = entries.index(result)
         entries[i] = dict(result,delivery=dict(row['delivery'],fingerprint=identity(result)))
         receipt.results = {**receipt.results,payments.KEY:entries}
-    record_event(receipt, row, user, assignment[1], '匹配成功', result['target']['label'])
+    record_event(receipt, row, user, assignment[1], '匹配成功', result['target']['label'], manager_id=assignment[0])
     commit_image(db, receipt, image)
     return dict(target=result['target'])

@@ -252,8 +252,8 @@ class InterpretationProjectWrite(BaseModel):
     client_name: Optional[str] = None
     client_short_name: Optional[str] = None
     client_code: Optional[str] = None
-    current_client_manager: Optional[str] = Field(default=None, max_length=100)
-    manager_contact: Optional[str] = Field(default=None, max_length=100)
+    # 旧请求中的 current_client_manager 和 manager_contact 是只读快照，忽略它们。
+    # 经理只接收账号 ID，联系人详情单独使用 client_contact_* 字段。
     client_contact_method: Optional[str] = Field(default=None,max_length=5000)
     client_contact_description: Optional[str] = Field(default=None,max_length=5000)
     client_contact_job_title: Optional[str] = Field(default=None, max_length=100)
@@ -298,7 +298,7 @@ class InterpretationProjectWrite(BaseModel):
 
     @field_validator(
         "project_name", "task_description", "client_name", "client_short_name",
-        "client_code", "manager_contact", "contact_name", "customer_order_no", "customer_budget",
+        "client_code", "contact_name", "customer_order_no", "customer_budget",
         "interpretation_domain", "interpretation_content", "file_path",
         "quotation_path", "contract_path", "client_rating_note", "remarks",
         "email_subject_preview", "social_post_request", "resource_request",
@@ -387,6 +387,13 @@ class InterpretationProjectCreate(InterpretationProjectWrite):
 
 class InterpretationProjectUpdate(InterpretationProjectWrite):
     expected_updated_at: Optional[datetime] = None
+
+
+class InterpretationClientManagerUpdate(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    client_manager_id: Optional[UUID]
+    client_manager_change_reason: str = Field(min_length=1, max_length=500)
+    expected_updated_at: datetime
 
 
 class InterpretationProjectStatusUpdate(BaseModel):

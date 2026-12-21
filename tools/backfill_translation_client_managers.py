@@ -23,7 +23,7 @@ TARGET = "43.132.156.72:15432/xinshi_system"
 REASON = "按用户指令补齐历史笔译项目客户经理，采用项目创建者姓名；未改动客户档案"
 MISSING = """
 SELECT p.id, p.order_no, p.created_by, p.updated_at, u.username, u.full_name,
-       c.client_manager AS client_fallback, m.id AS history_id,
+       m.id AS history_id,
        m.revision, m.new_manager_id, m.new_manager_name,
        (SELECT json_agg(json_build_object(
            'id', a.id, 'actor_id', a.actor_user_id,
@@ -32,15 +32,13 @@ SELECT p.id, p.order_no, p.created_by, p.updated_at, u.username, u.full_name,
         WHERE a.project_type='translation' AND a.operation_type='create'
           AND a.project_id=p.id) AS creation_logs
 FROM translation_project p
-LEFT JOIN client c ON c.id=p.client_id
 LEFT JOIN app_user u ON u.id=p.created_by
 LEFT JOIN LATERAL (
     SELECT * FROM project_client_manager_change h
     WHERE h.project_type='translation' AND h.project_id=p.id
     ORDER BY revision DESC LIMIT 1
 ) m ON true
-WHERE NULLIF(trim(CASE WHEN m.id IS NOT NULL
-                      THEN m.new_manager_name ELSE c.client_manager END),'') IS NULL
+WHERE p.annotation_migrated_at IS NULL AND m.id IS NULL
 ORDER BY p.id
 """
 
@@ -86,9 +84,8 @@ def run():
     now = datetime.now(ZONE)
     with engine.begin() as connection:
         if args.apply:
-            # 阻止并发修改客户档案和经理历史；按正常业务顺序锁定母项目。
+            # 阻止并发修改经理历史，按正常业务顺序锁定母项目。
             connection.execute(text("SET LOCAL lock_timeout='5s'"))
-            connection.execute(text('LOCK TABLE client IN SHARE MODE'))
             connection.execute(text('LOCK TABLE project_client_manager_change IN SHARE ROW EXCLUSIVE MODE'))
         else:
             connection.execute(text('SET TRANSACTION READ ONLY'))
@@ -119,7 +116,7 @@ def run():
                         :previous_name, :creator_id, :username,
                         NULL, :actor_name, :reason, :changed_at)
             '''), [dict(history_id=e['inserted_history_id'], project_id=e['id'],
-                        previous_name=e['client_fallback'], creator_id=e['created_by'],
+                        previous_name=None, creator_id=e['created_by'],
                         username=e['full_name'], actor_name='数据维护（用户指令）',
                         reason=REASON + ('；已核对创建日志' if e['creation_logs'] else '；依据项目 created_by'),
                         changed_at=now) for e in entries])

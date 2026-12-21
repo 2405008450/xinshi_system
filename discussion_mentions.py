@@ -31,7 +31,9 @@ def group(db, user, room_id):
     room = service.require_room(db,user,room_id)
     member_ids = {uid for uid, in db.query(Member.user_id).filter_by(room_id=room_id)}
     users = eligible_users(db,room)
-    serialize = lambda person:dict(id=str(person.id),name=person.full_name or person.username,username=person.username)
+    from chat_mention_recipients import member_departments
+    groups = member_departments(db, member_ids)
+    serialize = lambda person:dict(id=str(person.id),name=person.full_name or person.username,username=person.username,mention_departments=groups.get(person.id, []))
     return dict(members=[serialize(person) for person in users if person.id in member_ids],eligible_users=[serialize(person) for person in users if person.id in member_ids],invitable_users=[serialize(person) for person in users if person.id not in member_ids])
 
 
@@ -41,12 +43,14 @@ def recipients(db,user,room_id,payload,*,room=None):
         room = require_room(db, user, room_id)
     explicit=set(getattr(payload,'mentioned_user_ids',[]) or [])-{user.id}
     mention_all = bool(getattr(payload, 'mention_all', False))
-    if not explicit and not mention_all and not getattr(payload, 'mention_managers', False):
+    departments = getattr(payload, 'mention_departments', ())
+    if not explicit and not mention_all and not departments and not getattr(payload, 'mention_managers', False):
         return [], set()
     members={uid for uid, in db.query(Member.user_id).filter_by(room_id=room_id)}
-    from chat_mention_recipients import manager_role_user_ids
+    from chat_mention_recipients import manager_role_user_ids, department_recipients
     managers=(members & manager_role_user_ids(db))-{user.id} if getattr(payload,'mention_managers',False) else set()
     requested=explicit|managers|(members-{user.id} if getattr(payload,'mention_all',False) else set())
+    requested |= department_recipients(db, members, user, departments)
     people=eligible_users(db,room,requested) if requested else []
     if not explicit.issubset({person.id for person in people}):raise HTTPException(422,'被提及的用户不存在、已停用或没有会话权限')
     return people,members

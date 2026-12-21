@@ -45,7 +45,7 @@ def sub_client_fields(project, db=None):
         if value:
             fields.append((label, value))
     contacts = getattr(child, 'contact_people', None) or [
-        {'name': getattr(child, 'client_manager', None), 'contact_method': getattr(child, 'manager_contact', None)}
+        {'contact_method': getattr(child, 'manager_contact', None)}
     ]
     details = []
     for person in contacts:

@@ -183,23 +183,24 @@ def owner_rows(db, owner):
 
 
 def names_for(db, owner):
-    rows=[row.contact_name for row in owner_rows(db,owner) if row.is_active] if ready(db) else []
-    if rows:return rows
-    legacy=str(owner.client_manager or '').strip()
-    return [legacy] if legacy else []
+    """只读有效名录。旧档案姓名来源不明，不能用它还原已移除的联系人。"""
+    return [row.contact_name for row in owner_rows(db,owner) if row.is_active] if ready(db) else []
 
 
 def attach(db, clients=(), sub_clients=()):
     owners=[*clients,*sub_clients]
     for client in clients:owners.extend(client.sub_clients or [])
     unique={('sub' if isinstance(owner,SubClient) else 'client',owner.id):owner for owner in owners}
-    records={};people_by_owner={};details={};job_titles={};affiliations={};company_wechats={}
+    known_owners=set();people_by_owner={};details={};job_titles={};affiliations={};company_wechats={}
     if unique and ready(db):
         client_ids=[key[1] for key in unique if key[0]=='client'];sub_ids=[key[1] for key in unique if key[0]=='sub']
-        rows=db.query(ClientContactPerson).filter(ClientContactPerson.is_active.is_(True),or_(ClientContactPerson.client_id.in_(client_ids),ClientContactPerson.sub_client_id.in_(sub_ids))).order_by(ClientContactPerson.position,ClientContactPerson.id).all()
-        for row in rows:
+        records=db.query(ClientContactPerson).filter(or_(ClientContactPerson.client_id.in_(client_ids),ClientContactPerson.sub_client_id.in_(sub_ids))).order_by(ClientContactPerson.position,ClientContactPerson.id).all()
+        rows=[]
+        for row in records:
             key=('sub',row.sub_client_id) if row.sub_client_id else ('client',row.client_id)
-            records.setdefault(key,[]).append(row.contact_name)
+            known_owners.add(key)
+            if not row.is_active:continue
+            rows.append(row)
             people_by_owner.setdefault(key,[]).append(row)
         if rows and inspect(db.connection()).has_table(ClientContactPersonDetail.__tablename__):
             details={row.person_id:row for row in db.query(ClientContactPersonDetail).filter(ClientContactPersonDetail.person_id.in_([p.id for p in rows])).all()}
@@ -207,7 +208,9 @@ def attach(db, clients=(), sub_clients=()):
         affiliations = load_affiliations(db, rows)
         company_wechats = load_company_wechats(db, rows)
     for key,owner in unique.items():
-        owner.contact_names=records.get(key) or ([owner.client_manager] if owner.client_manager else [])
+        owner.contact_names=[p.contact_name for p in people_by_owner.get(key,())]
+        # 从未建立名录的档案保留一条核对提示，不参与筛选、项目归属或联系人同步。
+        owner.unverified_legacy_name = None if key in known_owners else (owner.client_manager or '').strip() or None
         attach_details(db,owner,people_by_owner.get(key,[]),details,job_titles,affiliations,company_wechats)
 
 
@@ -225,8 +228,8 @@ def replace(db, owner, names):
             row=ClientContactPerson(client_id=None if isinstance(owner,SubClient) else owner.id,sub_client_id=owner.id if isinstance(owner,SubClient) else None,normalized_name=key)
             db.add(row)
         row.contact_name=name;row.position=position;row.is_active=True;row.updated_at=business_now()
-    owner.client_manager=names[0]
     owner.contact_names=names
+    owner.unverified_legacy_name=None
     owner.updated_at=business_now().replace(tzinfo=None)
     db.flush()
 
@@ -239,6 +242,4 @@ def ensure(db, owner, name, *, reactivate=True):
     found=next((row for row in rows if row.normalized_name==name.casefold()),None)
     if found and (found.is_active or not reactivate):return
     names=[row.contact_name for row in rows if row.is_active]
-    legacy=str(owner.client_manager or '').strip()
-    if legacy and legacy.casefold() not in {item.casefold() for item in names}:names.insert(0,legacy)
     replace(db,owner,[*names,name])

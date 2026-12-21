@@ -7,17 +7,30 @@
         <summary>客户经理</summary>
         <el-alert v-if="error" :title="error" type="error" :closable="false"><el-button link @click="load">重新加载</el-button></el-alert>
         <template v-if="data">
-          <div class="primary-heading"><strong>{{data.name}} · 主负责客户经理</strong><el-tag>{{data.source==='manual'?'已手动指定':'按项目数量自动统计'}}</el-tag></div>
-          <ReadonlyField :model-value="names(data.primaries)" source="auto" placeholder="暂无登记客户经理的项目"/>
+          <div class="primary-heading"><strong>{{data.name}} · 主负责客户经理</strong><el-tag>{{sourceLabel(data)}}</el-tag></div>
+          <ReadonlyField :model-value="names(data.primaries)" source="auto" placeholder="未确定"/>
           <p v-if="data.tie">项目数量并列最多的人员共同列为默认主负责人，可调整。</p>
-          <p>统计四类项目登记的客户经理数量，子订单不重复计数；母客户包含子客户项目。子客户主负责人自动汇入母客户，变化后同步更新。</p>
-          <p v-if="data.missing_projects">另有 {{data.missing_projects}} 个项目未登记客户经理，未据此推测负责人。</p>
+          <p>未手动指定时，系统按四类项目统计，登记项目最多的客户经理为主负责人，子订单不重复计数。<template v-if="!subClientId">统计包含子客户项目，子客户主负责人也会汇入。</template></p>
+          <p>仍无主负责人时，系统从{{subClientId?'本子客户':'本客户及其子客户'}}关联的新咨询中，取最早一条已登记有效客户经理的记录。若没有，再采用档案中已核实的客户经理。</p>
+          <p v-if="data.source==='account'">当前负责人已单独关联公司员工账号。系统不会凭历史姓名或客户联系人姓名推断归属。</p>
+          <p v-else-if="data.source==='consultation'">以后如能通过{{subClientId?'项目统计或手动指定':'项目统计、手动指定或子客户汇入'}}确定主负责人，系统将优先采用该结果。</p>
+          <p v-else-if="!data.primaries.length">关联的新咨询和已核实的档案中均未找到可用的客户经理。可在「调整主负责人」中手动指定。</p>
+          <p v-if="data.missing_projects">有 {{data.missing_projects}} 个项目未登记客户经理，不计入排名。系统不会将主负责人自动填入这些项目。</p>
           <div v-for="person in data.primaries" :key="person.key" class="primary-person"><strong>{{person.name}}</strong><span v-if="person.sub_clients?.length">由子客户汇入：{{person.sub_clients.join('、')}}</span></div>
           <el-alert v-if="!data.storage_ready" title="主负责人记录表尚未初始化，暂时仅展示自动统计结果。" type="warning" :closable="false"/>
           <div class="primary-toolbar"><el-button :disabled="!canWrite||!data.storage_ready" @click="open('adjust')">调整主负责人</el-button><el-button :disabled="!canWrite||!canTransfer||!data.storage_ready||!data.base_primaries.length" @click="open('handover')">交接及转交项目</el-button><el-button :disabled="!canWrite||!data.storage_ready||data.source!=='manual'" @click="open('auto')">恢复自动统计</el-button><el-button @click="load">刷新</el-button></div>
-          <p>调整可移除子客户汇入的负责人，只影响本客户名单，子客户自身及项目登记经理不变；恢复自动统计后恢复汇入。交接可同时转交所选未结束项目。</p>
+          <p><template v-if="!subClientId">移除汇入人员只影响本客户名单，子客户自身及项目登记经理不变。恢复自动统计后重新汇入。</template>交接可同时转交所选未结束项目。</p>
           <el-table :data="data.ranking" border size="small" max-height="300"><el-table-column prop="name" label="项目登记客户经理" min-width="160"/><el-table-column prop="count" label="项目数" width="90" sortable/><el-table-column v-for="(label,key) in modules" :key="key" :label="label" width="80"><template #default="{row}">{{row.modules[key]||0}}</template></el-table-column></el-table>
-          <template v-if="!subClientId&&data.children?.length"><h4>子客户主负责客户经理</h4><el-table :data="data.children" border size="small" max-height="360"><el-table-column prop="name" label="子客户" min-width="180"/><el-table-column label="主负责人" min-width="180"><template #default="{row}">{{names(row.primaries)}}</template></el-table-column><el-table-column prop="project_count" label="项目数" width="85"/><el-table-column label="操作" width="110"><template #default="{row}"><el-button link type="primary" @click="child=row">查看／调整</el-button></template></el-table-column></el-table></template>
+          <template v-if="!subClientId&&data.children?.length">
+            <h4>子客户主负责客户经理</h4>
+            <el-table :data="data.children" border size="small" max-height="360">
+              <el-table-column prop="name" label="子客户" min-width="180"/>
+              <el-table-column label="主负责人" min-width="180"><template #default="{row}">{{names(row.primaries)}}</template></el-table-column>
+              <el-table-column label="主负责人来源" min-width="215"><template #default="{row}">{{sourceLabel(row)}}</template></el-table-column>
+              <el-table-column prop="project_count" label="项目数" width="85"/>
+              <el-table-column label="操作" width="110"><template #default="{row}"><el-button link type="primary" @click="child=row">查看／调整</el-button></template></el-table-column>
+            </el-table>
+          </template>
           <h4>调整与交接记录</h4><el-table :data="history.items" border size="small" max-height="300"><el-table-column prop="revision" label="版本" width="65"/><el-table-column label="方式" width="100"><template #default="{row}">{{actions[row.action]}}</template></el-table-column><el-table-column label="原负责人" min-width="150"><template #default="{row}">{{names(row.previous_managers)}}</template></el-table-column><el-table-column label="新负责人" min-width="150"><template #default="{row}">{{row.action==='auto'?'自动统计':names(row.new_managers)}}</template></el-table-column><el-table-column prop="reason" label="原因" min-width="180" show-overflow-tooltip/><el-table-column prop="actor_name" label="操作人" width="110"/><el-table-column label="时间" min-width="165"><template #default="{row}">{{formatBusinessDateTime(row.changed_at)}}</template></el-table-column><el-table-column label="转交项目" width="110"><template #default="{row}"><el-popover trigger="click" placement="left" :width="760" title="本次转交项目"><template #reference><el-button link>{{row.projects.length}} 项</el-button></template><div class="history-projects"><el-descriptions v-for="item in row.projects" :key="item.module+item.id" :column="2" border size="small"><el-descriptions-item label="项目">{{item.order_no}} · {{item.project_name}}</el-descriptions-item><el-descriptions-item label="原登记客户经理">{{item.manager_name||'-'}}</el-descriptions-item></el-descriptions><span v-if="!row.projects.length">未转交项目</span></div></el-popover></template></el-table-column></el-table>
           <el-pagination v-model:current-page="historyPage" v-model:page-size="historySize" :page-sizes="[10,20,50]" layout="total,sizes,prev,pager,next" :total="history.total" @change="loadHistory"/>
         </template>
@@ -55,6 +68,13 @@ const props=defineProps({clientId:String,subClientId:String,canWrite:Boolean}),e
 const data=ref(null),error=ref(''),loading=ref(false),child=ref(null),history=ref({items:[],total:0}),historyPage=ref(1),historySize=ref(20)
 const modules={translation:'笔译',interpretation:'口译',annotation:'标注',recruitment:'招聘'},actions={adjust:'调整主负责人',handover:'交接主负责人及项目',auto:'恢复自动统计'}
 const canTransfer=hasPermission('projects:write'),names=items=>(items||[]).map(person=>person.name).join('、')||'未确定'
+function sourceLabel(info){
+  if(info.source==='manual')return '已手动指定'
+  if(info.source==='account')return '档案已核实的客户经理'
+  if(info.source==='consultation')return ['新咨询带入',info.consultation_code?.trim()].filter(Boolean).join(' · ')
+  if(!info.primaries?.length)return '暂无主负责人'
+  return info.base_primaries?.length===0?'由子客户汇入':'按项目数量自动统计'
+}
 function inheritedLabel(id){const sources=(data.value?.children||[]).filter(child=>child.primaries.some(person=>person.id===id)).map(child=>child.name);return sources.length?' · 子客户汇入：'+sources.join('、'):''}
 const endpoint=computed(()=>`/clients/primary-managers/${props.subClientId?'sub_client':'client'}/${props.subClientId||props.clientId}`)
 let controller,sequence=0,historyController,historySequence=0

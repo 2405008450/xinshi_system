@@ -1,7 +1,7 @@
 """项目会话的日期/状态视图共用来源；负责人筛选不能授予额外会话权限。"""
 from uuid import UUID
-from sqlalchemy import and_, false, func, inspect, or_, select
-from models import TranslationProject, Client, SubClient
+from sqlalchemy import and_, false, inspect, or_, select
+from models import TranslationProject
 from annotation_models import AnnotationProject
 from interpretation_models import InterpretationProject
 from recruitment_models import RecruitmentProject
@@ -22,15 +22,9 @@ def mine_condition(db, kind, model, user):
         conditions.append(model.id.in_(select(column).where(Role.role_code == 'project_manager', Role.assignee_id == user.id)))
     if kind in ('translation', 'interpretation'):
         from project_client_manager import manager_self_expression, ProjectClientManagerChange
-        names = [name.strip().lower() for name in (user.full_name, user.username) if name and name.strip()]
-        fallback = func.coalesce(
-            select(SubClient.client_manager).where(SubClient.id == model.sub_client_id).correlate(model).scalar_subquery(),
-            select(Client.client_manager).where(Client.id == model.client_id).correlate(model).scalar_subquery())
         from chat_metadata_cache import cached_has_table
         if cached_has_table(db, ProjectClientManagerChange.__tablename__):
-            conditions.append(manager_self_expression(kind, model.id, user.id, names, fallback))
-        else:
-            conditions.append(func.lower(func.trim(fallback)).in_(names))
+            conditions.append(manager_self_expression(kind, model.id, user.id))
     return or_(*conditions) if conditions else false()
 
 

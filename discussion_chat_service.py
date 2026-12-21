@@ -273,7 +273,12 @@ def serialize(db, row, user, *, admin=None, replies=None, mention_cache=None, ac
     actions = {} if row.recalled_at else (action_cache if action_cache is not None else load(db,[row.id],user.id)).get(row.id,{})
     from chat_text_format import load_formats
     formatted=None if row.recalled_at else (format_cache if format_cache is not None else load_formats(db,[row.id])).get(row.id)
-    return dict(content_json=formatted,**actions,mentions=mention_rows,metadata={'mention_all':any(item['is_all'] for item in mention_rows)},id=str(row.id), sequence_no=str(row.id), client_message_id=str(row.client_message_id) if row.client_message_id else None, sender_user_id=str(row.sender_id), sender_name=row.sender_name,
+    metadata = {'mention_all':any(item['is_all'] for item in mention_rows)}
+    if formatted and 'department_mentions' in formatted:
+        formatted = dict(formatted)
+        metadata.update(formatted.pop('department_mentions'))
+        formatted = formatted or None
+    return dict(content_json=formatted,**actions,mentions=mention_rows,metadata=metadata,id=str(row.id), sequence_no=str(row.id), client_message_id=str(row.client_message_id) if row.client_message_id else None, sender_user_id=str(row.sender_id), sender_name=row.sender_name,
         content='' if row.recalled_at else row.content, created_at=business_iso(row.created_at),
         recalled_at=business_iso(row.recalled_at), can_recall=can_recall_own(row.sender_id,user.id,row.created_at,row.recalled_at),
         edited_at=None if row.recalled_at else business_iso(row.edited_at),
@@ -403,6 +408,11 @@ def send(db, user, room_id, payload):
     row = Message(room_id=room_id, sender_id=user.id, sender_name=user.full_name or user.username,
         client_message_id=payload.client_message_id, content=payload.content, reply_to_id=payload.reply_to_id)
     db.add(row); db.flush()
+    # 复用消息的 JSON 扩展记录，读取时把提醒选择与正文格式分开。
+    if getattr(payload, 'mention_departments', None):
+        from chat_mention_recipients import department_metadata
+        formatted = {**(formatted or {}), 'department_mentions': department_metadata(
+            payload.mention_departments, payload.mentioned_user_ids)}
     save_format(db,row.id,formatted)
     notifications=create_mentions(db,user,row,payload,people,members)
     if async_delivery:

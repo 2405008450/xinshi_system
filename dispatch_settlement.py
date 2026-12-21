@@ -33,6 +33,7 @@ def preload(db, projects):
     if not parents:
         return
     settings = read_many(db, KIND, parents)
+    sequences = read_many(db, 'dispatch_order', parents)
     children = defaultdict(list)
     query = db.query(Project).filter(Project.idempotency_key.startswith(PREFIX),
         func.substr(Project.idempotency_key, len(PREFIX)+1, 36).in_([str(uid) for uid in parents]))
@@ -53,6 +54,9 @@ def preload(db, projects):
         config = settings[uid]
         months = config.get('months', 3)
         units, pending, frozen = [], [], {}
+        rank = {key: n for n, key in enumerate(sequences[uid].get('ids', []))}
+        children[uid].sort(key=lambda item: rank.get(item['id'], len(rank)))
+        position = {item['id']: n for n, item in enumerate(children[uid])}
         for item in children[uid]:
             board = issued.get((cid, item['id']))
             if board:
@@ -67,7 +71,7 @@ def preload(db, projects):
             items = pending[start:start+months]
             units.append(dict(key=f"recruitment:individual:dispatch:{uid}:{items[0]['id']}",
                               items=items, issued=False, months=months))
-        units.sort(key=lambda u: u['items'][0]['month'])
+        units.sort(key=lambda u: position[u['items'][0]['id']])
         locked = bool(frozen) or (cid, str(uid)) in issued
         base = dict(locked=locked, parent_id=str(uid), months=months, revision=config.get('revision', 0))
         cache[uid] = dict(**base, is_parent=True, units=units)

@@ -126,6 +126,7 @@ class Client(Base):
     client_short_name: Mapped[str] = mapped_column(String(100), nullable=False)
     english_name: Mapped[Optional[str]] = mapped_column(String(255))
     english_short_name: Mapped[Optional[str]] = mapped_column(String(100))
+    # 旧档案混用姓名，保留核对。不参与经理或联系人的读写。
     client_manager: Mapped[Optional[str]] = mapped_column(String(100))
     manager_contact: Mapped[Optional[str]] = mapped_column(String(100))
     field_level1: Mapped[Optional[str]] = mapped_column(String(100))
@@ -216,7 +217,7 @@ class ClientContact(Base):
     client_code: Mapped[Optional[str]] = mapped_column(String(50))
     client_name: Mapped[Optional[str]] = mapped_column(String(255))
     client_short_name: Mapped[Optional[str]] = mapped_column(String(100))
-    client_manager: Mapped[Optional[str]] = mapped_column(String(100))
+    contact_name: Mapped[Optional[str]] = mapped_column('client_manager', String(100))
     manager_contact: Mapped[Optional[str]] = mapped_column(String(100))
     visit_count: Mapped[Optional[int]] = mapped_column(Integer, server_default=text('0'))
     visit_date: Mapped[Optional[datetime.date]] = mapped_column(Date)
@@ -250,6 +251,7 @@ class SubClient(Base):
     client_short_name: Mapped[str] = mapped_column(String(100), nullable=False)
     english_name: Mapped[Optional[str]] = mapped_column(String(255))
     english_short_name: Mapped[Optional[str]] = mapped_column(String(100))
+    # 同母客户，旧姓名仅供核对。
     client_manager: Mapped[Optional[str]] = mapped_column(String(100))
     manager_contact: Mapped[Optional[str]] = mapped_column(String(100))
     field_level1: Mapped[Optional[str]] = mapped_column(String(100))

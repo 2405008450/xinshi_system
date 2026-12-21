@@ -101,6 +101,57 @@ def upload(db, actor, payer, amount=TOTAL, day='15'):
     return owner, image, row, stats
 
 
+@pytest.mark.parametrize('module',['translation','interpretation','annotation','recruitment'])
+def test_company_links_real_registration_before_receivable(context,module):
+    payment = dict(installment(amount='125.75'), payment_timing=dict(date='2026-12-15'))
+    db,actor,client,order = create_order(context,module,[payment])
+    owner,image,row,stats = upload(db,actor,client.client_name,'125.75')
+    assert row['registered_link']['stage']=='deposit' and not row['reason']
+    assert stats['booked']==0 and stats['linked']==1
+    assert not incoming.index(db)
+    incoming.review(db,actor,owner,image,row['line'],None,'',action='cancel')
+    db.commit()
+    assert registration(db,actor,module,order)['payments'][0]['actual_amount'] is not None
+
+
+def test_company_manual_registration_does_not_book_again(context):
+    payment = dict(installment(amount='125.75'), payment_method='上海公司公账')
+    db,actor,client,order = create_order(context,'translation',[payment])
+    owner,image,row,_ = upload(db,actor,client.client_name,'125.75')
+    assert not row.get('registered_link')
+    choices=incoming.review(db,actor,owner,image,row['line'],None,'',action='options',registration_only=True)
+    choice,=choices['options']
+    assert choice['issues']
+    linked=incoming.review(db,actor,owner,image,row['line'],choice['key'],'',action='manual',
+        registration_only=True,signature=choice['signature'],match_note='人工核实原付款')
+    assert linked['registered_link']['amount']=='125.75' and not linked['reason']
+    assert not incoming.index(db)
+
+
+@pytest.mark.parametrize('account,method',[
+    ('gz_gf','广州公司公账'), ('sh_gf','上海公司公账'),
+    ('sz_pa_mobile','深圳公司公账'), ('sz_pa_web','深圳公司公账')])
+def test_company_registration_accounts_and_review(context,account,method):
+    payment = dict(installment(amount='125.75'),payment_method=method,payment_timing=dict(date='2026-12-14'))
+    db,actor,client,_ = create_order(context,'translation',[payment])
+    image=uuid4()
+    receipt=receipts.Receipt(account=account,created_by=actor.id,content='test',results={})
+    db.add(receipt)
+    db.flush()
+    row=dict(line=2,image=str(image),account=account,payer=client.client_name,amount='125.75',
+             at='2026-12-15T10:10:00+08:00',fingerprint='company-test',currency='CNY')
+    result=incoming.resolve(db,actor,row,[],{})
+    from icbc_matching import PENDING
+    assert result['reason']==PENDING and result['registered_link']['method']==method
+    receipt.results={incoming.KEY:[dict(row,**result)]}
+    db.commit()
+    confirmed=incoming.review(db,actor,receipt,image,2,result['target']['key'],'',
+                              action='review',match_note='已核对相差一天的原付款')
+    assert confirmed['resolution']=='人工核对' and not confirmed['reason']
+    assert confirmed['registered_link']['payment_id']==result['registered_link']['payment_id']
+    assert not incoming.index(db)
+
+
 def assert_deposit(state):
     detail, = state['payments']
     assert detail['stage_type'] == 'deposit'
@@ -275,3 +326,35 @@ def test_mobile_full_income_uses_same_deposit_rule(context, has_progress):
     else:
         assert counts['booked'] == 1 and row['target']['possible_deposit_refund']
         assert incoming.index(db)[str(order.id)]['deposit_amount'] == DEPOSIT
+
+
+def test_existing_full_missing_date_is_reviewable(context):
+    db,actor,client,order=create_order(context,'interpretation',[])
+    finance=db.query(oral.InterpretationCustomerFinance).filter_by(project_id=order.id).one()
+    conf=dict(is_paid=True,payment_option='full',payment_account='广州公司公账',
+              full_payment_amount=TOTAL,full_payment_currency='CNY')
+    finance.payload={**finance.payload,'payment_registration':dict(confirmation=conf,payments=[]),
+                     'settlement':{**finance.payload['settlement'],'payment_status':'full',
+                                   'payments':[dict(currency='CNY',amount=TOTAL,stage_type='full')]}}
+    db.commit()
+    owner,image,row,stats=upload(db,actor,client.client_name)
+    assert row['registration_checked'] and '付款日期' in row['reason']
+    assert not row.get('target') and not stats['booked']
+    options=incoming.review(db,actor,owner,image,row['line'],None,'',action='options',registration_only=True)
+    candidate,=options['options']
+    assert candidate['date_gap'] is None
+    result=incoming.review(db,actor,owner,image,row['line'],candidate['key'],'',action='manual',
+        registration_only=True,signature=candidate['signature'],match_note='已核实原付款日期')
+    assert result['registered_link']['stage']=='full' and not incoming.index(db)
+    assert finance.payload['payment_registration']['confirmation']==conf
+
+
+def test_registration_and_unpaid_order_require_choice(context):
+    payment=dict(installment(amount=TOTAL),payment_timing=dict(date='2026-12-15'))
+    db,actor,client,order=create_order(context,'translation',[payment])
+    second=project(db,client,'024','2026-11',True)
+    independent(db,actor,second)
+    db.commit()
+    _,_,row,stats=upload(db,actor,client.client_name)
+    assert row.get('registration_checked') and '同时符合' in row['reason']
+    assert not row.get('target') and not stats['booked']

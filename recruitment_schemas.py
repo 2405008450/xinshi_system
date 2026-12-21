@@ -190,6 +190,7 @@ class RecruitmentProjectStatusUpdate(BaseModel):
 
 
 class RecruitmentProjectResponse(RecruitmentProjectBase):
+    dispatch_month: Optional[str] = None
     id: UUID
     order_no: str
     client_short_name: Optional[str] = None
@@ -209,6 +210,10 @@ class RecruitmentProjectResponse(RecruitmentProjectBase):
     created_at: datetime
     updated_at: datetime
     model_config = ConfigDict(from_attributes=True)
+
+
+class RecruitmentProjectListRow(RecruitmentProjectResponse):
+    sub_orders: list[RecruitmentProjectResponse] = Field(default_factory=list)
 
 
 class RecruitmentProjectDetailResponse(RecruitmentProjectResponse):

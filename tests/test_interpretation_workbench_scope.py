@@ -65,11 +65,13 @@ def test_department_members_only_current_client_manager_not_project_manager(envi
     db.add(ProjectClientManagerChange(id=uuid4(),project_type='interpretation',project_id=removed.id,revision=1,new_manager_id=None,reason='撤销'))
     project(db,7,'cancelled',client_id=own.id)
     project(db,8,'settled',client_id=own.id)
-    project(db,9,'ended',client_id=own.id)
+    ended=project(db,9,'ended',client_id=own.id)
+    db.add(ProjectClientManagerChange(id=uuid4(),project_type='interpretation',project_id=ended.id,revision=1,new_manager_id=owner.id,reason='指定'))
     db.commit()
-    assert {row['id'] for row in search(db,owner,'interpretation')['items']}=={str(a.id),str(db.query(InterpretationProject).filter_by(order_no='IP-9').one().id)}
+    # 母客户、子客户档案的旧姓名即使与员工同名，也不产生项目归属。
+    assert {row['id'] for row in search(db,owner,'interpretation')['items']}=={str(ended.id)}
     member_ids={row['id'] for row in search(db,member,'interpretation')['items']}
-    assert str(b.id) in member_ids and str(moved.id) in member_ids
+    assert member_ids=={str(moved.id)}
     assert search(db,outsider,'interpretation')['total']==0
     # 离开口译项目部后，即使仍为客户经理，也不进入该工作台任务范围。
     db.query(DepartmentMember).filter_by(user_id=owner.id).delete();db.commit()

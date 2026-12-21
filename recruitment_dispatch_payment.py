@@ -75,7 +75,7 @@ def request_payment(candidate_id:UUID,data:Request,db=Depends(get_db),user=Depen
     from recruitment_candidate_salary import RecruitmentCandidateSalary
     person=db.query(RecruitmentCandidate).filter_by(id=candidate_id).with_for_update().one_or_none()
     if not person:raise HTTPException(404,'人选不存在')
-    project=db.get(RecruitmentProject,person.project_id)
+    project=db.query(RecruitmentProject).filter_by(id=person.project_id).with_for_update().populate_existing().one()
     month=month_of(project)
     if not month:raise HTTPException(422,'仅全职外派月度子订单可申请付款')
     salary=db.get(RecruitmentCandidateSalary,person.id)

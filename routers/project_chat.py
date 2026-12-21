@@ -766,6 +766,7 @@ def create_message_endpoint(
             mentioned_user_ids=payload.mentioned_user_ids,
             mention_all=payload.mention_all,
             mention_managers=payload.mention_managers,
+            mention_departments=payload.mention_departments,
             attachment_ids=payload.attachment_ids,
             topic_id=payload.topic_id,
             client_message_id=payload.client_message_id,

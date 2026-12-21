@@ -9,16 +9,16 @@
       <span v-if="uploading">附件上传中…</span>
     </div>
     <DiscussionFileReferences :text="modelValue" :room-id="roomId" removable @remove="removeFile" />
-    <el-input ref="field" chat-emojis :model-value="textValue" type="textarea" :rows="3" resize="none" hide-screenshot-tools :screenshot-limit="9 - fileCount" maxlength="10000" placeholder="输入讨论消息，@ 提及人员或所有人" :disabled="disabled" @update:model-value="updateText" @uploading-change="value => { imageUploading = value; emit('uploading-change', value || uploading) }" @input="changed" @click="changed" @keydown="keydown" @compositionstart="composing=true;open=false" @compositionend="composing=false;changed()" @blur="open=false" />
+    <el-input ref="field" chat-emojis :model-value="textValue" type="textarea" :rows="3" resize="none" hide-screenshot-tools :screenshot-limit="9 - fileCount" maxlength="10000" placeholder="输入讨论消息，@ 提及人员、部门或所有人" :disabled="disabled" @update:model-value="updateText" @uploading-change="value => { imageUploading = value; emit('uploading-change', value || uploading) }" @input="changed" @click="changed" @keydown="keydown" @compositionstart="composing=true;open=false" @compositionend="composing=false;changed()" @blur="open=false" />
     <SelectedMentionStatus :people="chosen" :active="!disabled" />
     <div v-if="open" class="discussion-mention-menu" role="listbox" aria-label="选择讨论提及人员" @mousedown.prevent>
       <p>@所有人仅提醒当前会话成员</p>
       <template v-for="(person,index) in candidates" :key="person.id">
-        <div v-if="!index || !!person.outside !== !!candidates[index-1].outside" class="discussion-mention-section" :class="{'is-outside':person.outside}">{{ person.outside ? '群外人员 · 发送后邀请入群' : '本群成员' }}</div>
+        <div v-if="!index || (person.mentionSection || !!person.outside) !== (candidates[index-1].mentionSection || !!candidates[index-1].outside)" class="discussion-mention-section" :class="{'is-outside':person.outside}">{{ person.mentionSection || (person.outside ? '群外人员 · 发送后邀请入群' : '本群成员') }}</div>
         <button type="button" role="option" :aria-selected="index===selected" :class="{'is-active':index===selected}" @mouseenter="selected=index" @click="choose(person)">
           <span class="discussion-mention-name">{{ person.name }}<small v-if="person.outside">发送后邀请入群</small></span>
-          <small v-if="person.all">当前会话所有人</small>
-          <ChatDesktopPresence v-if="!person.all && !person.managerGroup" :online="presence[person.id]"
+          <small v-if="person.departmentGroup">本会话 {{person.count}} 人</small><small v-if="person.all">当前会话所有人</small>
+          <ChatDesktopPresence v-if="!person.all && !person.managerGroup && !person.departmentGroup" :online="presence[person.id]"
             :work-status="workStatuses[person.id]" :loading="presenceLoading" />
         </button>
       </template>
@@ -68,7 +68,7 @@ const current=localStorage.getItem('user_id')||''
 let trigger=-1
 const managerGroup = {id:'__managers__',name:'所有项目经理+客户经理',managerGroup:true}
 const candidates=computed(()=>[...(managerGroup.name.includes(query.value) ? [managerGroup] : []), ...mentionAudience(props.users.filter(person=>!person.outside),props.users.filter(person=>person.outside),{query:query.value,expanded:showExternal.value,currentUserId:current})])
-const {statuses:presence,workStatuses,loading:presenceLoading}=useDesktopPresence(computed(()=>candidates.value.filter(person=>!person.all&&!person.managerGroup).map(person=>person.id)),open)
+const {statuses:presence,workStatuses,loading:presenceLoading}=useDesktopPresence(computed(()=>candidates.value.filter(person=>!person.all&&!person.managerGroup&&!person.departmentGroup).map(person=>person.id)),open)
 watch([()=>props.selectedUsers,()=>props.modelValue],([selectedUsers,value])=>{
   // 文本与外部选人状态同一轮更新；保留本控件刚选中的人员，避免互相覆盖。
   const people=[...new Map([...selectedUsers,...chosen.value].map(person=>[person.id,person])).values()]
@@ -90,7 +90,7 @@ async function changed() {
   if (!open.value) emit('mention-open')
   open.value = true
 }
-async function choose(person){if(trigger<0)return;if(!person.all&&!person.managerGroup&&!chosen.value.some(value=>value.id===person.id)&&chosen.value.filter(value=>!value.all&&!value.managerGroup).length>=20){ElMessage.warning('每条消息最多提及20人');return}const input=field.value.textarea;const token=`@${person.name} `;const end=trigger+token.length;if(!chosen.value.some(value=>value.id===person.id))chosen.value.push(person);updateText(editScreenshotText(textValue.value,trigger,input.selectionStart,token,true));open.value=false;await nextTick();field.value.focus();input.setSelectionRange(end,end)}
+async function choose(person){if(trigger<0)return;if(!person.all&&!person.managerGroup&&!person.departmentGroup&&!chosen.value.some(value=>value.id===person.id)&&chosen.value.filter(value=>!value.all&&!value.managerGroup&&!value.departmentGroup).length>=20){ElMessage.warning('每条消息最多提及20人');return}const input=field.value.textarea;const token=`@${person.name} `;const end=trigger+token.length;if(!chosen.value.some(value=>value.id===person.id))chosen.value.push(person);updateText(editScreenshotText(textValue.value,trigger,input.selectionStart,token,true));open.value=false;await nextTick();field.value.focus();input.setSelectionRange(end,end)}
 async function insert(){const input=field.value?.textarea;const visible=input?.value??screenshotEditorText(textValue.value,true),start=input?.selectionStart??visible.length,end=input?.selectionEnd??start;const token=(start&&!/\s$/.test(visible.slice(0,start))?' ':'')+'@';updateText(editScreenshotText(textValue.value,start,end,token,true));await nextTick();field.value?.focus();input?.setSelectionRange(start+token.length,start+token.length);changed()}
 function keydown(event){if((uploading.value || imageUploading.value) && event.key==='Enter' && !event.shiftKey){event.preventDefault();return;}if(event.isComposing||composing.value||event.keyCode===229)return;if(open.value){if(event.key==='Escape'){event.preventDefault();event.stopPropagation();open.value=false;return}if(['ArrowDown','ArrowUp'].includes(event.key)){event.preventDefault();selected.value=(selected.value+(event.key==='ArrowDown'?1:-1)+candidates.value.length)%Math.max(1,candidates.value.length);return}if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();if(candidates.value[selected.value])choose(candidates.value[selected.value]);return}}if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();emit('send')}}
 defineExpose({focus:()=>field.value?.focus(),addFiles})

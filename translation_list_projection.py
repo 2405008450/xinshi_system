@@ -11,7 +11,7 @@ from models import TranslationProject as Project, TranslationSubOrder as Child, 
 from schemas import TranslationProjectResponse
 
 CORE = {'id', 'order_no', 'project_status', 'updated_at'}
-CLIENT = {'client_name', 'client_short_name', 'client_code', 'client_manager', 'manager_contact',
+CLIENT = {'client_name', 'client_short_name', 'client_code', 'manager_contact',
           'sub_client_name', 'sub_client_short_name', 'sub_client_code'}
 ROLES = {'project_specialist_name', 'project_assistant_name', 'layout_specialist_name'}
 ASSIGNEES = {'assigned_translators', 'translator_return_time', 'translator_completion_remarks'}
@@ -55,7 +55,7 @@ def query_options(fields):
         needed.add('translator_id')
     options = [load_only(*(getattr(Project, key) for key in needed), raiseload=True), raiseload('*')]
     if fields & CLIENT or 'contact_name' in fields:
-        client_fields = {'id', 'client_short_name'} | (fields & {'client_name', 'client_code', 'client_manager', 'manager_contact'})
+        client_fields = {'id', 'client_short_name'} | (fields & {'client_name', 'client_code', 'manager_contact'})
         sub_fields = {'id', 'client_short_name'} | ({'client_name'} if 'sub_client_name' in fields else set()) | ({'sub_client_code'} if 'sub_client_code' in fields else set())
         options += [joinedload(Project.client).load_only(*(getattr(Client, key) for key in client_fields), raiseload=True),
                     joinedload(Project.sub_client).load_only(*(getattr(SubClient, key) for key in sub_fields), raiseload=True)]
@@ -160,7 +160,7 @@ def project_items(db, projects, fields):
     counts = attach_counts(db, projects)
     workloads = attach_workload(db, projects) if 'word_count_matrix' in fields else {}
     assignees = attach_assignees(db, projects, fields=fields) if fields & ASSIGNEES else {}
-    if 'client_manager' in fields:
+    if fields & {'client_manager', 'client_manager_id'}:
         from project_client_manager import attach
         attach(db, 'translation', projects)
     if fields & {'customer_type', 'statement_required', 'contact_name'}:
@@ -194,7 +194,7 @@ def project_items(db, projects, fields):
         attach_ai_sync_summaries(db, projects)
     items = []
     client_attrs = {'client_name': 'client_name', 'client_short_name': 'client_short_name', 'client_code': 'client_code',
-                    'client_manager': 'client_manager', 'manager_contact': 'manager_contact'}
+                    'manager_contact': 'manager_contact'}
     sub_attrs = {'sub_client_name': 'client_name', 'sub_client_short_name': 'client_short_name', 'sub_client_code': 'sub_client_code'}
     for row in projects:
         data = {'list_projection': True, 'sub_order_status_counts': counts[row.id],
@@ -203,8 +203,7 @@ def project_items(db, projects, fields):
             data['client_name_path'] = row.client_name_path
         for field in fields:
             if field in client_attrs:
-                state = row.__dict__.get('_project_client_manager')
-                data[field] = state.new_manager_name if field == 'client_manager' and state else getattr(row.client, client_attrs[field], None)
+                data[field] = getattr(row.client, client_attrs[field], None)
             elif field in sub_attrs:
                 data[field] = getattr(row.sub_client, sub_attrs[field], None)
             elif field in ROLES:

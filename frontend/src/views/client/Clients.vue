@@ -116,7 +116,7 @@
               </el-table-column>
               <el-table-column prop="client_name" label="子客户全称" />
               <el-table-column prop="client_short_name" label="子客户简称" />
-              <el-table-column prop="client_manager" label="子客户联系人" />
+              <el-table-column label="子客户联系人"><template #default="{ row }">{{ contactNamesWithTitles(row) }}</template></el-table-column>
               <el-table-column prop="manager_contact" label="联系方式" />
               <el-table-column v-if="canWrite && !deleteMode" label="操作" width="222" fixed="right" align="center">
                 <template #default="{ row: subRow }">
@@ -261,6 +261,9 @@
                 :persistent="false" :popper-style="{ maxWidth: 'calc(100vw - 32px)' }" :title="`${manager.name} · 合作项目`">
                 <template #reference><el-button link type="primary">{{ manager.name }}</el-button></template>
                 <div style="max-height: 560px; overflow-y: auto">
+                  <el-tag v-if="accountSourceLabels[manager.account_source]" type="info">
+                    档案已核实的客户经理 · {{ accountSourceLabels[manager.account_source] }}
+                  </el-tag>
                   <CustomerCooperationProjects :client-id="row.id" :manager-key="manager.key" />
                 </div>
               </el-popover>
@@ -268,7 +271,7 @@
             </template>
             <span v-if="!row.project_managers?.length">-</span>
           </div>
-          <span v-else-if="column.key === 'client_manager'">{{ (row.contact_names?.length ? row.contact_names : [row.client_manager]).filter(Boolean).join('、') || '-' }}</span>
+          <span v-else-if="column.key === 'contact_names'">{{ row.contact_names?.join('、') || '-' }}</span>
           <span v-else>{{ row[column.key] || '-' }}</span>
         </template>
       </el-table-column>
@@ -409,7 +412,9 @@
           </div>
         </details>
         <ClientCohortSettings :key="String(dialogVisible)+':'+form.id" v-if="form.id" :client-id="form.id" :can-write="canWrite"/>
-        <el-form-item prop="contact_names" :rules="contactListRules" label-width="0px"><ClientContactNamesEditor :key="String(dialogVisible)+':'+(form.id||'new')" :model-value="peopleFor(form)" @update:model-value="rows=>setPeople(form,rows)" /></el-form-item>
+        <el-form-item prop="contact_names" :rules="needsContact(form) ? contactListRules : []" label-width="0px">
+          <ClientContactNamesEditor :key="String(dialogVisible)+':'+(form.id||'new')" :model-value="peopleFor(form)" :required="needsContact(form)" :unverified-name="form.unverified_legacy_name" @update:model-value="rows=>setPeople(form,rows)" />
+        </el-form-item>
         <CustomerRegionFields :key="String(dialogVisible)+':'+(form.id||'new')" :model-value="form" @update:model-value="value=>Object.assign(form,value)" />
 
         <el-form-item label="备注" prop="remarks">
@@ -536,7 +541,9 @@
           </el-row>
           </div>
         </details>
-        <el-form-item prop="contact_names" :rules="subRules.contact_names" label-width="0px"><ClientContactNamesEditor :key="String(subDialogVisible)+':'+(subForm.id||'new')" entity-label="子客户" :model-value="peopleFor(subForm)" @update:model-value="rows=>setPeople(subForm,rows)" /></el-form-item>
+        <el-form-item prop="contact_names" :rules="needsContact(subForm) ? contactListRules : []" label-width="0px">
+          <ClientContactNamesEditor :key="String(subDialogVisible)+':'+(subForm.id||'new')" entity-label="子客户" :model-value="peopleFor(subForm)" :required="needsContact(subForm)" :unverified-name="subForm.unverified_legacy_name" @update:model-value="rows=>setPeople(subForm,rows)" />
+        </el-form-item>
         <CustomerRegionFields :key="String(subDialogVisible)+':'+(subForm.id||'new')" entity-label="子客户" :model-value="subForm" @update:model-value="value=>Object.assign(subForm,value)" />
         <el-form-item label="备注"><el-input v-model="subForm.remarks" type="textarea" :rows="3" /></el-form-item>
       </AppForm>
@@ -622,6 +629,7 @@ const loading = ref(false)
 const canWrite = hasPermission('clients:write')
 const ClientConsolidation = defineAsyncComponent(() => import('@/components/common/ClientConsolidation.vue'))
 const canReadProjects = hasPermission('projects:read')
+const accountSourceLabels = { legacy_name: '来自档案历史姓名记录', contact: '原登记为客户联系人' }
 const route = useRoute()
 const router = useRouter()
 const listTab = computed({
@@ -699,7 +707,7 @@ const clientColumnOptions = [
   { key: 'customer_type', label: '客户类型', width: 150 },
   { key: 'english_name', label: '英文全称', width: 200 },
   { key: 'english_short_name', label: '英文简称', width: 150 },
-  { key: 'client_manager', label: '客户联系人', width: 140 },
+  { key: 'contact_names', label: '客户联系人', width: 140 },
   { key: 'manager_contact', label: '联系方式', width: 150 },
   { key: 'field_level1', label: '客户领域一级', width: 150 },
   { key: 'field_level2', label: '客户领域二级', width: 120 },
@@ -726,7 +734,7 @@ const operatorSourceText = (row) => {
 }
 const legacyDefaultVisibleColumnKeys = [
   'client_short_name',
-  'client_manager',
+  'contact_names',
   'manager_contact',
   'field_level1',
   'client_status',
@@ -738,7 +746,7 @@ const defaultVisibleColumnKeys = [
   'client_short_name',
   'registration_source',
   'project_managers',
-  'client_manager',
+  'contact_names',
   'manager_contact',
   'field_level1',
   'field_level2',
@@ -752,7 +760,8 @@ const loadVisibleColumnKeys = () => {
     const savedKeys = JSON.parse(localStorage.getItem(CLIENT_COLUMNS_STORAGE_KEY) || 'null')
     if (!Array.isArray(savedKeys)) return [...defaultVisibleColumnKeys]
     const availableKeys = new Set(clientColumnOptions.map((column) => column.key))
-    const filteredKeys = savedKeys.filter((key) => availableKeys.has(key))
+    const filteredKeys = savedKeys.map(key => key === 'client_manager' ? 'contact_names' : key)
+      .filter(key => availableKeys.has(key))
     const usesLegacyDefault = filteredKeys.length === legacyDefaultVisibleColumnKeys.length
       && filteredKeys.every((key, index) => key === legacyDefaultVisibleColumnKeys[index])
     const previousDefault = defaultVisibleColumnKeys.filter(key => key !== 'project_managers' && key !== 'registration_source')
@@ -822,7 +831,7 @@ const defaultClientForm = () => ({
   client_name: '',
   client_short_name: '',
   english_name: '',
-  client_manager: '',
+  unverified_legacy_name: '',
   contact_names: [],
   contact_people: [],
   manager_contact: '',
@@ -881,7 +890,7 @@ const subForm = reactive({
   sub_client_code: '',
   client_name: '',
   client_short_name: '',
-  client_manager: '',
+  unverified_legacy_name: '',
   contact_names: [],
   contact_people: [],
   manager_contact: '',
@@ -904,7 +913,7 @@ const subDetailFields=[['sub_client_code','子客户编号'],['client_name','子
 function subDetailValue(row,key){if(key==='cooperation_start_date')return formatDatetime(row[key]);if(key==='client_status')return clientStatusOptions.find(item=>item.value===row[key])?.label||row[key]||'-';return row[key]||'-'}
 function peopleFor(model) {
   const stored = model.contact_people || []
-  const names = model.contact_names?.length ? model.contact_names : [model.client_manager || '']
+  const names = model.contact_names?.length ? model.contact_names : stored.length ? stored.map(row => row.name) : ['']
   return names.map((name, index) => {
     const row = stored.find(item => item.name === name) || stored[index] || {}
     return {
@@ -924,13 +933,27 @@ function contactNamesWithTitles(model) {
     .join('、') || '-'
 }
 function setPeople(model,rows){model.contact_people=rows;model.contact_names=rows.map(row=>row.name);model.manager_contact=rows[0]?.contact_method||''}
+const needsContact = model => !model.id || Boolean(model.contact_names?.length || model.contact_people?.length)
+function archivePayload(model) {
+  const data = { ...model }
+  delete data.client_manager
+  delete data.unverified_legacy_name
+  // 未补录联系人的历史档案允许单独保存其它字段，已有的联系方式也不清空。
+  delete data.contact_names
+  delete data.manager_contact
+  if (needsContact(model)) data.contact_people = peopleFor(model)
+  else delete data.contact_people
+  return data
+}
 const contactListRules=[{required:true,type:'array',min:1,message:'请至少填写一位客户联系人',trigger:'change'}]
 const rules = {
   client_name: [{ required: true, pattern: /\S/, message: '请输入客户全称', trigger: ['blur','change'] }],
   client_short_name: [{ required: true, pattern: /\S/, message: '请输入客户简称', trigger: 'blur' }],
 }
 
-for(const model of [form,subForm])watch(()=>[model.customer_type,model.client_short_name],([type,name],previous=[])=>{
+for(const model of [form,subForm])watch(()=>[model.customer_type,model.client_short_name,model.id],([type,name,id],previous=[])=>{
+  // 打开已有个人档案时也以保存的名录为准，不在加载时补回空缺联系人。
+  if(id && previous[2] !== id) return
   if(type==='个人客户'&&String(name||'').trim()&&(!model.contact_names?.length||!String(model.contact_names[0]||'').trim()||model.contact_names[0]===previous[1]))model.contact_names=[String(name).trim(),...(model.contact_names||[]).slice(1)]
 })
 
@@ -938,7 +961,6 @@ const subRules = {
   ...rules,
   client_name: [],
   client_short_name: [{ required: true, pattern: /\S/, message: '请输入子客户简称', trigger: 'blur' }],
-  contact_names: [{ required: true, type: 'array', min: 1, message: '请至少填写一位子客户联系人', trigger: 'change' }],
   cooperation_start_date: []
 }
 
@@ -955,7 +977,7 @@ const clientFilterFields=[
   {key:"project_managers",label:"客户经理",type:"select",options:()=>projectManagerOptions.value},
   {key:'client_code',label:'客户编号',type:'text'},{key:'client_name',label:'客户全称',type:'text'},
   {key:'client_short_name',label:'客户简称',type:'text'},{key:'english_name',label:'英文全称',type:'text'},
-  {key:'english_short_name',label:'英文简称',type:'text'},{key:'client_manager',label:'客户联系人',type:'text'},
+  {key:'english_short_name',label:'英文简称',type:'text'},{key:'contact_names',label:'客户联系人',type:'text'},
   {key:'manager_contact',label:'联系方式',type:'text'},{key:'field_level1',label:'客户领域一级',type:'text'},
   {key:'field_level2',label:'客户领域二级',type:'text'},{key:'country',label:'国家',type:'text'},
   {key:'province',label:'省份',type:'text'},{key:'city',label:'地级市',type:'text'},
@@ -1163,9 +1185,9 @@ const handleEdit = async (row, subClientId) => {
     client_name: row.client_name || '',
     client_short_name: row.client_short_name || '',
     english_name: row.english_name || '',
-    client_manager: row.client_manager || '',
+    unverified_legacy_name: row.unverified_legacy_name || '',
     contact_people: row.contact_people || [],
-    contact_names: row.contact_names?.length ? [...row.contact_names] : row.client_manager ? [row.client_manager] : [],
+    contact_names: [...(row.contact_names || [])],
     manager_contact: row.manager_contact || '',
     field_level1: row.field_level1 || '',
     field_level2: row.field_level2 || '',
@@ -1200,7 +1222,7 @@ const handleSubmit = async () => {
       submitLoading.value = true
       try {
         if (editorFinance.value && !await editorFinance.value.saveContracts()) return
-        const submitData = { ...form, client_manager: form.contact_names[0]?.trim() || '', contact_people: peopleFor(form), manager_contact: peopleFor(form)[0]?.contact_method || '' }
+        const submitData = archivePayload(form)
         delete submitData.operator_name
         delete submitData.client_source_origin
         delete submitData.client_source_consultation_code
@@ -1294,7 +1316,7 @@ const handleAddSubForParent = (parent, upper = null) => {
   subForm.parent_sub_client_id = upper?.id || null
   upperSubLabel.value = upperLabel(upper)
   subForm.customer_type = '企业客户'
-  subForm.client_manager = ''
+  subForm.unverified_legacy_name = ''
   subForm.contact_names = []
   subForm.contact_people = []
   subForm.manager_contact = ''
@@ -1307,7 +1329,7 @@ const handleEditSub = (subRow, parentRow = null) => {
   resetSubForm()
   upperSubLabel.value = upperLabel(parentRow?.sub_clients?.find(row => row.id === subRow.parent_sub_client_id))
   subNumberLocked.value = Boolean(subRow.parent_sub_client_id || hasLowerClients(parentRow,subRow))
-  Object.assign(subForm, { ...subRow, contact_names: subRow.contact_names?.length ? [...subRow.contact_names] : subRow.client_manager ? [subRow.client_manager] : [], cooperation_start_date: businessDateTimeInputValue(subRow.cooperation_start_date||'') })
+  Object.assign(subForm, { ...subRow, contact_names: [...(subRow.contact_names || [])], cooperation_start_date: businessDateTimeInputValue(subRow.cooperation_start_date||'') })
   subForm.parent_client_id = parentRow?.id || subRow.parent_client_id || form.id
   subDialogVisible.value = true
 }
@@ -1335,7 +1357,7 @@ const handleSubSubmit = async () => {
     if (valid) {
       subSubmitLoading.value = true
       try {
-        const submitData = { ...subForm, client_manager: subForm.contact_names[0]?.trim() || '', contact_people: peopleFor(subForm), manager_contact: peopleFor(subForm)[0]?.contact_method || '' }
+        const submitData = archivePayload(subForm)
         delete submitData.cooperation_start_date
         delete submitData.id
         delete submitData.created_at
@@ -1382,7 +1404,7 @@ const resetSubForm = () => {
     sub_client_code: '',
     client_name: '',
     client_short_name: '',
-    client_manager: '',
+    unverified_legacy_name: '',
   contact_names: [],
   contact_people: [],
     manager_contact: '',

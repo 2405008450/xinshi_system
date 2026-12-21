@@ -58,7 +58,8 @@ def test_legacy_contact_and_idempotent_migration(environment):
     ClientContactPersonDetail.__table__.drop(db.connection());apply_migration(db.connection());apply_migration(db.connection())
     owner=Client(id=uuid4(),client_code='LEGACY',client_name='客户',client_short_name='客户',client_manager='历史姓名',manager_contact='历史号码')
     db.add(owner);db.commit();attach(db,clients=[owner])
-    assert owner.contact_people==[{'name':'历史姓名','contact_method':'历史号码','description':''}]
+    assert owner.contact_people == [] and owner.contact_names == []
+    assert owner.unverified_legacy_name == '历史姓名' and owner.manager_contact == '历史号码'
 
 
 @pytest.mark.parametrize('is_sub',[False,True])

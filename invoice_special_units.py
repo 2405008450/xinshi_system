@@ -38,6 +38,7 @@ def units(db,user,module,client_id=None,manager_ids=None,only_mine=False,manager
     from payment_deposit_refund import refund_fields, incoming_receipt_total
     from finance_settlement_ledger import payment_difference
     result=[]
+    translation_projects={}
     refunds=None
     cached={str(row['id']):row for unit in standard for row in unit.get('audit_projects',unit.get('items',[unit]))}
     for doc in documents(db,user,module,client_id,manager_ids,only_mine,manager_basis,excluded_customers=excluded_customers):
@@ -61,10 +62,10 @@ def units(db,user,module,client_id=None,manager_ids=None,only_mine=False,manager
             for key in ('possible_deposit_refund','deposit_amount','prior_received'):
                 member.pop(key,None)
             if entity:
+                translation_projects[root]=entity
                 child=db.get(SubClient,entity.sub_client_id) if entity.sub_client_id else None
                 if child:member.update(sub_client_name=child.client_name,sub_client_short_name=child.client_short_name)
                 member.update(order_no=entity.order_no,project_name=entity.project_name,project_status=entity.project_status,
-                              client_manager=getattr(entity,'client_manager',member.get('client_manager')),
                               sub_client_id=str(entity.sub_client_id) if entity.sub_client_id else None)
             member.update(dict(id=root,client_id=doc['client_id'],client_short_name=(client.client_short_name or client.client_name) if client else '-',
                 order_no=member.get('order_no') or line.get('order_no') or doc.get('name'),project_name=member.get('project_name') or line.get('project_name') or doc.get('name'),
@@ -89,7 +90,16 @@ def units(db,user,module,client_id=None,manager_ids=None,only_mine=False,manager
             result[-1]['page_split'] = next(line['page_split'] for line in lines if line.get('page_split'))
             result[-1]['ledger_orders'] = statement_details(lines)
     from client_primary_managers import attach_finance_manager_roles
-    attach_finance_manager_roles(db,[member for unit in result for member in unit['audit_projects']])
+    all_members=[member for unit in result for member in unit['audit_projects']]
+    if translation_projects:
+        # 特殊结算可独立加载，项目可能不在普通发票列表中。统一取项目最新登记，不能用客户档案联系人补位。
+        from project_client_manager import attach
+        attach(db,'translation',list(translation_projects.values()))
+        for member in all_members:
+            project=translation_projects.get(member['id'])
+            if project is not None:
+                member['client_manager']=project.client_manager
+    attach_finance_manager_roles(db,all_members)
     return result
 
 

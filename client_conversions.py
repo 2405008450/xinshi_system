@@ -61,7 +61,7 @@ def _snapshot(owner):
     return {
         **{key: getattr(owner, key) for key in PROFILE},
         "customer_type": owner.customer_type, "client_code": owner.client_code,
-        "client_manager": owner.client_manager, "manager_contact": owner.manager_contact,
+        "manager_contact": owner.manager_contact,
         "contact_people": owner.contact_people, "contact_names": owner.contact_names,
         "updated_at": business_datetime(owner.updated_at).isoformat() if owner.updated_at else None,
     }

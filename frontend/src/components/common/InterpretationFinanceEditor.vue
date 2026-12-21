@@ -60,10 +60,10 @@
 
             </FinanceSettingsDisclosure>
           </div>
-          <FinancePriceTotalPanel v-if="scope==='project'" :reset-key="`${targetId}:${visible}`"><template #unit><p v-if="draft.settlement.pricing_mode==='fixed'">当前采用固定收费，在下方总价区域填写金额。</p><InterpretationFinanceFields :client-id="financeClientId" v-model="draft" :directions="activeDirections" :project-types="context.project_types||project.projectTypes||[]" compact hide-totals/></template><template #fees><AdditionalServicePrices :client-id="financeClientId" v-model="draft.additional_fees" v-model:workload-counts="draft.workload_counts" module="interpretation" :rates="draft.rates" :tax-basis="draft.settlement.tax_basis" :readonly="saving||!canWrite"/></template><template #total><InterpretationSettlementAmounts :client-id="financeClientId" v-model="draft"/></template></FinancePriceTotalPanel>
+          <FinancePriceTotalPanel v-if="scope==='project'" :reset-key="`${targetId}:${visible}`"><template #unit><p v-if="draft.settlement.pricing_mode==='fixed'">当前采用固定收费，在下方总价区域填写金额。</p><InterpretationFinanceFields :client-id="financeClientId" v-model="draft" :directions="activeDirections" :project-types="context.project_types||project.projectTypes||[]" compact hide-totals/></template><template #total><InterpretationSettlementAmounts :client-id="financeClientId" v-model="draft"/></template></FinancePriceTotalPanel>
           <InterpretationFinanceFields :client-id="financeClientId" v-else v-model="draft" :directions="activeDirections" :project-types="context.project_types||project.projectTypes||[]" reference-only/>
           <template v-if="scope==='project'">
-            <InterpretationPaymentRegistration :statement-totals="context.payment_plan_statement_totals" :client-id="financeClientId" v-if="draft.settlement.payment_method==='individual'" v-model="draft" :project-id="targetId?String(targetId):''" :can-write="canWrite" :can-confirm="canManageHr()&&!deferSave&&!!context.revision" :confirm-disabled="saving||signature()!==original" @confirm-payment="confirmPayment" @invoice-saved="refreshQuotationRevision" />
+            <InterpretationPaymentRegistration :statement-totals="context.payment_plan_statement_totals" :client-id="financeClientId" v-if="draft.settlement.payment_method==='individual'" v-model="draft" :project-id="targetId?String(targetId):''" :can-write="canWrite" @invoice-saved="refreshQuotationRevision" />
             <p v-else class="finance-region">切换至 <el-button link type="primary" @click="settlementTab='merged'">{{settlementModeLabels[draft.settlement.payment_method]}}</el-button> 选项卡查看结算情况和登记付款。</p>
             <p v-if="deferSave">收费和报价单随项目保存，对账单使用已保存的收费。</p>
           </template>
@@ -101,7 +101,6 @@
 </template>
 <script setup>
 import FinancePriceTotalPanel from './FinancePriceTotalPanel.vue'
-import AdditionalServicePrices from './AdditionalServicePrices.vue'
 import FinanceSettingsDisclosure from './FinanceSettingsDisclosure.vue'
 import FinanceWindowManagers from './FinanceWindowManagers.vue'
 
@@ -136,7 +135,7 @@ import {getInterpretationFinance,saveInterpretationFinance,getInterpretationFina
 import {emptyInterpretationFinance,financeDraft,financeSummary,formatFinanceAmounts,interpretationCurrencies,interpretationFinancePayload,interpretationFinanceTotals} from '@/utils/interpretationCustomerFinance'
 import {formatBusinessDateTime as formatTime} from '@/utils/dateTime'
 import {getProjectStatusLabel} from '@/utils/projectStatus'
-import {hasPermission,canManageHr} from '@/utils/permission'
+import {hasPermission} from '@/utils/permission'
 import api from '@/api'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 import {requestInterpretationPricingModeSwitch} from '@/utils/interpretationPricingModeSwitch'
@@ -333,15 +332,6 @@ async function save(syncToClient=false){
     ElMessage.success('财务调整已保存并记录')
   }catch(e){error.value=getLocalizedErrorMessage(e,'保存失败')}
   finally{saving.value=false}
-}
-async function confirmPayment(paymentId){
-  if(saving.value||props.deferSave||signature()!==original.value)return
-  saving.value=true;error.value=''
-  try{
-    const data=await api.post(`/interpretation-customer-finance/project/${props.targetId}/confirm-payment`,{revision:context.value.revision,payment_id:paymentId})
-    context.value=data;draft.value=financeDraft(data.payload);original.value=signature();historyOnly.value&&void loadHistory();emit('saved')
-    ElMessage.success('付款已确认并记录')
-  }catch(e){error.value=getLocalizedErrorMessage(e,'确认付款失败')}finally{saving.value=false}
 }
 async function refreshFinanceSubject(){
   notifyInvoiceParties({kind:'statement-subject',clientId:context.value.client_id})

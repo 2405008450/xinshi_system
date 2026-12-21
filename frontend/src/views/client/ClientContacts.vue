@@ -12,8 +12,8 @@
       <el-table-column prop="client_code" label="客户编号" width="150" />
       <el-table-column prop="client_name" label="客户全称" width="200" />
       <el-table-column prop="client_short_name" label="客户简称" width="150" />
-      <el-table-column prop="client_manager" label="客户负责人" width="150" />
-      <el-table-column prop="manager_contact" label="负责人联系方式" width="150" />
+      <el-table-column prop="contact_name" label="客户联系人" width="150" />
+      <el-table-column prop="manager_contact" label="联系人联系方式" width="150" />
       <el-table-column prop="visit_count" label="回访次数" width="100" />
       <el-table-column prop="visit_date" label="日期" width="120" />
       <el-table-column prop="visit_type" label="回访形式" width="120" />
@@ -84,14 +84,14 @@
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="客户负责人" prop="client_manager">
-              <el-input v-model="form.client_manager" :disabled="true" />
+            <el-form-item label="客户联系人" prop="contact_name">
+              <el-input v-model="form.contact_name" :disabled="true" />
             </el-form-item>
           </el-col>
         </el-row>
         <el-row :gutter="20">
           <el-col :span="12">
-            <el-form-item label="负责人联系方式" prop="manager_contact">
+            <el-form-item label="联系人联系方式" prop="manager_contact">
               <el-input v-model="form.manager_contact" :disabled="true" />
             </el-form-item>
           </el-col>
@@ -200,7 +200,7 @@ const form = reactive({
   client_code: '',
   client_name: '',
   client_short_name: '',
-  client_manager: '',
+  contact_name: '',
   manager_contact: '',
   visit_count: 0,
   visit_date: '',
@@ -278,7 +278,7 @@ const handleClientChange = async (clientCode) => {
     if (client && form.client_code === clientCode) {
       form.client_name = client.client_name || ''
       form.client_short_name = client.client_short_name || ''
-      form.client_manager = client.client_manager || ''
+      form.contact_name = client.contact_names?.[0] || ''
       form.manager_contact = client.manager_contact || ''
     }
   } catch (error) {
@@ -306,7 +306,7 @@ const handleEdit = (row) => {
     client_code: row.client_code || '',
     client_name: row.client_name || '',
     client_short_name: row.client_short_name || '',
-    client_manager: row.client_manager || '',
+    contact_name: row.contact_name || '',
     manager_contact: row.manager_contact || '',
     visit_count: row.visit_count || 0,
     visit_date: row.visit_date || '',
@@ -366,7 +366,7 @@ const resetForm = () => {
     client_code: '',
     client_name: '',
     client_short_name: '',
-    client_manager: '',
+    contact_name: '',
     manager_contact: '',
     visit_count: 0,
     visit_date: '',

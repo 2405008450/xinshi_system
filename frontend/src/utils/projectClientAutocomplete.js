@@ -14,7 +14,6 @@ export const flattenProjectClientOptions = (clients) => (
       client_code: client.client_code || '',
       client_name: client.client_name || '',
       client_domain: clientDomain(client),
-      client_manager: client.client_manager || '',
       manager_contact: client.manager_contact || '',
       parent_client_short_name: '',
     }
@@ -26,7 +25,6 @@ export const flattenProjectClientOptions = (clients) => (
       client_code: subClient.sub_client_code || '',
       client_name: subClient.client_name || '',
       client_domain: clientDomain(subClient),
-      client_manager: subClient.client_manager || client.client_manager || '',
       manager_contact: subClient.manager_contact || client.manager_contact || '',
       parent_client_short_name: client.client_short_name || '',
     }))

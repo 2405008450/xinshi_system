@@ -1,5 +1,6 @@
 """Four-module invoice void/red-credit requests, receipts and immutable cycle history."""
 from copy import deepcopy
+import logging
 from datetime import datetime
 from typing import Literal,Annotated
 from uuid import UUID,uuid4
@@ -159,8 +160,11 @@ def value(request,user):
         allowed={_key(unit) for unit in own}
         result['result_files']={key:proof for key,proof in request.get('result_files',{}).items() if key in allowed}
         result['unit_completions']={key:who for key,who in completed.items() if key in allowed}
-    for unit in result['snapshot']['units']:unit['processing_result']=completed.get(_key(unit))
+    for unit in result['snapshot']['units']:
+        unit['processing_result']=completed.get(_key(unit))
+        unit['assigned_to_me']=any(person['id']==str(user.id) for person in unit['recipients'])
     return {**result,'is_sender':sender,'is_recipient':str(user.id) in request['recipients'],
+            'has_received':str(user.id) in request['receipts'],
             'has_completed':bool(own) and all(_key(unit) in completed for unit in own)}
 
 
@@ -213,20 +217,25 @@ def act(uid:UUID,data:Action,db=Depends(get_db),user=Depends(get_current_user)):
     from invoice_workflow import commit_notices
     from statement_special_documents import validate_invoice_proofs
     from models import Client
-    _,initial=locate(db,uid,user)
+    anchor,initial=locate(db,uid,user)
+    if str(user.id) not in initial['recipients']:raise HTTPException(403,'仅该需求指定的开票人可处理')
     clients={UUID(unit['scope']['client_id']) for unit in initial['snapshot']['units']}
     db.query(Client.id).filter(Client.id.in_(clients)).order_by(Client.id).with_for_update().all()
-    owner,request=locate(db,uid,user,True)
+    # 已定位到需求所在客户，按主键加锁重读，避免在持锁期间再次扫描全部工作区。
+    from customer_statement_workspace import StatementWorkspace
+    owner=db.query(StatementWorkspace).filter_by(client_id=anchor.client_id).with_for_update().populate_existing().first()
+    request=deepcopy((owner.payload or {}).get('_invoice_adjustment_requests',{}).get(str(uid))) if owner else None
+    if not request:raise HTTPException(409,'作废红冲需求已变更，请重新加载')
     if str(user.id) not in request['recipients']:raise HTTPException(403,'仅该需求指定的开票人可处理')
-    if request['revision']!=data.revision:raise HTTPException(409,'需求已更新，请重新加载')
-    if request['completed']:return value(request,user)
     assigned=[unit for unit in request['snapshot']['units'] if any(person['id']==str(user.id) for person in unit['recipients'])]
     if not assigned:raise HTTPException(403,'没有分配给当前开票人的结算单元')
     if set(data.proofs)-{unit.get('proof_key') or _key(unit) for unit in assigned}:raise HTTPException(403,'不能处理分配给其他开票人的发票')
-    if data.action=='complete' and all(_key(unit) in request.get('unit_completions',{}) for unit in assigned):return value(request,user)
+    if request['completed'] or (data.action=='complete' and all(_key(unit) in request.get('unit_completions',{}) for unit in assigned)):
+        return value(request,user)
+    if data.action=='receive' and str(user.id) in request['receipts']:return value(request,user)
+    if request['revision']!=data.revision:raise HTTPException(409,'需求已更新，请重新加载')
     moment=business_now();who={'id':str(user.id),'name':user.full_name or user.username,'at':moment.isoformat()}
     if data.action=='receive':
-        if str(user.id) in request['receipts']:return value(request,user)
         request['receipts'][str(user.id)]=who
         for selected in assigned:
             unit=current_request_unit(db,None,selected['scope']);invoice=deepcopy(unit['unit_invoice'])
@@ -236,15 +245,17 @@ def act(uid:UUID,data:Action,db=Depends(get_db),user=Depends(get_current_user)):
     else:
         result_files=deepcopy(request.get('result_files',{}))
         completions=request.setdefault('unit_completions',{})
-        for selected in assigned:
-            if _key(selected) in completions:continue
+        remaining=[selected for selected in assigned if _key(selected) not in completions]
+        if request['kind']=='red':
+            from editor_screenshot_service import references
+            required={unit.get('proof_key') or _key(unit) for unit in remaining}
+            if any(not references(data.proofs.get(key,'')) for key in required):
+                raise HTTPException(422,'请为每张待红冲发票上传红冲文件')
+            validate_invoice_proofs(db,'\n'.join(data.proofs[key] for key in sorted(required)))
+        for selected in remaining:
             unit=current_request_unit(db,None,selected['scope']);invoice=deepcopy(unit['unit_invoice'])
             if invoice.get('pending_adjustment')!=str(uid) or ensure_cycles(invoice)[-1]['number']!=selected['cycle']:raise HTTPException(409,'发票轮次已变化，请重新核对')
             proof=data.proofs.get(selected.get('proof_key') or _key(selected),'')
-            if request['kind']=='red':
-                from editor_screenshot_service import references
-                if not references(proof):raise HTTPException(422,'请上传红冲发票文件')
-                validate_invoice_proofs(db,proof)
             invoice=finish_adjustment(invoice,request['kind'],proof,user,moment,request['request_number'])
             result_files[_key(selected)]=invoice.get('proofs','')
             store_lifecycle(db,user,selected['scope']['module'],unit,invoice)
@@ -260,5 +271,18 @@ def act(uid:UUID,data:Action,db=Depends(get_db),user=Depends(get_current_user)):
         actor_name=who['name'],action='invoice_adjustment_'+data.action,changes={'request_number':request['request_number']},before=before,after=after))
     notice=notification(request,request['created_by'],'invoice_adjustment_receipt' if data.action=='receive' else 'invoice_adjustment_completed',
         ('作废红冲需求已收到' if data.action=='receive' else '作废红冲处理已完成')+' · '+request['request_number'])
-    db.add(notice);commit_notices(db,[notice])
+    db.add(notice)
+    try:
+        commit_notices(db,[notice])
+    except Exception:
+        # 通知推送在提交后执行，先读回处理结果，防止把已保存的红冲误报为失败。
+        db.rollback()
+        _,saved=locate(db,uid,user)
+        if data.action=='complete':
+            persisted=all(_key(item) in saved.get('unit_completions',{}) for item in assigned)
+        else:
+            persisted=str(user.id) in saved.get('receipts',{})
+        if not persisted:raise
+        logging.getLogger(__name__).exception('作废红冲需求 %s 已保存，通知推送异常',uid)
+        return value(saved,user)
     return value(request,user)

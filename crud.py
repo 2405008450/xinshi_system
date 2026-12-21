@@ -391,10 +391,26 @@ def _apply_client_filters(
     from client_cooperation_auto import expressions as cooperation_expressions
     client_state,client_start=cooperation_expressions(Client)
     sub_state,sub_start=cooperation_expressions(SubClient)
+    def contact_filter(value=None, *, empty=False):
+        from client_contact_people import ClientContactPerson as Person, ready
+        db = query.session
+        if not ready(db):
+            return empty
+        active = Person.is_active.is_(True)
+        if empty:
+            return ~db.query(Person.id).filter(active, Person.client_id == Client.id).exists()
+        def matches(term):
+            people = db.query(Person.id).filter(active, keyword_ilike(Person.contact_name, term))
+            return or_(people.filter(Person.client_id == Client.id).exists(),
+                       Client.sub_clients.any(people.filter(Person.sub_client_id == SubClient.id).exists()))
+        return keyword_or(matches, f"%{value.strip()}%")
+
+    # 旧版列表查询参数 client_manager 表示联系人列，兼容参数名但不读取历史姓名。
+    if client_manager and client_manager.strip():
+        query = query.filter(contact_filter(client_manager))
     text_filters = (
         (client_code, Client.client_code, SubClient.sub_client_code),
         (client_short_name, Client.client_short_name, SubClient.client_short_name),
-        (client_manager, Client.client_manager, SubClient.client_manager),
         (manager_contact, Client.manager_contact, SubClient.manager_contact),
         (field_level1, Client.field_level1, SubClient.field_level1),
         (field_level2, Client.field_level2, SubClient.field_level2),
@@ -449,6 +465,12 @@ def _apply_client_filters(
             Client.sub_clients.any(sub_start <= end_at),
         ))
     for field, descriptor in (field_filters or {}).items():
+        if field in ("contact_names", "client_manager"):
+            if descriptor.get("op") == "is_empty":
+                query = query.filter(contact_filter(empty=True))
+            elif descriptor.get("op") == "contains":
+                query = query.filter(contact_filter(str(descriptor.get("value") or "")))
+            continue
         if field == "cooperation_start_date":
             if descriptor.get("op") == "is_empty":
                 query = query.filter(client_start.is_(None))
@@ -488,7 +510,6 @@ def _apply_client_filters(
             "client_code": (Client.client_code, SubClient.sub_client_code),
             "client_short_name": (Client.client_short_name, SubClient.client_short_name),
             "english_short_name": (Client.english_short_name, SubClient.english_short_name),
-            "client_manager": (Client.client_manager, SubClient.client_manager),
             "manager_contact": (Client.manager_contact, SubClient.manager_contact),
             "field_level1": (Client.field_level1, SubClient.field_level1),
             "field_level2": (Client.field_level2, SubClient.field_level2),
@@ -750,7 +771,8 @@ def _fill_client_contact_fields(db: Session, data: dict) -> dict:
         data['client_code'] = client.client_code
         data['client_name'] = client.client_name
         data['client_short_name'] = client.client_short_name
-        data['client_manager'] = client.client_manager
+        from client_contact_people import names_for
+        data['contact_name'] = next(iter(names_for(db, client)), None)
         data['manager_contact'] = client.manager_contact
 
     return data
@@ -1547,12 +1569,15 @@ def _attach_project_client_fields(project: TranslationProject) -> None:
     project.client_name = parent_client.client_name if parent_client else None
     project.client_short_name = parent_client.client_short_name if parent_client else None
     project.client_code = parent_client.client_code if parent_client else None
-    state = project.__dict__.get('_project_client_manager')
-    project.client_manager = state.new_manager_name if state else (parent_client.client_manager if parent_client else None)
     from project_client_manager import attach
     from sqlalchemy.orm import object_session
-    if isinstance(project, TranslationProject) and object_session(project) and '_project_client_manager' not in project.__dict__:
-        attach(object_session(project), 'translation', [project])
+    # 母/子客户档案中的联系人不代表本项目登记的公司人员。
+    if '_project_client_manager' not in project.__dict__:
+        session = object_session(project) if isinstance(project, TranslationProject) else None
+        if session is not None:
+            attach(session, 'translation', [project])
+        else:
+            project.client_manager_id = project.client_manager = None
     project.manager_contact = parent_client.manager_contact if parent_client else None
     project.sub_client_name = (
         (sub_client.client_name or sub_client.client_short_name)
@@ -2081,7 +2106,7 @@ def _apply_translation_project_filters(
             dispatch_matches(_search_part),
             keyword_ilike(TranslationProject.language_pair, _search_part),
             keyword_ilike(customer_type, _search_part),
-            keyword_ilike(manager_name_expression('translation', TranslationProject.id, Client.client_manager), _search_part),
+            keyword_ilike(manager_name_expression('translation', TranslationProject.id), _search_part),
             TranslationProject.sub_orders.any(
                 keyword_ilike(TranslationSubOrder.sub_order_no, _search_part)
             ),
@@ -2255,20 +2280,20 @@ def _apply_translation_project_filters(
             from project_client_manager import manager_ids_expression
             value=descriptor['value'];registered=value['project']
             query=query.filter(or_(scope_condition(TranslationProject,value['scope']),
-                manager_ids_expression('translation',TranslationProject.id,[UUID(item) for item in registered['ids']],registered['names'],Client.client_manager)))
+                manager_ids_expression('translation', TranslationProject.id, [UUID(item) for item in registered['ids']])))
         elif field == 'finance_primary_scope':
             from client_primary_managers import scope_condition
             query=query.filter(scope_condition(TranslationProject,descriptor['value']))
         elif field == 'finance_manager_ids':
             from project_client_manager import manager_ids_expression
             value=descriptor['value']
-            query=query.filter(manager_ids_expression('translation',TranslationProject.id,[UUID(item) for item in value['ids']],value['names'],Client.client_manager))
+            query = query.filter(manager_ids_expression('translation', TranslationProject.id, [UUID(item) for item in value['ids']]))
         elif field == 'finance_manager_self':
             from project_client_manager import manager_self_expression
             value=descriptor['value']
-            query=query.filter(manager_self_expression('translation',TranslationProject.id,UUID(value['id']),value['names'],Client.client_manager))
+            query = query.filter(manager_self_expression('translation', TranslationProject.id, UUID(value['id'])))
         elif field == 'finance_manager_exact':
-            name=manager_name_expression('translation',TranslationProject.id,Client.client_manager)
+            name=manager_name_expression('translation',TranslationProject.id)
             query=query.filter(func.lower(func.trim(func.coalesce(name,'')))==descriptor['value'])
         elif field in ('finance_billing_month','finance_first_billing_month','finance_effective_billing_month'):
             from translation_document_requirements import billing_period_month_expression
@@ -2353,7 +2378,7 @@ def _apply_translation_project_filters(
                 "client_name": Client.client_name,
                 "client_short_name": Client.client_short_name,
                 "client_code": Client.client_code,
-                "client_manager": manager_name_expression("translation", TranslationProject.id, Client.client_manager),
+                "client_manager": manager_name_expression("translation", TranslationProject.id),
                 "manager_contact": Client.manager_contact,
                 "sub_client_name": SubClient.client_name,
                 "sub_client_short_name": SubClient.client_short_name,
@@ -2490,7 +2515,7 @@ def translation_finance_loaders():
                   root.customer_requirement_professional, root.customer_requirement_special,
                   root.remarks, root.created_at, root.updated_at),
         joinedload(root.client).load_only(Client.id, Client.client_code, Client.client_short_name,
-                                          Client.client_name, Client.client_manager, Client.manager_contact).lazyload('*'),
+                                          Client.client_name, Client.manager_contact).lazyload('*'),
         joinedload(root.sub_client).load_only(SubClient.id, SubClient.parent_client_id,
                                               SubClient.sub_client_code, SubClient.client_short_name,
                                               SubClient.client_name).lazyload('*'),
@@ -2576,7 +2601,7 @@ def get_translation_projects(
         ordering=((name.asc() if sort.endswith('_asc') else name.desc()).nullslast(),TranslationProject.created_at.desc(),TranslationProject.id.desc())
     elif sort in {'client_manager_asc', 'client_manager_desc'}:
         from project_client_manager import manager_name_expression
-        manager = func.nullif(func.trim(manager_name_expression('translation', TranslationProject.id, Client.client_manager)), '')
+        manager = func.nullif(func.trim(manager_name_expression('translation', TranslationProject.id)), '')
         direction = manager.asc() if sort.endswith('_asc') else manager.desc()
         ordering = (direction.nullslast(), TranslationProject.created_at.desc(), TranslationProject.id.desc())
     elif sort in {

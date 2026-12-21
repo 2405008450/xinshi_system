@@ -1,7 +1,7 @@
 """会话内“我的项目”筛选，复用列表与总数查询，不改变原有访问权限。"""
 from uuid import UUID
 from fastapi import HTTPException
-from sqlalchemy import case, exists, or_, select
+from sqlalchemy import exists, or_
 
 
 def apply_managed_filter(query, module, filters):
@@ -12,10 +12,9 @@ def apply_managed_filter(query, module, filters):
         ids = [UUID(str(value)) for value in descriptor.get('value', [])]
     except (ValueError, TypeError, AttributeError) as error:
         raise HTTPException(422, '负责人账号 ID 无效') from error
-    from models import AppUser, Client, SubClient, TranslationProject, Consultation
+    from models import TranslationProject, Consultation
+    from project_client_manager import manager_ids_expression
     from workflow_models import ProjectWorkbenchResponsibility
-    names = select(AppUser.full_name).where(AppUser.id.in_(ids), AppUser.full_name.is_not(None)).union(
-        select(AppUser.username).where(AppUser.id.in_(ids)))
     if module == 'annotation':
         from annotation_models import AnnotationProject as Project
         managed = exists().where(ProjectWorkbenchResponsibility.annotation_project_id == Project.id,
@@ -33,5 +32,5 @@ def apply_managed_filter(query, module, filters):
     else:
         Project = Consultation
         managed = or_(Project.customer_service_id.in_(ids), Project.sales_person_id.in_(ids), Project.follow_up_person_id.in_(ids))
-    client_manager = case((Project.sub_client_id.is_not(None), SubClient.client_manager), else_=Client.client_manager)
-    return query.filter(or_(managed, client_manager.in_(names)))
+        return query.filter(managed)
+    return query.filter(or_(managed, manager_ids_expression(module, Project.id, ids)))

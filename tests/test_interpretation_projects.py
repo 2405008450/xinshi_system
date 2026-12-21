@@ -37,6 +37,7 @@ from resource_request_schemas import ResourceRequestItemWrite
 from models import TranslationProject
 from project_audit_models import ProjectOperationAudit
 from schemas import TranslatorCreate
+from tests.test_chat_participant_access import environment
 
 
 def time_range(start, end):
@@ -44,46 +45,74 @@ def time_range(start, end):
 
 
 @pytest.mark.parametrize("sub_client", [False, True])
-def test_current_client_manager_updates_selected_client_only(monkeypatch, sub_client):
+def test_project_client_manager_is_independent_of_customer_contacts(environment, sub_client):
+    from concurrency import StaleUpdateError
+    from inline_text_update import TextFieldUpdate
+    from interpretation_schemas import InterpretationClientManagerUpdate
     from models import Client, SubClient
-    selected = SimpleNamespace(client_manager="历史人员", updated_at=None)
-    queried_models = []
+    from project_client_manager import ProjectClientManagerChange
+    from routers.interpretation_projects import update_project_client_manager, update_project_text_field
 
-    class ClientDb:
-        def query(self, model):
-            queried_models.append(model)
-            return self
+    db, (actor, manager, other) = environment
+    client = Client(id=uuid4(), client_code="C-TEST", client_name="客户", client_short_name="客户",
+                    client_manager=actor.username, manager_contact="母客户联系方式")
+    child = SubClient(id=uuid4(), parent_client_id=client.id, sub_client_code="C-TEST.001",
+                      client_name="子客户", client_short_name="子客户", client_manager=other.username,
+                      manager_contact="子客户联系方式")
+    db.add_all([client, child])
+    rows = [InterpretationProject(id=uuid4(), order_no=f"IP-TEST-{i}", client_id=client.id,
+            sub_client_id=child.id if sub_client else None, contact_name="实际联系人",
+            project_status="initial_follow_up", created_by=actor.id,
+            updated_at=datetime(2026, 1, 1, 9, 30)) for i in range(2)]
+    db.add_all(rows)
+    db.commit()
+    project, sibling = rows
 
-        def filter(self, *_args):
-            return self
+    def find_manager(name):
+        filters = {"current_client_manager": {"op": "contains", "value": name}}
+        return interpretation_service.count_interpretation_projects(db, field_filters=filters)
 
-        def with_for_update(self):
-            return self
+    assert project.current_client_manager is None
+    assert find_manager(actor.username) == find_manager(other.username) == 0
+    old_version = project.updated_at
+    with pytest.raises(HTTPException, match="账号"):
+        update_project_text_field(project.id, TextFieldUpdate(field="current_client_manager", value=manager.username), db)
+    payload = InterpretationClientManagerUpdate(client_manager_id=manager.id, client_manager_change_reason="客户交接",
+                                                expected_updated_at=old_version)
+    with pytest.raises(HTTPException, match="原因"):
+        update_project_client_manager(project.id, payload.model_copy(update={"client_manager_change_reason": " "}), db, actor)
+    assert db.query(ProjectClientManagerChange).count() == 0
+    updated = update_project_client_manager(project.id, payload, db, actor)
+    assert updated.current_client_manager == (manager.full_name or manager.username)
+    assert updated.client_manager_id == manager.id
+    assert sibling.current_client_manager is None
+    assert updated.contact_name == "实际联系人"
+    assert find_manager(updated.current_client_manager) == 1
+    with pytest.raises(StaleUpdateError):
+        update_project_client_manager(project.id, payload, db, actor)
+    db.rollback()
+    updated = update_project_client_manager(project.id, payload.model_copy(update={
+        "expected_updated_at": project.updated_at, "client_manager_id": None,
+        "client_manager_change_reason": "撤销分配"}), db, actor)
+    assert updated.current_client_manager is None
+    assert find_manager(manager.username) == 0
+    history = db.query(ProjectClientManagerChange).order_by(ProjectClientManagerChange.revision).all()
+    assert [(item.revision, item.new_manager_id, item.actor_user_id, item.reason) for item in history] == [
+        (1, manager.id, actor.id, "客户交接"), (2, None, actor.id, "撤销分配")]
+    assert history[0].previous_manager_name is None
+    assert history[1].previous_manager_id == manager.id
+    assert (client.client_manager, child.client_manager) == (actor.username, other.username)
+    assert (client.manager_contact, child.manager_contact) == ("母客户联系方式", "子客户联系方式")
 
-        def first(self):
-            return selected
 
-    monkeypatch.setattr("workflow_crud.get_client_manager_candidates", lambda _db: [
-        SimpleNamespace(full_name="客户专员甲", username="specialist"),
-    ])
-    db = ClientDb()
-    args = (db, uuid4(), uuid4() if sub_client else None)
-    # 不再属于候选名单的历史人员仍可原样保存。
-    assert not interpretation_service.update_interpretation_client_manager(*args, "历史人员")
-    with pytest.raises(ValueError, match="启用的客户专员"):
-        interpretation_service.update_interpretation_client_manager(*args, "项目经理乙")
-    assert selected.client_manager == "历史人员"
-    assert interpretation_service.update_interpretation_client_manager(*args, "客户专员甲")
-    assert selected.client_manager == "客户专员甲"
-    assert selected.updated_at is not None
-    assert interpretation_service.update_interpretation_client_manager(*args, None)
-    assert selected.client_manager is None
-    assert set(queried_models) == {SubClient if sub_client else Client}
-
-
-def test_current_client_manager_requires_a_client():
-    with pytest.raises(ValueError, match="请先选择或填写客户"):
-        interpretation_service.update_interpretation_client_manager(None, None, None, "客户专员甲")
+def test_legacy_manager_name_and_contact_are_not_writable_by_project_forms():
+    from interpretation_schemas import InterpretationProjectUpdate
+    for schema in (InterpretationProjectCreate, InterpretationProjectUpdate):
+        payload = schema(current_client_manager="旧经理姓名", manager_contact="旧联系方式", contact_name="真实联系人")
+        assert "current_client_manager" not in payload.model_dump()
+        assert "manager_contact" not in payload.model_dump()
+        assert "client_manager_id" not in payload.model_fields_set
+        assert payload.contact_name == "真实联系人"
 
 
 def test_name_uses_same_day_period_all_locations_directions_and_types():
@@ -364,6 +393,11 @@ class StatusUpdateDb:
 
     def add(self, row):
         self.added.append(row)
+
+    def flush(self):
+        for row in self.added:
+            if row.id is None:
+                row.id = uuid4()
 
     def commit(self):
         self.committed = True

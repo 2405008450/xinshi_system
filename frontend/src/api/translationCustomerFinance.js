@@ -44,7 +44,6 @@ export const getStatementRequirementContext=params=>api.get('/translation-custom
 export const getStatementCustomers=(params,config={})=>api.get('/translation-customer-finance/statement-customers',{...config,params}).then(camel)
 export const saveCustomerFinanceProject=(id,data)=>api.put(`/translation-customer-finance/project/${id}`,data,
   data.payment_draft!=null||data.payment_confirmation!=null?{timeout:30000}:undefined).then(camel)
-export const confirmProjectPayment=(id,data)=>api.post(`/translation-payments/${id}/confirm`,data).then(camel)
 export const getCustomerTranslationRates=(id,config)=>api.get(`/customer-translation-rates/${id}`,config).then(camel)
 export const saveCustomerTranslationRates=(id,data,config)=>api.put(`/customer-translation-rates/${id}`,data,config).then(camel)
 export const getCustomerTranslationRateHistory=(id,params={},config={})=>api.get(`/customer-translation-rates/${id}/history`,{...config,params:{...config.params,...params}}).then(camel)

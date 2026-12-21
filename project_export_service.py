@@ -79,7 +79,7 @@ PROJECT_FIELDS = {
         ("interpreter_dress_requirement", "译员着装要求"),
         ("interpretation_domain", "口译领域"), ("interpretation_content", "口译内容"),
         ("client_domain", "客户领域"), ("current_client_manager", "客户经理"),
-        ("manager_contact", "客户经理联系方式"), ("file_path", "项目文件路径"),
+        ("manager_contact", "客户联系人联系方式"), ("file_path", "项目文件路径"),
         ("client_rating", "客户对信实评价"), ("client_rating_note", "客户评价说明"),
         ("social_post_request", "发帖需求"), ("resource_request", "资源需求"), ("remarks", "备注"),
     ],
@@ -319,7 +319,7 @@ def projects_to_xlsx(module: str, mode: str, batches: Iterable, *, custom_labels
                     seen.add(str(key))
                 for title, row in project_rows(module, mode, project, custom_labels):
                     if not contacts_visible:
-                        for label in ('客户经理联系方式','联系人联系方式','联系方式','邮件主题'):row.pop(label,None)
+                        for label in ('客户联系人联系方式','联系人联系方式','联系方式','邮件主题'):row.pop(label,None)
                     counts[title] += 1
                     if counts[title] > max_rows_per_sheet:
                         raise ProjectExportLimitError(f"{title}超过 {max_rows_per_sheet} 行，请缩小导出范围")

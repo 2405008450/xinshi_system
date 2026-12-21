@@ -24,9 +24,8 @@ def _visible(db, record):
 
 def _read(db, client):
     rows = [p for p in people.owner_rows(db, client) if p.is_active] if people.ready(db) else []
-    legacy = (client.client_manager or "").strip()
-    # 沿用档案窗口的旧主联系人回退规则。临时载体避免把未脱敏资料挂到响应对象。
-    owner = SimpleNamespace(contact_names=[legacy] if legacy else [], manager_contact=client.manager_contact)
+    # 临时载体避免把未脱敏资料挂到响应对象。只合并正式名录中的联系人。
+    owner = SimpleNamespace(contact_names=[], manager_contact=client.manager_contact)
     people.attach_details(db, owner, rows)
     return owner.contact_people
 

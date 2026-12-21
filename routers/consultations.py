@@ -422,7 +422,7 @@ def _build_subject_preview(
         ("标题前缀", subject_prefix),
         ("订单号", order_no),
         ("客户简称", client_short_name),
-        ("客户经理联系方式", manager_contact),
+        ("客户联系人联系方式", manager_contact),
     ]
     if project_type != "translation":
         values.append(("客户单号/标识", customer_order_no))
@@ -430,7 +430,7 @@ def _build_subject_preview(
     parts = [_clean_text(value) for _label, value in values if _clean_text(value)]
     optional_labels = {"标题前缀", "客户单号/标识"}
     if project_type == "translation":
-        optional_labels.add("客户经理联系方式")
+        optional_labels.add("客户联系人联系方式")
     missing = [
         label for label, value in values
         if label not in optional_labels and not _clean_text(value)

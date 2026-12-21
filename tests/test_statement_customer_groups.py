@@ -123,7 +123,7 @@ def test_customer_page_reuses_requirements_and_preserves_snapshot_versions(envir
 def test_month_groups_search_move_and_stale_snapshot(environment):
     db,(actor,*_)=environment
     documents.TranslationProjectDocuments.__table__.create(db.connection(),checkfirst=True)
-    client=Client(id=uuid4(),client_name='AA科技 BB',client_short_name='甲客户',client_manager='实际客户经理')
+    client=Client(id=uuid4(),client_name='AA科技 BB',client_short_name='甲客户',client_manager='档案联系人')
     other=Client(id=uuid4(),client_name='其他客户',client_short_name='乙客户')
     db.add_all([client,other]);db.flush()
     projects=[]
@@ -138,7 +138,7 @@ def test_month_groups_search_move_and_stale_snapshot(environment):
     assert required['total']==1
     row=required['items'][0]
     assert row['project_count']==2 and row['required_count']==1
-    assert row['client_managers']==['实际客户经理']
+    assert row['client_managers']==['未分配']
     assert customers(db,'2026-10',False,None,0,20)['total']==1
     result=move(db,actor,client.id,CustomerGroupMove(billing_month='2026-10',statement_required=False,expected_version=row['version']))
     assert result['affected_count']==1

@@ -1,5 +1,5 @@
 const clientFieldKeys = new Set([
-  'clientName', 'clientShortName', 'clientCode', 'clientManager', 'managerContact',
+  'clientName', 'clientShortName', 'clientCode', 'managerContact',
 ])
 
 export function getTranslationClientDetailItems(items, row) {

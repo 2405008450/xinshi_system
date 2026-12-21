@@ -29,7 +29,7 @@ function setup() {
   return {...state, requests, messages, submit: runInNewContext(`${handler};handleConfirmConsultation`, state)}
 }
 
-test('只发送会话不要求客户经理联系方式、邮件收件人和邮件正文', async () => {
+test('只发送会话不要求客户联系人联系方式、邮件收件人和邮件正文', async () => {
   const h = setup()
   await h.submit(false, true)
   assert.equal(h.requests.length, 1)

@@ -76,16 +76,24 @@
       </el-select>
       <el-date-picker v-model="dates" type="daterange" value-format="YYYY-MM-DD" start-placeholder="交易开始日期" end-placeholder="交易结束日期" @change="v=>{if(v){extractionDay='';batch=''}}"/>
       <el-select v-model="state" multiple collapse-tags collapse-tags-tooltip clearable fit-input-width
-        popper-class="incoming-state-dropdown" placeholder="全部核对状态" style="width: 278px">
-        <el-option v-for="s in states" :key="s" :value="s" :label="s">
-          <span class="incoming-state-option">
-            <span>{{s}}</span>
-            <span class="state-count">{{stateCounts.get(s)??0}}</span>
-          </span>
-        </el-option>
-      </el-select>
-      <el-select v-if="state.includes('需人工核对')" v-model="subState" clearable placeholder="人工核对具体情况" style="width:212px">
-        <el-option v-for="s in Object.keys(reviewHints)" :key="s" :label="s" :value="s"/>
+        popper-class="incoming-state-dropdown" placeholder="全部核对状态" style="width: 324px;max-width:100%">
+        <template v-for="s in states" :key="s">
+          <el-option :value="s" :label="s">
+            <span class="incoming-state-option">
+              <button v-if="stateChildren[s]" type="button" class="expand-state" :aria-expanded="expandedStates.has(s)"
+                :aria-label="s+'细分选项'" @mousedown.stop.prevent @click.stop="toggleState(s)" @keydown.enter.stop>
+                {{expandedStates.has(s)?'▼':'▶'}} 细分
+              </button>
+              <span>{{s}}</span>
+              <span class="state-count">{{paymentStates.includes(s)&&!paymentData ? '按需查询' : stateCounts.get(s)??0}}</span>
+            </span>
+          </el-option>
+          <template v-if="expandedStates.has(s)">
+            <el-option v-for="child in stateChildren[s]" :key="childKey(s,child)" :value="childKey(s,child)" :label="childKey(s,child)">
+              <span class="incoming-state-option child-state"><span>{{child}}</span><span class="state-count">{{stateCounts.get(childKey(s,child))??0}}</span></span>
+            </el-option>
+          </template>
+        </template>
       </el-select>
       <el-select v-model="notification" clearable placeholder="通知状态" style="width:136px">
         <el-option v-for="s in ['已通知','未通知']" :key="s" :label="s" :value="s"/>
@@ -111,6 +119,29 @@
       </el-popover>
       <el-button link @click="emit('refresh')">{{assigned?'刷新':'刷新已保存记录'}}</el-button>
     </div>
+    <section v-if="showPaymentStates" v-loading="paymentLoading" aria-label="项目付款登记情况">
+      <strong>项目付款登记情况</strong>
+      <el-button link type="primary" :disabled="paymentLoading" @click="loadPaymentStates">刷新付款记录</el-button>
+      <p>未登记付款按结算单元统计，已人工登记按尚未关联流水的实收明细统计。仅按关键词、项目类型和付款登记状态筛选，不计入银行进账。</p>
+      <el-alert v-if="paymentError" :title="paymentError" type="error" :closable="false"/>
+      <template v-else-if="paymentData">
+        <p v-for="s in paymentStates.filter(item=>state.includes(item))" :key="s">{{s}} {{stateCounts.get(s)??0}} {{s==='未登记付款'?'个结算单元':'笔'}}</p>
+        <el-table :data="paymentRows.slice((paymentPage-1)*paymentSize,paymentPage*paymentSize)" max-height="460">
+          <el-table-column label="核对状态" prop="status" min-width="200"/>
+          <el-table-column label="客户" prop="clientName" min-width="160"/>
+          <el-table-column label="项目 / 结算单元" min-width="220"><template #default="{row}">{{row.label}}<br/>{{row.projectName}}</template></el-table-column>
+          <el-table-column label="账期" prop="period" min-width="115"/>
+          <el-table-column label="应收金额" min-width="130"><template #default="{row}">{{paymentDue(row)}}</template></el-table-column>
+          <el-table-column label="人工登记实收" min-width="160"><template #default="{row}">{{row.amount ? [row.stage_label,row.currency,displayMoney(row,row.amount)].join(' ') : '—'}}</template></el-table-column>
+          <el-table-column label="收款账户 / 付款日期" min-width="180"><template #default="{row}">
+            <template v-if="row.amount">{{row.method||'账户待补充'}}<br/>{{row.start_date||'日期待补充'}}{{row.end_date&&row.end_date!==row.start_date?' 至 '+row.end_date:''}}</template>
+            <template v-else>—</template>
+          </template></el-table-column>
+        </el-table>
+        <el-pagination v-model:current-page="paymentPage" v-model:page-size="paymentSize" :page-sizes="[10,20,50]"
+          :total="paymentRows.length" layout="total, sizes, prev, pager, next" @size-change="paymentPage=1"/>
+      </template>
+    </section>
     <div v-if="!summary&&keys.length>1" class="account-breakdown" aria-label="各收款账户提取情况">
       <div v-for="channel in accountBreakdown" :key="channel.key">
         <strong>{{accounts[channel.key]?.name}}</strong>
@@ -204,7 +235,7 @@
         </details>
       </template></el-table-column>
       <el-table-column label="客户主负责人" min-width="164"><template #default="{row}">
-        <div>{{Object.values(row.primary_managers||row.delivery?.managers||{}).join('、')||'未确定'}}</div>
+        <div>{{Object.values(row.primary_managers||row.delivery?.managers||{}).join('、')||row.manager_reason||'未记录客户主负责人'}}</div>
         <el-tag size="small" :type="row.notified?'success':'info'">{{row.notified?'已通知':'未通知'}}</el-tag>
         <div v-if="row.registration_review" class="delivery">
           <b>存疑匹配 · {{row.registration_review}}</b>
@@ -218,7 +249,7 @@
         <div v-else-if="row.notified&&row.assignable&&!row.registration_review">{{isShared(row)?'多人待确认':'待填写'}}</div>
         <div v-if="row.assigned_client&&row.assigned_client!==row.payer">{{row.assigned_client}}</div>
         <div v-if="admin&&row.assignable"><IncomingThreadStart :key="entryKey(row)" :row="row" @sent="emit('refresh')"/></div>
-        <el-button v-if="admin&&row.assignable&&!row.assigned_client" link type="primary" @click="designate(row)">指定客户并通知</el-button>
+        <el-button v-if="admin&&row.assignable&&!row.assigned_client&&(row.can_designate??!row.delivery?.client)" link type="primary" style="white-space:normal;height:auto;text-align:left" @click="designate(row)">手动指定客户并通知其主负责人</el-button>
       </template></el-table-column>
       <el-table-column label="结算单元 / 核对结果" min-width="244">
         <template #header><IncomingSortHeader v-model="entrySort" :fields="['unit','result']"/></template>
@@ -228,6 +259,9 @@
           <summary>
             <b :class="{warning:row.reason===reviewPending||row.recheck_conflict}">{{category(row)}}</b>
             <span class="payer-result">{{incomingPayerSummary(row)}}</span>
+            <span v-if="reviewStateKeys(row,category(row),subKind(row)).has(registrationState)" class="payer-result">
+              {{registrationState}} · {{row.registered_link?'已关联原付款，未重复入账':row.reason}}
+            </span>
           </summary>
         <div v-for="step in incomingMatchSteps(row)" :key="step" class="match-step">{{step}}</div>
         <div v-for="warning in incomingMatchWarnings(row)" :key="warning" class="warning">{{warning}}</div>
@@ -366,8 +400,9 @@
         <IncomingNoticeGroup v-if="active.suggestions?.length" title="户名前缀相同，请核实" :items="active.suggestions" v-slot="{item}">
           <el-button link type="primary" @click="selectName(item)">{{item}}</el-button>
         </IncomingNoticeGroup>
-        <el-button v-if="assigned&&active.status==='整百金额'&&!active.registered_link" :disabled="busy||!active.assigned_client"
-          @click="toggleRoundLookup">{{draft.match_name?'查已有付款登记':'查该客户待收项目'}}</el-button>
+        <el-button v-if="!active.target||active.registered_link" :disabled="busy||looking" @click="lookupRegistration">查已有付款登记</el-button>
+        <el-button v-if="assigned&&active.status==='整百金额'&&!active.registered_link&&!draft.match_name" :disabled="busy||!active.assigned_client"
+          @click="toggleRoundLookup">查该客户待收项目</el-button>
         <el-button :loading="looking" :disabled="busy" @click="assigned?lookup():queryUnits()">查询</el-button>
       </div>
       <p v-if="active.sub_client_review&&!active.target" class="warning">已匹配二级子客户。请核实结算单元并填写匹配说明后再确认。</p>
@@ -455,7 +490,7 @@
             {{activeCurrency}} {{displayMoney(row,row.registration.amount)}} · 差 {{displayGap(row,row.gap)}}
           </template></el-table-column>
           <el-table-column v-if="registrationMode" label="付款日期 / 核对结果" min-width="214"><template #default="{row}">
-            {{paymentDate(row.registration)}} · 差 {{row.date_gap}} 天
+            {{paymentDate(row.registration)}}<span v-if="row.date_gap!=null"> · 差 {{row.date_gap}} 天</span>
             <div :class="{warning:row.occupied||row.issues.length}">{{row.occupied?'已关联其他流水':row.issues.join('、')||'条件符合'}}</div>
           </template></el-table-column>
           <el-table-column v-if="!registrationMode" :label="'应收 / 实收 / 待收（'+activeCurrency+'）'" min-width="195"><template #default="{row}">
@@ -482,7 +517,7 @@
             </template></el-table-column>
             <el-table-column label="原币实付 / 付款日期" min-width="180"><template #default="{row}">
               {{row.registration.currency}} {{displayMoney(row,row.registration.amount)}} · {{row.registration.stage_label}}<br/>
-              {{paymentDate(row.registration)}} · 差 {{row.date_gap}} 天
+              {{paymentDate(row.registration)}}<span v-if="row.date_gap!=null"> · 差 {{row.date_gap}} 天</span>
             </template></el-table-column>
             <el-table-column label="参考汇率 / 折合金额 / 差额" min-width="254"><template #default="{row}">
               {{conversionText(row.registration,active,row)}}
@@ -562,7 +597,7 @@ import {incomingReason,incomingPayerSummary,incomingMatchSteps,incomingMatchWarn
 import {sortIncomingEntries} from '@/utils/incomingEntrySort'
 import IncomingThreadStart from './IncomingThreadStart.vue'
 import IncomingConflictComparison from './IncomingConflictComparison.vue'
-import {reviewHints,reviewKind} from '@/utils/incomingReviewKinds'
+import {reviewHints,reviewKind,registrationState,stateChildren,childKey,reviewStateKeys} from '@/utils/incomingReviewKinds'
 import {incomingUrl as url,entryKey,canQueryMatch,createIncomingMatchQueue} from '@/utils/incomingMatchQueue'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 import IncomingOutstanding from './IncomingOutstanding.vue'
@@ -631,7 +666,7 @@ function conversionText(payment,row,unit=row){
 }
 const currency=r=>r?.currency||(bocAccounts[r?.account]?'币种待核实':'CNY')
 const activeCurrency=computed(()=>draft.value.currency||currency(active.value))
-const paymentDate=p=>p.is_range?p.start_date+' 至 '+p.end_date:[p.start_date,p.time].filter(Boolean).join(' ')
+const paymentDate=p=>!p.start_date?'付款日期待核实':p.is_range?p.start_date+' 至 '+p.end_date:[p.start_date,p.time].filter(Boolean).join(' ')
 const modules={translation:'笔译',interpretation:'口译',annotation:'标注',recruitment:'招聘'}
 const stages={deposit:'定金',mid:'进度款',final:'尾款',full:'全款'}
 function stageLabel(row){
@@ -657,9 +692,16 @@ function basisText(unit){
 const refundMessage=target=>'可能需退定金 · 已收定金 '+(target.deposit_currency||'CNY')+' '+displayMoney(target,target.deposit_amount)
 const refundState='系统已成功核对（可能需退定金）'
 const liveStates=['系统已成功核对',refundState,'人工已核对','需人工核对','未匹配客户','客户无项目','未匹配结算单元','识别异常，待核实','新系统以前的项目']
+const expandedStates=ref(new Set())
+function toggleState(s){
+ if(expandedStates.value.has(s))expandedStates.value.delete(s)
+ else expandedStates.value.add(s)
+}
+const paymentStates=['未登记付款','已人工登记（待进账核对）']
 const states=computed(()=>{
- const list=[...liveStates]
- if(props.keys.some(k=>personalAccounts.includes(k)))list.splice(2,0,reviewPending)
+ const list=[...liveStates,registrationState]
+ if(props.summary)list.splice(3,0,...paymentStates)
+ list.splice(2,0,reviewPending)
  if(props.summary||extractionDay.value||batch.value)list.push('已覆盖')
  return [...list,'重复流水','已取消','已剔除']
 })
@@ -692,7 +734,7 @@ const incomeTotals=computed(()=>{
  const module=financeSummaryModule(units)
  return [...amounts].sort().map(([code,cents])=>code+' '+displayMoney({clientId,module},(cents/100).toFixed(2))).join(' · ')||'—'
 })
-const linkState=ref(''),subState=ref(''),notification=ref(''),filledState=ref(''),filledBy=ref('')
+const linkState=ref(''),notification=ref(''),filledState=ref(''),filledBy=ref('')
 const isShared=r=>Object.keys(r.delivery?.managers||{}).length>1
 const fillers=computed(()=>[...new Map(displayedEntries.value.filter(r=>r.delivery?.final).map(r=>[r.delivery.final.actor_id,r.delivery.final.actor]))])
 function matchesFilling(r){
@@ -748,11 +790,49 @@ function matchesEntry(r){
    refundText:r.target?.possible_deposit_refund?refundMessage(r.target):''
  })
 }
-watch(state,list=>{if(!list.includes('需人工核对'))subState.value=''})
+
+const showPaymentStates=computed(()=>props.summary&&state.value.some(s=>paymentStates.includes(s)))
+const paymentData=ref(null),paymentLoading=ref(false),paymentError=ref(''),paymentPage=ref(1),paymentSize=ref(10)
+let paymentRequest
+function clearPaymentStates(){
+ paymentRequest?.abort()
+ paymentRequest=null
+ paymentData.value=null
+ paymentLoading.value=false
+ paymentError.value=''
+ paymentPage.value=1
+}
+async function loadPaymentStates(){
+ clearPaymentStates()
+ const request=paymentRequest=new AbortController()
+ paymentLoading.value=true
+ try{
+   const result=await api.get('/finance-payment-screenshots/reconciliation/payment-status',{signal:request.signal,timeout:120000})
+   if(request===paymentRequest)paymentData.value=result
+ }catch(e){
+   if(request===paymentRequest)paymentError.value=getLocalizedErrorMessage(e,'付款登记情况加载失败')
+ }finally{if(request===paymentRequest)paymentLoading.value=false}
+}
+watch(showPaymentStates,visible=>{
+ if(visible&&!paymentData.value)void loadPaymentStates()
+ else if(!visible&&paymentLoading.value)clearPaymentStates()
+})
+watch(()=>props.revision,()=>{
+ clearPaymentStates()
+ if(showPaymentStates.value)void loadPaymentStates()
+})
+onBeforeUnmount(clearPaymentStates)
+const paymentDue=row=>row.balances?.filter(b=>b.amount!=null).map(b=>b.currency+' '+displayMoney(row,b.amount)).join(' / ')||'待补充'
+const paymentScope=computed(()=>(paymentData.value||[]).filter(r=>(!kind.value||kind.value===r.module)
+ &&matchesSearchFields([r.clientName,r.orderNo,r.projectName,r.label,r.period,r.method,r.amount,r.start_date,r.end_date,
+    ...(r.balances||[]).map(b=>b.amount)],keyword.value)))
+const paymentRows=computed(()=>paymentScope.value.filter(r=>state.value.includes(r.status)))
+watch([state,kind,keyword],()=>{paymentPage.value=1})
 function matchesState(row){
  const status=category(row)
- const manual=state.value.includes('需人工核对')&&[reviewPending,'需人工核对'].includes(status)
- return manual?(!subState.value||subKind(row)===subState.value):state.value.includes(status)
+ const keys=reviewStateKeys(row,status,subKind(row))
+ return state.value.some(s=>keys.has(s))
+
 }
 const matchingRows=computed(()=>displayedEntries.value.filter(r=>summaryKeys.value.includes(r.account)&&(!bank.value||r.account===bank.value)
  &&(!origin.value||origin.value===matchOrigin(r))&&(!imageKey.value||imageKey.value===imageId(r))
@@ -773,10 +853,10 @@ const stateCounts=computed(()=>{
  const counts=new Map()
  for(const row of scope.value){
    const status=category(row)
-   if(status===reviewPending)counts.set('需人工核对',(counts.get('需人工核对')??0)+1)
-   counts.set(status,(counts.get(status)??0)+1)
+   for(const key of reviewStateKeys(row,status,subKind(row)))counts.set(key,(counts.get(key)??0)+1)
  }
  counts.set('重复流水',historyScope.value.duplicateCount)
+ for(const row of paymentScope.value)counts.set(row.status,(counts.get(row.status)??0)+1)
  return counts
 })
 const duplicateHistory=computed(()=>state.value.includes('重复流水')
@@ -894,7 +974,7 @@ watch([extractionDay,()=>props.entries],async([day],_,onCleanup)=>{
 watch(batch,value=>{
  if(!value&&!extractionDay.value&&!props.summary)state.value=state.value.filter(s=>s!=='已覆盖')
 })
-watch([keyword,state,subState,notification,linkState,filledState,filledBy,kind,bank,stage,dates,extractionDay,batch,accountGroup,origin,imageKey,()=>props.keys.join(',')],()=>{checked.value.clear();page.value=1;noticeRevision.value++;closePanel()})
+watch([keyword,state,notification,linkState,filledState,filledBy,kind,bank,stage,dates,extractionDay,batch,accountGroup,origin,imageKey,()=>props.keys.join(',')],()=>{checked.value.clear();page.value=1;noticeRevision.value++;closePanel()})
 function checkActiveRow(list){
  const r=active.value
  if(!r||busy.value||!r.fingerprint)return
@@ -918,10 +998,10 @@ function query(){clearTimeout(timer);keyword.value=search.value.trim();page.valu
 watch(search,v=>{clearTimeout(timer);if(!v.trim())query();else timer=setTimeout(query,400)})
 onBeforeUnmount(()=>{clearTimeout(timer);cancelLookup()})
 function clearAdvanced(){linkState.value=filledBy.value=filledState.value=stage.value='';if(!props.summary)kind.value=''}
-function reset(){linkState.value=filledBy.value=filledState.value=subState.value=notification.value='';batchLimit.value=3;batch.value=accountGroup.value=origin.value=imageKey.value=bank.value=kind.value=stage.value=search.value=extractionDay.value='';state.value=[];dates.value=null;entrySort.value=null;query()}
+function reset(){linkState.value=filledBy.value=filledState.value=notification.value='';batchLimit.value=3;batch.value=accountGroup.value=origin.value=imageKey.value=bank.value=kind.value=stage.value=search.value=extractionDay.value='';state.value=[];dates.value=null;entrySort.value=null;query()}
 function nextLine(r){return Math.min(0,...props.entries.filter(x=>x.image===r.image).map(x=>x.line||0))-1}
 function compareGaps(a,b){
- return sort.value==='date'?a.date_gap-b.date_gap||a.gap-b.gap:a.gap-b.gap||a.date_gap-b.date_gap
+ return sort.value==='date'?(a.date_gap??Infinity)-(b.date_gap??Infinity)||a.gap-b.gap:a.gap-b.gap||(a.date_gap??Infinity)-(b.date_gap??Infinity)
 }
 const sortedUnpaid=computed(()=>unpaid.value.filter(r=>matchesSearchFields([r.clientName,r.label,r.period,r.date],filter.value)).sort((a,b)=>priority(a,b)||compareGaps(a,b)))
 const sortedForeign=computed(()=>foreign.value.filter(r=>matchesSearchFields([r.clientName,modules[r.module],r.label,r.period,r.projectName,r.registration.currency,r.registration.stage_label],filter.value)).sort(compareGaps))
@@ -1019,7 +1099,7 @@ const assignedPath=row=>['/incoming-assignments',row.receipt,row.image,row.line]
 const matchUrl=row=>props.assigned?assignedPath(row)+'?fingerprint='+encodeURIComponent(row.assignment_token||row.fingerprint)+'&manager_id='+encodeURIComponent(row.manager_id):url(row)
 async function designate(row){
  try{
-   const {value}=await ElMessageBox.prompt('请核实付款归属并输入客户全称。确认后将向该客户的主负责人发送本笔流水。','指定客户并通知',{inputValidator:v=>!!v?.trim()||'请输入客户全称'})
+   const {value}=await ElMessageBox.prompt('请核实付款归属并输入客户全称。确认后将向该客户的主负责人发送本笔流水。','手动指定客户并通知其主负责人',{inputValidator:v=>!!v?.trim()||'请输入客户全称'})
    await api.post(assignedPath(row)+'/designate',{text:value.trim(),fingerprint:row.assignment_token},{retry:false})
    ElMessage.success('已通知客户主负责人')
    emit('refresh')
@@ -1055,7 +1135,7 @@ async function start(r,cached=null){
    draft.value.amount=(r.payer_review||r.alipay_evidence||r.wechat_evidence||[pinganWeb,abc].includes(r.account))&&r.line>0?r.amount||'':''
    draft.value.at=r.at?businessDateTimeInputValue(r.at).replace('T',' '):''
  }
- if(r.fingerprint)draft.value.match_name=cached||r.amount_only||isPersonal(r)?'':r.match_name||''
+ if(r.fingerprint)draft.value.match_name=cached||r.amount_only||isPersonal(r)||r.registered_link?'':r.match_name||''
  const initial=active.value
  await nextTick()
  if(active.value!==initial)return
@@ -1076,7 +1156,15 @@ async function toggleRoundLookup(){
  await nextTick()
  if(active.value)await lookup()
 }
-async function lookup(manual=true){
+async function lookupRegistration(){
+ const row=active.value
+ unitKeyword.value=''
+ unitResults.value=null
+ draft.value.match_name=''
+ await nextTick()
+ if(active.value===row)return lookup(true,true)
+}
+async function lookup(manual=true,registrationOnly=false){
  const r=active.value
  if(!r||busy.value)return
  cancelLookup()
@@ -1088,7 +1176,7 @@ async function lookup(manual=true){
  options.value=selected.value=null
  lookupPaid.value=[]
  try{
-   const data=await api.post(matchUrl(r),{...draft.value,action:'options',include_paid:true},{timeout:120000,signal:controller.signal})
+   const data=await api.post(matchUrl(r),{...draft.value,action:'options',registration_only:registrationOnly,include_paid:true},{timeout:120000,signal:controller.signal})
    if(pendingLookup!==controller)return
    applyOptions(data)
    if(manual&&options.value)ElMessage.info('查询完成，可选结算单元 '+options.value.length+' 个')
@@ -1152,7 +1240,7 @@ async function save(row,action){
    try{await matchForm.value.validate()}catch{return}
    if(selected.value!==unit||active.value!==row)return
  }
- const data=manual?{...draft.value,match_note:draft.value.match_note.trim(),signature:unit.signature,choice:unit.key}:{version:reviewVersion(row),choice:action==='review'?row.target.key:null}
+ const data=manual?{...draft.value,registration_only:!!unit.registration,match_note:draft.value.match_note.trim(),signature:unit.signature,choice:unit.key}:{version:reviewVersion(row),choice:action==='review'?row.target.key:null}
  const text=manual?[unit.clientName,unit.label,unit.registration?.stage_label||stageLabel(data),
     unit.missing_projects?.length&&unit.missing_projects.length+' 个项目缺少金额，当前金额仅为已填小计',
       unit.possible_deposit_refund&&refundMessage(unit),
@@ -1272,7 +1360,9 @@ async function removeBatch(row){
   padding-inline:12px 34px;
 }
 .incoming-state-option{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:13px}
-.state-count{flex:none;font-variant-numeric:tabular-nums;font-weight:600}
+.expand-state{padding:0 4px;color:var(--el-color-primary);background:transparent;border:0;cursor:pointer;font:inherit}
+.child-state{padding-left:28px;font-size:12px}
+.state-count{margin-left:auto;flex:none;font-variant-numeric:tabular-nums;font-weight:600}
 :global(.incoming-state-dropdown .multi-select-summary [role="list"]){
   height:min(53px,22vh);
   align-content:flex-start;

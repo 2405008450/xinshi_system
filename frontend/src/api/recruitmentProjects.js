@@ -20,8 +20,14 @@ const fromApi = (value) => convertKeys(value, toCamelCase)
 const toApi = (value) => convertKeys(value, toSnakeCase)
 
 export const getMonthlyOrderOptions = (id) => api.get(`/projects/recruitment/${id}/monthly-orders`)
-export const generateMonthlyOrder = async (id, month, previous) => {
-  const result = await api.post(`/projects/recruitment/${id}/monthly-orders`, null, { params: { month, previous } })
+export const generateMonthlyOrder = async (id, month, previous, specified = false) => {
+  const result = await api.post(`/projects/recruitment/${id}/monthly-orders`, null, { params: { month, previous, specified } })
+  invalidateOptionCache('source-projects:recruitment:')
+  return fromApi(result)
+}
+
+export const adjustMonthlyOrder = async (id, month, previous) => {
+  const result = await api.patch(`/projects/recruitment/${id}/monthly-orders`, null, { params: { month, previous } })
   invalidateOptionCache('source-projects:recruitment:')
   return fromApi(result)
 }

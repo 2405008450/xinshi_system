@@ -4,6 +4,8 @@
       <div class="card-header">
         <span>招聘项目管理</span>
         <div class="header-actions">
+          <el-button :aria-pressed="expandAllOrders" :type="expandAllOrders?'primary':'default'" :plain="expandAllOrders"
+            title="展开或收起当前页子订单；进入模块时默认收起" @click="toggleAllOrders">子订单：{{ expandAllOrders ? '展开' : '收起' }}</el-button>
           <el-button v-if="!deleteMode" @click="statisticsVisible=true">数据统计</el-button>
           <ProjectExportMenu v-if="!deleteMode" module="recruitment" :build-filters="buildFilters" />
           <TableColumnSettings settings-key="recruitment-projects" v-model="visibleColumnKeys" :columns="tableColumns" :column-count="2" @reset="resetColumns" />
@@ -27,10 +29,19 @@
     </AppForm>
 
     <div class="viewport-list-table">
-    <el-table height="100%" ref="projectTableRef" :data="rows" v-loading="loading" :row-class-name="projectRowClass" border row-key="id" class="recruitment-list-table project-detail-list-table" @selection-change="handleDeleteSelectionChange">
+    <el-table height="100%" ref="projectTableRef" :data="visibleProjectRows" v-loading="loading" :row-class-name="projectRowClass" border row-key="id" class="recruitment-list-table project-detail-list-table" @selection-change="handleDeleteSelectionChange">
 <OrderedTableColumns settings-key="recruitment-projects">
       <el-table-column v-if="deleteMode" type="selection" width="48" fixed="left" />
-      <el-table-column label="序号" :width="PROJECT_LIST_COLUMN_WIDTHS.index" align="center"><template #default="{ $index }">{{ (pagination.page - 1) * pagination.limit + $index + 1 }}</template></el-table-column>
+      <el-table-column label="序号" :width="PROJECT_LIST_COLUMN_WIDTHS.indexExpandable" align="center">
+        <template #default="{ row }">
+          <span v-if="row.dispatchMonth" class="dispatch-month">{{ row.dispatchMonth }}</span>
+          <div v-else class="index-cell">
+            <span>{{ projectNumbers.get(row.id) }}</span>
+            <TableExpandButton v-if="row.subOrders?.length" :expanded="expandedOrders.has(row.id)"
+              :count="row.subOrders.length" expand-label="展开子订单" collapse-label="收起子订单" @click="toggleOrder(row.id)" />
+          </div>
+        </template>
+      </el-table-column>
       <el-table-column v-for="column in visibleColumns" :key="column.key" :prop="column.key" :label="column.label" show-sub-client :width="column.width" :min-width="column.minWidth" :show-overflow-tooltip="!['projectName','jobDescription'].includes(column.key) && column.tooltip !== false">
         <template #header>
           <ConfiguredColumnHeaderFilter v-if="headerFilterDefinition(column.key)" :definition="headerFilterDefinition(column.key)" :model-value="searchForm[headerFilterDefinition(column.key).key]" @update:model-value="searchForm[headerFilterDefinition(column.key).key]=$event" @text-input="handleConfiguredTextInput" @change="handleSearch" @enter="handleSearch" @clear="handleSearch">
@@ -418,8 +429,9 @@ import ProjectExportMenu from '@/components/common/ProjectExportMenu.vue'
 import { defineAsyncComponent, computed, h, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { getProjectStatusOptions, getProjectStatusLabel } from '@/utils/projectStatus'
-import { ElMessage, ElMessageBox, ElRadio, ElRadioGroup } from 'element-plus'
+import { ElMessage, ElMessageBox, ElRadio, ElRadioGroup, ElDatePicker } from 'element-plus'
 import { ArrowRight, CaretBottom, Check, FullScreen, MagicStick, Plus } from '@element-plus/icons-vue'
+import TableExpandButton from '@/components/common/TableExpandButton.vue'
 import BusinessDetailPopover from '@/components/common/BusinessDetailPopover.vue'
 import InlineTextField from '@/components/common/InlineTextField.vue'
 import InternalProjectRolesForm from '@/components/common/InternalProjectRolesForm.vue'
@@ -457,7 +469,7 @@ import InterpreterTalentSelect from './interpretation/InterpreterTalentSelect.vu
 import { getProjectLanguages } from '@/api/projectLanguages'
 import {
   createRecruitmentCandidate, createRecruitmentProject, createRecruitmentResumeSource,
-  getMonthlyOrderOptions, generateMonthlyOrder,
+  getMonthlyOrderOptions, generateMonthlyOrder, adjustMonthlyOrder,
   deleteRecruitmentCandidate, deleteRecruitmentProject, getRecruitmentCandidates,
   getRecruitmentProgress, getRecruitmentProject, getRecruitmentProjectPage,
   getRecruitmentProjects, getRecruitmentResumeSources, patchRecruitmentProjectStatus, previewRecruitmentProjectName, updateRecruitmentCandidate,
@@ -470,17 +482,43 @@ import { countActiveFilters, createFilterModel, isBlankFilter, resetFilterModel,
 
 const canWrite = hasPermission('projects:write')
 const generatingOrders = reactive(new Set())
-const monthlyActions = row => canWrite && row.projectSubtype === '全职外派' && !row.orderNo.includes('.')
-  ? [{ command: 'monthly-order', label: '生成子订单', disabled: generatingOrders.has(row.id) }]
-  : []
+const monthlyActions = row => {
+  if (!canWrite || row.projectSubtype !== '全职外派') return []
+  const disabled = generatingOrders.has(row.id)
+  if (row.dispatchMonth) return [{ command: 'adjust-month', label: '调整子订单月份', disabled }]
+  return row.orderNo.includes('.') ? [] : [
+    { command: 'monthly-order', label: '生成子订单', disabled },
+    { command: 'specified-month', label: '指定月份生成子订单', disabled },
+  ]
+}
 
 async function handleMonthlyOrder(row, command) {
-  if (command !== 'monthly-order' || generatingOrders.has(row.id)) return
+  if (!monthlyActions(row).some(action => action.command === command && !action.disabled)) return
   generatingOrders.add(row.id)
   try {
-    const { months, previous } = await getMonthlyOrderOptions(row.id)
+    const adjusting = command === 'adjust-month'
+    const specified = command === 'specified-month'
+    const { months, previous } = adjusting
+      ? { months: [row.dispatchMonth], previous: row.dispatchMonth }
+      : await getMonthlyOrderOptions(row.id)
     const selected = ref(months[0])
-    if (!previous) {
+    if (adjusting || specified) {
+      await ElMessageBox({
+        title: adjusting ? '调整子订单月份' : '指定月份生成子订单',
+        message: () => h('div', [
+          h('p', adjusting ? `当前子订单 ${row.orderNo}（${previous}）` : `母订单 ${row.orderNo}`),
+          h(ElDatePicker, {
+            type: 'month', valueFormat: 'YYYY-MM', format: 'YYYY 年 MM 月', clearable: false,
+            modelValue: selected.value, 'aria-label': '子订单月份',
+            'onUpdate:modelValue': value => { selected.value = value },
+          }),
+          h('p', `子订单号 ${row.orderNo.split('.')[0]}.0${selected.value.slice(-2)}`),
+          adjusting && h('small', '调整月份会同步修改订单号，保留人选、薪资和原生成顺序。'),
+        ]),
+        showCancelButton: true, cancelButtonText: '取消', confirmButtonText: adjusting ? '确认调整' : '生成子订单',
+      })
+      if (adjusting && selected.value === previous) return
+    } else if (!previous) {
       await ElMessageBox({
         title: '首次生成子订单',
         message: () => h('div', [
@@ -495,12 +533,14 @@ async function handleMonthlyOrder(row, command) {
         showCancelButton: true, cancelButtonText: '取消', confirmButtonText: '生成子订单',
       })
     }
-    const child = await generateMonthlyOrder(row.id, selected.value, previous)
-    ElMessage.success(`已生成 ${child.month} 子订单 ${child.orderNo}`)
-    pagination.page = 1
+    const child = adjusting
+      ? await adjustMonthlyOrder(row.id, selected.value, previous)
+      : await generateMonthlyOrder(row.id, selected.value, previous, specified)
+    ElMessage.success(`${adjusting ? '已调整为' : '已生成'} ${child.month} 子订单 ${child.orderNo}`)
+    if (!adjusting) expandedOrders.add(row.id)
     await fetchData()
   } catch (error) {
-    if (error !== 'cancel' && error !== 'close') ElMessage.error(error?.detail || '生成子订单失败，请刷新后重试')
+    if (error !== 'cancel' && error !== 'close') ElMessage.error(error?.response?.data?.detail || error?.detail || error?.message || '子订单操作失败，请刷新后重试')
   } finally {
     generatingOrders.delete(row.id)
   }
@@ -579,14 +619,14 @@ const clientOptions = computed(() => clients.value.flatMap((client) => [
     value:`client:${client.id}`,label:client.client_short_name || client.client_name,
     clientId:client.id,subClientId:'',clientShortName:client.client_short_name || '',
     clientCode:client.client_code || '',clientName:client.client_name || '',
-    clientDomain:clientDomainText(client),clientManager:client.client_manager || '',
+    clientDomain:clientDomainText(client),
     managerContact:client.manager_contact || '',
   },
   ...((client.sub_clients || []).map((sub) => ({
     value:`sub:${sub.id}`,label:`${client.client_short_name || client.client_name} / ${sub.client_short_name || sub.client_name}`,
     clientId:client.id,subClientId:sub.id,clientShortName:sub.client_short_name || '',
     clientCode:sub.sub_client_code || '',clientName:sub.client_name || '',
-    clientDomain:clientDomainText(sub),clientManager:sub.client_manager || client.client_manager || '',
+    clientDomain:clientDomainText(sub),
     managerContact:sub.manager_contact || client.manager_contact || '',
   }))),
 ]))
@@ -631,7 +671,26 @@ const buildFilters = () => {
     field_filters:managedProjectFilters(serializeFieldFilters(searchForm,recruitmentFilterFields),props.myProjects,localStorage.getItem('user_id')),
   }
 }
-const fetchData = async () => { controller?.abort(); controller=new AbortController(); const current=++sequence; loading.value=true; try { const filters=buildFilters(); const page=await getRecruitmentProjectPage({skip:(pagination.page-1)*pagination.limit,limit:pagination.limit,...filters},{signal:controller.signal}); if(current!==sequence)return; rows.value=page?.items||[]; pagination.total=page?.total||0 } catch(error){ if(error?.code!=='ERR_CANCELED'&&current===sequence) ElMessage.error(error?.detail||'网络异常，招聘项目列表未刷新，请检查网络后重试') } finally { if(current===sequence)loading.value=false } }
+const expandedOrders = reactive(new Set())
+const expandAllOrders = ref(false)
+const projectNumbers = computed(() => new Map(rows.value.map((row, index) =>
+  [row.id, (pagination.page - 1) * pagination.limit + index + 1])))
+const visibleProjectRows = computed(() => rows.value.flatMap(row =>
+  expandedOrders.has(row.id) ? [row, ...(row.subOrders || [])] : [row]))
+function toggleOrder(id) {
+  if (expandedOrders.has(id)) expandedOrders.delete(id)
+  else expandedOrders.add(id)
+}
+function toggleAllOrders() {
+  expandAllOrders.value = !expandAllOrders.value
+  expandedOrders.clear()
+  if (expandAllOrders.value) rows.value.forEach(row => expandedOrders.add(row.id))
+}
+const fetchData = async () => { controller?.abort(); controller=new AbortController(); const current=++sequence; loading.value=true; try { const filters=buildFilters(); const page=await getRecruitmentProjectPage({group_monthly:true,skip:(pagination.page-1)*pagination.limit,limit:pagination.limit,...filters},{signal:controller.signal}); if(current!==sequence)return; rows.value=page?.items||[]
+  if (expandAllOrders.value || hasActiveListFilters()) {
+    for (const row of rows.value) if (row.subOrders?.length) expandedOrders.add(row.id)
+  }
+  pagination.total=page?.total||0 } catch(error){ if(error?.code!=='ERR_CANCELED'&&current===sequence) ElMessage.error(error?.detail||'网络异常，招聘项目列表未刷新，请检查网络后重试') } finally { if(current===sequence)loading.value=false } }
 const hasActiveListFilters = () => Object.values(searchForm).some((value) => Array.isArray(value) ? value.length > 0 : Boolean(String(value || '').trim()))
 const saveDetailTextField = async (row, field, value) => {
   const updated = await updateRecruitmentProjectTextField(row.id, field, value, row.updatedAt)
@@ -640,7 +699,7 @@ const saveDetailTextField = async (row, field, value) => {
   return updated
 }
 const loadReferenceData=async()=>{const results=await Promise.allSettled([getUsers({skip:0,limit:500}),getClients({skip:0,limit:500}),getRecruitmentResumeSources(),Promise.resolve([]),getProjectLanguages()]);users.value=results[0].status==='fulfilled'?(results[0].value||[]):[];clients.value=results[1].status==='fulfilled'?(results[1].value||[]):[];resumeSources.value=results[2].status==='fulfilled'?(results[2].value||[]):[];talentOptions.value=results[3].status==='fulfilled'?(results[3].value||[]):[];languages.value=results[4].status==='fulfilled'?(results[4].value||[]):[]}
-const projectRowClass=({row})=>String(row.id)===highlightedProjectId.value?'workbench-target-row':''
+const projectRowClass=({row})=>String(row.id)===highlightedProjectId.value?'workbench-target-row':row.dispatchMonth?'dispatch-child-row':''
 const focusRouteProject=async(editorReady=Promise.resolve())=>{const projectId=String(route.query.projectId||'');if(!projectId)return;try{const detail=await getRecruitmentProject(projectId);highlightedProjectId.value=projectId;searchForm.keyword=detail.orderNo||'';pagination.page=1;const listPromise=fetchData();if(route.query.openEditor==='1'){await editorReady;await openEdit(detail,true);const query={...route.query};delete query.openEditor;await router.replace({query})}await Promise.all([listPromise,editorReady])}catch(error){ElMessage.error(error?.detail||'定位招聘项目失败')}}
 const handleTextSearch = (value) => { clearTimeout(searchTimer); if(!value)return handleSearch(); searchTimer=setTimeout(handleSearch,400) }
 const handleSearch = () => { exitDeleteMode(); clearTimeout(searchTimer); pagination.page=1; fetchData() }
@@ -826,7 +885,7 @@ const progressRules={occurredAt:[{required:true,message:'请选择发生时间',
 const beforeProgressClose=(done)=>{if(!progressSaving.value&&!progressUpdating.value)done()}
 const cancelEditProgress=()=>{editingProgressId.value='';editingProgressNote.value='';editingProgressOccurredAt.value=''}
 const openProgress = async (row) => { activeProject.value=row; progressStatus.value=row.projectStatus; progressNote.value=''; progressOccurredAt.value=currentLocalDateTime(); cancelEditProgress(); progressVisible.value=true; progressLoading.value=true; try{progressRows.value=await getRecruitmentProgress(row.id)}catch{ElMessage.error('进度记录加载失败')}finally{progressLoading.value=false} }
-const refreshProgressProject = async () => { const id=activeProject.value?.id; if(!id)return; try{const updated=await getRecruitmentProject(id); const listRow=rows.value.find((item)=>String(item.id)===String(id)); if(listRow)Object.assign(listRow,updated); activeProject.value=listRow||updated}catch{void fetchData()} }
+const refreshProgressProject = async () => { const id=activeProject.value?.id; if(!id)return; try{const updated=await getRecruitmentProject(id); const listRow=visibleProjectRows.value.find((item)=>String(item.id)===String(id)); if(listRow)Object.assign(listRow,updated); activeProject.value=listRow||updated}catch{void fetchData()} }
 const addProgress = async () => {
   if(progressSaving.value||progressUpdating.value||!activeProject.value)return
   const projectId=activeProject.value.id
@@ -910,6 +969,10 @@ watch(editorVisible,visible=>{if(visible)chatAudience.value=[]})
 </script>
 
 <style scoped>
+.index-cell {display:inline-flex;align-items:center;justify-content:center;gap:4px;white-space:nowrap}
+.dispatch-month {font-size:12px;white-space:nowrap;color:var(--el-text-color-secondary)}
+.recruitment-list-table :deep(.dispatch-child-row) {--el-table-tr-bg-color:var(--el-fill-color-lighter)}
+.recruitment-list-table :deep(.dispatch-child-row .order-cell) {padding-left:10px;border-left:2px solid var(--el-color-primary-light-5)}
 :deep(.workbench-target-row > td.el-table__cell) { background: var(--el-color-primary-light-9) !important; }
 .client-autocomplete-field{width:100%}.client-autocomplete-hint{margin-top:4px;color:var(--el-text-color-secondary);font-size:12px;line-height:1.4}.client-suggestion{display:flex;flex-direction:column;min-width:0;padding:4px 0;line-height:1.45}.client-suggestion__meta{overflow:hidden;color:var(--el-text-color-secondary);font-size:12px;text-overflow:ellipsis;white-space:nowrap}
 :global(.recruitment-advanced-filter-popover){max-width:calc(100vw - 32px)!important;max-height:calc(100vh - 32px);overflow:hidden}:global(.recruitment-advanced-filter-popover .advanced-content){max-height:calc(100vh - 64px);overflow-y:auto}

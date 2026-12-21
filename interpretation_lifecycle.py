@@ -112,9 +112,6 @@ def recipients(db,project):
     from models import AppUser
     managers(db,'interpretation',[project]);people=db.query(AppUser).filter(AppUser.is_active.is_(True)).all()
     manager=getattr(project,'client_manager_id',None)
-    if not manager:
-        name=project.current_client_manager
-        manager=next((p.id for p in people if name and name in {p.full_name,p.username}),None)
     from interpretation_settings import mention_ids
     return manager,[person.id for person in people if str(person.id) in mention_ids(db,people)]
 

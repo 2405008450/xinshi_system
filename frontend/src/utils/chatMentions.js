@@ -1,3 +1,14 @@
+// 部门名单由服务端展开。显示和撤回时仅保留发送者另外点选的个人。
+export function explicitMentions(message) {
+  const ids = message.metadata?.explicitMentionIds ?? message.metadata?.explicit_mention_ids
+  const mentions = message.mentions || []
+  return ids ? mentions.filter(m=>ids.includes(m.mentionedUserId ?? m.mentioned_user_id)) : mentions
+}
+
+export function mentionedDepartments(message) {
+  return message.metadata?.mentionDepartments ?? message.metadata?.mention_departments ?? []
+}
+
 // 只按服务端提及关系高亮当前用户，不把普通的 @ 文本误认成提醒。
 export function mentionParts(message, userId) {
   const recipient = (message.mentions || []).find(m => String(m.mentionedUserId) === String(userId))
@@ -35,7 +46,7 @@ export function undisplayedMentions(message,userId){
   const all=mentions.some(item=>item.isAll||item.is_all)||message.metadata?.mentionAll||message.metadata?.mention_all
   if(all)return content.includes('@所有人')||content.includes('@全体')?[]:[{id:'all',label:'@所有人',highlight:mentions.some(item=>String(item.mentionedUserId??item.mentioned_user_id)===String(userId))}]
   const unique=new Map()
-  for(const item of mentions){
+  for(const item of explicitMentions(message)){
     const id=item.mentionedUserId??item.mentioned_user_id,name=item.mentionedUserName??item.mentioned_user_name
     if(id&&name&&!content.includes('@'+name))unique.set(String(id),{id:String(id),label:'@'+name,highlight:String(id)===String(userId)})
   }

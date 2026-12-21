@@ -195,8 +195,12 @@ def test_new_child_inherits_without_adjustments(environment):
 
 def test_filters_and_client_subtotals_cover_all_pages(environment):
     from models import Client
+    from project_client_manager import ProjectClientManagerChange
     db,(owner,_,_)=environment;root,child,third=setup(db,owner)
-    client=Client(id=uuid4(),client_name='甲测试公司',client_short_name='甲客户',client_manager='客户经理甲')
+    client=Client(id=uuid4(),client_name='甲测试公司',client_short_name='甲客户',client_manager='其他联系人')
+    owner.full_name='客户经理甲'
+    db.add(ProjectClientManagerChange(project_type='translation',project_id=root.id,revision=1,
+        new_manager_id=owner.id,new_manager_name=owner.full_name,reason='登记客户经理'))
     db.add(client);root.client_id=client.id;db.commit()
     write(db,owner,root,root,'0.5',billing_month='2026-11')
     data=finance.page(skip=0,limit=1,keyword=None,project_status=None,billing_month='2026-11',client='测试 甲',client_manager='经理 甲',db=db)
@@ -250,7 +254,7 @@ def test_order_number_month_includes_descendants_regardless_of_charge_month(envi
     assert finance.tree(loaded,'2026-10')['item']['totals']=={}
 
 
-def test_only_mine_uses_latest_manager_id_and_exact_legacy_name(environment):
+def test_only_mine_uses_registered_manager_id_not_same_name_contact(environment):
     from models import Client,TranslationProject
     from project_client_manager import ProjectClientManagerChange
     from annotation_progress_time import business_now
@@ -263,7 +267,9 @@ def test_only_mine_uses_latest_manager_id_and_exact_legacy_name(environment):
         db.add(ProjectClientManagerChange(project_type='translation',project_id=project.id,revision=1,new_manager_id=manager_id,new_manager_name=name,actor_user_id=owner.id,actor_name=owner.full_name,reason='隔离测试',changed_at=business_now()))
     db.commit()
     kwargs=dict(skip=0,limit=10,keyword=None,project_status=None,billing_month=None,client=None,client_manager=None,db=db,user=owner)
-    data=finance.page(**kwargs,only_mine=True)
-    assert {row['id'] for row in data['items']}=={str(projects[0].id),str(projects[2].id)}
-    assert data['total']==2 and sum(row['project_count'] for row in data['client_subtotals'])==2
+    data=finance.page(**kwargs,only_mine=True,manager_basis='project')
+    assert {row['id'] for row in data['items']}=={str(projects[2].id)}
+    assert data['total']==1 and sum(row['project_count'] for row in data['client_subtotals'])==1
+    # 两位项目登记经理各一单、并列主负责，按客户筛选仍可看该客户全部项目。
+    assert finance.page(**kwargs,only_mine=True,manager_basis='customer')['total']==4
     assert finance.page(**kwargs,only_mine=False)['total']==4

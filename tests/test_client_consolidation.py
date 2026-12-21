@@ -7,6 +7,7 @@ import pytest
 from sqlalchemy import event, insert, select
 
 from client_consolidation import router
+from client_contact_people import ClientContactPerson, names_for
 from client_consolidation_history import ClientConsolidationHistory
 from client_consolidation_projects import TYPES
 from customer_requirements import CustomerRequirement
@@ -24,9 +25,11 @@ def api(environment, monkeypatch):
     def client(code, **kwargs):
         return Client(id=uuid4(), client_code=code, client_name=code + '公司', client_short_name=code,
                       client_status='pending', **kwargs)
-    a, b, target = (client('A', remarks='甲', city='南京', client_manager='小陈', manager_contact='保密'),
+    a, b, target = (client('A', remarks='甲', city='南京', client_manager='旧姓名', manager_contact='保密'),
                     client('B', remarks='乙', city='杭州'), client('T', remarks='原文', city='广州'))
     db.add_all([a, b, target])
+    db.flush()
+    db.add(ClientContactPerson(client_id=a.id, contact_name='小陈', normalized_name='小陈'))
     db.commit()
     @event.listens_for(db, 'before_flush')
     def ids(session, *_):
@@ -88,7 +91,8 @@ def test_compare_multi_source_and_projects(api):
     save(http, data)
     db.expire_all()
     assert (a.remarks, b.remarks, target.remarks, target.city) == ('甲', '乙', '原文\n甲\n乙', '杭州')
-    assert target.client_manager == '小陈' and not target.manager_contact
+    assert target.client_manager is None and not target.manager_contact
+    assert names_for(db, target) == ['小陈']
     assert db.query(CustomerRequirement).filter_by(client_id=target.id).one().content == '原文要求'
     for m, pk in ids.items():
         table = TYPES[m][1].__table__

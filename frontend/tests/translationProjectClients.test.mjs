@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { getTranslationClientDetailItems } from '../src/utils/translationClientLabels.js'
 import { projectSubClientPayload } from '../src/utils/projectSubClientPayload.js'
+import { translationProjectDetailItems } from '../src/utils/translationProjectDetail.js'
 
 const pagePath = fileURLToPath(new URL('../src/views/project/translation/ProjectDetails.vue', import.meta.url))
 const page = readFileSync(pagePath, 'utf8')
@@ -65,7 +66,7 @@ const clientItems = [
   { key: 'clientShortName', label: '客户简称' },
   { key: 'clientCode', label: '客户编号' },
   { key: 'clientManager', label: '客户经理' },
-  { key: 'managerContact', label: '客户经理联系方式' },
+  { key: 'managerContact', label: '客户联系方式' },
   { key: 'subClientShortName', label: '子客户简称' },
   { key: 'sourceFileName', label: '项目名称', editable: true, maxlength: 255 },
 ]
@@ -81,9 +82,19 @@ test('存在子客户简称时，仅在详情中区分母客户，不修改字�
   const before = structuredClone(clientItems)
   const items = getTranslationClientDetailItems(clientItems, { subClientShortName: ' 分公司 ' })
   assert.deepEqual(items.map((item) => item.label), [
-    '母客户全称', '母客户简称', '母客户编号', '母客户经理', '母客户经理联系方式', '子客户简称', '项目名称',
+    '母客户全称', '母客户简称', '母客户编号', '客户经理', '母客户联系方式', '子客户简称', '项目名称',
   ])
   assert.deepEqual(items.map((item) => item.key), clientItems.map((item) => item.key))
   assert.deepEqual(items[6], clientItems[6])
   assert.deepEqual(clientItems, before)
+})
+
+test('笔译详情的客户经理独立于母客户、子客户及联系人', () => {
+  const row = { subClientShortName: '分公司', contactName: '客户联系人' }
+  const details = getTranslationClientDetailItems(translationProjectDetailItems, row)
+  const manager = details.find(item => item.key === 'clientManager')
+  assert.equal(manager.label, '客户经理')
+  assert.equal(manager.formatter(null, row), '未登记')
+  assert.equal(manager.formatter('项目登记经理', row), '项目登记经理')
+  assert.equal(details.find(item => item.key === 'contactName').label, '客户联系人')
 })

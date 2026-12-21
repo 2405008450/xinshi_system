@@ -697,7 +697,7 @@ def build_preview(
         project_name = _clean(values.get("source_file_name")) or "-"
     common = (
         ("项目类型", TYPE_LABELS[project_type]), ("订单号", order_no), ("项目名称", project_name),
-        ("客户简称", values.get("client_short_name")), ("客户经理联系方式", values.get("manager_contact")),
+        ("客户简称", values.get("client_short_name")), ("客户联系人联系方式", values.get("manager_contact")),
         ("客户单号/项目标识", values.get("customer_order_no")),
     )
     if project_type == 'translation':
@@ -720,7 +720,7 @@ def build_preview(
             if status=='candidates_provided':
                 status_text+=f"（{len(getattr(project,'interpreter_assignments',[]) or [])}人）" if project_id else ''
             common += (("项目状态",status_text),)
-    lines = [f"{label}：{_clean(value)}" for label, value in common if _clean(value) and not (project_type == 'translation' and label == '客户经理联系方式')]
+    lines = [f"{label}：{_clean(value)}" for label, value in common if _clean(value) and not (project_type == 'translation' and label == '客户联系人联系方式')]
     if project_type == 'translation' and _clean(values.get('remarks')):
         position = 1 if order_no else 0
         lines[position:position] = ['', '补充说明：', _clean(values['remarks']), '']

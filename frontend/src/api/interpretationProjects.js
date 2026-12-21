@@ -58,6 +58,17 @@ export const updateInterpretationProjectTextField = (id, field, value, expectedU
   }).then((res) => convertKeys(res, toCamelCase))
 )
 
+export const updateInterpretationClientManager = (id, data) => (
+  api.patch(`/projects/interpretation/${id}/client-manager`, {
+    client_manager_id: data.clientManagerId,
+    client_manager_change_reason: data.clientManagerChangeReason,
+    expected_updated_at: data.expectedUpdatedAt,
+  }).then((res) => {
+    invalidateOptionCache('source-projects:interpretation:')
+    return convertKeys(res, toCamelCase)
+  })
+)
+
 export const updateInterpretationProjectStatus = (id, data) => (
   api.patch(
     `/projects/interpretation/${id}/status`,

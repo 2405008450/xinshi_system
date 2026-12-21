@@ -73,6 +73,7 @@ export function paymentConfirmationForm(value,registration){
     paymentPlanVersion:value?.paymentPlanVersion??value?.payment_plan_version,
     paymentPlan:value?.paymentPlan===undefined&&value?.payment_plan===undefined
       ? undefined : normalizePaymentPlan(value.paymentPlan===undefined?value.payment_plan:value.paymentPlan),
+    ...(value?.incoming_status||value?.incomingStatus?{incomingStatus:value.incoming_status||value.incomingStatus}:{}),
     incomingMatched:Boolean(refund)||isIncomingMatched(value),
     ...(refund?{possibleDepositRefund:true,depositAmount:refund.depositAmount??refund.deposit_amount,priorReceived:refund.priorReceived??refund.prior_received}:{}),
     incomingReviews:Array.isArray(reviews)?reviews.map(review=>({

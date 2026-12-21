@@ -39,6 +39,95 @@ def setup_discussion(db,users):
     db.add_all([DiscussionMember(room_id=room.id,user_id=user.id,last_read_id=0,pinned=False,starred=False) for user in users[:2]]);db.commit();return room.id
 
 
+def test_department_group_excludes_other_departments_and_inactive_members(chat_env):
+    from models import AppUser
+    from discussion_chat_models import DiscussionMember
+    from chat_mention_recipients import resolve_mentions
+    db, users = chat_env
+    sender, other, outsider = users
+    sender.department = outsider.department = '客户部'
+    other.department = 'IT部'
+    room = setup_discussion(db, users)
+    people = [AppUser(id=uuid4(), username=f'dept-{index}', password_hash='disabled',
+                      department='客户部', is_active=index != 21, is_deleted=index == 22)
+              for index in range(23)]
+    db.add_all(people)
+    db.add_all([DiscussionMember(room_id=room, user_id=person.id, last_read_id=0, pinned=False, starred=False)
+                for person in people])
+    db.commit()
+    expected = {person.id for person in people[:21]}
+    selected = resolve_mentions(db, 'discussion', room, sender, mention_departments=['客户部'])
+    assert set(selected) == expected
+    mixed = resolve_mentions(db, 'discussion', room, sender, explicit=[people[0].id], mention_departments=['IT部','客户部'])
+    assert len(mixed) == 22 and set(mixed) == expected | {other.id}
+
+
+def test_discussion_department_delivery_and_recall_metadata(chat_env, monkeypatch):
+    import discussion_chat_service as service
+    from discussion_chat_models import DiscussionMember
+    from routers.discussion_chat import MessageCreate
+    from department_models import Department, DepartmentMember
+    from discussion_mentions import group
+    from models import AppNotification
+    db, users = chat_env
+    sender, receiver, outsider = users
+    monkeypatch.setattr('notification_ws.broadcast_to_users', lambda *args: None)
+    sender.department = receiver.department = outsider.department = '客户部'
+    extra = Department(id=uuid4(), name='兼任部门')
+    db.add(extra)
+    db.add(DepartmentMember(user_id=receiver.id, department_id=extra.id))
+    room = setup_discussion(db, users)
+    options = group(db, sender, room)
+    assert set(next(p for p in options['members'] if p['id'] == str(receiver.id))['mention_departments']) == {'客户部', '兼任部门'}
+    assert all(not p['mention_departments'] for p in options['invitable_users'])
+    payload = MessageCreate(content='@部门【客户部】 @部门【兼任部门】', mention_departments=['客户部','兼任部门'], client_message_id=uuid4())
+    sent = service.send(db, sender, room, payload)
+    assert [str(m['mentioned_user_id']) for m in sent['mentions']] == [str(receiver.id)]
+    assert not sent['metadata']['mention_all']
+    page = service.messages(db, receiver, room)
+    assert set(page['items'][0]['metadata']['mention_departments']) == {'客户部','兼任部门'}
+    assert page['items'][0]['content_json'] is None
+    assert db.get(DiscussionMember, (room, outsider.id)) is None
+    assert db.query(AppNotification).filter_by(notification_type='discussion_chat_mention').one().recipient_user_id == receiver.id
+
+
+@pytest.mark.parametrize('kind', ['direct','annotation','translation'])
+def test_department_send_never_invites_nonmember(chat_env, kind):
+    from models import TranslationProject, ChatProjectEnabled, ChatDirectConversation, ChatDirectMember
+    from annotation_models import AnnotationProject
+    from chat_access_service import MEMBERS
+    from schemas import AnnotationProjectChatMessageCreate
+    import direct_chat_service, annotation_chat_service, project_chat_crud
+    db, (sender, receiver, outsider) = chat_env
+    sender.department = receiver.department = outsider.department = '客户部'
+    if kind == 'direct':
+        row = ChatDirectConversation(id=uuid4(), user_low_id=min(sender.id, receiver.id), user_high_id=max(sender.id, receiver.id))
+        model, column = ChatDirectMember, ChatDirectMember.conversation_id
+    else:
+        project = AnnotationProject if kind == 'annotation' else TranslationProject
+        row = project(id=uuid4(), order_no='TEST-DEPT', project_name='部门提及')
+        model, column = MEMBERS[kind]
+    db.add(row)
+    db.flush()
+    if kind == 'translation':
+        db.add(ChatProjectEnabled(id=uuid4(), project_id=row.id, enabled=True))
+    db.add_all([model(**{column.key:row.id,'user_id':person.id,'last_read_sequence':0}) for person in (sender,receiver)])
+    db.commit()
+    def send():
+        data = dict(content='@部门【客户部】', mention_departments=['客户部'], client_message_id=uuid4())
+        if kind == 'translation':
+            return project_chat_crud.create_project_chat_message(db,row.id,sender,**data)
+        service = direct_chat_service if kind == 'direct' else annotation_chat_service
+        return service.send_message(db,row.id,sender,AnnotationProjectChatMessageCreate(**data))
+    assert [m.mentioned_user_id for m in send().mentions] == [receiver.id]
+    assert db.get(model, (row.id, outsider.id)) is None
+    if kind != 'direct':
+        db.delete(db.get(model,(row.id,receiver.id)))
+        db.commit()
+        assert not send().mentions
+        assert db.get(model,(row.id,receiver.id)) is None
+
+
 def test_discussion_view_clears_red_but_keeps_last_message_mention_label(chat_env,monkeypatch):
     db,users=chat_env
     import discussion_chat_service as service

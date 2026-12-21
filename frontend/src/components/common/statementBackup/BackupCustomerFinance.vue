@@ -373,9 +373,6 @@
             :match-orders="settlementChild ? [] : paymentMatchOrders(editor)"
             :match-label="isSplitSource(editor) ? '匹配原单及拆页子单金额' : '匹配子订单金额'"
             prefix="paymentConfirmation"
-            :can-confirm="canManageHr() && !localTarget && !!editor.paymentVersion"
-            :confirm-disabled="editorDirty || saving || documentReviewOutstanding"
-            @confirm-payment="confirmPayment"
           >
             <template #actions><el-button :disabled="!editor.rootId||saving" @click="openLinkedPayment">打开发票、查账与追账</el-button></template>
             <template v-if="!editor.rootId" #footer><CollapsibleHint><p class="finance-help">保存项目后可打开完整付款情况。</p></CollapsibleHint></template>
@@ -458,9 +455,6 @@
             :match-orders="paymentSummary.orders"
             match-label="匹配各订单金额"
             prefix="paymentConfirmation"
-            :can-confirm="canManageHr() && !localTarget && !!editor.paymentVersion"
-            :confirm-disabled="editorDirty || saving || documentReviewOutstanding"
-            @confirm-payment="confirmPayment"
           >
             <template #actions><el-button :disabled="!editor.rootId||saving" @click="openLinkedPayment">打开发票、查账与追账</el-button></template>
           </PaymentRegistrationFields>
@@ -539,9 +533,9 @@ import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import ProjectListRowActions from '@/components/common/ProjectListRowActions.vue'
 import SubOrderStructureDialog from '@/views/project/translation/components/SubOrderStructureDialog.vue'
-import { customerFinanceSort, getCustomerTranslationRates, getCustomerFinanceProject, getCustomerFinancePage, getFinancePaymentSummary, saveCustomerFinanceProject, confirmProjectPayment, setProjectStatementRequired, saveSpecialSettlement } from '@/api/translationCustomerFinance'
+import { customerFinanceSort, getCustomerTranslationRates, getCustomerFinanceProject, getCustomerFinancePage, getFinancePaymentSummary, saveCustomerFinanceProject, setProjectStatementRequired, saveSpecialSettlement } from '@/api/translationCustomerFinance'
 import { getProjectStatusLabel, getProjectStatusOptions } from '@/utils/projectStatus'
-import { canManageHr, hasPermission } from '@/utils/permission'
+import { hasPermission } from '@/utils/permission'
 import { getLocalizedErrorMessage } from '@/utils/errorMessages'
 import { useTableColumns } from '@/composables/useTableColumns'
 import OrderedTableColumns from '@/components/common/OrderedTableColumns.vue'
@@ -1976,19 +1970,6 @@ function onPaymentSaved(result){
     }
   }
   if(!props.editorOnly)void load()
-}
-async function confirmPayment(paymentId){
-  const {rootId,paymentVersion,fixedPricingFrom}=editor.value
-  if(!canManageHr()||!rootId||!paymentVersion||fixedPricingFrom||localTarget.value||saving.value||editorDirty.value)return
-  if(documentReviewOutstanding.value)return ElMessage.warning('请先核对各级子订单的单据需求和计费口径并保存')
-  saving.value=true;saveError.value=''
-  try{
-    const result=await confirmProjectPayment(rootId,{version:paymentVersion,payment_id:paymentId})
-    await onLinkedPaymentSaved(result)
-    notifyPaymentChanged(rootId,result.confirmation,financePaymentSource)
-    ElMessage.success('付款已确认')
-  }catch(e){saveError.value=getLocalizedErrorMessage(e,'付款确认失败')}
-  finally{saving.value=false}
 }
 function onPaymentChanged(event){
   if(!event.detail?.projectId||[financePaymentSource,`${financePaymentSource}-management`,`${financePaymentSource}-linked`].includes(event.detail.source))return

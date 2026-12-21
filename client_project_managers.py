@@ -4,10 +4,11 @@ from collections import defaultdict
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, inspect, or_, select
 
 from annotation_models import AnnotationProject
 from annotation_progress_time import business_datetime
+from client_account_manager import ClientAccountManager
 from interpretation_models import InterpretationProject
 from models import AppUser, Consultation, SubClient, TranslationProject
 from project_client_manager import ProjectClientManagerChange
@@ -35,6 +36,45 @@ def client_rows(db, model, client_ids, *columns):
 
 def matching_clients(row, client_ids):
     return {row.client_id, row.parent_client_id} & client_ids
+
+
+def consultation_manager_rows(db, client_ids=None, *, active_only=False):
+    """按咨询时间稳定排序。列表允许查看历史经办人，自动指派只选启用账号。"""
+    name = func.coalesce(func.nullif(func.trim(AppUser.full_name), ''), AppUser.username)
+    query = db.query(
+        Consultation.client_id, SubClient.parent_client_id, Consultation.sub_client_id,
+        Consultation.customer_service_id, name.label('manager_name'), Consultation.consultation_code,
+        AppUser.is_active, AppUser.is_deleted,
+    ).select_from(Consultation).outerjoin(
+        SubClient, SubClient.id == Consultation.sub_client_id,
+    ).join(AppUser, AppUser.id == Consultation.customer_service_id).filter(func.trim(name) != '')
+    if client_ids is not None:
+        query = query.filter(or_(Consultation.client_id.in_(client_ids), SubClient.parent_client_id.in_(client_ids)))
+    if active_only:
+        query = query.filter(AppUser.is_active.is_(True), AppUser.is_deleted.is_(False))
+    return query.order_by(
+        func.coalesce(Consultation.consultation_time, Consultation.created_at).asc().nulls_last(),
+        Consultation.created_at.asc().nulls_last(), Consultation.id,
+    )
+
+
+def account_manager_rows(db, client_ids=None, *, active_only=False):
+    """仅使用已独立核实的员工 ID，不从联系人姓名实时推断。"""
+    record = ClientAccountManager
+    if not inspect(db.connection()).has_table(record.__tablename__):
+        return ()
+    query = db.query(
+        record.client_id, SubClient.parent_client_id, record.sub_client_id, record.manager_id,
+        func.coalesce(func.nullif(func.trim(AppUser.full_name), ''), AppUser.username).label('manager_name'),
+        record.source,
+    ).select_from(record).outerjoin(
+        SubClient, SubClient.id == record.sub_client_id,
+    ).join(AppUser, AppUser.id == record.manager_id)
+    if client_ids is not None:
+        query = query.filter(or_(record.client_id.in_(client_ids), SubClient.parent_client_id.in_(client_ids)))
+    if active_only:
+        query = query.filter(AppUser.is_active.is_(True), AppUser.is_deleted.is_(False))
+    return query.order_by(record.created_at, record.id)
 
 
 def project_rows(db, module, model, client_ids, *, manager_key=None):
@@ -75,20 +115,19 @@ def attach_client_project_managers(db, clients, *, read_consultations, read_proj
 
     managers = defaultdict(dict)
     if read_consultations:
-        name = func.coalesce(func.nullif(AppUser.full_name, ''), AppUser.username)
-        consultations = client_rows(
-            db, Consultation, client_ids, Consultation.customer_service_id, name.label('manager_name'),
-        ).join(AppUser, AppUser.id == Consultation.customer_service_id).filter(
-            func.trim(name) != '',
-        ).order_by(
-            func.coalesce(Consultation.consultation_time, Consultation.created_at).asc().nulls_last(),
-            Consultation.created_at.asc().nulls_last(), Consultation.id,
-        )
-        for row in consultations:
+        seen = set()
+        for row in consultation_manager_rows(db, client_ids):
             manager = manager_identity(row.customer_service_id, row.manager_name)
             for client_id in matching_clients(row, client_ids):
-                if not managers[client_id]:
-                    managers[client_id][manager['key']] = manager
+                # 保留首位历史经办人，并列出母客户和各子客户可用于补空的首位有效经理。
+                scopes = {(client_id, None)}
+                if row.sub_client_id:
+                    scopes.add((client_id, row.sub_client_id))
+                first_active = row.is_active and not row.is_deleted and not scopes.issubset(seen)
+                if not managers[client_id] or first_active:
+                    managers[client_id].setdefault(manager['key'], manager)
+                if first_active:
+                    seen.update(scopes)
 
     if read_projects:
         projects = [
@@ -103,6 +142,12 @@ def attach_client_project_managers(db, clients, *, read_consultations, read_proj
             manager = manager_identity(row.manager_id, row.manager_name)
             for client_id in matching_clients(row, client_ids):
                 managers[client_id].setdefault(manager['key'], manager)
+
+        for row in account_manager_rows(db, client_ids):
+            manager = manager_identity(row.manager_id, row.manager_name)
+            for client_id in matching_clients(row, client_ids):
+                entry = managers[client_id].setdefault(manager['key'], manager)
+                entry['account_source'] = row.source
 
     for client in clients:
         client.project_managers = list(managers[client.id].values())

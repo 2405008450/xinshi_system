@@ -66,14 +66,3 @@ def numbered_payment_history(project_id:UUID,number:str,db=Depends(get_db),
     if entry is None:
         raise HTTPException(404,'结算编号不存在')
     return settlement_numbers.history(db,project_id,entry)
-
-
-@router.post('/{project_id}/confirm')
-def confirm(project_id:UUID,payload:payments.PaymentConfirm,db=Depends(get_db),actor=Depends(require_any_permission('projects:read','finance:read','projects:write','finance:write'))):
-    try:
-        result=payments.confirm(db,project(db,project_id,True),payload,actor)
-        db.commit()
-        return result
-    except Exception:
-        db.rollback()
-        raise

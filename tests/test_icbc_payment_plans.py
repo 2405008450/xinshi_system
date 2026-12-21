@@ -25,6 +25,34 @@ def full(amount='500', **kwargs):
     return dict(confirmation={**data, **kwargs}, payments=[])
 
 
+def test_payment_status_without_receipts_and_after_link(context, monkeypatch):
+    import incoming_payments
+    from finance_payment_screenshots import payment_status
+    _, db, clients, _, actor = context
+    first, second = [project(db, clients[0], str(n), fixed=True) for n in range(2)]
+    independent(db, actor, first, second)
+    paid(db, actor, first, [
+        dict(stage_type='deposit', actual_amount=100, payment_method=ACCOUNT, payment_timing=dict(date=DAY)),
+        dict(stage_type='mid', actual_amount=50, payment_method=ACCOUNT, payment_timing=dict(date=DAY))])
+    units = incoming_payments.candidates(db, actor, clients[0].id, summary=True)
+    monkeypatch.setattr(incoming_payments,'candidates',lambda *args,**kwargs: units)
+    rows = payment_status(db, actor)
+    assert {r['orderNo'] for r in rows if r['status']=='未登记付款'} == {second.order_no}
+    assert sorted(r['amount'] for r in rows if r['status']=='已人工登记（待进账核对）') == ['100.00','50.00']
+    deposit = next(p for p in payment_plans(db,units) if p['stage']=='deposit')
+    monkeypatch.setattr(incoming_payments,'records',lambda db: [
+        dict(target=deposit['unit'],registered_link={'payment_id':deposit['payment_id']})])
+    assert [r['amount'] for r in payment_status(db,actor) if r.get('amount')] == ['50.00']
+
+
+def test_incomplete_receipt_visible_only_in_payment_status():
+    from icbc_payment_plans import _entries
+    registration = full(payment_account='', payment_timing=None)
+    assert not list(_entries({},'source',registration))
+    row, = _entries({},'source',registration,include_incomplete=True)
+    assert row['amount']=='500.00' and 'start_date' not in row
+
+
 def test_translation_payment_sources_and_numbered_details(context):
     import incoming_payments
     from translation_payment_confirmation import PaymentConfirmationWrite

@@ -117,15 +117,11 @@
           <template v-else><ClickableColumnHeader v-if="column.clickHint" :label="column.label" :hint="column.clickHint" /><span v-else>{{ column.label }}</span></template>
         </template>
         <template #default="{ row }">
-          <CustomerSpecialistSelect
-            v-if="column.key === 'currentClientManager' && canWrite && !deleteMode"
-            :model-value="row.currentClientManager || ''"
-            :options="customerSpecialists"
-            :loading="customerSpecialistsLoading"
-            size="small"
-            :save-field="value => saveCurrentClientManager(row, value)"
-            @conflict="fetchData"
-            @click.stop
+          <ProjectClientManagerCell
+            v-if="column.key === 'currentClientManager'"
+            :row="row" project-type="interpretation"
+            :editable="canWrite && !deleteMode"
+            @saved="updated => onManagerSaved(row, updated)"
           />
           <el-button
             v-else-if="column.key === 'projectStatus'"
@@ -167,7 +163,6 @@
             <el-button v-if="canWrite && !deleteMode" type="primary" link class="business-clickable-cell" @click.stop="handleEdit(row, false, 'interpreters')">{{ assignedInterpreterNames(row) }}</el-button>
             <span v-else>{{ assignedInterpreterNames(row) }}</span>
           </template>
-          <ProjectClientManagerHistory v-else-if="column.key === 'currentClientManager'" project-type="interpretation" :project-id="row.id" :label="row.currentClientManager || '未分配'" />
           <el-button v-else-if="column.key === 'projectName'" type="primary" link class="project-name-ellipsis" :title="textValue(row.projectName)" @click.stop="openProgress(row)">{{ textValue(row.projectName) }}</el-button>
           <span v-else>{{ tableCellText(row, column.key) }}</span>
         </template>
@@ -454,9 +449,7 @@
             <el-row :gutter="16">
               <el-col :xs="24" :md="12"><el-form-item label="客户预算"><el-input v-model="form.customerBudget" placeholder="可填写金额、计价单位及差旅说明" /></el-form-item></el-col>
               <el-col :xs="24" :md="12">
-                <el-form-item label="现客户经理" prop="currentClientManager">
-                  <CustomerSpecialistSelect v-model="form.currentClientManager" :options="customerSpecialists" :loading="customerSpecialistsLoading" />
-                </el-form-item>
+                <ProjectClientManagerField v-model="form.clientManagerId" v-model:reason="form.clientManagerChangeReason" :baseline-id="clientManagerBaseline" :baseline-name="form.currentClientManager || (form.id ? '未登记' : '')" :project-id="form.id" project-type="interpretation" />
               </el-col>
             </el-row>
             <el-form-item v-if="form.id&&form.projectStatus!==projectStatusBaseline" label="状态变更原因" prop="statusChangeReason" :rules="[{required:true,message:'请填写状态变更原因',trigger:'blur'}]"><el-input v-model="form.statusChangeReason" type="textarea" :rows="2" maxlength="10000" placeholder="填写原因，随本次状态通知发送" /></el-form-item>
@@ -465,7 +458,6 @@
                 :project="financeProject" :can-write="canWrite" defer-save />
             </el-form-item>
 
-            <ProjectClientManagerField v-model="form.clientManagerId" v-model:reason="form.clientManagerChangeReason" :baseline-id="clientManagerBaseline" :baseline-name="form.currentClientManager" :project-id="form.id" project-type="interpretation" />
             <el-row :gutter="16">
               <el-col :xs="24" :md="8"><el-form-item label="客户编号"><ReadonlyField :model-value="form.clientCode" :source="form.clientId ? 'auto' : 'editable'" :placeholder="form.clientId ? '选择客户后自动带出' : '新客户不填则自动生成'" @update:model-value="form.clientCode = $event" /></el-form-item></el-col>
               <el-col :xs="24" :md="8"><el-form-item label="客户领域"><ReadonlyField :model-value="form.clientDomain" source="auto" placeholder="选择客户后自动带出" /></el-form-item></el-col>
@@ -649,7 +641,7 @@ import ClientNameGuidance from '@/components/common/ClientNameGuidance.vue'
 import {useProjectStatusSync} from '@/composables/useProjectStatusSync'
 import ProjectClientManagerField from '@/components/common/ProjectClientManagerField.vue'
 import {projectClientManagerPayload} from '@/utils/projectClientManagerPayload'
-import ProjectClientManagerHistory from '@/components/common/ProjectClientManagerHistory.vue'
+import ProjectClientManagerCell from '@/components/common/ProjectClientManagerCell.vue'
 const clientManagerBaseline = ref(localStorage.getItem('user_id') || '')
 const projectStatusBaseline=ref('initial_follow_up')
 import OrderedTableColumns from '@/components/common/OrderedTableColumns.vue'
@@ -696,9 +688,6 @@ import TableColumnSettings from '@/components/common/TableColumnSettings.vue'
 import BusinessMailComposer from '@/components/common/BusinessMailComposer.vue'
 import InternalProjectRolesForm from '@/components/common/InternalProjectRolesForm.vue'
 import ReadonlyField from '@/components/common/ReadonlyField.vue'
-import CustomerSpecialistSelect from '@/components/common/CustomerSpecialistSelect.vue'
-import { getProjectRoleCandidatesAPI } from '@/api/workflow'
-import InlineTextField from '@/components/common/InlineTextField.vue'
 import InterpretationDirectionEditor from './components/InterpretationDirectionEditor.vue'
 import { useDialogFieldSearch } from '@/composables/useDialogFieldSearch'
 import { useBatchDelete } from '@/composables/useBatchDelete'
@@ -718,8 +707,6 @@ import { countActiveFilters, createFilterModel, isBlankFilter, resetFilterModel,
 import { groupProjectProgressRows } from '@/utils/annotationProgress'
 
 const canWrite = hasPermission('projects:write')
-const customerSpecialists = ref([])
-const customerSpecialistsLoading = ref(false)
 const {pendingReportId,requireReport,afterReportSaved,completeReport}=useProjectCreationReport('interpretation')
 const mailComposerVisible = ref(false)
 function openSavedProjectMail() {
@@ -863,13 +850,13 @@ const tableColumns = [
   { key: 'projectName', label: '项目名称', minWidth: PROJECT_LIST_COLUMN_WIDTHS.projectName },
   { key: 'projectTypes', label: '项目子类型', width: 130 },
   { key: 'taskDescription', label: '工作内容', minWidth: PROJECT_LIST_COLUMN_WIDTHS.longText },
-  { key: 'currentClientManager', label: '现客户经理', width: 116 },
+  { key: 'currentClientManager', label: '客户经理', width: 116, clickHint: '查看调整记录，有编辑权限时可调整本项目的客户经理' },
   { key: 'projectStatus', label: '项目状态', width: PROJECT_LIST_COLUMN_WIDTHS.projectStatus },
   { key: 'clientShortName', label: '客户简称', width: PROJECT_LIST_COLUMN_WIDTHS.clientNamePath, clickHint: '点击客户简称查看关联信息' },
   { key: 'clientCode', label: '客户编号', width: 96 },
   { key: 'clientFullName', label: '客户全称', minWidth: 150 },
   { key: 'clientDomain', label: '客户领域', width: 110 },
-  { key: 'managerContact', label: '客户经理联系方式', width: 140 },
+  { key: 'managerContact', label: '客户联系方式', width: 140 },
   { key: 'subClientContact', label: '子客户/联系人', width: 120 },
   { key: 'customerOrderNo', label: '客户单号/项目标识', width: 135 },
   { key: 'timeRanges', label: '项目时间', minWidth: 180 },
@@ -945,7 +932,7 @@ const interpretationFilterFields = [
   { key: 'clientCode', label: '客户编号', type: 'text' },
   { key: 'clientFullName', label: '客户全称', type: 'text' },
   { key: 'clientDomain', label: '客户领域', type: 'text' },
-  { key: 'managerContact', label: '经理联系方式', type: 'text' },
+  { key: 'managerContact', label: '客户联系方式', type: 'text' },
   { key: 'contactName', label: '联系人', type: 'text' },
   { key: 'customerOrderNo', label: '客户单号', type: 'text' },
   { key: 'scheduledDateRange', apiKey: 'scheduled_date', label: '预定日期', type: 'date-range', wide: true },
@@ -1160,12 +1147,7 @@ const resetSearch = () => { searchForm.keyword = ''; resetFilterModel(searchForm
 const clearAdvanced = () => { resetFilterModel(searchForm, interpretationAdvancedFilterFields); handleSearch() }
 
 const loadReferenceData = async () => {
-  customerSpecialistsLoading.value = true
   await Promise.allSettled([
-    getProjectRoleCandidatesAPI('customer_specialist')
-      .then(rows => { customerSpecialists.value = Array.isArray(rows) ? rows : [] })
-      .catch(() => ElMessage.error('加载客户专员失败，请刷新后重试'))
-      .finally(() => { customerSpecialistsLoading.value = false }),
     clientApi.getClients({ skip: 0, limit: 500, frequent_first: true })
       .then(rows => { clients.value = Array.isArray(rows) ? rows : [] }),
     projectApi.getInterpretationLanguages({ include_inactive: true })
@@ -1204,12 +1186,10 @@ const saveDetailTextField = async (row, field, value) => {
   if (Object.values(buildFilters()).some(Boolean)) void fetchData()
   return updated
 }
-const saveCurrentClientManager = async (row, value) => {
-  await saveDetailTextField(row, 'currentClientManager', value)
-  // 同一客户可能在当前列表出现多次，重新读取列表及关联详情。
-  Object.keys(detailCache).forEach(id => { delete detailCache[id] })
-  await loadReferenceData()
-  await fetchData()
+const onManagerSaved = (row, updated) => {
+  Object.assign(row, updated)
+  detailCache[row.id] = updated
+  if (Object.values(buildFilters()).some(Boolean)) void fetchData()
 }
 const projectRowClass = ({ row }) => String(row.id) === highlightedProjectId.value ? 'workbench-target-row' : ''
 const focusRouteProject = async (editorReady = Promise.resolve()) => {
@@ -1460,8 +1440,6 @@ const buildPayload = () => {
     clientName: form.clientFullName?.trim() || null,
     clientShortName: form.clientShortName?.trim() || null,
     clientCode: form.clientCode?.trim() || null,
-    currentClientManager: form.currentClientManager?.trim() || null,
-    managerContact: form.managerContact?.trim() || null,
     contactName: form.contactName?.trim() || null,
     customerOrderNo: form.customerOrderNo?.trim() || null,
     projectStatus: form.projectStatus,
@@ -1592,7 +1570,7 @@ const handleSubmit = async (sendAfterSave = false, emergency = false, sendChat =
       ? await projectApi.updateInterpretationProject(form.id, payload)
       : await projectApi.createInterpretationProject({...payload,project_date_window_order_no:form.orderNo}, projectCreateIdempotencyKey.value)
     if (wasNew) requireReport(saved)
-    // 客户经理写回客户档案后，其他项目的缓存也需要失效。
+    // 完整编辑可能同时更新联系人详情。
     Object.keys(detailCache).forEach(id => { delete detailCache[id] })
     if (saved?.id) detailCache[saved.id] = saved
     ElMessage.success(form.id ? '口译项目已更新' : '口译项目已创建')

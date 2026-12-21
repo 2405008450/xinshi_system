@@ -1,4 +1,6 @@
 export const reviewHints={
+  '星号户名待确认':'户名含星号，可见字符与客户名称一致。请对照付款凭证核实完整户名及订单。',
+  '已有付款登记待核实':'请点击人工匹配中的“查已有付款登记”，核实账户、日期、金额和订单。若同时存在同额应收，请确认归属后再操作，避免重复登记。',
   '同金额多个结算单元':'同一笔金额对应多个应收项目。例如到账 1,000 元，两张对账单各待收 1,000 元。请查付款附言、订单号和账期，核对系统已选项目，避免重复登记。',
   '仅金额匹配':'付款户名未能确认客户，但存在同额应收。例如个人代公司支付 2,380 元。请向客户核实代付关系和订单号，不能仅凭金额相同确认归属。',
   '近似匹配':'户名或候选项目相近，仍需核实。例如“天华科技”和“大华科技”仅一字之差。请核对正式全称、付款账号及订单，避免记到相似客户名下。',
@@ -21,4 +23,36 @@ export function reviewKind(row,amountCount=0){
   if(row.payer_review)return '户名识别不一致'
   if(amountCount&&(!row.review_kind||row.review_kind==='未匹配客户'))return '仅金额匹配'
   return row.review_kind||row.match_status
+}
+
+
+export const registrationState='人工登记后系统核对'
+const pending='已系统自动匹配但存疑'
+export const stateChildren={
+  '需人工核对':[...Object.keys(reviewHints),'其他情况'],
+  '人工已核对':['人工关联已有付款','人工匹配应收项目'],
+  [registrationState]:['系统已成功核对',pending,'需人工核对','人工已核对']
+}
+export const childKey=(parent,child)=>parent+' / '+child
+export function registrationResult(row,status){
+  if(row.archived_override||row.excluded||row.recheck_conflict)return ''
+  if(row.registered_link && row.target)return status
+  return row.registration_checked&&!row.target?'需人工核对':''
+}
+export function reviewStateKeys(row,status,kind){
+  const keys=new Set([status])
+  if(status==='需人工核对'||status===pending){
+    keys.add('需人工核对')
+    const reason=row.mask_priority?'星号户名待确认':row.reason?.includes('整百金额')?'整百金额':
+      row.registration_checked&&!row.target?'已有付款登记待核实':reviewHints[kind]?kind:'其他情况'
+    keys.add(childKey('需人工核对',reason))
+  }
+  if(status==='人工已核对')keys.add(childKey(status,row.registered_link?'人工关联已有付款':'人工匹配应收项目'))
+  const result=registrationResult(row,status)
+  if(result&&(row.registration_checked||status!=='人工已核对'||row.history?.some(h=>h.registration_checked||
+      (h.registered_link&&!h.reviewer&&!h.resolution?.includes('人工核对'))))){
+    keys.add(registrationState)
+    keys.add(childKey(registrationState,result))
+  }
+  return keys
 }

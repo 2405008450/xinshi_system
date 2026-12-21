@@ -3839,3 +3839,23 @@ id UUID 主键，account 收款账户代码，draft_key 在编时等于账户代
 
 id 为 UUID 主键。project_id、candidate_id 关联招聘子订单及独立人选，candidate_id 与 month（YYYY-MM）唯一。order_no、project_name、candidate_name、currency、amount 为申请时快照，due 是付款期限。requester_id、requester、requested_at 记录申请账号、姓名及时间。paid_by、payer、paid_at 记录付款登记账号、姓名和时间，paid_at 为空表示未付。proof 为付款截图引用，revision 用于并发控制，history 保留修改前快照。时间使用带时区时间戳，业务显示为 UTC+8。
 客户薪资在 project_customer_finance_history.after._ledger.rates[].dispatch_salary，人选月薪公式在 recruitment_candidate_salary.history[].after.dispatch_salary，包含 mode、rate、quantity、overtime，月薪含加班费写入 monthly_salary。
+
+### client_account_manager（客户档案已核实的历史客户经理）
+
+保存经核实的客户或子客户与员工账号关联。客户列表按员工账号合并新咨询、项目和本表的经理信息。登记本表不会改写咨询经理、项目登记经理或人工指定的主负责人。系统不根据联系人姓名或旧字段实时推测员工身份。
+
+主负责人沿用人工指定、项目统计和子客户汇入规则。仍为空时，取最早一条关联了启用且未删除员工账号的新咨询的 customer_service_id，按咨询时间（空时取创建时间）、创建时间和咨询 ID 排序。仍为空才取本表中有效的员工账号。子客户只用自身关联的咨询和已核实经理，在母客户计算前完成汇入。以上自动归属不生成项目登记记录和人工调整记录。
+
+| 字段 | 类型及约束 | 含义 |
+| --- | --- | --- |
+| id | UUID 主键 | 关联记录编号 |
+| client_id | UUID，可空，外键 client.id | 母客户编号 |
+| sub_client_id | UUID，可空，外键 sub_client.id | 子客户编号 |
+| manager_id | UUID，必填，外键 app_user.id | 已核实的客户经理账号，建有独立索引 |
+| source | VARCHAR(20)，必填 | legacy_name 表示档案旧姓名，contact 表示原联系人记录 |
+| source_name | VARCHAR(255)，非空白 | 核实时的原始姓名 |
+| source_contact_id | UUID，可空 | 原联系人编号，保留核对依据，不设外键 |
+| reason | VARCHAR(500)，非空白 | 确认关联的依据 |
+| created_at | TIMESTAMPTZ，必填 | 关联创建时间，由业务时钟生成，按 UTC+8 展示 |
+
+client_id 与 sub_client_id 必须且只能填写一项。每个档案与同一员工只关联一次，由 (client_id, manager_id) 和 (sub_client_id, manager_id) 两个唯一约束保证。删除档案时级联清理该档案的关联。单独执行 tools/apply_client_account_manager_migration.py 可重复创建此表及其约束和索引，脚本不导入业务数据。

@@ -24,6 +24,7 @@ test('讨论群、会话和项目沟通的 @ 列表均为离线人员传入班�
       assert.equal(props['work-status'], status, path)
       assert.equal(candidate({ id: '__all__', all: true }).type, Comment, path)
       assert.equal(candidate({ id: '__managers__', managerGroup: true }).type, Comment, path)
+      assert.equal(candidate({ id: '__department__IT部', departmentGroup: true }).type, Comment, path)
     }
   }
 })

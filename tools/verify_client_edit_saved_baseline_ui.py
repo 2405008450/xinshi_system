@@ -39,12 +39,25 @@ with sync_playwright() as p:
     dialog.locator('.el-dialog__footer').get_by_role('button', name='确定', exact=True).click()
     expect(dialog).not_to_be_visible()
     saved = ctx['updates'][-1]
-    assert saved['contact_names'] == [n for n in names if n != 'Whitney'], saved['contact_names']
-    assert [p['name'] for p in saved['contact_people']] == saved['contact_names']
+    assert [p['name'] for p in saved['contact_people']] == [n for n in names if n != 'Whitney']
+    assert 'client_manager' not in saved
     # Reopening starts from the server response again, regardless of stored drafts.
     page.reload()
     contacts = page.locator('.client-form-dialog:visible details.contact-names-editor')
     contacts.locator(':scope > summary').click()
     expect(contacts.locator('.contact-person-card')).to_have_count(8)
     print('PASS: saved 8 contacts override old 4-contact drafts; intentional deletion saves 7; reopen reads saved API data')
+    client.update(contact_names=[],contact_people=[],manager_contact='原有联系方式',
+                  client_manager='历史员工',unverified_legacy_name='历史员工')
+    page.reload()
+    dialog = page.locator('.client-form-dialog:visible')
+    contacts = dialog.locator('details.contact-names-editor')
+    contacts.locator(':scope > summary').click()
+    expect(contacts).to_contain_text('历史姓名「历史员工」身份待核实')
+    expect(contacts.get_by_role('textbox', name='客户联系人1', exact=True)).to_have_value('')
+    dialog.locator('.el-dialog__footer').get_by_role('button', name='确定', exact=True).click()
+    expect(dialog).not_to_be_visible()
+    assert len(ctx['updates']) == 2
+    assert not {'contact_names','contact_people','manager_contact','client_manager','unverified_legacy_name'}.intersection(ctx['updates'][-1])
+    print('PASS: historical names are displayed for verification only; untouched contact fields are not sent')
     browser.close()

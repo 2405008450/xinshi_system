@@ -81,7 +81,8 @@
       </el-alert>
       <div class="invoice-batch-toolbar" v-if="canWrite">
         <el-button type="primary" :disabled="!canIssue||loading||selected.size>100" @click="sendSelected">开票需求</el-button>
-        <el-button :disabled="!canAdjust||loading||selected.size>100" @click="sendAdjustment">作废与红冲</el-button>
+        <el-button :loading="openingAdjustment" @click="sendAdjustment">作废与红冲</el-button>
+        <span v-if="adjustmentHint" class="invoice-selection-warning" role="status">{{adjustmentHint}}</span>
         <span>已选 {{selected.size}} 个结算单元</span>
         <span v-if="selected.size>100" class="invoice-selection-warning">一次最多处理 100 个结算单元</span>
         <template v-if="multi">
@@ -187,6 +188,7 @@
 </template>
 <script setup>
 import { matchesStatementInvoiceUnit } from '../../utils/statementInvoiceScope.js'
+import {ElMessage} from 'element-plus'
 import FinancePageSplitHint from './FinancePageSplitHint.vue'
 import {computed,defineAsyncComponent,nextTick,onBeforeUnmount,reactive,ref,watch} from 'vue'
 import api from '@/api'
@@ -301,10 +303,35 @@ const allPageSelected=computed(()=>eligible.value.length>0&&eligible.value.every
 const somePageSelected=computed(()=>eligible.value.some(row=>selected.value.has(row.id)))
 function selectRow(row,value){if(!value)selected.value.delete(row.id);else if(selectable(row))selected.value.add(row.id)}
 function selectPage(value){if(!value||canSelectPage.value)for(const row of eligible.value)selectRow(row,value)}
-const canAdjust=computed(()=>selection.value.length>0&&selection.value.every(issued))
+const openingAdjustment=ref(false)
+const adjustmentHint=computed(()=>{
+  if(loading.value)return '发票正在加载'
+  if(!selection.value.length)return '作废或红冲前，请先勾选已开票或部分开票的结算单元'
+  if(selected.value.size>100)return '一次最多处理 100 个结算单元'
+  if(uploading.value||saving.value)return '发票正在上传或保存，请稍候'
+  const pending=selection.value.find(row=>row.unit.unit_invoice?.pending_adjustment)
+  if(pending){
+    const invoice=pending.unit.unit_invoice
+    const events=(invoice.events||[]).filter(e=>e.request_id===invoice.pending_adjustment)
+    const received=events.find(e=>e.kind==='adjustment_received')
+    const request=events.find(e=>e.kind==='red_requested'||e.kind==='void_requested')
+    const label=request?.kind==='red_requested'?'红冲':request?.kind==='void_requested'?'作废':'作废或红冲'
+    return [pending.unit.ledger_label,'已有'+label+'需求',request?.request_number,
+      received?received.name+'已接收，待完成':'等待开票人接收','请查看发票流程，勿重复发起'].filter(Boolean).join(' · ')
+  }
+  if(!selection.value.every(issued))return '所选项目含未开票或已作废、已红冲的发票，请重新勾选'
+  return ''
+})
 async function sendAdjustment(){
-  if(!canAdjust.value||!await confirmClose())return
-  adjustmentRefs.value=selection.value.map(row=>invoiceRef(row,multi.value))
+  if(openingAdjustment.value)return
+  if(adjustmentHint.value){ElMessage.warning(adjustmentHint.value);return}
+  openingAdjustment.value=true
+  try{
+    if(!await confirmClose()){ElMessage.warning(error.value||'发票变更尚未保存，请先完成保存');return}
+    if(adjustmentHint.value){ElMessage.warning(adjustmentHint.value);return}
+    adjustmentRefs.value=selection.value.map(row=>invoiceRef(row,multi.value))
+  }catch(e){ElMessage.error(getLocalizedErrorMessage(e,'打开作废与红冲需求失败'))}
+  finally{openingAdjustment.value=false}
 }
 async function sendSelected(){
   if(!canIssue.value||!await confirmClose())return

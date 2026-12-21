@@ -125,11 +125,12 @@ def serialize(row):
 
 @router.get('')
 def index(db=Depends(get_db), user=Depends(read)):
+    from incoming_assignments import supervisor
     permissions = set(get_user_permission_codes(db,user.id))
     editable = bool(permissions & {'*','projects:write','finance:write'})
     drafts = {r.account:serialize(r) for r in db.query(Receipt).filter(Receipt.draft_key.isnot(None))}
     return dict(groups=ACCOUNTS, drafts=drafts, can_write=editable, can_confirm=editable,
-                can_supervise=(user.username or '').casefold() in {'williamzhao','ethan'},
+                can_supervise=supervisor(user),
                 can_review_line=editable and (user.username or '').casefold() in {'williamzhao','lulu','ethan'})
 
 
@@ -872,6 +873,44 @@ def paid_notices(db=Depends(get_db),user=Depends(read),include_amount:bool=False
     return load(db,user,include_amount=include_amount)
 
 
+@router.get('/reconciliation/payment-status')
+def payment_status(db=Depends(get_db),user=Depends(read)):
+    """按结算单元查未登记、按实收明细查待核对，不生成银行流水。"""
+    from decimal import Decimal
+    from incoming_payments import candidates, records
+    from icbc_payment_plans import payment_plans
+
+    units = candidates(db,user,summary=True)
+    linked, booked = set(), set()
+    for row in records(db):
+        if not row.get('target') or row.get('excluded') or row.get('archived_override'):
+            continue
+        booked.add(row['target'].get('key'))
+        if row.get('registered_link'):
+            linked.add(row['registered_link'].get('payment_id'))
+
+    def fields(unit):
+        return {k: unit.get(k) for k in ('key','module','clientName','clientId','orderNo','projectName',
+                                         'label','period','balances','paymentMethod')}
+
+    result = []
+    seen = set()
+    for payment in payment_plans(db,units,include_incomplete=True):
+        unit = payment['unit']
+        booked.add(unit['key'])
+        uid = payment['payment_id']
+        if uid in linked or uid in seen:
+            continue
+        seen.add(uid)
+        result.append(dict(fields(unit),status='已人工登记（待进账核对）',
+                           **{k:payment.get(k) for k in ('stage','stage_label','method','currency','amount','start_date','end_date')}))
+    for unit in units:
+        if unit['key'] not in booked and not unit['full'] and not any(
+                Decimal(str(balance.get('received') or 0)) > 0 for balance in unit.get('balances',[])):
+            result.append(dict(fields(unit),status='未登记付款'))
+    return result
+
+
 @router.get('/reconciliation/outstanding')
 def outstanding(db=Depends(get_db),user=Depends(read)):
     from incoming_payments import candidates
@@ -895,6 +934,7 @@ def search_receipt_units(data:UnitSearch,db=Depends(get_db),user=Depends(write))
 
 
 class Review(BaseModel):
+    registration_only: bool = False
     include_paid: bool = False
     confirm_amount_only: bool = False
     amount_client_id: UUID | None = None

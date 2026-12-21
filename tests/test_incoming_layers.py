@@ -160,7 +160,7 @@ def test_direct_across_accounts_prefers_highest_matching_level_and_only_same_cur
     level6 = unit('balance','2044',True,'1769')
     options = [level6,level5,level4,level3,level1]
     for level,stage in [(1,'full'),(3,'mid'),(4,'full'),(5,'mid'),(6,'final')]:
-        cache = dict(clients={'测试客户':['customer']},units=[*options,unit('other','275',True,code='CNY')])
+        cache = dict(clients={'测试客户':['customer']},plans=[],units=[*options,unit('other','275',True,code='CNY')])
         result = resolve_personal(None,None,row,[],cache)
         assert result['target']['key']==options.pop()['key']
         assert result['target']['match_level']==level

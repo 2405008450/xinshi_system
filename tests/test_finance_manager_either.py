@@ -58,3 +58,28 @@ def test_customer_project_and_either_manager_bases(environment,module):
     assert set(selected('either',only_mine=True,excluded_customers=both))=={rows[1].id,rows[2].id}
     assert {item['value'] for item in customer_options(db,'',both)}==set(both.split(','))
     assert [item['value'] for item in customer_options(db,'演示 01','')]==[f's:{sub.id}']
+
+
+@pytest.mark.parametrize('module',['translation','interpretation','annotation','recruitment'])
+def test_contacts_do_not_create_finance_or_revenue_manager_scope(environment,module):
+    from models import SubClient
+    from translation_revenue import other_project_query
+
+    db,(actor,*_)=environment
+    client=Client(id=uuid4(),client_name='客户',client_manager=actor.full_name)
+    child=SubClient(id=uuid4(),parent_client_id=client.id,sub_client_code='C.001',client_name='子客户',client_manager=actor.full_name)
+    model=managers.MODELS[module]
+    db.add_all([client,child])
+    db.flush()
+    for index,child_id in enumerate([None,child.id]):
+        db.add(model(id=uuid4(),client_id=client.id,sub_client_id=child_id,
+                     order_no=f'CONTACT-{index}',project_name='同名联系人测试'))
+    db.commit()
+
+    for basis in ('project','customer','either'):
+        fields=manager_fields(db,actor,only_mine=True,basis=basis)
+        if module=='translation':
+            assert project_query(db,None,fields).all()==[]
+        else:
+            assert managers.financial_query(db,db.query(model),model,actor,only_mine=True,manager_basis=basis).all()==[]
+            assert other_project_query(db,module,None,fields)[1].all()==[]
