@@ -35,7 +35,11 @@ def write(db, kind, uid, payload):
         if any(payload.values()):
             raise HTTPException(503, '单价关联信息附表尚未初始化')
         return
-    row = db.get(PricingScopeMetadata, (kind, uid))
+    row = next((candidate for candidate in db.new
+                if isinstance(candidate, PricingScopeMetadata)
+                and candidate.kind == kind and candidate.entity_id == uid), None)
+    if row is None:
+        row = db.get(PricingScopeMetadata, (kind, uid))
     if row is None:
         if not any(payload.values()):return
         row = PricingScopeMetadata(kind=kind, entity_id=uid, payload=deepcopy(payload))

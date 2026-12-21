@@ -85,11 +85,19 @@ test('canceled queued queries never send; failures release slots', async () => {
   assert.equal(await queue({ url: '/projects' }, async () => 'recovered'), 'recovered')
 })
 
-test('OA requests and browsers without Web Locks keep their existing transport', async () => {
-  for (const options of [{ hostname: 'oa.example', locks: { request() { assert.fail() } } }, { hostname: 'localhost' }]) {
+test('未启用共享队列的正式域名和没有 Web Locks 的浏览器保持原有传输', async () => {
+  for (const options of [{ hostname: 'oa.example', shared: false, locks: { request() { assert.fail() } } }, { hostname: 'localhost' }]) {
     const queue = createLocalRequestQueue({ ...options, canceledError })
     assert.equal(await queue({}, async () => 'ok'), 'ok')
   }
+})
+
+test('正式域名启用共享队列后使用 Web Locks', async () => {
+  let called = false
+  const queue = createLocalRequestQueue({ hostname: 'oa.example', shared: true,
+    locks: { request: async (name, options, callback) => { called = true; return callback() } }, canceledError })
+  assert.equal(await queue({ url: '/notifications/' }, async () => 'ok'), 'ok')
+  assert.equal(called, true)
 })
 
 test('only explicitly retryable local reads retry, with a bounded number of attempts', async () => {

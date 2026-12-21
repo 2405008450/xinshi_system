@@ -7,6 +7,7 @@ import { CONVERSATION_NOTIFICATION_TYPES, isBusinessNotification, isSystemNotifi
 import { useFilterSession } from './useFilterSession'
 
 const types = [...CONVERSATION_NOTIFICATION_TYPES, 'meeting_invitation', 'meeting_task']
+const NOTIFICATION_FEED_POLL_INTERVAL_MS = 60 * 1000
 export function useChatRequestNotifications({ allBusiness = false, channel = 'business', active = ref(true), trackUnread = active } = {}) {
   const params = allBusiness || channel==='system' ? { channel } : { channel, notification_types: types }
   const items = ref([]), unread = ref(0), loading = ref(false), error = ref(''), total = ref(0), page = ref(1), pageSize = ref(20)
@@ -104,7 +105,7 @@ export function useChatRequestNotifications({ allBusiness = false, channel = 'bu
     if (active.value) open()
     else reload()
     // 推送为主通道；该列表只在页面可见时兜底刷新。
-    polling = createVisiblePolling({ task: reload, visibleMs: 30000, hiddenMs: null }); polling.start()
+    polling = createVisiblePolling({ task: reload, visibleMs: NOTIFICATION_FEED_POLL_INTERVAL_MS, hiddenMs: null }); polling.start()
     unsubscribe = subscribe('notification', ({ notification } = {}) => {
       if (!notification) return
       const relevant = channel === 'system' ? isSystemNotification(notification)

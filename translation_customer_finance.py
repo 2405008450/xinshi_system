@@ -1321,7 +1321,9 @@ def payment_summary(db, project, method=None, *, include_orders=False):
                     return result
 
     fields = {'finance_client_ids': {'value': [str(client_id)]}, 'finance_billing_month': {'value': month}}
-    projects = crud.get_translation_projects(db, limit=None, field_filters=fields)
+    # 汇总只需要客户、子单和收费明细。原调用走完整项目读取器，会额外预加载译员、项目负责人、角色和文件关系，
+    # 在同月项目较多时把一次 payment-summary 放大成大量无关 SQL。
+    projects = crud.get_translation_projects(db, limit=None, field_filters=fields, finance_only=True)
     attach_monthly_payment_peers(db, projects)
     period = project.settlement_period_number
     requested_group = settlement_group_key(project)
@@ -1507,6 +1509,19 @@ def save_prices(db,user,project,owners,parents,key,payload):
         for fixed in list(owner.customer_charge_items):
             if fixed.pricing_mode=='fixed':owner.customer_charge_items.remove(fixed);db.delete(fixed)
         existing=[row for row in owner.customer_charge_items if row.pricing_mode=='metric'];by_id={row.id:row for row in existing}
+        # 旧收费行的附表数据一次性载入。原实现会在每条明细的保存和删除分支中
+        # 分别 db.get 语言方向、计价口径，价格明细较多时会形成明显的 N+1 查询。
+        existing_ids=[row.id for row in existing]
+        if existing_ids:
+            db.query(rates.TranslationChargeDirection).filter(
+                rates.TranslationChargeDirection.charge_id.in_(existing_ids)
+            ).all()
+            if quantity_basis.ready(db):
+                db.query(quantity_basis.TranslationChargeQuantityBasis).filter(
+                    quantity_basis.TranslationChargeQuantityBasis.charge_id.in_(existing_ids)
+                ).all()
+            from pricing_scope_metadata import read_many as read_scope_metadata
+            read_scope_metadata(db, 'translation_charge', existing_ids)
         by_key={rates.rate_key(item):by_id[UUID(item['id'])] for item in rates.order_rates(db,owner,owner.language_pair or project.language_pair)}
         kept=set()
         for index,data in enumerate(items):
@@ -1529,9 +1544,12 @@ def save_prices(db,user,project,owners,parents,key,payload):
             if explicit:row.total_incl_tax=payload.adjusted_total_incl_tax if index==0 else None
             if explicit:row.remarks=payload.explanation
             row.updated_at=moment
-            db.flush()
             quantity_basis.store(db,row,data['metric'],owner.word_count_matrix)
-            meta=db.get(rates.TranslationChargeDirection,row.id)
+            meta = next((candidate for candidate in db.new
+                         if isinstance(candidate, rates.TranslationChargeDirection)
+                         and candidate.charge_id == row.id), None)
+            if meta is None and row not in db.new:
+                meta = db.get(rates.TranslationChargeDirection,row.id)
             if meta is None:meta=rates.TranslationChargeDirection(charge_id=row.id);db.add(meta)
             meta.language_pair=data['language_pair'];meta.reference_id=data.get('reference_id');meta.reference_revision=data.get('reference_revision')
             from pricing_scope_metadata import write as write_scope

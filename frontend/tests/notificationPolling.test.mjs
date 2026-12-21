@@ -7,8 +7,8 @@ const chatNotifications = readFileSync(new URL('../src/composables/useChatNotifi
 const chatNotificationStyles = readFileSync(new URL('../src/components/chat/chatNotifications.css', import.meta.url), 'utf8')
 
 test('通知轮询补偿跨后端 WebSocket 并避免重复提醒', () => {
-  assert.match(notificationBell, /NOTIFICATION_POLL_INTERVAL_MS\s*=\s*30 \* 1000/)
-  assert.match(notificationBell, /NOTIFICATION_HIDDEN_POLL_INTERVAL_MS\s*=\s*120 \* 1000/)
+  assert.match(notificationBell, /NOTIFICATION_POLL_INTERVAL_MS\s*=\s*60 \* 1000/)
+  assert.match(notificationBell, /NOTIFICATION_HIDDEN_POLL_INTERVAL_MS\s*=\s*180 \* 1000/)
   assert.match(notificationBell, /createVisiblePolling\(\{\s*task: pollNotifications,\s*visibleMs: NOTIFICATION_POLL_INTERVAL_MS,\s*hiddenMs: NOTIFICATION_HIDDEN_POLL_INTERVAL_MS/)
   assert.match(notificationBell, /notificationPollInFlight/)
   assert.match(notificationBell, /getNotifications\(\{ limit: NOTIFICATION_LIST_LIMIT, channel: 'system' \}\)/)

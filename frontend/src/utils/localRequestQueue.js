@@ -10,9 +10,9 @@ function retryDelay(milliseconds, signal, canceledError, config) {
   })
 }
 
-export function createLocalRequestQueue({ locks, hostname, canceledError, slots = 2, pause = retryDelay }) {
+export function createLocalRequestQueue({ locks, hostname, shared = false, canceledError, slots = 2, pause = retryDelay }) {
   let nextSlot = 0
-  const local = ['localhost', '127.0.0.1', '[::1]'].includes(hostname)
+  const local = shared || ['localhost', '127.0.0.1', '[::1]'].includes(hostname)
   return async (config, send) => {
     if (!local) return send(config)
     const sendRead = async () => {

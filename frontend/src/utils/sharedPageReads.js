@@ -1,5 +1,6 @@
 // 只共享在途的普通 JSON 读取。每个调用仍单独运行 Axios 的转换、取消、保存同步和错误处理。
-const bypass = /^\/?(?:auth|chat|notifications|saved-data-sync|project-status-sync|discussion-chat|annotation-chat|editor-screenshots|health)(?:\/|\?|$)|\/(?:export|download|stream|preview-file|token|captcha|next-number|lease|heartbeat|read-receipt)(?:\/|\?|$)/i
+// 通知读取是幂等 JSON 查询，允许复用同一时间窗内的在途请求，避免铃铛、通知面板和重连补查同时打到后端。
+const bypass = /^\/?(?:auth|chat|saved-data-sync|project-status-sync|discussion-chat|annotation-chat|editor-screenshots|health)(?:\/|\?|$)|\/(?:export|download|stream|preview-file|token|captcha|next-number|lease|heartbeat|read-receipt)(?:\/|\?|$)/i
 const listeners = new Set()
 export function invalidatePageReads() {
   for (const reset of listeners) reset()

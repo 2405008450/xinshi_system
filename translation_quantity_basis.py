@@ -55,10 +55,14 @@ def invalidate(db):
 
 
 def store(db,charge,mode,matrix=None):
+    # 新建收费行已经带有 UUID，尚未 flush 时数据库中不可能存在对应口径。
+    # 直接复用当前会话中的新对象，避免每条价格明细都发起一次无结果 SELECT。
+    pending = next((row for row in db.new
+                    if isinstance(row, TranslationChargeQuantityBasis) and row.charge_id == charge.id), None)
     if mode in LEGACY_METRICS:
         charge.metric_type=mode
         if ready(db):
-            row=db.get(TranslationChargeQuantityBasis,charge.id)
+            row = pending or db.get(TranslationChargeQuantityBasis,charge.id)
             if row:db.delete(row)
     else:
         if not ready(db):
@@ -66,7 +70,7 @@ def store(db,charge,mode,matrix=None):
             raise HTTPException(503,'计价口径存储尚未初始化')
         _,_,metric,_=resolve(matrix,mode)
         charge.metric_type=storage_metric(metric) if metric else 'characters_no_spaces'
-        row=db.get(TranslationChargeQuantityBasis,charge.id)
+        row = pending or db.get(TranslationChargeQuantityBasis,charge.id)
         if row is None:row=TranslationChargeQuantityBasis(charge_id=charge.id);db.add(row)
         row.mode=mode
     invalidate(db)

@@ -29,6 +29,15 @@ test('同一查询共享在途请求，响应、表单对象和后续刷新相�
   calls[1].resolve({data:'new'})
   await refresh
 })
+test('通知列表相同查询共享在途请求', async t => {
+  const {read,calls}=setup(t)
+  const a=read(config({url:'/notifications/',params:{channel:'system',limit:10}}))
+  const b=read(config({url:'/notifications/',params:{channel:'system',limit:10}}))
+  await Promise.resolve()
+  assert.equal(calls.length,1)
+  calls[0].resolve({data:[]})
+  await Promise.all([a,b])
+})
 test('一个窗口退出不取消其他窗口，最后一个退出即中止底层请求',async t=>{
   const {read,calls}=setup(t)
   const a=new AbortController(),b=new AbortController()

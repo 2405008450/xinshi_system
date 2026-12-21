@@ -164,8 +164,8 @@ const seenNotificationIds = new Set()
 const readingNotificationIds = new Set()
 const MAX_SEEN_NOTIFICATIONS = 200
 // 推送为主通道，轮询只补偿局域网与云端后端互不同步的通知；隐藏页面放慢，保留桌面提醒能力。
-const NOTIFICATION_POLL_INTERVAL_MS = 30 * 1000
-const NOTIFICATION_HIDDEN_POLL_INTERVAL_MS = 120 * 1000
+const NOTIFICATION_POLL_INTERVAL_MS = 60 * 1000
+const NOTIFICATION_HIDDEN_POLL_INTERVAL_MS = 180 * 1000
 const NOTIFICATION_LIST_LIMIT = 10
 
 const desktopStatus = computed(() => {

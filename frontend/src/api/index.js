@@ -26,6 +26,8 @@ const sendRequest = axios.getAdapter(api.defaults.adapter)
 const localRequestQueue = createLocalRequestQueue({
   locks: typeof navigator === 'undefined' ? null : navigator.locks,
   hostname: typeof window === 'undefined' ? '' : window.location.hostname,
+  // 正式域名也使用 Web Locks，防止多个标签页的后台补偿请求同时占满业务连接。
+  shared: true,
   canceledError: config => new axios.CanceledError('请求已取消', config),
 })
 const reads = createSharedPageReads(
