@@ -1,6 +1,6 @@
 <template>
   <div class="payment-account-select">
-    <el-select :model-value="modelValue" filterable clearable :loading="loading && !items.length" placeholder="请选择收款账户" style="width:100%" @visible-change="refreshOnOpen" @update:model-value="select">
+    <el-select :model-value="modelValue" filterable clearable :loading="loading && !items.length" :placeholder="placeholder" style="width:100%" @visible-change="refreshOnOpen" @update:model-value="select">
       <el-option v-for="row in items" :key="row.id" :label="row.name" :value="row.name"/>
       <el-option v-if="modelValue&&!items.some(row=>row.name===modelValue)" :label="modelValue+'（历史值）'" :value="modelValue" disabled/>
       <el-option v-if="canAdd" label="自定义添加" value="__add_payment_account__"/>
@@ -11,9 +11,12 @@
 <script setup>
 import {ElMessageBox,ElMessage} from 'element-plus'
 import {useBusinessOptions} from '@/composables/useBusinessOptions'
-const props=defineProps({modelValue:{type:String,default:''}})
+import {computed} from 'vue'
+const props=defineProps({placeholder:{type:String,default:'请选择收款账户'},extra:String,modelValue:{type:String,default:''}})
 const emit=defineEmits(['update:modelValue'])
-const {items,loading,error,canAdd,load,add}=useBusinessOptions('payment_account')
+const {items:accounts,loading,error,canAdd,load,add}=useBusinessOptions('payment_account')
+const items=computed(()=>props.extra&&!accounts.value.some(row=>row.name===props.extra)
+ ? [{id:'operator',name:props.extra},...accounts.value] : accounts.value)
 function refreshOnOpen(visible){
  // 首次加载由挂载触发。展开时保留已加载账户，避免重复取消正在进行的请求。
  if(visible && !loading.value) void load(true)

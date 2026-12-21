@@ -18,7 +18,13 @@ def only_plan(confirmation):
 def requested_plan(confirmation, previous):
     if 'payment_plan' not in confirmation.model_fields_set:
         return previous.get('payment_plan')
-    return plan_dict(confirmation.payment_plan)
+    value = confirmation.payment_plan
+    plan = plan_dict(value)
+    if plan and previous.get('payment_plan') and plan == plan_dict(previous['payment_plan']):
+        return previous['payment_plan']
+    if value and any('timing' not in item.model_fields_set for item in value.items):
+        raise HTTPException(422, '请为每笔计划选择付款时间、付款区间或待定')
+    return plan
 
 
 def check_total(plan, previous, totals):

@@ -68,14 +68,21 @@ def test_same_amount_different_accounts(environment, ledger, account, method):
     row, = bank.mobile_parser(account)(source(account))
     row['account'] = account
     assert not incoming.resolve(db, actor, row, [], {}).get('target')
-    plans.append(registered(account, method=method, amount='230.00'))
+    plan = registered(account, method=method, amount='230.00')
+    if account == 'lulu':
+        plan['unit']['client'] = 'a'  # 与模拟客户目录一致，全称和金额均精确命中
+    plans.append(plan)
     counts, (linked,) = upload(db, actor, account, source(account))
     assert counts['linked'] == 1 and counts['booked'] == 0
-    assert linked['reason'] == bank.PENDING
+    assert linked['reason'] == ('' if account == 'lulu' else bank.PENDING)
     assert linked['registered_link']['method'] == method
     assert not incoming.index(db)
     units.append(unit('only'))
     direct = incoming.resolve(db, actor, row, [], {})
+    if account == 'lulu':
+        assert not direct.get('target') and '同时符合' in direct['reason']
+        plans.remove(plan)
+        direct = incoming.resolve(db, actor, row, [], {})
     assert direct['target']['key'] == 'only' and not direct.get('registered_link')
     confirmation = incoming.confirmation({**row, **direct})
     assert confirmation['payment_account'] == method
@@ -124,13 +131,13 @@ def test_wechat_masked_names_dates_notes_and_overwrites(environment, ledger, mon
                      ['12月16日'], ['共收款5笔'], ['*丁', '￥200.00'], ['20:39:12'])
 
     counts, (first, second, third, fourth) = upload(db, actor, 'lulu', daily('第一版'))
-    assert counts['checked'] == 4 and counts['linked'] == 1 and counts['booked'] == 0
+    assert counts['checked'] == 4 and not counts.get('linked') and counts['booked'] == 0
     assert first['at'] == '2026-12-17T14:37:31+08:00' and fourth['at'] == '2026-12-16T20:39:12+08:00'
-    assert first['reason'] == bank.PENDING and first['registered_link']['method'] == method
-    assert not second.get('target') and all('整百' in item['reason'] for item in (third, fourth))
+    assert first['wechat_near'] and not first.get('registered_link')
+    assert not second.get('target') and all(item['wechat_near'] for item in (third, fourth))
     assert [r['transaction_remark'] for r in (first, second, third, fourth)] == ['', '', '第一版', '']
     counts, _ = upload(db, actor, 'lulu', daily('第二版'))
-    assert counts['retained'] == 1 and not counts.get('linked')
+    assert not counts.get('retained') and not counts.get('linked')
     rows = screenshots.incoming(db, actor)
     assert len(rows) == 4 and not incoming.index(db)
     assert [(r['line'], r['transaction_remark']) for r in rows if r['transaction_remark']] == [(7, '第二版')]
@@ -254,7 +261,9 @@ def test_shop_matches_registered_payment_only(environment, ledger):
 
 @pytest.mark.parametrize('raw,actual,why', [
     ('＋￥3，100.000', '3100.00', '整百'),
-    ('+￥1,230.50', '￥1230.05', '不一致'),
+    ('3200.00', '3199.88', '整百'),
+    ('+￥1,230.50', '￥1229.50', '不一致'),
+    ('+￥1,230.50', '￥1231.51', '不一致'),
 ])
 def test_shop_cannot_auto_link_when_ambiguous(environment, ledger, raw, actual, why):
     db, (actor, *_) = environment
@@ -276,3 +285,68 @@ def test_table_income_formats_have_identical_transaction_keys(text):
 def test_invalid_or_negative_income_never_auto_booked(text):
     data = table(['交易时间','对方户名','收入'],['2026-12-15 12:34:56','模拟客户',text])
     assert not any(row.get('fingerprint') for row in incoming.parse(data))
+
+
+@pytest.mark.parametrize('payer,day,note,amount,matched', [
+    ('信实熊旺公司微信', '2026-11-01', '', '300.00', True),
+    ('其他人', '2026-11-27', '', '300.00', True),
+    ('其他人', '2026-11-01', '代付TP-261101-001尾款', '300.00', True),
+    ('信实熊 旺微信', '2026-11-01', '', '300.00', False),
+    ('其他人', '2026-11-26', '', '300.00', False),
+    ('其他人', '2026-11-01', 'TP-261101-0012', '300.00', False),
+    ('信实熊旺公司微信', '2026-11-27', '', '300.01', False),
+])
+def test_lulu_transfer_evidence(environment, ledger, payer, day, note, amount, matched):
+    from incoming_assignments import review_kind
+    db, (actor, *_) = environment
+    _, plans = ledger
+    plans.append(registered(method='LULU微信', transfer_operator='熊旺', transfer_order='TP-261101-001',
+                            start_date=day, end_date=day, amount='300.00'))
+    data = table(['2026年11月27日'], [payer, '￥'+amount], ['15:33:00'], ['付款方备注：'+note])
+    counts, (row,) = upload(db, actor, 'lulu', data)
+    assert counts['booked'] == 0
+    if matched:
+        assert row['registered_link']['payment_id'] == plans[0]['payment_id']
+        assert screenshots._summary_status(row) == '系统已成功核对'
+    else:
+        assert not row.get('target') and not row.get('registered_link')
+        assert review_kind(row) == '近似匹配'
+
+
+def test_lulu_requires_unique_unused_registration(ledger):
+    _, plans = ledger
+    plan = registered(method='LULU微信', transfer_operator='熊旺', transfer_order='TP-261101-001')
+    plans.extend([plan, dict(plan, payment_id='other')])
+    row = dict(account='lulu', payer='熊旺', currency='CNY', amount=plan['amount'],
+               at='2026-11-27T12:00:00+08:00', fingerprint='demo')
+    assert not bank.resolve_personal(None, None, row, [], {}).get('target')
+    plans.pop()
+    previous = [dict(target=plan['unit'], registered_link=plan)]
+    assert not bank.resolve_personal(None, None, row, previous, {}).get('target')
+
+
+@pytest.mark.parametrize('payer,matched', [
+    ('公司赵震锋微信', True), ('公司赵 震锋微信', False), ('公司赵震峰微信', False),
+    ('赵震锋公司微信', True), ('赵*锋', False),
+])
+def test_transfer_payer_requires_contiguous_operator(ledger, payer, matched):
+    _, plans = ledger
+    plans.append(registered(method='LULU微信', transfer_operator='赵震锋', transfer_order='TP-261101-001',
+                            start_date='2026-11-01', end_date='2026-11-01'))
+    row = dict(account='lulu', payer=payer, currency='CNY', amount='1234.50',
+               at='2026-11-27T12:00:00+08:00', fingerprint='demo')
+    result = bank.resolve_personal(None, None, row, [], {})
+    assert bool(result.get('registered_link')) == matched
+    assert bool(result.get('wechat_near')) != matched
+
+
+@pytest.mark.parametrize('actual,delta',[('1230.05','0.45'),('1231.49','0.99'),('1230.49','0.01')])
+def test_shop_small_difference_uses_payment_only(environment,ledger,actual,delta):
+    db,(actor,*_)=environment
+    _,plans=ledger
+    plans.extend(registered(value,method='店铺公司微信',amount=value) for value in ('1230.50',actual))
+    counts,(row,)=upload(db,actor,'shop',shop_table(actual=actual))
+    assert row['amount']=='1230.50' and row['shop_actual_amount']==actual
+    assert row['shop_difference']==delta and counts['linked']==1
+    assert row['registered_link']['amount']=='1230.50'
+    assert any('相差 '+delta+' 元' in detail for detail in row['match_details'])

@@ -1013,7 +1013,8 @@ def effective_statement_requirements(db, projects):
         if getattr(project,'statement_status',None):
             required[project.id]=True
             continue
-        if payment_method(project)!='special':
+        special = payment_method(project)=='special'
+        if not special or project.sub_client_id:
             defaults=getattr(project,'customer_document_defaults',{})
             preference=preferences.get(project.sub_client_id)
             uses_parent=project.sub_client_id and getattr(project,'settlement_party',None)=='client'
@@ -1022,8 +1023,17 @@ def effective_statement_requirements(db, projects):
                    project.statement_required if getattr(project,'statement_required_explicit',False) else
                    defaults.get('statement_required'))
             if value is not None:
+                # 特殊结算下已出单的子订单仍可覆盖“不需要”的客户默认值。
+                if special and not value and any(getattr(child,'statement_status',None) for child in project.sub_orders):
+                    pending.append(project)
+                    continue
                 required[project.id]=bool(value)
                 continue
+        # 普通结算没有订单级需求覆盖。特殊结算母单已需要对账时，
+        # 子单即使全部不需要也不会改变结果。
+        if not special or project.statement_required:
+            required[project.id]=bool(project.statement_required)
+            continue
         pending.append(project)
     if not pending:
         return required
@@ -2132,7 +2142,7 @@ def apply_order_page(node,selection):
 @router.get('/page',dependencies=[Depends(require_module_access('projects:read','projects:write'))])
 @translation_page_payments
 def page(excluded_customers:str='',manager_basis:str=Query('customer',pattern='^(customer|project|either)$'),skip:int=Query(0,ge=0),limit:int=Query(10,ge=1,le=100),keyword:str|None=None,project_status:str|None=None,billing_month:str|None=Query(None,pattern=r'^\d{4}-(0[1-9]|1[0-2])$'),client:str|None=None,client_manager:str|None=None,client_id:UUID|None=None,db:Session=Depends(get_db),only_mine:bool=False,user=Depends(get_current_user),manager_ids:list[UUID]|None=Query(None,max_length=2000),statement_required:bool|None=None,sort:Literal['client_short_name_asc','client_short_name_desc','client_manager_asc','client_manager_desc']|None=None,missing_word_count:bool=False,missing_unit_price:bool=False,missing_total:Literal['excl','incl','both','either','fixed']|None=None,project_statuses:list[str]|None=Query(None,max_length=100),client_order_count:Literal['single','multiple']|None=None,group_clients:bool=True,selected_client_ids:list[UUID]|None=Query(None,alias='client_ids',max_length=100),payment_status:Literal['unpaid','deposit','mid','partial','full','paid','full_mismatch','full_deposit_refund']|None=None,include_payment_status:bool=False,exclude_full:bool=False,payment_project_id:UUID|None=None,include_invoice_status:bool=False,invoice_status:InvoiceStatus|Literal['not_required']|None=None,invoice_required:Literal['yes','no','unknown']|None=None,statement_customers:Literal['include','exclude']|None=None,payment_amount_mismatch:bool=False,pricing_mode:Literal['metric','fixed','aggregate']|None=None,billing_months:list[Annotated[str,Field(pattern=r'^\d{4}-(0[1-9]|1[0-2])$')]]|None=Query(None,max_length=1200),paginate_children:bool=False,count_parent_orders:bool=False,expand_all_orders:bool=True,order_expansion_ids:list[UUID]|None=Query(None), settlement_project_id:UUID|None=None, settlement_scope:StatementScope|None=None,period_number:int|None=Query(None,ge=1),special_invoice_tracking:bool=False,special_invoice_project_id:UUID|None=None, unassigned_period:bool=False, quotation_required:bool|None=None, settlement_mode:SettlementMode|None=None, language_direction:str|None=Query(None,max_length=200), fixed_manager_name:str|None=Query(None,max_length=255),sub_client_id:UUID|None=None,sub_client:str|None=None,statement_presence:Literal['present','absent']|None=None,statement_period_state:Literal['assigned','unassigned']|None=None,statement_board_ids:list[UUID]|None=Query(None,max_length=100),first_billing_months:bool=False,ledger_view:bool=False,ledger_audit:bool=False,word_count_state:Literal['filled','missing']|None=None,unit_price_state:Literal['filled','missing']|None=None,document_type:Literal['quotation','statement','invoice']|None=None,document_requirement:Literal['yes','no','unknown']|None=None,document_presence:Literal['present','absent']|None=None,
-         load_stage:Literal['overview','details','subtotals']|None=None,
+         load_stage:Literal['overview','details','subtotals','process']|None=None,
          blank_fields:list[Literal['client_short_name','language_pair','payment_status','statement_required','payment_method','project_status','pricing_mode']]|None=Query(None,max_length=7),customer_options:bool=False,filter_client_ids:list[UUID]|None=Query(None,max_length=100),sub_client_ids:list[UUID]|None=Query(None,max_length=100),
          payment_statuses:list[Literal['unpaid','deposit','mid','partial','full','paid','full_mismatch','full_deposit_refund']]|None=Query(None,max_length=8),audit_customer_groups:bool=False,audit_filters:str=Query('{}',max_length=20000),audit_sort:str=Query('',max_length=100),combined_ledger:bool=False,statement_root_filter:list[UUID]|None=Query(None,max_length=2000)):
     special_invoice_tracking=special_invoice_tracking and settlement_scope=='special'
@@ -2342,6 +2352,13 @@ def page(excluded_customers:str='',manager_basis:str=Query('customer',pattern='^
         monthly=customer_boards(db,{client_ids[project.id] for project in visible if client_ids[project.id]})
         for project in visible:project.customer_statements=monthly.get(str(client_ids[project.id]),[])
 
+    if load_stage=='process' and not all_matches:
+        # 财务流程只显示完成情况。保留完整子订单和有效单据关联，跳过发票、派稿、备注和全量小计。
+        from finance_ledger_audit import filter_rows,process_row
+        load_finance_details(db,projects,tax_only=True)
+        items=filter_rows([tree(p,summary_only=True,include_version=False)['item'] for p in projects])
+        total=projects[0]._page_total if projects else (crud.count_translation_projects(db,**filters) if skip else 0)
+        return {'items':[process_row(item) for item in items],'total':total}
     if not paginate_children:
         attach_boards(ledger_scope_projects if ledger_view else projects)
         load_finance_details(db,ledger_scope_projects if ledger_view else projects)

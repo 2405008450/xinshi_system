@@ -2,7 +2,7 @@
 from chat_metadata_cache import cached_has_table
 
 
-def _postgres_workspace_query():
+def _postgres_workspace_query(client_id=None):
     """JSON 文本只解析一次，在数据库内裁剪状态索引不需要的存档和明细。"""
     from sqlalchemy import text
     return text("""
@@ -27,7 +27,8 @@ def _postgres_workspace_query():
         CROSS JOIN LATERAL json_to_record(w.payload) AS p(
             boards jsonb, tasks jsonb,
             sub_client_settlement_parties json, sub_client_document_settings json)
-    """).bindparams(
+    """ + (' WHERE w.client_id=:client' if client_id else '')).bindparams(
+        **({'client':client_id} if client_id else {}),
         board_fields=['id', 'name', 'status', 'activation_order', 'sub_client_id',
                       'settlement_scope', 'first_period_selection', 'billing_periods',
                       'periods_merged', 'billing_months', 'months', 'period_number',

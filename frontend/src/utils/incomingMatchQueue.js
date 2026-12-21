@@ -22,7 +22,7 @@ export function createIncomingMatchQueue(request) {
     const { key, row, controller } = job
     try {
       const data = await request(incomingUrl(row), {
-        action: 'options', version: reviewVersion(row), match_name: '', include_paid: true,
+        action: 'options', candidate_page: {mode:'gap'}, version: reviewVersion(row), match_name: '', include_paid: true,
       }, { signal: controller.signal, timeout: 120000, skipDraftSubmit: true })
       if (results.get(key) === job) results.set(key, { data })
     } catch (error) {
@@ -70,7 +70,7 @@ export function createIncomingMatchQueue(request) {
       const data = result.data
       const groups = Array.isArray(data) ? [data] :
         [data.options, data.direct, data.paid, data.unpaid, data.foreign, data.unpriced]
-      if (!groups.some(group => Array.isArray(group) && group.some(unit => unit.key === changedUnit))) keep.push([key, result])
+      if (!data.candidate_page && !groups.some(group => Array.isArray(group) && group.some(unit => unit.key === changedUnit))) keep.push([key, result])
     }
     reset()
     for (const [key, result] of keep) results.set(key, result)

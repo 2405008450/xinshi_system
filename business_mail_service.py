@@ -406,11 +406,11 @@ def policy_recipients(db: Session, project_type: str) -> tuple[list[AppUser], li
     return to_users, cc_users
 
 
-def _translation_delivery_fields(db: Session, project_id: UUID) -> dict:
+def _translation_delivery_fields(db: Session, project_id: UUID, finance=None) -> dict:
     """从已保存的财务数据生成通知摘要。"""
     from translation_customer_finance import read as read_finance
 
-    finance = read_finance(db, project_id)
+    finance = finance or read_finance(db, project_id)
     node, payment = finance['item'], finance['payment']
     confirmation = payment['confirmation']
     totals = node.get('billing_totals') or {}
@@ -607,6 +607,7 @@ def build_preview(
     source: Optional[dict] = None,
     current_user: Optional[AppUser] = None,
     emergency_notice: bool = False,
+    translation_finance: Optional[dict] = None,
 ) -> dict:
     if project_type not in PROJECT_MAIL_TYPES:
         raise ValueError("不支持的项目类型")
@@ -630,7 +631,7 @@ def build_preview(
         project_values['remarks'] = project_supplement(db, project)
         if project_type == "translation":
             project_values["word_count_matrix"] = get_word_count_matrix(db, "project", project.id)
-            project_values.update(_translation_delivery_fields(db, project.id))
+            project_values.update(_translation_delivery_fields(db, project.id, translation_finance))
             from translation_document_requirements import (
                 TranslationProjectDocuments, quotation_value, ready as documents_ready,
             )

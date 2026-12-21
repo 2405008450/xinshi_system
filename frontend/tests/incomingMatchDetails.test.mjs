@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { automaticAccounts } from '../src/utils/incomingAccounts.js'
 import { matchesIncomingEntry } from '../src/utils/incomingEntrySearch.js'
-import { incomingPayerSummary, incomingMatchSteps, incomingMatchWarnings } from '../src/utils/incomingMatchDetails.js'
+import { incomingBreakdown, incomingPayerSummary, incomingMatchSteps, incomingMatchWarnings } from '../src/utils/incomingMatchDetails.js'
 
 test('历史付款登记提示解释查询范围，只有原核对步骤明确时才判断币种不符', () => {
   const row = {account:'zzf_boc',reason:'未找到赵震锋中行 USD 付款登记'}
@@ -62,4 +62,56 @@ test('同时存在识别提示与差额说明时均保留，旧的存疑状态�
   const data = { ...base, fingerprint:null, recognition_issue:'收支列不明', reason:'收支列不明', difference_reason:'存在差额' }
   assert.deepEqual(incomingMatchWarnings(data), ['收支列不明','存在差额'])
   assert.deepEqual(incomingMatchWarnings({...base, reason:'已系统自动匹配但存疑'}), [])
+})
+
+
+test('各账户各结果保留三项，旧记录无凭据不推断日期或户名成功',()=>{
+  for(const account of automaticAccounts){
+    for(const extra of [{},{target:{},reviewer:'行政'},{excluded:true},{registered_link:{}},{duplicate_payment:{}}]){
+      const report=incomingBreakdown({...base,account,at:'2026-12-01',...extra})
+      assert.deepEqual(report.sections.slice(0,3).map(g=>g.label),['金额','客户名','日期'])
+      assert.ok(report.sections.every(g=>g.items.length))
+      assert.ok(report.sections.slice(0,3).every(g=>g.other.length))
+      assert.equal(report.sections[2].items[0].text,'未记录日期比对结果')
+    }
+  }
+})
+
+test('支付宝同额、未匹配客户和日期异常分别展示，保留红色提示',()=>{
+  const reason='原登记付款日期缺失或无效，请对照流水核实'
+  const {sections}=incomingBreakdown({...base,account:'alipay',reason,
+    match_details:['客户名：未匹配','中英文全称及户名前缀均未命中','户名未能确定客户，未核对应收金额',
+    '付款登记：公司（赵震锋）支付宝 CNY 共 49 条，其中同额 1 条',reason]})
+  assert.ok(sections[0].items.some(i=>i.text==='付款登记同额 1 条'))
+  assert.equal(sections[1].items[0].text,'未匹配')
+  assert.deepEqual(sections[2].items,[{text:reason,warning:true}])
+  assert.ok(sections[3].items[0].text.includes('49 条'))
+  assert.ok(sections[1].other.some(r=>r.includes('星号')))
+  assert.ok(!sections[0].other.some(r=>r.includes('美元')))
+})
+
+test('账户规则隔离，当前已说明的日期规则不重复列入折叠区',()=>{
+  const rules=account=>incomingBreakdown({...base,account,match_details:['客户名：已匹配','交易日在付款区间内']}).sections.flatMap(g=>g.other).join(' ')
+  assert.match(rules('zzf_cmb'),/折算人民币/)
+  assert.match(rules('ljq_boc'),/LUU中行.*不跨币种/)
+  assert.doesNotMatch(rules('shop'),/全称|折算|交易日在登记付款区间内/)
+  assert.match(rules('shop'),/不足 1 元/)
+  assert.match(rules('gz_gf'),/收入列/)
+  assert.match(rules('sz_pa_mobile'),/尾号/)
+})
+
+
+test('英文全称命中仅收起同组其他分支，同时保留金额和日期各自的选项',()=>{
+  const {sections}=incomingBreakdown({...base,account:'ljq_boc',match_details:[
+    '客户名：已匹配','英文全称匹配一级子客户「Demo」','金额：CNY 358.00 匹配有效对账单最终金额',
+    '交易时间：3 个未结清的 CNY 单元中，2 个符合时间条件']})
+  const [money,name,date]=sections
+  assert.ok(name.items.some(i=>i.text.includes('英文全称')))
+  assert.ok(!name.other.some(t=>/英文全称|一级子客户/.test(t)))
+  assert.ok(name.other.includes('客户全称完全一致'))
+  assert.ok(name.other.some(t=>t.includes('前 8 个汉字')))
+  assert.ok(!money.other.some(t=>t.includes('有效对账单最终金额')))
+  assert.ok(money.other.some(t=>t.includes('LUU中行')))
+  assert.ok(date.items.some(i=>i.text.includes('2 个符合时间条件')))
+  assert.ok(date.other.some(t=>t.includes('付款区间')))
 })

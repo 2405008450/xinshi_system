@@ -261,13 +261,15 @@ def send(db,actor,project_id,request_key,extra=(),mail_id=None):
     _,error=mail_policy(db,project)
     if error:raise HTTPException(422,error)
     from business_mail_service import build_preview
+    from translation_customer_finance import read as read_finance
+    finance=read_finance(db,project_id)
     if mail_id:
         from business_mail_models import BusinessMail
         mail=db.get(BusinessMail,mail_id)
         if not mail or mail.translation_project_id!=project_id or mail.status!='sent':raise HTTPException(422,'关联邮件尚未成功发送或不属于此项目')
         subject,body,body_html=mail.subject,mail.body,mail.body_html
     else:
-        preview=build_preview(db,'translation',project_id=project_id,current_user=actor)
+        preview=build_preview(db,'translation',project_id=project_id,current_user=actor,translation_finance=finance)
         if preview['missing_fields']:raise HTTPException(422,'请先补充母订单必填信息：'+'、'.join(preview['missing_fields']))
         subject,body,body_html=preview['subject'],preview['body'],preview['body_html']
         if preview.get('signature_text'):
@@ -278,6 +280,17 @@ def send(db,actor,project_id,request_key,extra=(),mail_id=None):
     original_body=body
     body=complete_chat_body(db,'translation',project,body)
     body_html = _chat_snapshot_html(original_body, body, body_html)
+    from project_chat_finance import summary, with_amounts
+    from business_mail_service import _translation_delivery_fields
+    from translation_document_requirements import TranslationProjectDocuments, quotation_value, ready
+    quotation = quotation_value(db.get(TranslationProjectDocuments,project_id)) if mail_id and ready(db) else None
+    amounts = _translation_delivery_fields(db,project_id,finance)
+    payment=finance['payment']
+    paid=amounts['paid_amount_display'] if payment['payments'] or payment['confirmation']['is_paid'] else None
+    fields = summary(finance['item'],paid,quotation)
+    updated = with_amounts(body,fields,prepend=True)
+    body_html = _chat_snapshot_html(body,updated,body_html)
+    body = updated
     subject = re.sub(r'[，,]\s*[0-9]+批\s*\Z', '', subject)
     config,_=settings(db);at=business_now();day=at.date()
     targets,warnings=recipients(db,config,at,extra)

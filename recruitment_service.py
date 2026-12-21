@@ -634,6 +634,48 @@ def _remember_dispatch_order(db, parent_id, new_id=None):
     write(db, 'dispatch_order', parent_id, {'ids': order})
 
 
+DISPATCH_RESUME_FIELDS = (
+    'person_id', 'candidate_name', 'contact_info', 'resume_path', 'resume_source_id',
+    'stage', 'recommended_at', 'interview_at', 'offer_at', 'planned_onboard_date',
+    'actual_onboard_date', 'first_interview_date', 'first_interview_details',
+    'second_interview_date', 'second_interview_details', 'owner_id', 'next_follow_up_at', 'remarks',
+)
+
+
+def copy_dispatch_resumes(db, parent, child):
+    """仅初始化空子单。共享人才档案，独立保存当月跟进、薪资和付款。"""
+    from fastapi import HTTPException
+    if (parent.project_subtype != '全职外派' or child.project_subtype != '全职外派'
+            or not (child.idempotency_key or '').startswith(f'{DISPATCH_KEY}{parent.id}:')):
+        raise HTTPException(422, '请核对全职外派母子订单关系')
+    if db.query(RecruitmentCandidate.id).filter_by(project_id=child.id).first():
+        raise HTTPException(409, '子订单已有简历，不能重复初始化')
+    people = (db.query(RecruitmentCandidate).filter_by(project_id=parent.id)
+              .options(selectinload(RecruitmentCandidate.interviews),
+                       selectinload(RecruitmentCandidate.communications))
+              .order_by(RecruitmentCandidate.created_at, RecruitmentCandidate.id).all())
+    for source in people:
+        now = project_progress_datetime(business_now())
+        candidate = RecruitmentCandidate(
+            id=uuid4(), project_id=child.id, created_at=now, updated_at=now,
+            **{key: getattr(source, key) for key in DISPATCH_RESUME_FIELDS},
+        )
+        candidate.interviews = [
+            RecruitmentCandidateInterview(id=uuid4(), round_no=item.round_no, interview_date=item.interview_date,
+                                          details=item.details, created_at=now, updated_at=now)
+            for item in source.interviews
+        ]
+        candidate.communications = [
+            RecruitmentCandidateCommunication(id=uuid4(), sequence_no=item.sequence_no,
+                communication_date=item.communication_date, details=item.details, created_at=now, updated_at=now)
+            for item in source.communications
+        ]
+        db.add(candidate)
+    db.flush()
+    db.expire(child, ['candidates'])
+    return len(people)
+
+
 def create_dispatch_child(db, project_id, month, previous, actor_id, *, specified=False, commit=True):
     from fastapi import HTTPException
     from project_client_manager import apply as assign_manager
@@ -667,12 +709,7 @@ def create_dispatch_child(db, project_id, month, previous, actor_id, *, specifie
     db.add(child)
     db.flush()
     _remember_dispatch_order(db, parent.id, child.id)
-    # 每月使用独立候选人记录，复用人才档案，不沿用上月薪资或付款。
-    for person in parent.candidates:
-        if person.stage=='onboarded' or person.actual_onboard_date:
-            db.add(RecruitmentCandidate(project_id=child.id, id=uuid4(),
-                **{key:getattr(person,key) for key in ('person_id','candidate_name','contact_info','resume_path',
-                    'resume_source_id','stage','actual_onboard_date','owner_id','recommended_at')}))
+    copy_dispatch_resumes(db, parent, child)
     if child.client_manager_id:
         assign_manager(db, 'recruitment', child, child.client_manager_id, '沿用全职外派主单客户经理', actor_id, creating=True)
     assignments = assignment_map_from_payload(role_assignments_for_project(db, 'recruitment', parent.id))

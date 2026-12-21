@@ -31,6 +31,26 @@ def imported(setup,months=None):
     return response.json()
 
 
+def test_month_view_keeps_history_and_reuses_images(setup):
+    http,db,clients,*_=setup
+    original=imported(setup)
+    url=f'/translation-statement-workspaces/{clients[0].id}'
+    empty=http.get(url,params={'view_months':'2026-12'}).json()
+    assert not empty['images'] and not empty['payload']['boards']
+    assert all(doc['_summary'] for doc in empty['documents'])
+    assert len(empty['documents'])==len(original['documents'])
+    current=http.get(url,params={'view_months':'2026-10'}).json()
+    assert current['images']
+    visible=[doc for doc in current['documents'] if not doc.get('_summary')]
+    assert visible and all('2026-10' in doc['statement']['months'] for doc in visible)
+    cached=http.get(url,params={'view_months':'2026-10','known_images':','.join(current['images'])}).json()
+    assert cached['images']=={} and cached['documents']==current['documents']
+    restored=http.get(url).json()
+    assert restored['revision']==original['revision']
+    assert restored['payload']==original['payload']
+    assert http.get(url,params={'view_months':'bad'}).status_code==422
+
+
 def test_certificate_sync_uses_order_id_and_keeps_saved_snapshot(setup):
     from models import TranslationSubOrder, TranslationSubOrderChargeItem
     from translation_order_inheritance import TranslationOrderInheritance

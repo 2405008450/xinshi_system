@@ -39,7 +39,7 @@
       </template>
     </div>
     <p v-if="!clientHistoryCanvas && !enforceStatementRequirement" class="statement-help workspace-hint">未勾选时使用全部筛选项目；修改仅影响对账单。</p>
-      <div v-if="$slots['customer-projects']" class="customer-projects-scroll" tabindex="0" aria-label="客户项目滚动区域"><slot name="customer-projects" :months="filters.months" :period-number="periodNumber" :mode="mode" :reload="load" :selection-changed="queueGenerationStatus" :preview-changed="setGenerationPreview" /></div>
+      <div v-if="$slots['customer-projects']" class="customer-projects-scroll" tabindex="0" aria-label="客户项目滚动区域"><slot name="customer-projects" :months="filters.months" :period-number="periodNumber" :mode="mode" :reload="load" :selection-changed="onProjectRowsReady" :preview-changed="setGenerationPreview" /></div>
 
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
     <div v-if="visiblePendingTasks.length||coverage.items.length||coverage.pending.length||coverageLoading||coverageError" class="statement-project-queues">
@@ -330,7 +330,7 @@ async function showHistoricalInMain(version){
 const returnedBoardIds=ref([...props.visibleBoardIds])
 const documents=computed(()=>{
   const available=(state.value?.documents||[]).filter(board=>
-    props.clientHistoryCanvas?matchesClientStatementSection(board,props.settlementScope):board.status!=='void')
+    !board._summary && (props.clientHistoryCanvas?matchesClientStatementSection(board,props.settlementScope):board.status!=='void'))
   const months=outputMonths.value
   return available.filter(board=>{
     if(returnedBoardIds.value.length)return returnedBoardIds.value.includes(board.id)&&board.status==='active'
@@ -378,7 +378,7 @@ const frames=new Set()
 const printSource=ref(),downloading=ref(false)
 function apply(data){emit('loaded',data);exitDeleteMode();state.value=data;historicalBoards.value=refreshHistoricalStatementStatuses(historicalBoards.value,data.documents);selected.value=[]}
 async function returnToCurrentBoard(ids){
-  await load()
+  await load({full:true})
   if(error.value)return
   const boards=resolveStatementReturn(state.value?.documents||[],ids)
   if(!boards.length){ElMessage.warning('所选对账单已废除或发生变化，请刷新历史版本后重选');return}
@@ -387,7 +387,25 @@ async function returnToCurrentBoard(ids){
   workspaceElement.value?.querySelector(`[data-statement-board="${boards[0].id}"]`)?.scrollIntoView({behavior:'smooth',block:'start'})
 }
 function onHistoricalVersionChanged(data){apply(data);window.dispatchEvent(new CustomEvent('translation-statements-changed'))}
-async function load() {
+const monthView=computed(()=>props.clientId&&props.billingMonth&&!props.clientHistoryCanvas&&!props.focusBoardId&&!props.focusMonth&&!props.visibleBoardIds.length)
+const imageCache=new Map()
+function restoreImages(data){
+  if(!data.images)return
+  for(const [key,value] of Object.entries(data.images))imageCache.set(key,value)
+  for(const board of [...data.documents,...data.payload.boards]){
+    for(const fields of [board.fields,board.statement]){
+      for(const key of ['logo_image','stamp_image']){
+        const ref=fields?.[key]?.image_ref
+        if(!ref)continue
+        if(!imageCache.has(ref))throw new Error('对账单图片加载失败，请重新加载')
+        fields[key]=imageCache.get(ref)
+      }
+    }
+  }
+  delete data.images
+  while(imageCache.size>12)imageCache.delete(imageCache.keys().next().value)
+}
+async function load(options) {
   const seq=++sequence
   controller?.abort()
   controller=new AbortController()
@@ -397,9 +415,13 @@ async function load() {
   const stop = onOrderCertificateSaved(change => changes.set(change.id,change))
   try {
     const data = props.clientId
-      ? await getClientStatementWorkspace(props.clientId,mode.value,{signal:controller.signal,params:{settlement_scope:props.settlementScope}})
+      ? await getClientStatementWorkspace(props.clientId,mode.value,{signal:controller.signal,params:{
+          settlement_scope:props.settlementScope,
+          ...(monthView.value&&!options?.full?{view_months:outputMonths.value.join(','),known_images:[...imageCache.keys()].join(',')}:{})
+        }})
       : await getStatementWorkspace(props.projectId,mode.value,{signal:controller.signal})
     if (seq !== sequence) return
+    restoreImages(data)
     for (const change of changes.values()) syncCategories(data,change)
     apply(data)
   } catch(e) {
@@ -426,7 +448,12 @@ async function previewSelectedProjects(){if(previewingProjects.value)return;prev
 function setGenerationPreview(value){generationPreview.value=value;queueGenerationStatus()}
 const generationLabel=computed(()=>statementGenerationLabel({previewReady:!!generationPreview.value,previewGenerated:previewGenerated.value,directGenerated:directGenerated.value}))
 watch(()=>JSON.stringify([filters.months,outputMonths.value,effectivePeriodNumber.value,mode.value,props.clientId,props.subClientId,props.settlementScope,props.managerQuery]),()=>{generationPreview.value=null;previewGenerated.value=false;directGenerated.value=false})
-let generationTimer,generationRequest
+let generationTimer,generationRequest,projectRowsReady=false
+function onProjectRowsReady(){
+  if(projectRowsReady)return
+  projectRowsReady=true
+  queueGenerationStatus()
+}
 function generationPayload(orderIds){
   return {
     ...(props.clientId?{client_id:props.clientId}:{project_id:props.projectId}),
@@ -442,17 +469,17 @@ function queueGenerationStatus(){
   generationRequest?.abort()
   generationExists.value=false
   if(props.clientHistoryCanvas||!state.value?.client_id||!filters.months?.length)return
+  if(monthView.value&&props.projectSelection&&!projectRowsReady)return
   generationTimer=setTimeout(async()=>{
     const request=generationRequest=new AbortController()
     try{
-      const orderIds=await props.projectSelection?.({flush:false,signal:request.signal})
-      if(request.signal.aborted||props.projectSelection&&!orderIds)return
-      const result=await getStatementGenerationStatus(state.value.client_id,generationPayload(orderIds),{signal:request.signal})
+      // 生成状态只按客户、子客户、月份、期次和结算范围判断。
+      const result=await getStatementGenerationStatus(state.value.client_id,generationPayload(),{signal:request.signal})
       if(!request.signal.aborted){generationExists.value=result.exists;previewGenerated.value=!!result.preview_generated;directGenerated.value=result.direct_generated??!!result.exists}
     }catch{if(!request.signal.aborted)generationExists.value=false}
   },400)
 }
-watch(()=>[state.value?.revision,filters.months,filters.scope,filters.requiredOnly,effectivePeriodNumber.value,props.settlementScope,outputMonths.value],
+watch(()=>[state.value?.client_id,state.value?.revision,filters.months,filters.scope,filters.requiredOnly,effectivePeriodNumber.value,props.settlementScope,props.subClientId,outputMonths.value,mode.value,props.managerQuery],
   queueGenerationStatus,{deep:true,flush:'post'})
 async function importMonths(){
   if(props.clientHistoryCanvas||!canWrite||saving.value||!filters.months?.length||!state.value)return
@@ -702,7 +729,7 @@ async function printBoards(ids) {
     downloading.value=false
   }
 }
-watch(()=>[props.clientId,props.projectId,props.focusBoardId,props.focusMonth,props.periodNumber],()=>{exitDeleteMode();inlineVisible.value=false;selected.value=[];editVisible.value=false;historyVisible.value=false;void load()},{immediate:true})
+watch(()=>[props.clientId,props.projectId,props.focusBoardId,props.focusMonth,props.periodNumber,props.settlementScope,monthView.value?outputMonths.value.join(','):null],()=>{exitDeleteMode();inlineVisible.value=false;selected.value=[];editVisible.value=false;historyVisible.value=false;void load()},{immediate:true})
 onBeforeUnmount(()=>{disposed=true;sequence++;historySequence++;controller?.abort();clearTimeout(generationTimer);generationRequest?.abort();stopTaskPointer();for(const cleanup of frames)cleanup()})
 </script>
 <style scoped>

@@ -2,9 +2,10 @@
 import re
 import unicodedata
 from collections import Counter, defaultdict, deque
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
-from incoming_layers import eligible_at, pricing, ranked_matches, restrict_payer
+from incoming_candidate_pages import paginate
+from incoming_layers import date_priority, eligible_at, pricing, ranked_matches, restrict_payer
 from incoming_installments import (numbered_plans, open_installments, payment_schedule,
                                    manual_schedule, selected_installment)
 from hashlib import sha256
@@ -12,7 +13,7 @@ from uuid import UUID
 
 from fastapi import HTTPException
 from sqlalchemy import inspect, text
-from chat_time import now
+from chat_time import api_time, now
 from icbc_matching import (BOC_ACCOUNTS, COMPANY, check_registration, compare_candidates, PERSONAL, SINGLE_RECEIPT, WALLETS, WECHAT, mobile_parser, masked_clients,
                            confirm_registration, registration_options, resolve_personal, currency_unit)
 from icbc_receipt import _time as mobile_time
@@ -532,7 +533,7 @@ def project_payment(db,uid,payload):
 
 
 NO_PROJECTS = '已匹配客户，但系统中没有该客户的项目'
-NO_AMOUNT_MATCH = '没有交易时间前的同金额结算单元'
+NO_AMOUNT_MATCH = '截至交易后首个工作日，未找到同金额结算单元'
 
 
 def project_models():
@@ -872,14 +873,10 @@ def _amount_index(units, previous):
 
 
 def _amount_hits(row, by_amount):
-    # 银行只给日期时，不推断当天的先后次序。
     at = datetime.fromisoformat(row['at'])
     for unit in by_amount.get(Decimal(row['amount']), ()):
-        if unit['date'] > row['at'][:10] or (row.get('date_only') and unit['date'] == row['at'][:10]):
-            continue
-        if unit['created'] and datetime.fromisoformat(unit['created']) >= at:
-            continue
-        yield unit
+        if eligible_at(row,unit,at):
+            yield unit
 
 
 def paid_notices(db,user,*,include_amount=False):
@@ -1429,6 +1426,8 @@ def match(row, options, previous, choice=None, *, require_unique=False):
     # 同层同额仍优先无付款记录的结算单元，然后按来单时间由近到远排列。
     fresh = [o for o in available if not o.get('possible_deposit_refund')]
     available = sorted(fresh or available,key=lambda o:(o['date'],o['created'],o['key']),reverse=True)
+    transaction_day = api_time(datetime.fromisoformat(row['at'])).date()
+    available.sort(key=lambda o:date_priority(transaction_day,date.fromisoformat(o['date'])))
     if not available:
         result = dict(reason='已有付款登记，保留原记录' if possible else NO_AMOUNT_MATCH, options=[])
         if possible:
@@ -1497,7 +1496,14 @@ def resolve(db,user,row,previous,cache,choice=None):
         if already_booked(row, previous):
             return dict(reason='重复流水，未重复登记', options=[],
                         match_details=['客户名：未重复核对', '原付款已登记，未再次核对结算单元和付款登记'])
-        return resolve_personal(db,user,row,previous,cache)
+        result = resolve_personal(db,user,row,previous,cache)
+        if (not result.get('target') and not result.get('mask_priority') and
+                not result.get('sub_client_review') and not result.get('matched_client') and
+                not payer_ids(cache.get('clients',{}),row.get('payer') or '')):
+            from icbc_matching import _units
+            from incoming_receivable_hints import explain
+            return explain(result,row,_units(db,user,cache),cache.get('clients'),cache)
+        return result
     name = client_key(row['payer'])
     if name.endswith(('...','…')):
         name=name.rstrip('.…')+'...'
@@ -1506,7 +1512,13 @@ def resolve(db,user,row,previous,cache,choice=None):
             cache[None] = client_directory(db)
         clients = payer_ids(cache[None], name)
         if len(clients)!=1:
-            return unmatched_name(name,cache[None])
+            result = unmatched_name(name,cache[None])
+            if not clients:
+                from incoming_receivable_hints import explain
+                if ('all_receivables',) not in cache:
+                    cache[('all_receivables',)] = candidates(db,user,summary=True,layered=True)
+                return explain(result,row,cache[('all_receivables',)],cache[None],cache)
+            return result
         directory, uid = cache[None], clients[0]
         if client_level(directory, uid)==2:
             return dict(second_level_review(), match_details=[
@@ -1850,7 +1862,7 @@ def inputs(row, data):
     return {**row,**entry,'match_name':clean(data.get('match_name') or entry['payer']),'counterparty':row.get('counterparty',''),'line':row['line'],'serial':row.get('serial',''),'manual_input':True}
 
 
-def amount_options(db,user,row,previous,client_id=None):
+def amount_options(db,user,row,previous,client_id=None,*,units=None):
     """只供人工选择。与自动核对的 options 隔离，确认时按所选客户重查台账。"""
     from models import Client
     if already_booked(row,previous):
@@ -1861,7 +1873,8 @@ def amount_options(db,user,row,previous,client_id=None):
             raise HTTPException(409,'候选客户已变化，请重新匹配')
         if not _amount_lookup_allowed(row,client_directory(db)):
             raise HTTPException(409,'客户名称已变化，请重新匹配')
-    units = candidates(db,user,client_id)
+    if units is None:
+        units = candidates(db,user,client_id)
     hits = list(_amount_hits(row,_amount_index(units,previous)))
     ids = {UUID(o['client']) for o in hits}
     names = {str(uid):name for uid,name in db.query(Client.id,Client.client_name)
@@ -1873,11 +1886,14 @@ def amount_options(db,user,row,previous,client_id=None):
             continue
         identity = ('amount_only',row['fingerprint'],row['payer'],row['at'],row['amount'],
                     o['key'],o['roots'],o['client'],name,o['period'],o['date'],o['created'],o['amount'])
-        choices.append(dict(o,clientName=name,gap='0.00',signature=sha256(str(identity).encode()).hexdigest()))
-    return sorted(choices,key=lambda o:(o['date'],o['created'],o['key']),reverse=True)
+        public = {k:v for k,v in o.items() if k not in ('_pricing','balances')}
+        choices.append(dict(public,clientName=name,gap='0.00',signature=sha256(str(identity).encode()).hexdigest()))
+    transaction_day = api_time(datetime.fromisoformat(row['at'])).date()
+    choices.sort(key=lambda o:(o['created'],o['key']),reverse=True)
+    return sorted(choices,key=lambda o:date_priority(transaction_day,date.fromisoformat(o['date'])))
 
 
-def options_for(db,user,row,previous,*,include_paid=False,offer_amount=False,directory=None):
+def options_for(db,user,row,previous,*,include_paid=False,offer_amount=False,directory=None,all_hints=False):
     if directory is None:
         directory = client_directory(db)
     payer = row.get('match_name') or row['payer']
@@ -1890,8 +1906,14 @@ def options_for(db,user,row,previous,*,include_paid=False,offer_amount=False,dir
     if len(ids)!=1:
         hints = unmatched_name(name,directory)
         if (include_paid or offer_amount) and _amount_lookup_allowed(row,directory):
-            return dict(hints,amount_only=True,paid=[],options=amount_options(db,user,row,previous))
+            from incoming_receivable_hints import suggestions
+            units = candidates(db,user,summary=True,layered=True)
+            return dict(hints,amount_only=True,paid=[],options=amount_options(db,user,row,previous,units=units),
+                        receivable_hints=suggestions(row,units,directory,{},all_hints=all_hints) if not ids else [])
         if hints['similar']:
+            if not ids and _amount_lookup_allowed(row,directory):
+                from incoming_receivable_hints import explain
+                return explain(hints,row,candidates(db,user,summary=True,layered=True),directory,{})
             return hints
         raise HTTPException(422,hints['reason'])
     if already_booked(row,previous):
@@ -1908,9 +1930,7 @@ def options_for(db,user,row,previous,*,include_paid=False,offer_amount=False,dir
             continue
         o['clientName'] = client_full_name(directory, ids[0], o.get('clientName'))
         if (include_paid and not o['full'] and o.get('missing_projects')
-                and len(o['missing_projects']) == len(o['roots']) and o['date'] <= row['at'][:10]
-                and (not o['created'] or (o['created'][:10] <= row['at'][:10] if row.get('date_only')
-                     else datetime.fromisoformat(o['created']) <= datetime.fromisoformat(row['at'])))):
+                and len(o['missing_projects']) == len(o['roots']) and eligible_at(row,o)):
             unpriced.append(dict(label=o['label'], missing_projects=o['missing_projects']))
             continue
         if personal:
@@ -1924,8 +1944,7 @@ def options_for(db,user,row,previous,*,include_paid=False,offer_amount=False,dir
                 paid.append(paid_notice(o))
             if 'references' not in o:
                 continue
-        if o['full'] or o['date']>row['at'][:10] or (o['created'] and
-            (o['created'][:10]>row['at'][:10] if row.get('date_only') else datetime.fromisoformat(o['created'])>datetime.fromisoformat(row['at']))):
+        if o['full'] or not eligible_at(row,o):
             continue
         def diff(ref):
             return abs(Decimal(ref['amount'])-Decimal(row['amount']))
@@ -1933,6 +1952,9 @@ def options_for(db,user,row,previous,*,include_paid=False,offer_amount=False,dir
             ref['gap']=format(diff(ref),'.2f')
         o['references'].sort(key=diff)
         o['gap']=format(abs(Decimal(o['remaining'])-Decimal(row['amount'])),'.2f')
+        o['due_gap']=format(abs(Decimal(o['amount'])-Decimal(row['amount'])),'.2f')
+        net = Decimal(o['amount']) - Decimal(o['received'])
+        o['net_gap']=format(abs(net-Decimal(row['amount'])),'.2f')
         occupied = [p for p in previous if p.get('target') and set(o['roots']).intersection(p['target']['roots'])]
         if prior_match(row,o,occupied)=='deposit':
             o['possible_deposit_refund']=True
@@ -1972,6 +1994,8 @@ def review(db,user,receipt,image,line,choice,version,action='review',stage='full
         i=len(entries)
         entries.append(dict(image=str(image),line=line,transaction_remark=''))
     before=entries[i]
+    if action=='retry' and data.get('retry_fingerprint') is not None and data['retry_fingerprint']!=before.get('fingerprint'):
+        raise HTTPException(409,'该行流水已变化，请刷新后再核对')
     if before.get('legacy_project'):
         raise HTTPException(409,'已在原财务总表登记，不能重复匹配')
     if before.get('registered_link') and action in ('options','manual') and clean(data.get('match_name')):
@@ -2018,8 +2042,10 @@ def review(db,user,receipt,image,line,choice,version,action='review',stage='full
             signature = data.get('signature')
         if action=='options':
             try:
-                return registration_options(db,user,row,previous,client=data.get('registration_client'),
-                                            registration_only=data.get('registration_only',False))
+                page = data.get('candidate_page')
+                choices = registration_options(db,user,row,previous,client=data.get('registration_client'),
+                                            registration_only=data.get('registration_only',False),all_hints=bool(page))
+                return paginate(db,row,choices,page)
             finally:
                 refresh(db)
         result.update(confirm_registration(db,user,row,previous,choice,signature,difference_reason,
@@ -2029,7 +2055,10 @@ def review(db,user,receipt,image,line,choice,version,action='review',stage='full
         row=inputs(row,data)
         if action=='options':
             try:
-                return options_for(db,user,row,previous,include_paid=data.get('include_paid',False),offer_amount=True)
+                page = data.get('candidate_page')
+                choices = options_for(db,user,row,previous,include_paid=data.get('include_paid',False),
+                                      offer_amount=True,all_hints=bool(page))
+                return paginate(db,row,choices,page)
             finally:
                 refresh(db)
         amount_only = data.get('confirm_amount_only',False)
@@ -2091,6 +2120,8 @@ def review(db,user,receipt,image,line,choice,version,action='review',stage='full
             if not target.get('missing_projects'):
                 result['match_details'].append(f"金额：进账 {row.get('currency') or 'CNY'} {amount:.2f}，核对前待收 {remaining:.2f}")
     elif action=='retry':
+        if row.get('duplicate_of') or row.get('duplicate_payment') or booked_payment(row,previous):
+            raise HTTPException(409,'重复流水已有关联付款，已跳过本笔')
         if row.get('recheck_conflict'):
             raise HTTPException(409,'再次提取与原核对记录不一致，请人工匹配')
         if receipt.account not in ('gz_gf','sh_gf','sz_pa_web','sz_pa_mobile',*PERSONAL) or not row.get('fingerprint') or row.get('manual_input') or row.get('target'):
@@ -2116,6 +2147,8 @@ def review(db,user,receipt,image,line,choice,version,action='review',stage='full
     row.pop('batch_removed',None)
     row.pop('mask_priority',None)
     row.pop('removed_target',None)
+    row.pop('wechat_near',None)
+    row.pop('registration_clients',None)
     row.pop('registration_checked',None)
     if row.pop('registered_link',None):
         row.pop('match_name',None)

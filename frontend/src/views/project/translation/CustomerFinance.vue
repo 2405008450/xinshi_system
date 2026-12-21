@@ -2574,14 +2574,6 @@ async function openForForm(target,parent=target,motherType,motherVariant){
   const certificate = target===parent ? (motherType ? {category:motherType,variant:motherVariant} : null) : target.certificate
   if(target.id){
     if(await openEditor({id:target.id,rootId:parent.id||target.id})){
-      if(isCertificateClient(parent) && (target===parent ? motherType!==undefined : target.certificate!==undefined)) {
-        const draft = editor.value
-        draft.certificate = certificate
-        draft.certificateCategory = certificate?.category
-        if (target.wordCountMatrix) draft.wordCountMatrix = target.wordCountMatrix
-        if (draft.prices.length) draft.prices.forEach(row => fillCertificatePrice(draft, row))
-        else draft.prices = newCertificatePrices(draft)
-      }
       documentParent.value=parent;projectFormTarget.value=target
     }
     return

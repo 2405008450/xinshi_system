@@ -25,9 +25,9 @@ def test_group_thread_mentions_replies_and_permissions(context,chat_env,monkeypa
         action='adjust',actor_id=boss.id,actor_name='行政',reason='测试',
         new_managers=[dict(key=str(p.id),id=str(p.id),name=p.username) for p in (one,two)]))
     image=uuid4()
-    entry=dict(image=str(image),line=1,payer=clients[0].client_name,amount='358.00',fingerprint='token',
+    entry=dict(image=str(image),line=1,source_line=4,payer=clients[0].client_name,amount='358.00',fingerprint='token',
                at='2026-12-01T09:30:01+08:00',progress_review=True)
-    receipt=t.Receipt(account='gz_gf',content='demo',created_by=boss.id,results={t.payments.KEY:[entry]})
+    receipt=t.Receipt(account='gz_gf',content=f'![截图]({t.screenshots.signed_reference(image)})',created_by=boss.id,results={t.payments.KEY:[entry]})
     db.add(receipt)
     db.commit()
     options=t.options(receipt.id,image,1,'token',db,boss)
@@ -46,6 +46,11 @@ def test_group_thread_mentions_replies_and_permissions(context,chat_env,monkeypa
     row,=t.threads(room,db,one)
     assert row['payer']==entry['payer'] and row['amount']=='358.00' and row['messages'][0]['mentioned']
     ref=UUID(row['client_id'])
+    source=t.thread_source(room,ref,receipt.id,db,one)
+    assert source['source_line']==4 and source['screenshot']==receipt.content
+    assert '原表第 4 行' in row['messages'][0]['text']
+    with pytest.raises(HTTPException):
+        t.thread_source(room,uuid4(),receipt.id,db,one)
     assert t.locate(ref,db,one)==opened
     with pytest.raises(HTTPException):
         t.locate(ref,db,boss)
@@ -96,3 +101,40 @@ def test_group_thread_mentions_replies_and_permissions(context,chat_env,monkeypa
     assert not work.inbox(db,two)['items']
     assert work.inbox(db,two)['matched'][0]['final']['text']==note.text
     assert not receipt.results[t.payments.KEY][0].get('target')
+
+
+def test_department_thread_includes_admin_without_mention(context,chat_env,monkeypatch):
+    _,db,clients,_,boss=context
+    _,users=chat_env
+    monkeypatch.setattr('project_chat_crud._dispatch_notifications',lambda *a,**kw:None)
+    monkeypatch.setattr(t,'broadcast_to_users',lambda *a,**kw:None)
+    boss.department='行政部'
+    room=setup_discussion(db,users)
+    db.get(ChatSessionCategory,room).name=t.ROOM
+    people=[t.AppUser(id=uuid4(),username=f'team-{i}',password_hash='disabled',is_active=True,
+                      department='客户部' if i%2 else '销售部') for i in range(22)]
+    admin=t.AppUser(id=uuid4(),username='hr-test',password_hash='disabled',is_active=True,department='行政部')
+    db.add_all([*people,admin])
+    image=uuid4()
+    entry=dict(image=str(image),line=3,payer=clients[0].client_name,amount='358.00',fingerprint='token',
+               at='2026-12-01T09:30:01+08:00',progress_review=True)
+    receipt=t.Receipt(account='gz_gf',content=f'![截图]({t.screenshots.signed_reference(image)})',
+                      created_by=boss.id,results={t.payments.KEY:[entry]})
+    db.add(receipt)
+    db.commit()
+    opts=t.options(receipt.id,image,3,'token',db,boss)
+    assert {p['id'] for p in opts['all_staff']}=={str(p.id) for p in people}
+    assert any(p['id']==str(admin.id) for p in opts['administration'])
+    data=t.Start(room=room,uid=receipt.id,image=image,line=3,token='token',all_staff=True,notify=False)
+    with pytest.raises(HTTPException):
+        t.start(data,db,boss)
+    data.invite=True
+    opened=t.start(data,db,boss)
+    assert opened==t.start(data,db,boss)
+    assert db.query(t.DiscussionMember).filter_by(user_id=admin.id,room_id=room).count()==1
+    assert {m.user_id for m in db.query(DiscussionMention)}=={p.id for p in people}
+    assert not db.query(AppNotification).filter_by(notification_type='incoming_thread').count()
+    item=next(iter(receipt.results[t.KEY].values()))
+    assert item['source_line']==3
+    with pytest.raises(HTTPException):
+        t.thread_source(room,UUID(item['client_id']),receipt.id,db,users[2])

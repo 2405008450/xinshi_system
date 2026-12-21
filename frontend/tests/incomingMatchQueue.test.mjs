@@ -12,7 +12,7 @@ test('同一流水在银行、汇总、跨页全选之间共用一次只读候�
   let calls=0
   const queue=createIncomingMatchQueue(async (url,body,config)=>{
     assert.equal(url,'/finance-payment-screenshots/gz_gf/receipt/incoming/image/2')
-    assert.deepEqual(body,{version:row.edited_at,match_name:'',action:'options',include_paid:true})
+    assert.deepEqual(body,{version:row.edited_at,match_name:'',action:'options',candidate_page:{mode:'gap'},include_paid:true})
     assert.ok(config.signal)
     return {options:[++calls]}
   })

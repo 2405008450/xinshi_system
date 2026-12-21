@@ -20,10 +20,10 @@ def invoice_project_scope(query, model, client_id=None):
     return allowed, clients
 
 
-def documents(db,user,module,client_id=None,manager_ids=None,only_mine=False,manager_basis='customer',excluded_customers=''):
+def documents(db,user,module,client_id=None,manager_ids=None,only_mine=False,manager_basis='customer',excluded_customers='',months=None):
     if module=='translation':
         from customer_statement_workspace import special_invoice_documents
-        return special_invoice_documents(months=None,client_id=client_id,manager_ids=manager_ids,only_mine=only_mine,compact=True,
+        return special_invoice_documents(months=months,client_id=client_id,manager_ids=manager_ids,only_mine=only_mine,compact=True,
             client_manager=None,manager_basis=manager_basis,excluded_customers=excluded_customers,db=db,user=user)['items']
     import business_finance_source as sources
     from business_special_statements import documents as read
@@ -32,7 +32,7 @@ def documents(db,user,module,client_id=None,manager_ids=None,only_mine=False,man
     finally:sources.MODULE.reset(token)
 
 
-def units(db,user,module,client_id=None,manager_ids=None,only_mine=False,manager_basis='customer',standard=(),excluded_customers=''):
+def units(db,user,module,client_id=None,manager_ids=None,only_mine=False,manager_basis='customer',standard=(),excluded_customers='',*,months=None):
     from models import Client,SubClient,TranslationProject,TranslationSubOrder
     from incoming_payments import records, possible_deposit_refund, confirmation
     from payment_deposit_refund import refund_fields, incoming_receipt_total
@@ -41,7 +41,7 @@ def units(db,user,module,client_id=None,manager_ids=None,only_mine=False,manager
     translation_projects={}
     refunds=None
     cached={str(row['id']):row for unit in standard for row in unit.get('audit_projects',unit.get('items',[unit]))}
-    for doc in documents(db,user,module,client_id,manager_ids,only_mine,manager_basis,excluded_customers=excluded_customers):
+    for doc in documents(db,user,module,client_id,manager_ids,only_mine,manager_basis,excluded_customers=excluded_customers,months=months):
         if refunds is None:
             refunds={(row['target'].get('client'),row['target'].get('board')):row for row in records(db)
                      if possible_deposit_refund(row) and row['target'].get('module')==module and row['target'].get('special')}

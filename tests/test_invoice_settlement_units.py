@@ -42,6 +42,13 @@ def test_statement_invoice_keeps_whole_unit_and_rejects_stale_write(setup):
     assert response.status_code==200,response.text
     unit=response.json()['items'][0]
     assert unit['ledger_kind']=='statement' and len(unit['ledger_root_ids'])==2
+    url='/invoice-parties/settlement-units/translation'
+    for month in ('2026-10','2026-11'):
+        scoped=http.get(url,params={'client_id':str(clients[0].id),'months':month}).json()['items']
+        assert [u['id'] for u in scoped]==[unit['id']]
+        assert scoped[0]['invoice_version']==unit['invoice_version']
+    assert http.get(url,params={'client_id':str(clients[0].id),'months':'2026-12'}).json()['items']==[]
+    assert http.get(url,params={'client_id':str(clients[0].id),'months':'2026-10','period_number':999}).json()['items']==[]
     previous=deepcopy(db.get(workspace.StatementWorkspace,clients[0].id).payload)
     data={'unit_id':unit['id'],'version':unit['invoice_version'],'invoice_status':'issued','proofs':'测试发票说明','customer_sent':True}
     url=f'/invoice-parties/settlement-units/translation/{clients[0].id}'

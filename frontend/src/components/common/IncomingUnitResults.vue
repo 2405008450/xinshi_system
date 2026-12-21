@@ -1,7 +1,7 @@
 <template>
   <section class="unit-results">
     <div class="tools">
-      <strong>查询到 {{ units.length }} 个结算单元</strong>
+      <strong>结算单元已加载 {{ units.length }} / {{ total }} 条</strong>
       <span>已选 {{ checked.length }} 个项目</span>
       <el-select v-if="checked.length>1" v-model="current" aria-label="选择填写项目" filterable style="width:300px">
         <el-option v-for="p in checked" :key="keyOf(p)" :value="keyOf(p)" :label="[p.label,p.name].join(' ')"/>
@@ -9,7 +9,7 @@
       <el-button type="primary" :disabled="!selected" @click="emit('price',selected)">打开价格与付款</el-button>
       <el-button v-if="checked.length" link @click="ids=[]">清空勾选</el-button>
     </div>
-    <el-table :data="visible" row-key="key" max-height="400" empty-text="没有找到符合条件的项目或结算单元">
+    <el-table :data="units" row-key="key" max-height="400" empty-text="没有找到符合条件的项目或结算单元">
       <el-table-column label="客户 / 项目类型" min-width="160">
         <template #default="{row}">{{ row.clientShortName || row.clientName }}<br/>{{ modules[row.module] }}
           <div v-if="row.clientShortName&&row.clientShortName!==row.clientName">{{row.clientName}}</div>
@@ -49,7 +49,7 @@
         </template>
       </el-table-column>
     </el-table>
-    <el-pagination v-if="units.length>10" v-model:current-page="page" :total="units.length" :page-sizes="[10,20,50]" v-model:page-size="pageSize" @size-change="page=1" layout="sizes,total,prev,pager,next"/>
+    <el-button v-if="units.length<total" :loading="loading" @click="emit('more')">再加载 10 条</el-button>
   </section>
 </template>
 
@@ -58,10 +58,9 @@ import IncomingMissingProjects from './IncomingMissingProjects.vue'
 import {formatFinanceAmount} from '@/utils/financeAmountDisplay'
 import {formatFinanceGap} from '@/utils/financeGap'
 import { computed, ref, watch } from 'vue'
-const props=defineProps({units:{type:Array,required:true},modules:Object,allowMatch:Boolean})
-const emit=defineEmits(['price','statement','match'])
-const ids=ref([]), current=ref(''), page=ref(1),pageSize=ref(20)
-const visible=computed(()=>props.units.slice((page.value-1)*pageSize.value,page.value*pageSize.value))
+const props=defineProps({units:{type:Array,required:true},modules:Object,allowMatch:Boolean,total:Number,loading:Boolean})
+const emit=defineEmits(['price','statement','match','more'])
+const ids=ref([]), current=ref('')
 const keyOf=p=>p.module+':'+p.id
 const format=(row,item)=>[item.label,item.currency,
   /差额|差价|[－−]/.test(item.label) ? formatFinanceGap(item.value,row.module,row)
@@ -77,7 +76,6 @@ function setChecked(items,on){
   if(on)ids.value.push(...keys)
 }
 watch(selected,p=>{current.value=p?keyOf(p):''})
-watch(()=>props.units,()=>{page.value=Math.min(page.value,Math.ceil(props.units.length/20)||1)})
 </script>
 
 <style scoped>

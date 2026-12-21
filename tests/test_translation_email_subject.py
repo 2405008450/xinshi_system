@@ -45,11 +45,14 @@ def test_shared_translation_subject_matches_confirmation_and_mail_window(case, m
 
 
 def test_project_mail_preserves_manual_subject_and_uses_real_file_name(monkeypatch):
+    monkeypatch.setattr('translation_customer_type.ready', lambda *_: False)
+    monkeypatch.setattr('translation_document_requirements.attach', lambda *_: None)
     monkeypatch.setattr('translation_document_requirements.ready', lambda *_: False)
     monkeypatch.setattr('translation_project_submission.mail_policy', lambda *_: (False, ''))
     project = SimpleNamespace(id=uuid4(), order_no='TP-261009-001', project_name='历史摘要',
         source_file_name='合同.docx', email_subject_preview='人工主题 TP-261009-001',
         client=SimpleNamespace(client_short_name='客户', manager_contact='经理'), sub_orders=[],
+        client_id=None, sub_client_id=None,
         service_content='翻译', language_pair='中文（简体）→英语（美国）')
     query = SimpleNamespace(filter=lambda *_: query, first=lambda: project)
     monkeypatch.setattr(mail, 'policy_recipients', lambda *_: ([], []))

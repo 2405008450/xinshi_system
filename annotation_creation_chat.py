@@ -20,6 +20,9 @@ def creation_card(project,db=None,*,emergency=False):
         pairs.append(('潜在需求量', project.potential_demand))
     from project_conversation_context import project_fields
     pairs.extend(project_fields('annotation',project,db))
+    if db is not None and hasattr(project, '_sa_instance_state'):
+        from project_chat_finance import project_amounts
+        pairs.extend(project_amounts(db,'annotation',project))
     if getattr(project,'project_path',None):pairs.append(('项目路径',project.project_path))
     title = '新建标注项目'
     if emergency:

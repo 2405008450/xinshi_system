@@ -50,7 +50,7 @@
       <span v-else-if="keys.length===1&&bocAccounts[keys[0]]">先核对客户全称、收入币种和应收金额。未命中时再查{{bocAccounts[keys[0]]}}同币种的实付和付款日期。多条符合请人工选择。</span>
       <span v-else-if="keys.length===1&&cmbAccounts[keys[0]]">先核对客户全称和人民币应收，再查{{cmbAccounts[keys[0]]}}的人民币实付。美元、欧元折算后仅供人工核实。</span>
       <span v-else-if="keys.length===1&&keys[0]===alipay">按“来自”后的客户全称核对人民币应收。星号户名有候选时优先人工确认。未命中时再查公司（赵震锋）支付宝的人民币实付和付款日期。多条符合请人工选择。</span>
-      <span v-else-if="keys.length===1&&keys[0]===wechat">先核对客户全称和人民币应收。星号户名有候选时优先人工确认。未命中时再查 LULU微信 的实付。1、2 月读取的 11、12 月流水按上一年处理。</span>
+      <span v-else-if="keys.length===1&&keys[0]===wechat">LULU微信实付金额相同，且付款日期、完整户名或备注中的订单号至少一项完全一致，唯一命中才自动关联。中转付款的户名须连续完整包含登记时的操作账号，近似匹配请人工核对。1、2 月读取的 11、12 月流水按上一年处理。</span>
       <span v-else-if="keys.length===1&&keys[0]===shop">每张收款详情核对一笔。按店铺公司微信的实付金额和付款日期核对。整百金额、两处金额不同或多条符合时请人工核实。</span>
       <span v-else-if="keys.length===1&&keys[0]===pinganWeb">按交易时间、收入和对方户名核对。用途可搜索，冲正或户名不完整时请人工核实。</span>
       <span v-else-if="keys.length===1">{{automatic.includes(keys[0])?'按对方户名、交易时间及人民币收入自动核对，同额多单请人工复核。':'本账户仅人工匹配。'}}</span>
@@ -89,8 +89,8 @@
             </span>
           </el-option>
           <template v-if="expandedStates.has(s)">
-            <el-option v-for="child in stateChildren[s]" :key="childKey(s,child)" :value="childKey(s,child)" :label="childKey(s,child)">
-              <span class="incoming-state-option child-state"><span>{{child}}</span><span class="state-count">{{stateCounts.get(childKey(s,child))??0}}</span></span>
+            <el-option v-for="child in orderedReasons(s)" :key="childKey(s,child)" :value="childKey(s,child)" :label="childKey(s,child)">
+              <span class="incoming-state-option child-state"><span>└ {{child}}</span><span class="state-count">{{stateCounts.get(childKey(s,child))??0}}</span></span>
             </el-option>
           </template>
         </template>
@@ -118,6 +118,10 @@
         <el-button @click="clearAdvanced">清空高级条件</el-button><el-button @click="advanced=false">关闭</el-button>
       </el-popover>
       <el-button link @click="emit('refresh')">{{assigned?'刷新':'刷新已保存记录'}}</el-button>
+    </div>
+    <div v-for="parent in selectedParents" :key="parent" class="reason-breakdown">
+      <strong>{{parent}}共 {{stateCounts.get(parent)??0}} 笔</strong>
+      <span v-for="child in countedReasons(parent)" :key="child">{{child}} {{stateCounts.get(childKey(parent,child))}} 笔</span>
     </div>
     <section v-if="showPaymentStates" v-loading="paymentLoading" aria-label="项目付款登记情况">
       <strong>项目付款登记情况</strong>
@@ -164,10 +168,26 @@
         <div>原匹配 · {{old.duplicate_payment?.label}} · {{old.duplicate_payment?.period}} · {{old.reason}}
           <el-button v-if="sourceTableRequest(old)" link type="primary" @click="emit('preview',old)">查看原表</el-button>
         </div>
-        <div v-if="old.match_details?.length">{{incomingPayerSummary(old)}}</div>
-        <div v-for="step in incomingMatchSteps(old)" :key="step">{{step}}</div>
+        <IncomingBreakdown :row="old"/>
       </div>
     </details>
+    <div v-if="canReviewLine&&!assigned" class="batch-match retry-tools">
+      <el-button type="primary" plain size="small" :disabled="busy||batchRunning||!retryJobs.length"
+        @click="retryFiltered">再次核对筛选结果（{{retryJobs.length}} 笔）</el-button>
+      <span>筛选共 {{rows.length}} 笔，跨页处理，不受勾选影响。跳过 {{rows.length-retryJobs.length}} 笔</span>
+      <el-button v-if="retryReport?.running" size="small" :disabled="retryReport.stop" @click="retryReport.stop=true">
+        {{retryReport.stop?'正在停止':'完成本笔后停止'}}
+      </el-button>
+    </div>
+    <div v-if="retryReport" class="retry-report" role="status">
+      {{retryReport.running?'核对中':retryReport.done<retryReport.total?'已停止':'已结束'}}
+      {{retryReport.done}} / {{retryReport.total}} 笔，核对成功 {{retryReport.matched}} 笔，
+      仍待处理 {{retryReport.pending}} 笔，失败或结果待确认 {{retryReport.failed}} 笔
+      <el-button v-if="!retryReport.running" link @click="retryReport=null">关闭</el-button>
+      <details v-if="retryReport.errors.length"><summary>查看未完成原因</summary>
+        <div v-for="(item,i) in retryReport.errors" :key="i">{{item}}</div>
+      </details>
+    </div>
     <div v-if="admin&&eligible.length" class="batch-match">
       <el-checkbox :model-value="checked.size===eligible.length" :indeterminate="checked.size>0&&checked.size<eligible.length"
         @change="toggleChecked(eligible,$event)">全选筛选结果（{{eligible.length}} 笔可匹配）</el-checkbox>
@@ -216,6 +236,10 @@
           <span v-else-if="payerUncertain(row)" class="warning">户名待核实</span>
           <span v-if="row.payer_candidates?.length" class="warning">复读户名（待核实） {{row.payer_candidates.join('、')}}</span>
           <span v-if="row.amount||row.duplicate_payment?.amount" class="party-income" data-field-copy="true" data-field-copy-label="金额">{{currency(row)}} {{row.amount||row.duplicate_payment.amount}}</span>
+          <span v-if="row.shop_difference" class="warning">
+            支付金额 {{row.shop_payment_amount}} · 用户实付金额 {{row.shop_actual_amount}}<br/>
+            相差 {{row.shop_difference}} 元{{row.amount===row.shop_payment_amount?'，按支付金额核对':''}}
+          </span>
           <span v-for="field in amountEvidence(row)" :key="field.label" :class="field.warn?'warning':'party-income'">
             {{field.label}} {{field.text}} · {{field.warn?'待核实':'已识别'}}
           </span>
@@ -235,7 +259,19 @@
         </details>
       </template></el-table-column>
       <el-table-column label="客户主负责人" min-width="164"><template #default="{row}">
-        <div>{{Object.values(row.primary_managers||row.delivery?.managers||{}).join('、')||row.manager_reason||'未记录客户主负责人'}}</div>
+        <div class="owner-heading">
+          <div>{{Object.values(row.primary_managers||row.delivery?.managers||{}).join('、')||row.manager_reason||'未记录客户主负责人'}}</div>
+          <div v-if="admin&&row.assignable" class="owner-actions">
+            <IncomingThreadStart :key="entryKey(row)" :row="row" @sent="emit('refresh')"/>
+            <el-tooltip v-if="!row.assigned_client&&(row.can_designate??!row.delivery?.client)" content="手动指定客户并通知其主负责人" placement="top" :show-after="250">
+              <el-button link type="primary" aria-label="手动指定客户并通知其主负责人" @click.stop="designate(row)">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+                  <circle cx="9" cy="7" r="4"/><path d="M2 21v-2a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v2M19 7v6m-3-3h6"/>
+                </svg>
+              </el-button>
+            </el-tooltip>
+          </div>
+        </div>
         <el-tag size="small" :type="row.notified?'success':'info'">{{row.notified?'已通知':'未通知'}}</el-tag>
         <div v-if="row.registration_review" class="delivery">
           <b>存疑匹配 · {{row.registration_review}}</b>
@@ -248,8 +284,7 @@
         </div>
         <div v-else-if="row.notified&&row.assignable&&!row.registration_review">{{isShared(row)?'多人待确认':'待填写'}}</div>
         <div v-if="row.assigned_client&&row.assigned_client!==row.payer">{{row.assigned_client}}</div>
-        <div v-if="admin&&row.assignable"><IncomingThreadStart :key="entryKey(row)" :row="row" @sent="emit('refresh')"/></div>
-        <el-button v-if="admin&&row.assignable&&!row.assigned_client&&(row.can_designate??!row.delivery?.client)" link type="primary" style="white-space:normal;height:auto;text-align:left" @click="designate(row)">手动指定客户并通知其主负责人</el-button>
+
       </template></el-table-column>
       <el-table-column label="结算单元 / 核对结果" min-width="244">
         <template #header><IncomingSortHeader v-model="entrySort" :fields="['unit','result']"/></template>
@@ -263,8 +298,12 @@
               {{registrationState}} · {{row.registered_link?'已关联原付款，未重复入账':row.reason}}
             </span>
           </summary>
-        <div v-for="step in incomingMatchSteps(row)" :key="step" class="match-step">{{step}}</div>
-        <div v-for="warning in incomingMatchWarnings(row)" :key="warning" class="warning">{{warning}}</div>
+        <IncomingBreakdown :row="row">
+          <template #query>
+            <el-button v-if="admin&&canQueryMatch(row)&&!matchQueue.get(row)"
+              link type="primary" :disabled="busy" @click="requestMatch(row)">查询应收候选</el-button>
+          </template>
+        </IncomingBreakdown>
         <IncomingConflictComparison v-if="row.recheck_conflict&&!row.target" :row="row"/>
         <details v-if="reviewHints[subKind(row)]" :key="entryKey(row)+'hint'"><summary>{{subKind(row)}} · 说明</summary>{{reviewHints[subKind(row)]}}</details>
         <div v-if="!row.archived_override&&(row.delivery?.sent_at||needsManager(row))" class="delivery">
@@ -310,12 +349,10 @@
             <div>{{old.date_only?old.at.slice(0,10):formatBusinessDateTime(old.at)}} · {{old.payer}} · {{currency(old)}} {{sourceAmount(old)}}</div>
             <div v-if="old.payer_candidates?.length" class="warning">复读户名（待核实） {{old.payer_candidates.join('、')}}</div>
             <div>{{category(old)}} {{old.target?.label}} {{old.target?stageLabel(old):''}} {{old.reviewer}} {{old.match_note}}</div>
-            <div v-if="old.match_details?.length">{{incomingPayerSummary(old)}}</div>
-            <div v-for="step in incomingMatchSteps(old)" :key="step" class="match-step">{{step}}</div>
-            <div v-for="warning in incomingMatchWarnings(old)" :key="warning" class="warning">{{warning}}</div>
+            <IncomingBreakdown :row="old"/>
             <el-button v-if="sourceTableRequest(old)" link type="primary" @click="emit('preview',old)">查看原表</el-button>
             <details v-else-if="old.original_cells?.length"><summary>查看原行内容</summary>{{old.original_cells.map(c=>c||'—').join(' ｜ ')}}</details>
-            <el-button v-if="admin&&old.target&&!old.archived_override" link type="primary" @click="start(old)">查看及调整</el-button>
+            <el-button v-if="admin&&old.target&&!old.archived_override" link type="primary" @click="start(old)">查看与调整</el-button>
             <div v-for="(event,index) in old.history||[]" :key="index">{{actionLabel(event)}} {{event.reviewer}} {{formatBusinessDateTime(event.reviewed_at||event.processed_at)}} {{event.match_note}}</div>
           </div>
         </details>
@@ -331,16 +368,15 @@
         </div>
         <div v-if="!row.target && !row.excluded && row.similar?.length">候选客户 {{row.similar[0].name}}（{{row.similar[0].percent}}%）{{row.similar.length>1?'等 '+row.similar.length+' 家':''}}</div>
         <details v-if="row.history?.length"><summary>核对历史</summary>
-          <p v-for="(r,i) in row.history" :key="i">
+          <div v-for="(r,i) in row.history" :key="i">
             {{(r.target||r.removed_target)?.label}} {{(r.target||r.removed_target)?.period}} {{r.target||r.removed_target?stageLabel(r):''}} {{r.amount?currency(r)+' '+r.amount:''}} {{actionLabel(r)}} {{r.reviewer}} {{r.difference_reason}} {{r.reviewed_at||r.processed_at?formatBusinessDateTime(r.reviewed_at||r.processed_at):''}}
-            <span v-if="r.match_details?.length" class="match-step">{{incomingPayerSummary(r)}}</span>
-            <span v-for="step in incomingMatchSteps(r)" :key="step" class="match-step">{{step}}</span>
-            <span v-if="r.reason&&r.reason!==actionLabel(r)" class="match-step warning">{{r.reason}}</span>
+            <IncomingBreakdown :row="{...r,account:r.account||row.account}"/>
+
             <span v-if="r.match_note" class="match-note">匹配说明：{{r.match_note}}</span>
             <span v-if="r.target?.possible_deposit_refund" class="warning">{{refundMessage(r.target)}}</span>
             <IncomingPartyDetails :row="r"/>
             <span v-if="r.registered_link?.conversion">{{r.registered_link.currency}} {{displayMoney(r,r.registered_link.amount)}} · {{conversionText(r.registered_link,r)}}</span>
-          </p>
+          </div>
         </details>
         <div v-if="admin&&canQueryMatch(row)&&matchQueue.get(row)" class="approx-action">
           <el-button link :type="matchQueue.get(row).error?'danger':'primary'" :loading="!!matchQueue.get(row).pending"
@@ -357,10 +393,10 @@
         <el-button v-if="!row.target" link :disabled="busy" @click="save(row,row.excluded?'restore':'exclude')">{{row.excluded?'恢复行':'剔除此行'}}</el-button>
         <template v-if="!row.excluded">
         <el-button v-if="!row.duplicate_payment" link :type="amountCount(row)?'danger':'primary'" :disabled="busy||!!matchQueue.get(row)?.pending"
-          @click="requestMatch(row)">{{row.target?'查看及调整':amountCount(row)?'仅金额匹配':'人工匹配'}}</el-button>
+          @click="requestMatch(row)">{{row.target?'查看与调整':amountCount(row)?'仅金额匹配':'人工匹配'}}</el-button>
         <el-button v-if="row.target&&row.reason" link :disabled="busy" type="primary" @click="save(row,'review')">确认核对</el-button>
-        <el-button v-if="!row.target&&!row.duplicate_payment&&!row.recheck_conflict&&automatic.includes(row.account)&&row.fingerprint&&!row.manual_input" link
-          :loading="retrying===url(row)" :disabled="busy" @click="save(row,'retry')">{{retrying===url(row)?'正在核对…':'再次核对'}}</el-button>
+        <el-button v-if="canRetry(row)" link
+          :loading="retrying===url(row)" :disabled="busy||batchRunning" @click="save(row,'retry')">{{retrying===url(row)?'正在核对…':'仅再次核对本笔'}}</el-button>
         <el-button v-if="row.target" link type="danger" :disabled="busy" @click="save(row,'cancel')">删除匹配</el-button>
         <el-button v-if="!singleReceiptAccounts.includes(row.account)&&(row.line||row.target)" link :disabled="busy" @click="start({receipt:row.receipt,image:row.image,account:row.account,line:nextLine(row)})">同图新增流水</el-button></template>
         </template>
@@ -376,7 +412,7 @@
     <el-pagination v-if="rows.length" v-model:current-page="page" :page-sizes="[10,20,50]" v-model:page-size="pageSize" @size-change="page=1" :total="rows.length" layout="sizes,total,prev,pager,next"/>
     </template>
     <DraggableFormDialog :model-value="!!active" @update:model-value="v=>{if(!v)closePanel()}"
-      :title="assigned?'人工匹配':active?.target?'查看及调整':active?.fingerprint?'近似匹配结果':'人工匹配'"
+      :title="active?.target?'查看与调整':assigned?'人工匹配':active?.fingerprint?'近似匹配结果':'人工匹配'"
       width="min(1320px, calc(100vw - 32px))" top="5vh" append-to-body destroy-on-close help-scope="none" class="incoming-match-dialog">
     <div v-if="active" ref="panel">
       <div class="toolbar">
@@ -406,10 +442,11 @@
         <el-button :loading="looking" :disabled="busy" @click="assigned?lookup():queryUnits()">查询</el-button>
       </div>
       <p v-if="active.sub_client_review&&!active.target" class="warning">已匹配二级子客户。请核实结算单元并填写匹配说明后再确认。</p>
-      <IncomingUnitResults v-if="!assigned&&unitResults" :units="unitResults" :modules="modules" :allow-match="!active.registered_link"
+      <IncomingUnitResults v-if="!assigned&&unitResults" :units="unitResults" :total="unitTotal" :loading="looking" @more="queryUnits(true)" :modules="modules" :allow-match="!active.registered_link"
         @price="emit('price',$event)" @match="matchUnit" @statement="emit('statement',$event)"/>
       <div v-if="active.target">当前匹配 · {{active.target.clientName}} · {{active.target.period}} ·
         <span v-if="assigned">{{active.target.label}}</span><el-button v-else link type="primary" @click="emit('statement',active.target)">{{active.target.label}}</el-button> · {{stageLabel(active)}}
+        <el-button v-if="currentChoice&&options" link type="primary" :disabled="busy||looking||currentChoice.occupied" @click="choose(currentChoice)">{{selected===currentChoice?'已选择当前匹配':'调整当前匹配'}}</el-button>
         <div v-if="active.match_note" class="match-note">原匹配说明：{{active.match_note}}</div>
         <div v-if="active.target.match_basis">{{basisText(active.target)}}</div>
         <div v-if="active.target.possible_deposit_refund" class="warning">{{refundMessage(active.target)}}</div>
@@ -421,13 +458,13 @@
         <span v-else>{{name}}</span>
       </IncomingNoticeGroup>
       <p v-else-if="registrationMode&&options" role="status">
-        {{activeCurrency}} 付款登记 {{options.length}} 条，符合自动匹配条件 {{options.filter(o=>!o.issues.length&&!o.occupied).length}} 条。关联已有付款不会重复计入实收。
+        {{activeCurrency}} 付款登记候选已加载 {{options.length}} / {{pageInfo?.options??options.length}} 条，符合自动匹配条件 {{pageInfo?.qualified??options.filter(o=>!o.issues.length&&!o.occupied).length}} 条。关联已有付款不会重复计入实收。
       </p>
       <p v-else-if="amountOnly" class="warning" role="alert">
-        <strong v-if="options?.length">{{amountWarning}}。仅金额匹配找到 {{options.length}} 个候选，请核实付款方与客户的关系后再确认入账。</strong>
-        <span v-else>{{lookupReason}}。四类项目中没有交易前未登记付款的同额人民币结算单元。</span>
+        <strong v-if="options?.length">{{amountWarning}}。仅金额匹配找到 {{pageInfo?.options??options.length}} 个候选，请核实付款方与客户的关系后再确认入账。</strong>
+        <span v-else>{{lookupReason}}。当前范围内未找到未登记付款的同额人民币结算单元。</span>
       </p>
-      <p v-else-if="options" role="status">查询完成 · 可选结算单元 {{options.length}} 个 · 已付全款 {{lookupPaid.length}} 个</p>
+      <p v-else-if="options" role="status">查询完成 · 可选结算单元 {{pageInfo?.options??options.length}} 个 · 已付全款 {{lookupPaid.length}} 个</p>
       <template v-if="options">
         <div v-for="(unit,index) in unpriced" :key="index">
           {{unit.label}} · 全部金额待补，暂无可比金额
@@ -442,7 +479,7 @@
         </IncomingNoticeGroup>
       </div>
       <IncomingNoticeGroup title="该客户已付全款，不重复登记" :items="lookupPaid" v-slot="{item}">{{paidText(item)}}</IncomingNoticeGroup>
-      <div v-if="options&&(!amountOnly||options.length)">
+      <div v-if="options">
         <section v-if="registrationMode&&direct.length">
           <strong>{{maskedNames.length?'星号户名候选 · 金额一致，需人工确认':'客户全称、币种和核对金额一致'}} · {{direct.length}} 个结算单元</strong>
           <el-table :data="direct" max-height="270">
@@ -462,22 +499,41 @@
           </el-table>
         </section>
         <div class="toolbar">
-          <span v-if="amountOnly">按来单日期从近到远排列</span>
-          <el-radio-group v-else v-model="sort"><el-radio-button value="gap">金额最接近</el-radio-button><el-radio-button value="date">日期最接近</el-radio-button><el-radio-button v-if="!registrationMode" value="ref">参考金额最接近</el-radio-button></el-radio-group>
-          <el-input v-model="filter" clearable placeholder="客户、项目、订单号、账期"/>
+          <el-radio-group v-model="sort"><el-radio-button value="gap">金额最接近</el-radio-button><el-radio-button value="net">应收已收差额最接近</el-radio-button><el-radio-button value="date">日期最接近</el-radio-button><el-radio-button value="name">客户名最接近</el-radio-button><el-radio-button v-if="!registrationMode&&!amountOnly" value="ref">参考金额最接近</el-radio-button></el-radio-group>
+          <el-input v-model="filter" clearable maxlength="300" placeholder="客户、项目、订单号、账期" @keydown.enter.prevent="reloadCandidates()"/>
+          <el-button :loading="looking" @click="reloadCandidates()">查询</el-button>
         </div>
-        <p v-if="registrationMode">{{maskedNames.length?'每个星号代表一个字符，长度和可见字符位置一致的客户排在前面。':'优先列出符合条件的登记。'}}单日允许前后 5 个自然日，区间须含交易当天。请对照原图核实付款人及期次。</p>
-        <p v-else-if="!amountOnly">未登记付款优先。参考金额仅供比对，按本笔实际进账登记。</p>
-        <details v-if="registrationMode&&unpaid.length">
+        <p v-if="sort==='gap'||sort==='net'">只列出与本笔进账相差不超过 10% 的候选。</p>
+        <p v-if="sort==='net'">按本笔进账与（应收金额 − 实收金额）的差距从小到大排列，无法计算差额的记录不参与此项筛选。</p>
+        <p v-if="sort==='date'">仅限交易前 60 个自然日至交易后首个工作日。优先交易当天及前两个工作日，其次为交易后至下一工作日（含周末），再列更早的记录。付款区间按最近一天排序。</p>
+        <p v-if="sort==='name'">中英文全称相似度至少 80%，或前 8 个汉字、前 12 个字母相同。含星号时要求等长且可见字符位置一致。排序仅供人工核对。</p>
+        <p v-else-if="registrationMode">{{maskedNames.length?'每个星号代表一个字符，长度和可见字符位置一致的客户排在前面。':'按付款登记金额比对，切换差额排序可按待收金额比对。'}}单日允许前后 5 个自然日，区间须含交易当天。请对照原图核实付款人及期次。</p>
+        <p v-else-if="!amountOnly&&sort!=='net'">{{sort==='gap'?'按本笔进账与应收总额的差距排序。':'未登记付款优先。'}}参考金额仅供比对，按本笔实际进账登记。</p>
+        <section v-if="options&&receivableHints.length&&!assigned" class="receivable-hints">
+          <strong :class="{warning:receivableHints.some(h=>h.exact)}">
+            {{receivableHints.some(h=>h.exact)?'存在同额候选，客户名称未匹配':'客户名称未匹配，以下为候选单元'}} · 须人工确认
+          </strong>
+          <div>跨四类项目查询截至交易后首个工作日的同币种未结清单元。点击客户后核实订单和付款阶段。</div>
+          <div class="receivable-list">
+            <p v-for="u in receivableHints" :key="u.key">
+              <el-button link type="primary" :disabled="busy||looking" @click="selectName(u.clientName)">{{u.clientName}} · 查询待收</el-button>
+              {{u.label}} · {{u.period}} · 来单 {{u.date}} · 待收 {{activeCurrency}} {{displayMoney(u,u.remaining)}}
+              <span v-if="sort==='net'"> · 与待收相差 {{u.net_gap}}</span>
+              <br/>{{u.basis}} · {{activeCurrency}} {{u.reference}}
+              <b :class="{warning:u.exact}">{{u.exact?'同额':'相差 '+u.gap}}</b>
+            </p>
+          </div>
+        </section>
+        <details v-if="registrationMode&&unpaid.length&&!receivableHints.length">
           <summary>查看未结清单元 · 同额及金额、来单日期接近的客户</summary>
-          <p v-for="(u,i) in sortedUnpaid" :key="i">
+          <p v-for="(u,i) in unpaid" :key="i">
             {{u.clientName}} · {{u.label}} · {{u.period}} · 待收 {{activeCurrency}} {{displayMoney(u,u.remaining)}} · 相差 {{activeCurrency}} {{displayGap(u,u.gap)}} · 来单 {{u.date}} · 相差 {{u.date_gap}} 天
             <el-button link type="primary" @click="selectName(u.clientName)">按客户查询待收</el-button>
           </p>
         </details>
-        <el-table :data="registrationMode?sorted.slice((optionPage-1)*optionPageSize,optionPage*optionPageSize):sorted" max-height="380"
-          :empty-text="assigned&&active.registered_link?'该客户暂无可选付款登记，请联系行政部核实':registrationMode?'未找到同币种付款登记，可填写客户全称查询待收单元':'未找到交易前可匹配的同币种结算单元'">
-          <el-table-column v-if="amountOnly||registrationMode" prop="clientName" label="客户全称" min-width="184">
+        <el-table :data="options" max-height="380"
+          :empty-text="assigned&&active.registered_link?'该客户暂无可选付款登记，请联系行政部核实':registrationMode?'未找到同币种付款登记，可填写客户全称查询待收单元':'截至交易后首个工作日未找到可匹配的同币种结算单元'">
+          <el-table-column v-if="amountOnly||registrationMode||sort==='name'" prop="clientName" label="客户全称" min-width="184">
             <template #default="{row}">{{row.clientName}}<div v-if="row.mask_priority" class="warning">星号户名待确认</div></template>
           </el-table-column>
           <el-table-column v-if="amountOnly||registrationMode" label="项目类型" width="100"><template #default="{row}">{{modules[row.module]}}</template></el-table-column>
@@ -488,6 +544,7 @@
           <el-table-column v-if="registrationMode" label="付款登记 / 金额差距" min-width="195"><template #default="{row}">
             {{row.registration.method}} · {{row.registration.stage_label}}<br/>
             {{activeCurrency}} {{displayMoney(row,row.registration.amount)}} · 差 {{displayGap(row,row.gap)}}
+            <div v-if="sort==='net'">{{netText(row)}}</div>
           </template></el-table-column>
           <el-table-column v-if="registrationMode" label="付款日期 / 核对结果" min-width="214"><template #default="{row}">
             {{paymentDate(row.registration)}}<span v-if="row.date_gap!=null"> · 差 {{row.date_gap}} 天</span>
@@ -497,6 +554,7 @@
             <IncomingMissingProjects :projects="row.missing_projects"/>
             <div v-if="row.missing_projects?.length">按已填小计暂算</div>
             {{displayMoney(row,row.amount)}} / {{displayMoney(row,row.received)}} / {{displayMoney(row,row.remaining)}}<br/>{{row.paid?'已有付款':'未登记'}} · 与待收相差 <span :class="{warning:Number(row.gap)>0}">{{displayGap(row,row.gap)}}</span>
+            <div v-if="sort==='gap'&&!amountOnly">与应收总额相差 {{displayGap(row,row.due_gap??row.gap)}}</div>
             <div v-if="row.possible_deposit_refund" class="warning">{{refundMessage(row)}}</div>
           </template></el-table-column>
           <el-table-column v-if="!amountOnly&&!registrationMode" label="参考金额（按差距排序）" min-width="228"><template #default="{row}">
@@ -506,12 +564,11 @@
           </template></el-table-column>
           <el-table-column label="操作" width="90" fixed="right"><template #default="{row}"><el-button link type="primary" :disabled="row.occupied" @click="choose(row)">{{row===selected?'已选择':'选择'}}</el-button></template></el-table-column>
         </el-table>
-        <el-pagination v-if="registrationMode&&sorted.length>10" v-model:current-page="optionPage" :total="sorted.length" :page-sizes="[10,20,50]" v-model:page-size="optionPageSize" @size-change="optionPage=1" layout="sizes,total,prev,pager,next"/>
         <section v-if="registrationMode&&cmbAccounts[active.account]" class="fx-candidates">
-          <strong>外币近似匹配 · 仅供人工核实（{{sortedForeign.length}}）</strong>
+          <strong>外币近似匹配 · 仅供人工核实（{{foreign.length}}）</strong>
           <p>按公司管理的汇率折算，仅关联已有实付。即使折算金额一致也不会自动匹配。</p>
           <p v-if="missingRates.length" class="warning">缺少 {{missingRates.join('、')}} 有效汇率，暂不能折算相应付款。</p>
-          <el-table :data="sortedForeign.slice((fxPage-1)*fxPageSize,fxPage*fxPageSize)" max-height="340" empty-text="没有符合筛选条件的招行美元或欧元实付">
+          <el-table :data="foreign" max-height="340" empty-text="没有符合筛选条件的招行美元或欧元实付">
             <el-table-column label="客户 / 结算单元" min-width="190"><template #default="{row}">
               {{row.clientName}} · {{row.period}}<br/><el-button link type="primary" @click="emit('statement',row)">{{row.label}}</el-button>
             </template></el-table-column>
@@ -521,13 +578,17 @@
             </template></el-table-column>
             <el-table-column label="参考汇率 / 折合金额 / 差额" min-width="254"><template #default="{row}">
               {{conversionText(row.registration,active,row)}}
+              <div v-if="sort==='net'">{{netText(row)}}</div>
             </template></el-table-column>
             <el-table-column label="人工核对" width="152" fixed="right"><template #default="{row}">
               <el-button link type="primary" :disabled="row.occupied" @click="choose(row)">{{row.occupied?'已关联其他流水':row===selected?'已选择':'选择关联'}}</el-button>
             </template></el-table-column>
           </el-table>
-          <el-pagination v-if="sortedForeign.length>10" v-model:current-page="fxPage" :total="sortedForeign.length" :page-sizes="[10,20,50]" v-model:page-size="fxPageSize" @size-change="fxPage=1" layout="sizes,total,prev,pager,next"/>
         </section>
+        <div v-if="pageInfo" class="toolbar" role="status">
+          <span>已加载 {{loadedCount}} / {{pageInfo.total}} 条近似候选</span>
+          <el-button v-if="loadedCount<pageInfo.total" :loading="looking" :disabled="busy" @click="reloadCandidates(true)">再加载 10 条</el-button>
+        </div>
         <AppForm v-if="selected" :key="selected.signature" ref="matchForm" :model="draft" :rules="matchRules"
           label-position="top" class="match-form" data-auto-draft="off" :saved-sync-enabled="false">
           <div class="toolbar">
@@ -593,11 +654,13 @@ import {matchesSearchFields} from '@/utils/searchMatching'
 import {icbc,abc,alipay,wechat,shop,pinganWeb,bocAccounts,cmbAccounts,personalAccounts,singleReceiptAccounts,automaticAccounts as automatic,reviewVersion} from '@/utils/incomingAccounts'
 import {matchesIncomingEntry} from '@/utils/incomingEntrySearch'
 import {timeParts,timeEvidence,amountEvidence,payerUncertain} from '@/utils/incomingOcr'
-import {incomingReason,incomingPayerSummary,incomingMatchSteps,incomingMatchWarnings} from '@/utils/incomingMatchDetails'
+import IncomingBreakdown from './IncomingBreakdown.vue'
+import {incomingReason,incomingPayerSummary} from '@/utils/incomingMatchDetails'
 import {sortIncomingEntries} from '@/utils/incomingEntrySort'
 import IncomingThreadStart from './IncomingThreadStart.vue'
 import IncomingConflictComparison from './IncomingConflictComparison.vue'
 import {reviewHints,reviewKind,registrationState,stateChildren,childKey,reviewStateKeys} from '@/utils/incomingReviewKinds'
+import {canRetry,retryPayload,retrySnapshot,runRetries} from '@/utils/incomingRetry'
 import {incomingUrl as url,entryKey,canQueryMatch,createIncomingMatchQueue} from '@/utils/incomingMatchQueue'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 import IncomingOutstanding from './IncomingOutstanding.vue'
@@ -656,8 +719,9 @@ const recentExtraction=computed(()=>{
 })
 const reviewPending='已系统自动匹配但存疑'
 const isPersonal=r=>personalAccounts.includes(r?.account)
-const registrationMode=ref(false),unpaid=ref([]),direct=ref([]),optionPage=ref(1),optionPageSize=ref(20),maskedNames=ref([])
-const foreign=ref([]),missingRates=ref([]),fxPage=ref(1),fxPageSize=ref(10)
+const receivableHints=ref([])
+const registrationMode=ref(false),unpaid=ref([]),direct=ref([]),maskedNames=ref([])
+const foreign=ref([]),missingRates=ref([])
 function conversionText(payment,row,unit=row){
  const fx=payment.conversion
  const day=row.at?.slice(0,10)||draft.value.at?.slice(0,10)
@@ -859,6 +923,12 @@ const stateCounts=computed(()=>{
  for(const row of paymentScope.value)counts.set(row.status,(counts.get(row.status)??0)+1)
  return counts
 })
+const selectedParents=computed(()=>state.value.filter(s=>stateChildren[s]))
+watch(selectedParents,(parents,previous)=>{
+ for(const s of parents)if(!previous.includes(s))expandedStates.value.add(s)
+})
+const countedReasons=s=>stateChildren[s].filter(child=>stateCounts.value.get(childKey(s,child)))
+const orderedReasons=s=>[...countedReasons(s),...stateChildren[s].filter(child=>!stateCounts.value.get(childKey(s,child)))]
 const duplicateHistory=computed(()=>state.value.includes('重复流水')
  ?matchingRows.value.filter(r=>r.duplicate_payment||r.duplicate_of)
  :state.value.length?[]:historyScope.value.detached)
@@ -901,6 +971,40 @@ function requestMatch(row){
  if(!canQueryMatch(row))return start(row)
  toggleResult(row,true)
  matchQueue.enqueue(row,true)
+}
+const batchRunning=inject('incomingRetryRunning',ref(false))
+const retryReport=ref(null)
+const retryJobs=computed(()=>retrySnapshot(rows.value))
+let disposed=false
+onBeforeUnmount(()=>{disposed=true})
+async function retryFiltered(){
+ if(busy.value||batchRunning.value||!props.canReviewLine||props.assigned)return
+ const jobs=retryJobs.value
+ if(!jobs.length)return
+ const skipped=rows.value.length-jobs.length
+ const banks=new Set(jobs.map(j=>j.account)).size
+ try{
+   await ElMessageBox.confirm(
+     '将按当前筛选结果跨页逐笔核对 '+banks+' 个账户的 '+jobs.length+' 笔流水，跳过 '+skipped+' 笔已匹配、重复、剔除或其他不可核对记录。与勾选无关。符合规则的会自动入账或关联原付款，并按原规则发送通知。不会重新提取截图。',
+     '再次核对筛选结果',{type:'warning',confirmButtonText:'确认核对 '+jobs.length+' 笔',cancelButtonText:'取消'})
+ }catch{return}
+ if(disposed||busy.value||batchRunning.value)return
+ if(JSON.stringify(jobs)!==JSON.stringify(retryJobs.value)){ElMessage.warning('筛选结果已变化，请重新确认范围');return}
+ busy.value=batchRunning.value=true
+ retryReport.value={running:true,total:jobs.length,done:0,matched:0,pending:0,failed:0,errors:[],stop:false}
+ const report=retryReport.value
+ try{
+   await runRetries(jobs,(...args)=>api.post(...args),(status,job,message)=>{
+     report.done++
+     report[status]++
+     if(message)report.errors.push([props.accounts[job.account]?.name||job.account,job.label,message].join(' · '))
+   },()=>disposed||report.stop,e=>getLocalizedErrorMessage(e,'请刷新核实本笔结果'))
+ }finally{
+   report.running=false
+   busy.value=batchRunning.value=false
+   if(!disposed)emit('saved')
+   else emit('refresh')
+ }
 }
 const eligible=computed(()=>props.admin?rows.value.filter(canQueryMatch):[])
 const pageEligible=computed(()=>pageRows.value.filter(canQueryMatch))
@@ -998,23 +1102,58 @@ function query(){clearTimeout(timer);keyword.value=search.value.trim();page.valu
 watch(search,v=>{clearTimeout(timer);if(!v.trim())query();else timer=setTimeout(query,400)})
 onBeforeUnmount(()=>{clearTimeout(timer);cancelLookup()})
 function clearAdvanced(){linkState.value=filledBy.value=filledState.value=stage.value='';if(!props.summary)kind.value=''}
-function reset(){linkState.value=filledBy.value=filledState.value=notification.value='';batchLimit.value=3;batch.value=accountGroup.value=origin.value=imageKey.value=bank.value=kind.value=stage.value=search.value=extractionDay.value='';state.value=[];dates.value=null;entrySort.value=null;query()}
+function reset(){expandedStates.value.clear();linkState.value=filledBy.value=filledState.value=notification.value='';batchLimit.value=3;batch.value=accountGroup.value=origin.value=imageKey.value=bank.value=kind.value=stage.value=search.value=extractionDay.value='';state.value=[];dates.value=null;entrySort.value=null;query()}
 function nextLine(r){return Math.min(0,...props.entries.filter(x=>x.image===r.image).map(x=>x.line||0))-1}
-function compareGaps(a,b){
- return sort.value==='date'?(a.date_gap??Infinity)-(b.date_gap??Infinity)||a.gap-b.gap:a.gap-b.gap||(a.date_gap??Infinity)-(b.date_gap??Infinity)
+function netText(row){
+ return row.net_gap==null?'应收已收差额待核实':`应收减实收 ${activeCurrency.value} ${displayMoney(row,row.net_due)} · 相差 ${displayGap(row,row.net_gap)}`
 }
-const sortedUnpaid=computed(()=>unpaid.value.filter(r=>matchesSearchFields([r.clientName,r.label,r.period,r.date],filter.value)).sort((a,b)=>priority(a,b)||compareGaps(a,b)))
-const sortedForeign=computed(()=>foreign.value.filter(r=>matchesSearchFields([r.clientName,modules[r.module],r.label,r.period,r.projectName,r.registration.currency,r.registration.stage_label],filter.value)).sort(compareGaps))
-const sorted=computed(()=> (options.value||[]).filter(r=>matchesSearchFields([r.clientName,modules[r.module],r.label,r.period,r.projectName,r.date,r.registration?.method,r.registration?.stage_label],filter.value))
- .sort((a,b)=>registrationMode.value?priority(a,b)||Number(!!a.issues.length)-Number(!!b.issues.length)||compareGaps(a,b)
-   :Number(a.paid)-Number(b.paid)||(amountOnly.value||sort.value==='date'?b.date.localeCompare(a.date):sort.value==='ref'?Number(a.references?.[0]?.gap??Infinity)-Number(b.references?.[0]?.gap??Infinity):a.gap-b.gap)))
-watch([filter,sort],()=>{optionPage.value=fxPage.value=1;selected.value=null})
-watch([optionPage,fxPage,optionPageSize,fxPageSize],()=>{selected.value=null})
+const pageInfo=ref(null),currentChoice=ref(null)
+const loadedCount=computed(()=>[direct,options,foreign,unpaid,receivableHints].reduce((n,list)=>n+(list.value?.length||0),0))
+let registrationQuery=false,filterTimer
+function scheduleCandidates(delay){
+ if(!active.value||!options.value)return
+ cancelLookup()
+ selected.value=null
+ pageInfo.value=currentChoice.value=null
+ direct.value=[];options.value=[];foreign.value=[];unpaid.value=[];receivableHints.value=[]
+ if(delay)filterTimer=setTimeout(()=>reloadCandidates(),delay)
+ else void reloadCandidates()
+}
+watch(sort,()=>scheduleCandidates(0),{flush:'sync'})
+watch(filter,v=>scheduleCandidates(v.trim()?400:0),{flush:'sync'})
+async function reloadCandidates(append=false){
+ const r=active.value
+ if(!r||busy.value||!options.value)return
+ cancelLookup()
+ const controller=new AbortController()
+ pendingLookup=controller
+ looking.value=true
+ error.value=''
+ if(!append)selected.value=null
+ try{
+   const candidate_page={mode:sort.value,query:filter.value,offset:append?loadedCount.value:0,revision:append?pageInfo.value.revision:''}
+   const data=await api.post(matchUrl(r),{...draft.value,action:'options',registration_only:registrationQuery,include_paid:true,candidate_page},
+     {timeout:120000,signal:controller.signal,skipDraftSubmit:true})
+   if(pendingLookup!==controller||active.value!==r)return
+   if(append){
+     if(data.candidate_page?.offset!==loadedCount.value)throw new Error('请重新查询候选')
+     for(const [list,key] of [[direct,'direct'],[options,'options'],[foreign,'foreign'],[unpaid,'unpaid'],[receivableHints,'receivable_hints']]){
+       list.value=[...list.value,...(data[key]||[])]
+     }
+     pageInfo.value=data.candidate_page
+   }else applyOptions(data)
+ }catch(e){
+   if(pendingLookup===controller)error.value=getLocalizedErrorMessage(e,'候选查询失败，请重新查询')
+ }finally{
+   if(pendingLookup===controller){pendingLookup=null;looking.value=false}
+ }
+}
 const needsReason=computed(()=>!selected.value?.registration?.conversion&&['full','final'].includes(draft.value.stage)&&(Number(selected.value?.gap)>0||!!selected.value?.missing_projects?.length))
 const similar=ref([]),lookupPaid=ref([]),looking=ref(false)
-const unitKeyword=ref(''),unitResults=ref(null)
+const unitKeyword=ref(''),unitResults=ref(null),unitTotal=ref(0)
 let pendingLookup
 function cancelLookup(){
+ clearTimeout(filterTimer)
  pendingLookup?.abort()
  pendingLookup=null
  looking.value=false
@@ -1026,7 +1165,9 @@ function closePanel(){
  unitResults.value=null
  error.value=''
 }
-async function queryUnits(){
+async function queryUnits(append=false){
+ const offset=append?(unitResults.value?.length||0):0
+ if(!offset)unitResults.value=null
  const r=active.value
  if(!r||busy.value)return
  const term=unitKeyword.value.trim()
@@ -1045,14 +1186,16 @@ async function queryUnits(){
  error.value=''
  try{
    const data=await api.post('/finance-payment-screenshots/reconciliation/search',{
-     keyword:term,at:r.at||null,currency:activeCurrency.value==='币种待核实'?'CNY':activeCurrency.value,
+     offset,keyword:term,at:r.at||null,currency:activeCurrency.value==='币种待核实'?'CNY':activeCurrency.value,
      amount:/^\d{1,12}(?:\.\d{1,2})?$/.test(r.amount||'')?r.amount:null,
    },{timeout:120000,signal:controller.signal})
-   if(pendingLookup===controller)unitResults.value=data
+   if(pendingLookup!==controller)return
+   unitTotal.value=data.total
+   unitResults.value=offset?[...unitResults.value,...data.items]:data.items
  }catch(e){
    if(pendingLookup===controller){
      error.value=getLocalizedErrorMessage(e,'查询失败，请重试')
-     unitResults.value=null
+     if(!offset)unitResults.value=null
    }
  }finally{
    if(pendingLookup===controller){
@@ -1066,7 +1209,7 @@ async function matchUnit(unit){
  draft.value.match_name=unit.clientName
  await nextTick()
  if(active.value!==r)return
- await lookup(false)
+ await lookup(false,false,unit.key)
  if(active.value!==r||!options.value)return
  const hit=options.value.find(o=>o.key===unit.key)
  if(hit)choose(hit)
@@ -1125,6 +1268,8 @@ async function start(r,cached=null){
  amountOnly.value=false
  registrationMode.value=false
  maskedNames.value=[]
+ options.value=null
+ registrationQuery=false
  sort.value='gap'
  lookupPaid.value=[]
  similar.value=r.fingerprint&&!r.target?r.similar||[]:[]
@@ -1164,7 +1309,7 @@ async function lookupRegistration(){
  await nextTick()
  if(active.value===row)return lookup(true,true)
 }
-async function lookup(manual=true,registrationOnly=false){
+async function lookup(manual=true,registrationOnly=false,unit=''){
  const r=active.value
  if(!r||busy.value)return
  cancelLookup()
@@ -1172,14 +1317,15 @@ async function lookup(manual=true,registrationOnly=false){
  pendingLookup=controller
  looking.value=true
  amountOnly.value=false
- error.value=filter.value=''
  options.value=selected.value=null
+ registrationQuery=registrationOnly
+ error.value=filter.value=''
  lookupPaid.value=[]
  try{
-   const data=await api.post(matchUrl(r),{...draft.value,action:'options',registration_only:registrationOnly,include_paid:true},{timeout:120000,signal:controller.signal})
+   const data=await api.post(matchUrl(r),{...draft.value,action:'options',registration_only:registrationOnly,include_paid:true,candidate_page:{mode:sort.value,unit}},{timeout:120000,signal:controller.signal})
    if(pendingLookup!==controller)return
    applyOptions(data)
-   if(manual&&options.value)ElMessage.info('查询完成，可选结算单元 '+options.value.length+' 个')
+   if(manual&&options.value)ElMessage.info('查询完成，可选结算单元 '+(pageInfo.value?.options??options.value.length)+' 个')
  }catch(e){
    if(pendingLookup===controller)error.value=getLocalizedErrorMessage(e,'结算单元查询失败，请重试')
  }finally{
@@ -1192,6 +1338,9 @@ async function lookup(manual=true,registrationOnly=false){
  }
 }
 function applyOptions(data){
+ currentChoice.value=data.current_choice||null
+ pageInfo.value=data.candidate_page||null
+ receivableHints.value=data.receivable_hints||[]
  unpriced.value=data.unpriced||[]
  similar.value=data.similar||[]
  registrationMode.value=!!data.registration_mode
@@ -1200,7 +1349,6 @@ function applyOptions(data){
  direct.value=data.direct||[]
  foreign.value=data.foreign||[]
  missingRates.value=data.missing_rates||[]
- optionPage.value=fxPage.value=1
  if(registrationMode.value&&sort.value==='ref')sort.value='gap'
  amountOnly.value=!!data.amount_only
  lookupReason.value=data.reason||''
@@ -1247,7 +1395,7 @@ async function save(row,action){
     Number(unit.gap)>0&&!unit.registration?.conversion&&'相差 '+activeCurrency.value+' '+displayGap(unit,unit.gap),
     unit.registration&&[unit.registration.method,paymentDate(unit.registration),unit.registration.currency+' '+displayMoney(unit,unit.registration.amount),
       unit.registration.conversion&&conversionText(unit.registration,row,unit),'只关联，不重复入账'].filter(Boolean).join(' · ')].filter(Boolean).join(' · ')
-   :{exclude:'剔除本行，原图仍保留',restore:'恢复本行到待核对列表',cancel:row.registered_link?'删除与 '+row.target.label+' 的关联，保留价格窗口的原付款和核对历史。':'删除与 '+row.target?.label+' 的匹配并撤销本次付款。保留原流水及删除记录，可再次核对。',retry:'按该收款账户的规则重新核对',review:row.target?.label}[action]
+   :{exclude:'剔除本行，原图仍保留',restore:'恢复本行到待核对列表',cancel:row.registered_link?'删除与 '+row.target.label+' 的关联，保留价格窗口的原付款和核对历史。':'删除与 '+row.target?.label+' 的匹配并撤销本次付款。保留原流水及删除记录，可再次核对。',retry:'仅再次核对本笔，不处理同图或其他流水。符合规则时会自动入账或关联原付款。',review:row.target?.label}[action]
  const verifyName=manual&&data.match_name&&data.match_name!==(row.payer||data.payer)
  try{
    if(action==='review'){
@@ -1272,7 +1420,7 @@ async function save(row,action){
  busy.value=true;error.value=''
  if(action==='retry')retrying.value=url(row)
  try{
-   const result=await api.post(matchUrl(row),{...data,action},{timeout:120000})
+   const result=await api.post(matchUrl(row),action==='retry'?retryPayload(row):{...data,action},{timeout:120000,retry:false})
    closePanel()
    emit('saved',undefined,manual&&!row.target?unit.key:undefined)
    if(action==='retry')notifyRetry(result)
@@ -1312,6 +1460,14 @@ async function removeBatch(row){
 }
 </script>
 <style scoped>
+.owner-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:4px}
+.owner-heading>div:first-child{min-width:0;overflow-wrap:anywhere}
+.owner-actions{display:flex;flex:none;align-items:center;gap:2px}
+.owner-actions :deep(.el-button){width:26px;height:26px;margin:0;padding:2px}
+.owner-actions :deep(.el-button:hover){background:var(--el-color-primary-light-9)}
+.receivable-hints{padding:12px;border:1px solid var(--el-border-color-light);border-radius:6px;margin:10px 0;overflow-wrap:anywhere}
+.receivable-list{max-height:min(280px,32vh);overflow:auto}
+.receivable-list p{padding:8px 0;border-bottom:1px solid var(--el-border-color-lighter);margin:0}
 .delivery{color:#27634c;white-space:pre-wrap;overflow-wrap:anywhere;margin-bottom:5px}
 .entry-history summary{cursor:pointer;color:var(--el-color-primary)}
 .duplicate-history{margin-block:8px;max-height:min(320px,38vh);overflow:auto}
@@ -1334,6 +1490,8 @@ async function removeBatch(row){
   max-height:90dvh!important;
 }
 .toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:12px 0}
+.retry-report{font-size:13px;padding:8px 0}
+.retry-report details{max-height:180px;overflow:auto;color:var(--el-color-danger)}
 .batch-match{display:flex;align-items:center;flex-wrap:wrap;gap:4px 14px;margin:6px 0;color:var(--el-text-color-secondary);font-size:13px}
 .approx-action{display:flex;justify-content:flex-end;margin-top:6px}
 .incoming-result>summary{display:grid;grid-template-columns:.85em minmax(0,1fr);gap:0 .25em;align-items:baseline}
@@ -1344,6 +1502,7 @@ async function removeBatch(row){
 .incoming-result .payer-result{font-size:13px;font-weight:400;color:var(--el-text-color-regular)}
 .incoming-result .match-step{display:block;overflow-wrap:anywhere}
 .incoming-result[open]>summary{margin-bottom:4px}
+.incoming-result[open]>summary>.payer-result:first-of-type{display:none}
 .review-heading,.review-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px}
 .review-heading h3{margin:0}
 .review-heading>.dialog-usage-instructions{flex:1 1 120px;width:auto;margin:0}
@@ -1361,7 +1520,8 @@ async function removeBatch(row){
 }
 .incoming-state-option{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:13px}
 .expand-state{padding:0 4px;color:var(--el-color-primary);background:transparent;border:0;cursor:pointer;font:inherit}
-.child-state{padding-left:28px;font-size:12px}
+.child-state{padding-left:24px;font-size:12px;border-left:2px solid var(--el-color-primary-light-5);background:var(--el-fill-color-lighter)}
+.reason-breakdown{display:flex;gap:6px 18px;flex-wrap:wrap;padding:8px 12px;margin:6px 0;background:var(--el-fill-color-light);font-size:13px}
 .state-count{margin-left:auto;flex:none;font-variant-numeric:tabular-nums;font-weight:600}
 :global(.incoming-state-dropdown .multi-select-summary [role="list"]){
   height:min(53px,22vh);

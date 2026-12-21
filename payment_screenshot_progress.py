@@ -2,6 +2,7 @@
 from collections import deque
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from contextvars import ContextVar
 from statistics import fmean
 from threading import Condition
 from time import monotonic
@@ -18,8 +19,17 @@ class Job:
     changed: float = 0
     durations: dict = field(default_factory=dict)
 
+    cancelled: bool = False
+    revision: int | None = None
+    worker: object = None
+
+    def check(self):
+        if self.cancelled:
+            raise HTTPException(409,'本次识别已中止')
+
     def advance(self, phase):
         with _condition:
+            self.check()
             now = monotonic()
             if self.phase != 'queued':
                 self.durations[self.phase] = now-self.changed
@@ -33,6 +43,33 @@ class Job:
 _condition = Condition()
 _jobs = {}
 _samples = deque(maxlen=10)
+
+
+_active = ContextVar('receipt_ocr',default=None)
+
+
+def bind_worker(worker):
+    job = _active.get()
+    if job is not None:
+        with _condition:
+            job.worker = worker
+            if job.cancelled:
+                worker.kill()
+                job.check()
+
+
+def interrupt(key,revision):
+    with _condition:
+        job = _jobs.get(key)
+        if job is None or job.revision != revision:
+            return
+        job.cancelled = True
+        _condition.notify_all()
+        if job.worker is not None:
+            try:
+                job.worker.kill()
+            except OSError:
+                pass  # 已退出时仍由凭证版本阻止旧结果写入。
 
 
 def estimate(pixels):
@@ -57,14 +94,15 @@ def status(key):
 
 
 @contextmanager
-def queued(key, pixels):
+def queued(key, pixels, revision=None):
     with _condition:
         if key in _jobs:
             raise HTTPException(409,'截图正在读取，请勿重复提交')
-        job = _jobs[key] = Job(pixels,estimate(pixels))
+        job = _jobs[key] = Job(pixels,estimate(pixels),revision=revision)
+    token = _active.set(job)
     try:
         with _condition:
-            if not _condition.wait_for(lambda:next(iter(_jobs))==key,timeout=45):
+            if not _condition.wait_for(lambda:job.cancelled or next(iter(_jobs))==key,timeout=45):
                 raise HTTPException(503,'识别繁忙，请重试')
             # 等待期间前面的任务可能已完成，开读时纳入最新样本。
             job.estimates = estimate(pixels)
@@ -75,6 +113,7 @@ def queued(key, pixels):
             with _condition:
                 _samples.append((pixels,job.durations))
     finally:
+        _active.reset(token)
         with _condition:
             del _jobs[key]
             _condition.notify_all()

@@ -215,7 +215,7 @@ function openDocument(command,row=null){
 async function openPrice(row,history=false){
   editorTarget.value=row.id
   await nextTick()
-  if(editorTarget.value===row.id)void financeEditor.value?.open({history,snapshot:row})
+  if(editorTarget.value===row.id)void financeEditor.value?.open({history})
 }
 function handleRowAction(row,command){
   if(command==='special')return openDocument('statement',row)

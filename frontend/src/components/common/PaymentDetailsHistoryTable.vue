@@ -10,6 +10,9 @@
     <el-table-column label="确认人" min-width="100"><template #default="{row}">{{row.confirmed_by_name || '未记录'}}</template></el-table-column>
     <el-table-column label="确认时间" min-width="175"><template #default="{row}">{{row.confirmed_at ? formatDateTime(row.confirmed_at) : '未记录'}}</template></el-table-column>
     <el-table-column label="信实收款截图及备注" min-width="220"><template #default="{row}"><ScreenshotText v-if="row.receipt_proofs" :text="row.receipt_proofs"/><span v-else>-</span></template></el-table-column>
+    <el-table-column v-if="payments.some(row=>row.payment_timing?.transfer?.proofs)" label="客户经理支付截图及备注" min-width="220">
+      <template #default="{row}"><ScreenshotText v-if="row.payment_timing?.transfer?.proofs" :text="row.payment_timing.transfer.proofs"/><span v-else>-</span></template>
+    </el-table-column>
     <el-table-column label="客户支付截图及备注" min-width="220"><template #default="{row}"><ScreenshotText v-if="row.proofs" :text="row.proofs" /><span v-else>-</span></template></el-table-column>
   </el-table>
 </template>

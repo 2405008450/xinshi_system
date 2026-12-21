@@ -8,11 +8,43 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 PlanAmount = Annotated[Decimal, Field(gt=0, max_digits=14, decimal_places=2, allow_inf_nan=False)]
 
 
+class PaymentPeriod(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    date: str | None = None
+    time: str | None = None
+    start: str | None = None
+    end: str | None = None
+
+    @model_validator(mode='after')
+    def validate_dates(self):
+        from datetime import date, time
+        try:
+            if self.date and not self.start and not self.end:
+                self.date = date.fromisoformat(self.date).isoformat()
+                if self.time:
+                    clock = time.fromisoformat(self.time)
+                    if clock.tzinfo is not None:
+                        raise ValueError()
+                    self.time = clock.isoformat()
+            elif self.start and self.end and not self.date and not self.time:
+                self.start = date.fromisoformat(self.start).isoformat()
+                self.end = date.fromisoformat(self.end).isoformat()
+                if self.start > self.end:
+                    raise ValueError()
+            else:
+                raise ValueError()
+        except ValueError:
+            raise ValueError('请选择付款日期或完整的付款区间，结束日期不能早于开始日期') from None
+        return self
+
+
 class PaymentPlanItem(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     stage: Literal["deposit", "mid", "final", "full"]
     amount: PlanAmount
+    # 历史计划没有时间，读取时兼容；新提交的计划在 requested_plan 中检查显式选择。
+    timing: PaymentPeriod | Literal['pending'] = 'pending'
 
 
 class PaymentPlan(BaseModel):
@@ -45,5 +77,7 @@ def plan_dict(plan: PaymentPlan | dict | None) -> dict | None:
         "mode": value.mode,
         "currency": value.currency,
         "total": format(value.total, ".2f"),
-        "items": [{"stage": item.stage, "amount": format(item.amount, ".2f")} for item in value.items],
+        "items": [{"stage": item.stage, "amount": format(item.amount, ".2f"),
+                   "timing": item.timing.model_dump(exclude_none=True) if isinstance(item.timing, PaymentPeriod)
+                   else item.timing} for item in value.items],
     }

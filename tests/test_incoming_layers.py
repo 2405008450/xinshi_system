@@ -182,3 +182,18 @@ def test_company_review_keeps_partial_stage_and_memo(context):
     db.commit()
     assert reviewed['stage']=='mid' and reviewed['target']['remaining_after']=='500.00'
     assert '进度款' in incoming.memo(reviewed) and len(outstanding(db,user))==2
+
+
+def test_friday_weekend_and_monday_inclusive_in_business_timezone():
+    row = dict(amount='100',at='2026-12-18T10:00:00+08:00',fingerprint='friday')
+    def unit(n):
+        return dict(amount='100',date=f'2026-12-{n}',created='',key=str(n),roots=[str(n)],paid=False)
+    units = [unit(n) for n in (21,20,19,18,16,17,15,22)]
+    result = incoming.match(row,units,[])
+    assert [o['key'] for o in result['options']]==['18','17','16','19','20','21','15']
+    assert incoming.eligible_at(row,dict(unit(21),created='2026-12-21T15:59:59.999999+00:00'))
+    assert not incoming.eligible_at(row,dict(unit(21),created='2026-12-21T16:00:00+00:00'))
+    for day in [19,20]:
+        weekend=dict(row,at=f'2026-12-{day}T00:00:00+08:00',date_only=True)
+        assert incoming.eligible_at(weekend,unit(21))
+        assert not incoming.eligible_at(weekend,unit(22))

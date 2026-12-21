@@ -60,7 +60,7 @@ import DialogFieldSearchHeader from './DialogFieldSearchHeader.vue'
 import ReadonlyField from './ReadonlyField.vue'
 const emit=defineEmits(['filter-change','reset'])
 const advancedVisible=ref(false)
-const props=defineProps({module:{type:String,default:'translation'},query:{type:Object,default:()=>({})}})
+const props=defineProps({module:{type:String,default:'translation'},query:{type:Object,default:()=>({})},ledgerClients:Array})
 const canWrite=hasPermission('projects:write')||hasPermission('finance:write'),clients=ref([]),summary=ref({}),people=ref([]),managerCounts=ref([]),loading=ref(false),summaryKnown=ref(false),error=ref(''),page=ref(1),keyword=ref('')
 const filters=reactive({keyword:'',presence:'',person:'',min:null,max:null})
 const allPeople=computed(()=>{const rows=[...people.value];const own=localStorage.getItem('user_id');if(own&&!rows.some(person=>person.id===own))rows.push({id:own,name:localStorage.getItem('user_full_name')||localStorage.getItem('user_name')||'本人'});for(const row of managerCounts.value)if(row.person_id&&!rows.some(person=>person.id===row.person_id))rows.push({id:row.person_id,name:row.person_name});return rows})
@@ -74,14 +74,27 @@ function apply(){keyword.value=filters.keyword;page.value=1}
 function queue(){clearTimeout(timer);if(!filters.keyword.trim())apply();else timer=setTimeout(apply,400)}
 watch(()=>[filters.presence,filters.min,filters.max],()=>page.value=1)
 function reset(){emit('reset');Object.assign(filters,{keyword:'',presence:'',person:'',min:null,max:null});apply();void load()}
-async function load(){controller?.abort();const request=controller=new AbortController(),seq=++sequence;loading.value=true;error.value='';try{const values=[];let skip=0,total=0;do{const data=await api.get('/finance-collection-followups/clients',{params:{...props.query,client_manager:props.query.client_manager||props.query.fixed_manager_name,module:props.module,skip,limit:1000},paramsSerializer:{indexes:null},signal:request.signal,timeout:60000});values.push(...data.items);total=data.total;skip+=1000}while(skip<total&&!request.signal.aborted);if(seq!==sequence)return;clients.value=values;await loadSummary();apply()}catch(e){if(seq===sequence&&!request.signal.aborted)error.value=getLocalizedErrorMessage(e,'客户跟进列表加载失败')}finally{if(seq===sequence)loading.value=false}}
+async function load(){
+  if(props.ledgerClients){
+    clients.value=props.ledgerClients
+    apply()
+    return loadSummary()
+  }
+  return loadStandalone()
+}
+async function loadStandalone(){controller?.abort();const request=controller=new AbortController(),seq=++sequence;loading.value=true;error.value='';try{const values=[];let skip=0,total=0;do{const data=await api.get('/finance-collection-followups/clients',{params:{...props.query,client_manager:props.query.client_manager||props.query.fixed_manager_name,module:props.module,skip,limit:1000},paramsSerializer:{indexes:null},signal:request.signal,timeout:60000});values.push(...data.items);total=data.total;skip+=1000}while(skip<total&&!request.signal.aborted);if(seq!==sequence)return;clients.value=values;await loadSummary();apply()}catch(e){if(seq===sequence&&!request.signal.aborted)error.value=getLocalizedErrorMessage(e,'客户跟进列表加载失败')}finally{if(seq===sequence)loading.value=false}}
 async function loadSummary(){summaryController?.abort();const request=summaryController=new AbortController();summaryKnown.value=false;summary.value={};managerCounts.value=[];error.value='';try{const values={},counts=new Map();for(let i=0;i<clients.value.length;i+=100){const data=await api.get('/finance-collection-followups/summary',{params:{module:props.module,client_ids:clients.value.slice(i,i+100).map(row=>row.id),person_id:filters.person||undefined},paramsSerializer:{indexes:null},signal:request.signal});for(const row of data.items)values[row.client_id]=row;for(const person of data.people){const key=person.person_id||person.person_name;const previous=counts.get(key)||{...person,count:0};previous.count+=person.count;counts.set(key,previous)}}if(!request.signal.aborted){summaryKnown.value=true;summary.value=values;managerCounts.value=[...counts.values()];page.value=1}}catch(e){if(!request.signal.aborted)error.value=getLocalizedErrorMessage(e,'跟进次数加载失败')}}
 function openHistory(row){selected.value=row;historyPage.value=1;history.value={items:[],total:0};historyVisible.value=true;void loadHistory()}
 async function loadHistory(){historyController?.abort();const request=historyController=new AbortController();historyLoading.value=true;historyError.value='';try{const data=await api.get(`/finance-collection-followups/${selected.value.id}`,{params:{module:props.module,person_id:filters.person||undefined,skip:(historyPage.value-1)*historyPageSize.value,limit:historyPageSize.value},signal:request.signal});if(!request.signal.aborted)history.value=data}catch(e){if(!request.signal.aborted)historyError.value=getLocalizedErrorMessage(e,'跟进过程加载失败')}finally{if(!request.signal.aborted)historyLoading.value=false}}
 function add(row){selected.value=row;Object.assign(form,{module:props.module==='all'?'':props.module,person_id:localStorage.getItem('user_id')||'',occurred_at:businessDateTimeInputValue(),content:'',request_id:createUuid()});saveError.value='';clearFieldSearch();editVisible.value=true}
 async function save(){if(saving.value||!await formRef.value?.validate().catch(()=>false))return;saving.value=true;saveError.value='';try{await api.post(`/finance-collection-followups/${selected.value.id}`,{...form,occurred_at:form.occurred_at.replace(' ','T')+'+08:00'});editVisible.value=false;await loadSummary();if(historyVisible.value)await loadHistory();ElMessage.success('跟进点已保存，次数已更新')}catch(e){saveError.value=getLocalizedErrorMessage(e,'保存跟进点失败')}finally{saving.value=false}}
 getFinanceManagerOptions().then(data=>people.value=data.items||[]).catch(()=>{})
-watch(()=>[props.module,JSON.stringify(props.query)],load,{immediate:true})
+watch(()=>[props.module,JSON.stringify(props.query),props.ledgerClients],()=>{
+  if(!props.ledgerClients)return load()
+  sequence++;controller?.abort();loading.value=false
+  clients.value=props.ledgerClients
+  void loadSummary()
+},{immediate:true})
 onBeforeUnmount(()=>{sequence++;controller?.abort();summaryController?.abort();historyController?.abort();clearTimeout(timer)})
 </script>
 <style scoped>.collection-followup-panel{padding:12px 0;margin-bottom:18px;border-bottom:1px solid var(--el-border-color)}.collection-followup-panel h3{font-size:15px}.collection-followup-panel p,small{font-size:12px;color:var(--el-text-color-secondary)}.followup-person-count{display:inline-block;margin-right:14px}.followup-content{white-space:pre-wrap;overflow-wrap:anywhere}.el-pagination{margin-top:12px}:global(.collection-followup-dialog){display:flex;flex-direction:column;max-height:90vh;overflow:hidden}:global(.collection-followup-dialog>.el-dialog__body){flex:1;min-height:0;overflow-y:auto}:global(.collection-followup-dialog>.el-dialog__header),:global(.collection-followup-dialog>.el-dialog__footer){flex:none}:global(.collection-followup-dialog>.el-dialog__footer){border-top:1px solid var(--el-border-color);background:var(--el-fill-color-light)}</style>

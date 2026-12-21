@@ -1,6 +1,8 @@
 """按结算单元比较进账。单项金额只用来定位，收款仍挂在原结算单元上。"""
 from collections import defaultdict
-from datetime import datetime
+from datetime import date, datetime, timedelta
+from functools import lru_cache
+from chat_time import api_time
 from decimal import Decimal
 
 
@@ -125,11 +127,32 @@ def _plan_hits(row, option, active, amount, remaining, schedule):
     return hits
 
 
+@lru_cache(maxsize=2048)
+def workday_window(day):
+    """按香港业务日计算，周末保留在连续查询区间内。"""
+    start = end = day
+    for _ in range(2):
+        start -= timedelta(days=1)
+        while start.weekday() >= 5:
+            start -= timedelta(days=1)
+    end += timedelta(days=1)
+    while end.weekday() >= 5:
+        end += timedelta(days=1)
+    return start, end
+
+
+def date_priority(day, candidate):
+    start,end = workday_window(day)
+    group = 0 if start <= candidate <= day else 1 if day < candidate <= end else 2
+    return group, abs((candidate-day).days)
+
+
 def eligible_at(row, original, at=None):
-    """交易仅有日期时不自动采用同日来单。核对结果说明复用同一时间条件。"""
-    day = row['at'][:10]
-    return not (original['date'] > day or row.get('date_only') and original['date'] == day
-                or original['created'] and datetime.fromisoformat(original['created']) > (at or datetime.fromisoformat(row['at'])))
+    """来单日和建单日均不得晚于交易后首个工作日，含当天全天。"""
+    day = api_time(at or datetime.fromisoformat(row['at'])).date()
+    end = workday_window(day)[1]
+    return (original.get('date','') <= end.isoformat()
+            and (not original.get('created') or api_time(datetime.fromisoformat(original['created'])).date() <= end))
 
 
 def ranked_matches(row, options, previous, *, require_unique=False, manual=False):

@@ -61,7 +61,7 @@ function pricingLabel(row){return row.price_aggregate?'子订单汇总':props.mo
 function selection(rows){const ids=[...new Set(rows.map(row=>row.id))];selectedCount.value=ids.length;emit('selection-change',ids)}
 function expand(value){expanded.value=!!value;const visit=rows=>{for(const row of rows){table.value?.toggleRowExpansion(row,value);visit(row.children||[])}};visit(roots.value)}
 function toggleExpand(){expand(!expanded.value)}
-async function openPrice(row){if(props.module==='interpretation'){priceId.value=row.id;await nextTick();oralEditor.value?.open()}else priceRow.value={...row}}
+async function openPrice(row){if(props.module==='interpretation'){priceId.value=row.id;await nextTick();oralEditor.value?.open()}else priceRow.value={id:row.id}}
 async function saveNote(row,kind,value){const result=await api.patch(`/business-finance/${props.module}/project/${row.id}/notes`,{revision:row.revision,[kind==='internal'?'explanation':'customer_explanation']:value});Object.assign(row,result);return result}
 </script>
 <style scoped>.statement-tree-actions{display:flex;gap:10px;align-items:center;justify-content:flex-end;flex-wrap:wrap;margin:12px 0}.statement-tree-actions>span{margin-right:auto;font-size:12px}.statement-rate{display:grid;gap:4px;margin-bottom:8px;white-space:pre-wrap}.statement-project-details{max-height:560px;overflow:auto}.el-button{white-space:normal}p{margin:3px 0}.statement-project-finance :deep(.el-table__cell){vertical-align:top}</style>

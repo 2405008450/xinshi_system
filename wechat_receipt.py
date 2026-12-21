@@ -68,7 +68,7 @@ def _transaction(line, cells, below, day, reference):
         return None
     # 同一姓名可能拆为“甲”“**”“乙”几格。以时间列为左界，允许星号单独偏到前一格。
     if col is not None and len(below) > 1 and col < left:
-        name = ''.join(cells[col:left]) + name
+        name = ' '.join([*cells[col:left], name])
         left = col
     while left and re.fullmatch(r'(?:\*\s*)+', cells[left - 1]):
         left -= 1
@@ -82,6 +82,9 @@ def _transaction(line, cells, below, day, reference):
     payer = ''.join(name.split())
     amount = _amount(money)
     row = dict(line=line, payer=payer, currency='CNY', counterparty='', serial='', date_only=False)
+    # 保留户名内部空格，不能将被分隔的姓名当作连续完整包含。
+    if name.strip() != payer:
+        row['wechat_payer_text'] = name.strip()
     if amount:
         row['amount'] = amount
     if day and clock:

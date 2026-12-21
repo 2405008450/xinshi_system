@@ -10,10 +10,10 @@
           @click="dispatchPending">补发待核通知</el-button>
         <span>{{liveResults?'已查询当前客户资料和覆盖历史':'当前显示已保存的流水。查询最新匹配情况可查看覆盖历史、当前负责人和同额候选。'}}</span>
       </div>
-      <p v-if="processingAccount" role="status">{{processingAccount.name}} 正在上传或提取，请等处理结束后再手动操作下一张。其他截图不会排队处理。</p>
+      <p v-if="processingAccount" role="status">{{processingAccount.name}} 正在处理。{{processingAccount.uploading?'可继续向该账户添加截图。':'请等待本次提取完成。'}}</p>
       <p v-if="paidLoading">正在查询已付全款记录和同额候选…</p>
       <el-alert v-if="paidError" type="warning" :title="paidError" :closable="false"/>
-      <p>四类项目共用，按收款账户长期保存。每次上传一张，只提取新上传的截图。再次提取仅处理本账户最近一张有效存档，其他截图可在历史记录中单独选择。备注自动保存。</p>
+      <p>四类项目共用，按收款账户长期保存。可多选或连续拖入截图，同一账户按添加顺序逐张处理，同名文件不重复接收。再次提取仅处理本账户最近一张有效存档，其他截图可在历史记录中单独选择。备注自动保存。</p>
         <el-tabs v-model="group" class="app-secondary-tabs">
           <el-tab-pane v-for="(items,title) in config.groups" :key="title" :label="title" :name="title">
             <details class="receipt-panel incoming-group-summary">
@@ -26,12 +26,13 @@
               <summary>进账截图</summary>
               <AppForm :model="a" label-position="top" data-auto-draft="off">
                 <el-form-item :label="'信实收款截图及备注 · '+a.name">
-                  <ScreenshotInput v-model="a.content" @update:model-value="queueSave(a)" allow-screenshots images-only single-upload
-                    @attachment-added="reference=>a.uploadImage=screenshotIds(reference)[0]" type="textarea" :rows="2" :maxlength="20000"
-                    :readonly="!config.can_write || a.busy || !!(processingAccount&&processingAccount.key!==a.key)" placeholder="拖入或粘贴截图，可填写备注"
-                    @uploading-change="v=>uploading(a,v)" />
+                  <ScreenshotInput v-model="a.content" @update:model-value="queueSave(a)" allow-screenshots images-only queue-uploads
+                    @queue-files="files=>enqueue(a,files)" :upload-only="a.uploading" type="textarea" :rows="2" :maxlength="20000"
+                    :readonly="!config.can_write || (a.busy&&!a.uploading) || !!(processingAccount&&processingAccount.key!==a.key)" placeholder="拖入或粘贴截图，可填写备注"
+                    />
                 </el-form-item>
               </AppForm>
+              <ReceiptUploadStatus v-if="a.queue" :queue="a.queue" @control="action=>controlUpload(a,action)"/>
               <div class="receipt-actions">
                 <el-button type="primary" plain :aria-expanded="!!a.historyOpen" @click="toggleHistory(a)">历史记录</el-button>
                 <el-button v-if="config.can_write" type="primary"
@@ -45,8 +46,8 @@
               <div v-if="a.historyError" class="warning">{{a.historyError}} <el-button link type="primary" @click="history(a)">重新加载</el-button></div>
               <p v-if="a.activeJob&&progress[a.activeJob]" role="status" class="ocr-status">{{progressLabel(a.activeJob)}}</p>
               <div v-for="(id,i) in screenshotIds(a.content)" :key="id">
-                截图 {{ i+1 }}
-                <span v-if="progress[jobKey(a.key,a,id)]" role="status" class="ocr-status">{{progressLabel(jobKey(a.key,a,id))}}</span>
+                截图 {{ i+1 }} {{a.results._upload_names?.[id]||''}}
+                <span v-if="!a.uploading&&progress[jobKey(a.key,a,id)]" role="status" class="ocr-status">{{progressLabel(jobKey(a.key,a,id))}}</span>
                 <el-button v-else-if="isTable(a.results[id]) || (a.results[id] && !a.busy)" type="primary" link @click="preview(a.key,a,id)">{{ isTable(a.results[id]) ? completed(a.results[id]) : '还原原表' }}</el-button>
                 <el-button v-else-if="config.can_write" link :disabled="a.busy||a.uploading" @click="save(a,id)">重新读取</el-button>
                 <el-button v-if="config.can_write && isTable(a.results[id])" link type="primary" :disabled="a.busy||a.uploading" @click="repeat(a,a,id)">再次提取</el-button>
@@ -63,7 +64,7 @@
                 <article v-for="event in historyRows[a.key]" :key="event.key" class="event">
                   <header>
                     <strong>{{event.action}}<template v-if="event.matching?.automatic&&event.action!=='匹配'"> → 自动匹配</template></strong>
-                    <span>{{formatBusinessDateTime(event.at)}} · {{event.actor||'历史记录'}} · 文件 {{shortId(event.image)}}</span>
+                    <span>{{formatBusinessDateTime(event.at)}} · {{event.actor||'历史记录'}} · 文件 {{event.filename||shortId(event.image)}}</span>
                     <span v-if="event.deleted">文件已删除</span>
                     <span v-else-if="event.draft">待存档</span>
                     <span v-if="event.groupSize>1">同组上传 {{event.groupSize}} 份</span>
@@ -151,7 +152,10 @@ import {createIncomingMatchQueue} from '@/utils/incomingMatchQueue'
 import {ElMessage,ElMessageBox,ElNotification} from 'element-plus'
 import api from '@/api'
 import {acknowledgeUnsavedModel} from '@/utils/windowUnsavedState'
-import {screenshotIds} from '@/utils/screenshotReferences'
+import ReceiptUploadStatus from './ReceiptUploadStatus.vue'
+import {newUploadQueue,enqueueScreenshots,applyUploadHistory,releaseUpload,waitForUpload,readQueuedImage} from '@/utils/receiptUploadQueue'
+import {uploadEditorScreenshot} from '@/utils/uploadEditorScreenshot'
+import {insertScreenshot,screenshotIds} from '@/utils/screenshotReferences'
 import {businessDateTimeInputValue,formatBusinessDateTime} from '@/utils/dateTime'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 import ScreenshotInput from './ScreenshotInput.vue'
@@ -163,6 +167,8 @@ const change=ref(0),emit=defineEmits(['saved','statement','price'])
 const entries=ref([])
 const matchQueue=createIncomingMatchQueue((...args)=>api.post(...args))
 provide('incomingMatchQueue',matchQueue)
+const retryRunning=ref(false)
+provide('incomingRetryRunning',retryRunning)
 onBeforeUnmount(matchQueue.reset)
 const paidNotices=ref({}),amountMatches=ref({}),paidLoading=ref(false),paidError=ref('')
 const shared=computed(()=>({entries:entries.value,paidNotices:paidNotices.value,amountMatches:amountMatches.value,accounts:accounts.value,admin:config.value.can_confirm,canReviewLine:config.value.can_review_line===true,revision:change.value}))
@@ -258,7 +264,7 @@ async function dispatchPending(){
 onMounted(open)
 // 仅在收到核对变更时同步已保存结果。连接、重新聚焦及定时器均不发起查询。
 const unsubscribe=subscribe('incoming_assignments_changed',()=>{
-  if(visible.value&&!loading.value)void loadEntries(undefined,{background:true})
+  if(visible.value&&!loading.value&&!retryRunning.value)void loadEntries(undefined,{background:true})
 })
 onBeforeUnmount(unsubscribe)
 defineExpose({close,refreshPayments})
@@ -309,14 +315,148 @@ function queueSave(a){
     if(!a.busy&&!a.uploading&&a.saved!==a.content)void save(a)
   },650))
 }
-function uploading(a,v){
-  a.uploading=v
-  if(v){a.uploadImage=null;return}
-  const image=a.uploadImage
-  a.uploadImage=null
-  if(a.saved!==a.content)void save(a,image)
+function enqueue(a,files){
+  if(!config.value.can_write||processingElsewhere(a))return
+  if(a.queue?.running){
+    if(a.queue.stopped)return ElMessage.info('正在停止，请稍后重新添加截图')
+    enqueueScreenshots(a.queue,files)
+    return
+  }
+  if(a.busy)return ElMessage.info('请等待当前操作完成后添加截图')
+  a.queue=newUploadQueue()
+  enqueueScreenshots(a.queue,files)
+  if(!a.queue.pending.length){a.queue.running=false;return}
+  void runQueue(a,a.queue)
 }
-async function save(a,image=null){
+let disposed=false
+onBeforeUnmount(()=>{
+  disposed=true
+  for(const a of Object.values(accounts.value))if(a.queue?.running)releaseUpload(a.queue,'stop')
+})
+async function controlUpload(a,action){
+  const q=a.queue
+  if(!q?.running||q.controlling||q.stopped||q.deleting)return
+  if(action==='resume'){
+    q.message=''
+    releaseUpload(q,'resume')
+    return
+  }
+  const current=q.current,wasPaused=q.paused
+  q.controlling=true
+  q.paused=true
+  q.message=''
+  try{
+    if(q.reading&&!q.interrupted){
+      const endpoint=[base,a.key,a.id,'ocr',q.image,'interrupt'].join('/')
+      q.interrupting=api.post(endpoint,null,{params:{revision:a.revision,action:action==='stop'?'stop':'pause'},retry:false}).then(result=>{
+        a.revision=result.revision
+        q.interrupted=true
+      }).catch(e=>{
+        q.message=getLocalizedErrorMessage(e,'未能中止当前识别，请核实最新记录')
+        releaseUpload(q,action==='stop'?'stop':'resume')
+      })
+      await q.interrupting
+    }
+    if(action==='stop'){releaseUpload(q,'stop');return}
+    if(action!=='delete'||!q.paused||q.current!==current)return
+    try{
+      await ElMessageBox.confirm('删除当前截图并保留删除记录，已核对的付款不会撤销。其余排队截图将继续处理。','删除进账截图')
+    }catch{
+      if(!wasPaused)releaseUpload(q,'resume')
+      return
+    }
+    if(q.current===current)releaseUpload(q,'delete')
+  }finally{q.controlling=false}
+}
+async function queuedRestore(a,id){
+  const queue=a.queue
+  queue.image=id
+  const token=localStorage.getItem('token')
+  function checkOwner(){
+    if(disposed||token!==localStorage.getItem('token'))throw new Error('登录账号已变更，请重新打开进账核对')
+  }
+  const results=await readQueuedImage(queue,()=>{
+    checkOwner()
+    return restore(a.key,a,id)
+  },async()=>{
+    checkOwner()
+    const data=await api.delete([base,a.key,a.id,'image',id].join('/'),{params:{revision:a.revision},retry:false})
+    Object.assign(a,data,{saved:data.content})
+    setFeedback(a,'已删除截图，删除记录已保留')
+  })
+  if(results)a.results=results
+  else if(queue.stopped&&!disposed){
+    checkOwner()
+    if(!queue.interrupted){
+      // 上传期间按下停止时，先保存为可重读的独立草稿，不进入 OCR。
+      const path=[base,a.key,a.id,'ocr',id,'interrupt'].join('/')
+      const result=await api.post(path,null,{params:{revision:a.revision,action:'stop'},retry:false})
+      a.revision=result.revision
+    }
+    await refreshDraftEvents(a)
+  }
+}
+async function runQueue(a,queue){
+  a.uploading=true
+  clearTimeout(timers.get(a.key))
+  const token=localStorage.getItem('token')
+  let started=0
+  const tick=setInterval(()=>{
+    if(queue.current&&!queue.paused)queue.elapsed=Math.floor((performance.now()-started)/1000)
+    else if(queue.paused)started=performance.now()-queue.elapsed*1000
+  },1000)
+  try{
+    const info=await api.get(base+'/'+a.key+'/upload-info',{retry:false})
+    applyUploadHistory(queue,info)
+    while(queue.pending.length&&!disposed&&!queue.stopped){
+      await waitForUpload(queue)
+      if(disposed||queue.stopped||!queue.pending.length)break
+      if(token!==localStorage.getItem('token'))throw new Error('登录账号已变更，请重新上传')
+      const {file,name}=queue.pending.shift()
+      queue.current=name
+      queue.elapsed=0
+      started=performance.now()
+      const before=a.content
+      try{
+        if(screenshotIds(before).length>=9)throw new Error('草稿已有 9 张截图，请先处理未完成的截图')
+        const {reference}=await uploadEditorScreenshot(file)
+        if(disposed)return
+        if(token!==localStorage.getItem('token'))throw new Error('登录账号已变更，请重新上传')
+        const id=screenshotIds(reference)[0]
+        if(!id)throw new Error('截图上传未返回有效凭证')
+        const content=insertScreenshot(before,reference)
+        if(content.length>20000)throw new Error('备注过长，请缩短后重试')
+        a.content=content
+        const saved=await save(a,id,name)
+        if(!saved){a.content=before;throw new Error(a.error||'截图保存失败')}
+        if(a.error)throw new Error(a.error)
+        if(queue.stopped||queue.deleting)continue
+        queue.done++
+        queue.samples.unshift(queue.seconds||Math.max(.1,(performance.now()-started)/1000))
+        queue.samples.length=Math.min(10,queue.samples.length)
+      }catch(e){
+        queue.failed.push(name+' · '+(e.detail||e.message||'处理失败'))
+      }finally{
+        queue.current='';queue.seconds=0;queue.image=null;queue.deleting=false
+        queue.interrupting=null;queue.interrupted=false
+      }
+    }
+  }catch(e){
+    const message=getLocalizedErrorMessage(e,'文件名检查失败，请重新上传')
+    for(const {name} of queue.pending)queue.skipped.push(name+'（'+message+'）')
+  }finally{
+    clearInterval(tick)
+    queue.pending=[]
+    queue.names.clear()
+    queue.running=false
+    a.uploading=false
+    if(!disposed){
+      if(queue.done||queue.failed.length||queue.removed.length||queue.stopped){events.saved();void history(a)}
+      if(a.content!==a.saved)queueSave(a)
+    }
+  }
+}
+async function save(a,image=null,uploadName=null){
   if(a.busy||(image&&processingElsewhere(a)))return false
   a.processing=!!image
   a.busy=true
@@ -324,19 +464,27 @@ async function save(a,image=null){
   try{
     const {key,id,content,revision}=a
     if(a.saved!==content){
-      const result=await api.put(base+'/'+key,{id,content,revision})
+      const result=await api.put(base+'/'+key,{id,content,revision,...(uploadName?{upload_name:uploadName}:{})})
       Object.assign(a,result,{saved:result.content})
     }
     if(image&&!a.results._archived_at&&screenshotIds(content).includes(image)&&!isTable(a.results[image])){
-      try{a.results=await restore(key,a,image)}
+      try{
+        if(uploadName)await queuedRestore(a,image)
+        else a.results=await restore(key,a,image)
+      }
       catch(e){
         a.error=extractionError(e,a,image,'读取截图')
         await refreshDraftEvents(a)
       }
     }
+    if(uploadName&&!a.queue.stopped&&!a.queue.deleting){
+      const table=a.results[image]
+      if(!table?.rows?.length&&!a.error)a.error='未读取到截图结果，请重新读取'
+      a.queue.seconds=table?.processing_seconds||table?.elapsed_seconds
+    }
     if(a.results._archived_at)await finishDraft(a)
     else if(image&&a.results._events?.length)draftFeedback(a,image)
-    if(image||screenshotIds(content).length)events.saved()
+    if(!uploadName&&(image||screenshotIds(content).length))events.saved()
     return true
   }catch(e){a.error=getLocalizedErrorMessage(e,'进账截图保存失败');return false}
   finally{
@@ -361,8 +509,8 @@ function draftFeedback(a,image){
 async function finishDraft(a){
   if(!a.results._archived_at)return
   draftFeedback(a,a.results._events?.at(-1)?.image)
-  Object.assign(a,blank(),{busy:a.busy})
-  await history(a)
+  Object.assign(a,blank(),{busy:a.busy,uploading:a.uploading})
+  if(!a.uploading)await history(a)
 }
 async function refreshDraftEvents(a){
   try{
@@ -545,7 +693,7 @@ function progressLabel(id){
 async function restore(key,row,id,signal,force=false,matchOnly=false){
   const submit=()=>submitImage(key,row,id,signal,force,matchOnly)
   if(!navigator.locks?.request)return submit()
-  // 同一浏览器的多个财务窗口也不能排队自动提交下一张。
+  // 仅当前窗口维护手动上传队列，不跨窗口调度。
   return navigator.locks.request('xinshi-incoming-extraction',{ifAvailable:true},lock=>{
     if(!lock)throw Object.assign(new Error(),{detail:'其他窗口正在处理进账截图，本张未提交，请稍后手动重试'})
     return submit()

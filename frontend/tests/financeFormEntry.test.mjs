@@ -32,3 +32,64 @@ test('新增项目保存后补存客户说明和参考价，使用新生成收�
   assert.equal(calls[0].data.prices[0].referenceId,'reference')
   assert.equal(pendingFormFinance.has(target),false)
 })
+
+
+const readView=path=>readFileSync(new URL('../src/'+path,import.meta.url),'utf8')
+const business=readView('views/project/BusinessFinance.vue')
+function businessEntry(module,api,listed=[]){
+  const ctx=vm.createContext({module:ref(module),api,rows:ref(listed),flattenFinance:items=>items,
+    inlineRates:{commit:async row=>{assert.ok(row.payload)},stateFor:()=>({})},
+    actionRow:ref(null),allowClose:async()=>true,AbortController,opened:[],
+    populateEditor:row=>ctx.opened.push(row)})
+  const section=(start,end)=>business.slice(business.indexOf(start),business.indexOf(end,business.indexOf(start)))
+  vm.runInContext(section('async function open(action','const salaryGroupVisible')+
+    section('let editRequest','onBeforeUnmount(cancelEditRequest)')+
+    section('async function switchDispatchOrder','function populateEditor'),ctx)
+  return ctx
+}
+
+for(const module of ['annotation','recruitment']){
+  test(module+' 的财务表及外部入口都以相同订单的最新详情打开，新增草稿保持本地',async()=>{
+    const listed={id:'saved',payload:{rates:[]},revision:1,settlement_mode:'monthly'}
+    const latest={...listed,revision:2}
+    const api={get:async path=>{assert.equal(path,'/business-finance/'+module+'/project/saved');return latest}}
+    const table=businessEntry(module,api,[listed]),external=businessEntry(module,api)
+    await table.open('edit',listed)
+    await external.open('edit',{id:'saved'})
+    assert.equal(table.opened[0],latest)
+    assert.equal(external.opened[0],latest)
+    const draft={payload:{rates:[]}}
+    await external.open('edit',draft)
+    assert.equal(external.opened[1],draft)
+  })
+}
+
+test('招聘外派按指定子单读取，取消放弃未保存的修改时保持当前单据',async()=>{
+  const ctx=businessEntry('recruitment',{get:async path=>({id:path.split('/').pop()})})
+  await ctx.switchDispatchOrder('child')
+  ctx.allowClose=async()=>false
+  await ctx.switchDispatchOrder('parent')
+  assert.deepEqual(ctx.opened,[{id:'child'}])
+  ctx.allowClose=async()=>true
+  await ctx.switchDispatchOrder('parent')
+  assert.equal(ctx.opened[1].id,'parent')
+})
+
+test('口译只有新建时暂存，已有项目直接走财务详情保存',()=>{
+  const view=readView('views/project/interpretation/InterpretationProjectDetails.vue')
+  const entries=view.match(/<InterpretationFinanceEditor[^>]+\/>/g)
+  assert.equal(entries.length,2)
+  for(const entry of entries){
+    assert.ok(entry.includes(':defer-save="!form.id"'))
+    assert.ok(entry.includes(':pending="form.id ? null : form.financeDraft"'))
+  }
+  assert.ok(view.includes('!form.id && form.financeDraft'))
+})
+
+test('已保存笔译项目的证件类型、工作量及价格不受项目编辑草稿覆盖',async()=>{
+  const ctx=vm.createContext({openEditor:async()=>true,isCertificateClient:()=>true,documentParent:ref(null),projectFormTarget:ref(null)})
+  vm.runInContext(source.slice(source.indexOf('async function openForForm('),source.indexOf('async function saveLocalFinance()')),ctx)
+  const target={id:'saved',wordCountMatrix:{pending:true}}
+  await ctx.openForForm(target,target,'身份证')
+  assert.equal(ctx.projectFormTarget.value.id,'saved')
+})

@@ -233,7 +233,7 @@ async function loadHistory(){
   }catch(e){if(!request.signal.aborted)historyError.value=getLocalizedErrorMessage(e,'调整记录加载失败')}
   finally{if(!request.signal.aborted)historyLoading.value=false}
 }
-async function open({history:showHistory=false,snapshot}={}){
+async function open({history:showHistory=false}={}){
   stopLoading()
   const seq=sequence
   const request=detailRequest=new AbortController()
@@ -245,10 +245,7 @@ async function open({history:showHistory=false,snapshot}={}){
   context.value={};draft.value=null;quotationDraft.value=null;history.value=[];historyTotal.value=0;historyPage.value=1
   try{
     clearFieldSearch()
-    // The finance list includes the full pricing payload and optimistic-lock revision.
-    // Detach it from the list's live synchronization before using it in an editor.
-    const local=props.scope==='project'&&!props.deferSave&&snapshot?.id===target&&typeof snapshot.ready==='boolean'&&Number.isInteger(snapshot.revision)&&snapshot.payload
-    let data=local ? JSON.parse(JSON.stringify(snapshot)) : target ? await getInterpretationFinance(props.scope,target,request.signal) : {
+    let data=target ? await getInterpretationFinance(props.scope,target,request.signal) : {
       ready:true,revision:0,payload:emptyInterpretationFinance(),
     }
     if(props.deferSave){

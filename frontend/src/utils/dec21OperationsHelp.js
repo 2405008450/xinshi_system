@@ -2,6 +2,14 @@ export const shot21 = (name, alt) => ({
   src: `/help/20261221/${name}.png`, alt, caption: alt + '（演示数据，点击放大）'
 })
 
+export const projectChatFinanceHelp = {
+  id:'dec21-project-chat-prices', group:'项目会话', title:'发送项目会话前核对金额和可见范围',
+  paragraphs:[
+    '笔译、口译、标注和招聘项目新建并发送会话时，项目摘要会带入已填写的单价、计价单位、含税与不含税总价、项目计费金额及已付款金额。已有报价单时，还会显示报价单价、数量、金额及合计。不同币种分别显示。',
+    '会话成员均可查看这些价格。发送前请核对成员名单和项目报价。未填写的金额不显示，历史会话不会补写。摘要不包含付款凭证、付款备注和收款账户。'
+  ]
+}
+
 export const departmentHelp = {
   id:'dec21-mention-department', group:'消息提醒', title:'用 @部门 提醒会话中的同事',
   steps:[

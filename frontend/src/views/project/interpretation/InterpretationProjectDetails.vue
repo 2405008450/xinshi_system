@@ -389,8 +389,8 @@
             </div>
             <h3>价格与付款</h3>
             <el-form-item label="价格与付款">
-              <InterpretationFinanceEditor v-model:pending="form.financeDraft" :target-id="form.id"
-                :project="financeProject" :can-write="canWrite" defer-save />
+              <InterpretationFinanceEditor :pending="form.id ? null : form.financeDraft" @update:pending="form.financeDraft=$event" :target-id="form.id"
+                :project="form.id ? undefined : financeProject" :can-write="canWrite" :defer-save="!form.id" />
             </el-form-item>
             <div class="section-title-row"><h3>时间地点方向</h3><el-button type="primary" plain @click="addTimeRange">增加时间段</el-button></div>
             <div v-for="(item, index) in form.timeRanges" :key="index" class="repeat-card" data-dialog-field-search-group :data-dialog-field-search-group-title="`时间段 ${index + 1}`">
@@ -454,8 +454,8 @@
             </el-row>
             <el-form-item v-if="form.id&&form.projectStatus!==projectStatusBaseline" label="状态变更原因" prop="statusChangeReason" :rules="[{required:true,message:'请填写状态变更原因',trigger:'blur'}]"><el-input v-model="form.statusChangeReason" type="textarea" :rows="2" maxlength="10000" placeholder="填写原因，随本次状态通知发送" /></el-form-item>
             <el-form-item label="价格与付款">
-              <InterpretationFinanceEditor v-model:pending="form.financeDraft" :target-id="form.id"
-                :project="financeProject" :can-write="canWrite" defer-save />
+              <InterpretationFinanceEditor :pending="form.id ? null : form.financeDraft" @update:pending="form.financeDraft=$event" :target-id="form.id"
+                :project="form.id ? undefined : financeProject" :can-write="canWrite" :defer-save="!form.id" />
             </el-form-item>
 
             <el-row :gutter="16">
@@ -1428,7 +1428,7 @@ const buildPayload = () => {
     cancellationDetails:form.cancellationDetails,
     statusChangeReason:form.projectStatus!==projectStatusBaseline.value?form.statusChangeReason?.trim()||null:null,
     ...projectContactPayload(form),
-    ...(form.financeDraft ? { financeDraft: form.financeDraft } : {}),
+    ...(!form.id && form.financeDraft ? { financeDraft: form.financeDraft } : {}),
     ...projectClientManagerPayload(form, clientManagerBaseline.value, !form.id),
     projectName: form.projectName?.trim() || null,
     projectTypes: form.projectTypes,

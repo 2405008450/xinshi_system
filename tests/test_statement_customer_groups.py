@@ -12,6 +12,7 @@ def test_existing_statement_classification_matches_finance_list(environment, chi
     """已有对账单时，即使历史需求为否，分类与财务列表也必须一致。"""
     from models import TranslationSubOrder
     from customer_statement_workspace import StatementWorkspace
+    from customer_statements import COMPANY
     import translation_customer_finance as finance
     db, (actor, *_) = environment
     client = Client(id=uuid4(), client_name='已生成对账单客户')
@@ -29,9 +30,11 @@ def test_existing_statement_classification_matches_finance_list(environment, chi
         task_id, order_no = str(child.id), child.sub_order_no
     db.add(StatementWorkspace(client_id=client.id, revision=1, updated_by=actor.id, payload={
         'roots': {str(project.id): {}},
-        'boards': [{'id': 'board', 'name': '2026-11 对账单'}],
+        'boards': [{'id': 'board', 'name': '2026-11 对账单','tax_included':False,
+                    'fields':dict(company=COMPANY,title='对账单',client_name=client.client_name,client_code=client.client_code)}],
         'tasks': {task_id: {'id': task_id, 'board_id': 'board', 'month': '2026-11',
-                            'pending': False, 'rows': [{'root_id': str(project.id), 'order_no': order_no}]}},
+                            'pending': False, 'rows': [{'root_id': str(project.id), 'order_no': order_no,
+                                'task_id':task_id,'line_id':'line','currency':'CNY','subtotal':'100.00'}]}},
     }))
     db.commit()
     client_id, project_id = client.id, project.id
