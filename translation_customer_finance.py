@@ -1524,6 +1524,7 @@ def save_prices(db,user,project,owners,parents,key,payload):
             read_scope_metadata(db, 'translation_charge', existing_ids)
         by_key={rates.rate_key(item):by_id[UUID(item['id'])] for item in rates.order_rates(db,owner,owner.language_pair or project.language_pair)}
         kept=set()
+        charge_details=[]
         for index,data in enumerate(items):
             row=by_id.get(data.get('id')) if explicit else None
             row=row or by_key.get(rates.rate_key(data))
@@ -1544,11 +1545,17 @@ def save_prices(db,user,project,owners,parents,key,payload):
             if explicit:row.total_incl_tax=payload.adjusted_total_incl_tax if index==0 else None
             if explicit:row.remarks=payload.explanation
             row.updated_at=moment
+            charge_details.append((row,data,row in db.new))
+        # 附表仅通过 charge_id 关联，ORM 不保证插入顺序。每个订单先批量写入
+        # 新收费行，再写语言方向和计价口径，仍由外层事务统一提交或回滚。
+        if any(is_new for _,_,is_new in charge_details):
+            db.flush()
+        for row,data,is_new in charge_details:
             quantity_basis.store(db,row,data['metric'],owner.word_count_matrix)
             meta = next((candidate for candidate in db.new
                          if isinstance(candidate, rates.TranslationChargeDirection)
                          and candidate.charge_id == row.id), None)
-            if meta is None and row not in db.new:
+            if meta is None and not is_new:
                 meta = db.get(rates.TranslationChargeDirection,row.id)
             if meta is None:meta=rates.TranslationChargeDirection(charge_id=row.id);db.add(meta)
             meta.language_pair=data['language_pair'];meta.reference_id=data.get('reference_id');meta.reference_revision=data.get('reference_revision')

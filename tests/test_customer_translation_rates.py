@@ -29,6 +29,21 @@ def write(db,owner,root,order,items,**extra):
     return finance.save(db,owner,root.id,finance.PriceWrite(version=finance.read(db,root.id)['version'],order_id=order.id,prices=items,**extra))
 
 
+def test_first_price_inserts_charge_before_metadata(environment):
+    db,(owner,_,_)=environment
+    _,root,_,leaf=context(db,owner)
+    db.autoflush=False
+    # 在隔离库中只对收费附表模拟生产库的即时外键检查。
+    for table in ('translation_charge_direction','translation_charge_quantity_basis'):
+        db.connection().exec_driver_sql(f"""
+            CREATE TRIGGER check_{table} BEFORE INSERT ON {table}
+            WHEN NOT EXISTS (SELECT 1 FROM translation_sub_order_charge_item WHERE id=NEW.charge_id)
+            BEGIN SELECT RAISE(ABORT, 'missing charge'); END
+        """)
+    write(db,owner,root,leaf,[item(metric='customer_auto:foreign_words')])
+    assert db.query(rates.TranslationChargeDirection).count()==1
+
+
 def test_mother_lists_missing_fields_for_children_outside_the_page(environment):
     from models import TranslationSubOrder
 
