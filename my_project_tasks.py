@@ -1,6 +1,6 @@
 """工作台本人项目目录：按各模块约定的岗位、部门和人员安排范围读取。"""
 from fastapi import HTTPException
-from sqlalchemy import and_, case, exists, false, func, or_, select
+from sqlalchemy import and_, case, exists, false, or_
 from sqlalchemy.orm import joinedload
 
 from models import Client, SubClient, Consultation, TranslationProject
@@ -8,7 +8,7 @@ from interpretation_models import InterpretationProject
 from annotation_models import AnnotationProject
 from recruitment_models import RecruitmentProject
 from workflow_models import ProjectWorkbenchResponsibility
-from project_client_manager import ProjectClientManagerChange
+from project_client_manager import ProjectClientManagerChange, manager_self_expression
 from project_arrangement import ProjectArrangement, ready
 from search_matching import keyword_any
 
@@ -32,14 +32,7 @@ def interpretation_task_filter(db, user):
             DepartmentMember.user_id == user.id, Department.name == '口译项目部').first() is not None
     if not member:
         return false()
-    change = ProjectClientManagerChange
-    latest = select(change.new_manager_id).where(change.project_type == 'interpretation',
-        change.project_id == model.id).order_by(change.revision.desc()).limit(1).correlate(model).scalar_subquery()
-    changed = exists().where(change.project_type == 'interpretation', change.project_id == model.id)
-    legacy = case((model.sub_client_id.is_not(None), SubClient.client_manager), else_=Client.client_manager)
-    names = [value.strip().casefold() for value in [user.username, user.full_name] if value and value.strip()]
-    current_manager = case((changed, latest == user.id), else_=func.lower(func.trim(legacy)).in_(names))
-    return and_(active_status, current_manager)
+    return and_(active_status, manager_self_expression('interpretation', model.id, user.id))
 
 
 def project_query(db, user, group):
@@ -66,13 +59,10 @@ def project_query(db, user, group):
             client_manager = model.client_manager_id == user.id
         else:
             change = ProjectClientManagerChange
-            latest = select(change.new_manager_id).where(change.project_type == group, change.project_id == model.id).order_by(change.revision.desc()).limit(1).correlate(model).scalar_subquery()
             changed = exists().where(change.project_type == group, change.project_id == model.id)
-            legacy = case((model.sub_client_id.is_not(None), SubClient.client_manager), else_=Client.client_manager)
-            names = [value.strip().lower() for value in [user.username, user.full_name] if value and value.strip()]
-            client_manager = case((changed, latest == user.id),
-                                  (Consultation.customer_service_id.is_not(None), Consultation.customer_service_id == user.id),
-                                  else_=func.lower(func.trim(legacy)).in_(names))
+            # 笔译工作台单独保留未登记项目的关联咨询范围，不写入项目或主负责人。
+            client_manager = case((changed, manager_self_expression(group, model.id, user.id)),
+                                  else_=Consultation.customer_service_id == user.id)
         own = or_(manager, client_manager)
     return model, query.filter(own)
 

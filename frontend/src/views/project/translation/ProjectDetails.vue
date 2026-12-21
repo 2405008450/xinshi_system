@@ -587,7 +587,7 @@
                   <el-col :xs="24" :md="12"><el-form-item label="文本类型" data-field-key="fileTypeSecondary"><el-input v-model="form.fileTypeSecondary" /><OrderFieldHint :order="form" field="fileTypeSecondary" /></el-form-item></el-col>
                 </el-row>
                 <el-row :gutter="16">
-                  <el-col :xs="24" :md="12"><ProjectClientManagerField v-model="form.clientManagerId" v-model:reason="form.clientManagerChangeReason" :baseline-id="clientManagerBaseline" :baseline-name="form.clientManager" :project-id="form.id" project-type="translation" /></el-col>
+                  <el-col :xs="24" :md="12"><ProjectClientManagerField v-model="form.clientManagerId" v-model:reason="form.clientManagerChangeReason" :baseline-id="clientManagerBaseline" :baseline-name="form.clientManagerId ? form.clientManager : (form.id ? '未登记' : '')" :project-id="form.id" project-type="translation" /></el-col>
                 </el-row>
                     </div>
                   </el-collapse-item>
@@ -1053,6 +1053,7 @@ import ProjectSupplementInput from '@/components/common/ProjectSupplementInput.v
 import { createUuid } from '@/utils/uuid'
 import ProjectSubClientFields from '@/components/common/ProjectSubClientFields.vue'
 import { projectSubClientPayload } from '@/utils/projectSubClientPayload'
+import { projectClientManagerPayload } from '@/utils/projectClientManagerPayload'
 import ProjectDateAdjustment from '@/components/common/ProjectDateAdjustment.vue'
 import { useFilterSession } from '@/composables/useFilterSession'
 
@@ -2197,6 +2198,11 @@ const cleanPayload = (payload) => {
   delete result.assignedTranslators
   result.clientName = result.clientName?.trim() || null
   delete result.clientManager
+  delete result.clientManagerId
+  delete result.clientManagerChangeReason
+  if (Object.hasOwn(payload, 'clientManagerId')) {
+    Object.assign(result, projectClientManagerPayload(payload, clientManagerBaseline.value, !payload.id))
+  }
   Object.assign(result, projectSubClientPayload(payload))
   delete result.secondSubClientId
   delete result.subClientCode

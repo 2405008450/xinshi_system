@@ -153,3 +153,32 @@ def test_number_prefixes_have_independent_daily_sequences_and_owned_reservations
     with pytest.raises(HTTPException) as reused:consume(db,sender,numbers[0],uuid4())
     assert reused.value.status_code==409
     with pytest.raises(HTTPException):consume(db,sender,numbers[1],uuid4(),prefix='RI')
+
+
+def test_self_red_credit_signed_file(context,monkeypatch):
+    from editor_screenshot_service import save_invoice_file
+    _,db,clients,_,actor=context
+    project=translation_project(db,clients[0],'RED',fixed=True)
+    base=dict(id='statement:'+str(uuid4()),client_id=str(project.client_id),ledger_kind='statement',
+              ledger_label='对账单',ledger_root_ids=[str(project.id)],ledger_amounts={'CNY':'1839.96'},
+              audit_projects=[dict(id=str(project.id),invoice_required=True)])
+    monkeypatch.setattr(units,'ledger',lambda *a,**kw:[deepcopy(base)])
+    monkeypatch.setattr('invoice_workflow.batch_settings',lambda *a,**kw:dict(user_ids=[str(actor.id)]))
+    monkeypatch.setattr('notification_ws.dispatch_personal_message',lambda *a:None)
+    def current():
+        return units.present(db,'translation',[deepcopy(base)])[0]
+    units.save_unit(db,actor,'translation',project.client_id,units.UnitWrite(unit_id=base['id'],
+        version=current()['invoice_version'],invoice_status='issued',proofs='原发票'))
+    ref=units.UnitRef(client_id=project.client_id,unit_id=base['id'],version=current()['invoice_version'])
+    sent=flow.send(flow.Send(module='translation',refs=[ref],kind='red',request_number=reserve(db,actor,prefix='RI'),
+                             idempotency_key=uuid4(),cross_month_confirmed=True),db,actor)
+    uid=UUID(sent['id'])
+    flow.act(uid,flow.Action(revision=1,action='receive'),db,actor)
+    file=save_invoice_file(db,actor.id,b'%PDF-1.4\n%%EOF','pdf')
+    data=flow.Action(revision=2,action='complete',proofs={base['id']:file['reference']})
+    done=flow.act(uid,data,db,actor)
+    assert done['completed'] and current()['unit_invoice']['invoice_status']=='red_credited'
+    assert file['reference'] in current()['unit_invoice']['proofs']
+    assert done['has_received'] and done['snapshot']['units'][0]['assigned_to_me']
+    assert flow.act(uid,data,db,actor)['revision']==done['revision']
+    assert db.query(AppNotification).filter_by(notification_type='invoice_adjustment_completed').count()==1

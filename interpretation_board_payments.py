@@ -163,7 +163,7 @@ def save(target:UUID,board_id:str,data:Write,mode:workspace.Mode='monthly',db=De
     return result(db,ws,board)
 
 
-@router.post('/{target}/{board_id}/confirm')
+# 保留历史确认处理函数，价格窗口不再开放确认接口。
 def confirm(target:UUID,board_id:str,data:PaymentConfirm,mode:workspace.Mode='monthly',db=Depends(get_db),user=Depends(get_current_user)):
     finance.permission(db,user,'project',True)
     from hr_access import can_manage_hr

@@ -44,7 +44,7 @@ import ChatLocalPreview from '@/components/chat/ChatLocalPreview.vue'
 import { useChatLocal, useNetworkReplay } from '@/composables/useChatLocal'
 import { chatFileCategory, chatFileMaxBytes, chatFileHint, chatFileSupported, chatClipboardFiles } from '@/utils/chatFileTypes'
 import { mentionAudience } from '@/utils/mentionAudience'
-import { hasSelectedMention, mentionSelection, mentionTriggerAt } from '@/utils/chatMentionInput'
+import { departmentFromId, departmentMention, isIndividualMention, hasSelectedMention, mentionSelection, mentionTriggerAt } from '@/utils/chatMentionInput'
 import {openFilePreview} from '@/utils/filePreview'
 import {chatLoadDeadline} from '@/utils/chatLoadDeadline'
 import { matchesSearch } from '@/utils/searchMatching'
@@ -621,13 +621,13 @@ function positionMention() {
 async function selectMention(user) {
   if (String(user.id) === String(currentUserId)) return
   if (mentionTrigger < 0) return
-  if (!['__all__','__managers__'].includes(user.id) && !mentionIds.value.includes(user.id) && mentionIds.value.filter(id=>!['__all__','__managers__'].includes(id)).length >= 20) { ElMessage.warning('每条消息最多提及20人'); return }
+  if (isIndividualMention(user.id) && !mentionIds.value.includes(user.id) && mentionIds.value.filter(isIndividualMention).length >= 20) { ElMessage.warning('每条消息最多提及20人'); return }
   const cursor = input.value.textarea.selectionStart, text = `@${user.name} `, end = mentionTrigger + text.length
   content.value = screenshotValue(editScreenshotText(screenshotText(content.value), mentionTrigger, cursor, text, true), screenshotIds(content.value))
   if (!mentionIds.value.includes(user.id)) mentionIds.value.push(user.id)
   closeMention(); await nextTick(); input.value.focus(); input.value.textarea.setSelectionRange(end, end)
 }
-function selectedMentionPeople(){const people=[{id:'__all__',name:'所有人',all:true},{id:'__managers__',name:'所有项目经理+客户经理',managerGroup:true},...group.eligibleUsers,...group.invitableUsers,...group.members];return mentionIds.value.map(id=>people.find(person=>person.id===id)||{id})}
+function selectedMentionPeople(){const people=[{id:'__all__',name:'所有人',all:true},{id:'__managers__',name:'所有项目经理+客户经理',managerGroup:true},...group.eligibleUsers,...group.invitableUsers,...group.members];return mentionIds.value.map(id=>departmentFromId(id) ? departmentMention(departmentFromId(id)) : people.find(person=>person.id===id)||{id})}
 function applyQuoteMention(result){content.value=result.content;mentionIds.value=result.selectedUsers.map(person=>person.id);automaticQuoteMention.value=result.automatic;if(result.warning)ElMessage.warning(result.warning)}
 async function quoteMessage(message){
   if(sending.value||retryPayload.value)return

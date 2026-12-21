@@ -2,7 +2,7 @@
 from starlette.concurrency import run_in_threadpool
 from uuid import UUID
 from datetime import date
-from typing import Literal
+from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, File, UploadFile
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from database import get_db
@@ -108,6 +108,7 @@ class MessageCreate(BaseModel):
     mentioned_user_ids: list[UUID] = Field(default_factory=list,max_length=20)
     mention_all: bool = False
     mention_managers: bool = False
+    mention_departments: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(default_factory=list, max_length=100)
 
     @model_validator(mode='before')
     @classmethod

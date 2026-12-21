@@ -427,14 +427,13 @@
                 collapse-tags
                 collapse-tags-tooltip
                 :max-collapse-tags="compact ? 1 : 3"
-                :multiple-limit="20"
-                placeholder="@提醒用户（可多选）"
+                placeholder="@人员或部门（可多选）"
                 class="chat-composer__mention"
               >
                 <template #header><el-button link size="small" @mousedown.prevent @click="showExternalMentions = !showExternalMentions">{{ showExternalMentions ? '仅显示本群成员' : '显示群外人员' }}</el-button></template>
-                <el-option-group v-for="section in mentionUserGroups" :key="section.label" :label="section.label"><el-option v-for="user in section.users" :key="user.id" :label="user.full_name || user.username" :value="user.id"><span>{{ user.full_name || user.username }}</span><small v-if="user.outside" class="mention-outside-hint">发送后邀请入群</small><ChatDesktopPresence v-if="!user.all && !user.managerGroup" class="mention-desktop-state" :online="desktopPresence[user.id]" :work-status="workStatuses[user.id]" :loading="desktopPresenceLoading" /></el-option></el-option-group>
+                <el-option-group v-for="section in mentionUserGroups" :key="section.label" :label="section.label"><el-option v-for="user in section.users" :key="user.id" :label="user.full_name || user.username" :value="user.id" :disabled="mentionOptionDisabled(user)"><span>{{ user.full_name || user.username }}</span><small v-if="user.departmentGroup"> · 本会话 {{user.count}} 人</small><small v-if="user.outside" class="mention-outside-hint">发送后邀请入群</small><ChatDesktopPresence v-if="!user.all && !user.managerGroup && !user.departmentGroup" class="mention-desktop-state" :online="desktopPresence[user.id]" :work-status="workStatuses[user.id]" :loading="desktopPresenceLoading" /></el-option></el-option-group>
               </el-select>
-              <span class="chat-composer__mention-count">{{ composer.mentionedUserIds.length }}/20</span>
+              <span class="chat-composer__mention-count">{{ individualMentionCount }}/20</span>
             </div>
           </div>
           <div class="chat-composer__body">
@@ -527,13 +526,12 @@
                   :automatic-dropdown="automaticMentionActive"
                   collapse-tags
                   collapse-tags-tooltip
-                  :multiple-limit="20"
-                  placeholder="选择要提醒的用户"
+                  placeholder="选择要提醒的人员或部门"
                   style="width: 100%"
                   @change="handleMentionSelectionChange"
                 >
                   <template #header><el-button link size="small" @mousedown.prevent @click="showExternalMentions = !showExternalMentions">{{ showExternalMentions ? '仅显示本群成员' : '显示群外人员' }}</el-button></template>
-                <el-option-group v-for="section in mentionUserGroups" :key="section.label" :label="section.label"><el-option v-for="user in section.users" :key="user.id" :label="user.full_name || user.username" :value="user.id"><span>{{ user.full_name || user.username }}</span><small v-if="user.outside" class="mention-outside-hint">发送后邀请入群</small><ChatDesktopPresence v-if="!user.all && !user.managerGroup" class="mention-desktop-state" :online="desktopPresence[user.id]" :work-status="workStatuses[user.id]" :loading="desktopPresenceLoading" /></el-option></el-option-group>
+                <el-option-group v-for="section in mentionUserGroups" :key="section.label" :label="section.label"><el-option v-for="user in section.users" :key="user.id" :label="user.full_name || user.username" :value="user.id" :disabled="mentionOptionDisabled(user)"><span>{{ user.full_name || user.username }}</span><small v-if="user.departmentGroup"> · 本会话 {{user.count}} 人</small><small v-if="user.outside" class="mention-outside-hint">发送后邀请入群</small><ChatDesktopPresence v-if="!user.all && !user.managerGroup && !user.departmentGroup" class="mention-desktop-state" :online="desktopPresence[user.id]" :work-status="workStatuses[user.id]" :loading="desktopPresenceLoading" /></el-option></el-option-group>
                 </el-select>
               </div>
             </el-popover>
@@ -615,7 +613,8 @@ import ChatInitialLoad from './chat/ChatInitialLoad.vue'
 import { useRecalledMessageDrafts } from '@/composables/useRecalledMessageDrafts'
 import { combineRecallDraft } from '@/utils/recallDrafts'
 import { mentionAudience } from '@/utils/mentionAudience'
-import { mentionTriggerAt } from '@/utils/chatMentionInput'
+import { explicitMentions, mentionedDepartments } from '@/utils/chatMentions'
+import { departmentFromId, departmentMention, departmentToken, isIndividualMention, mentionSelection, mentionTriggerAt } from '@/utils/chatMentionInput'
 import { projectMentionOrder } from '@/utils/projectMentionOrder'
 import { useAnnotationMentionManagers } from '@/composables/useAnnotationMentionManagers'
 import ChatFormattingToolbar from '@/components/chat/ChatFormattingToolbar.vue'
@@ -776,6 +775,8 @@ function handleMentionVisible(visible) {
     if (!props.conversationMode) resetAutomaticMentionTrigger()
   }
 }
+const individualMentionCount = computed(()=>composer.mentionedUserIds.filter(isIndividualMention).length)
+const mentionOptionDisabled = user => individualMentionCount.value >= 20 && isIndividualMention(user.id) && !composer.mentionedUserIds.includes(user.id)
 const mentionUserGroups = computed(() => {
   const users = mentionAudience(
     userOptions.value.filter(user => memberUserIds.value.includes(String(user.id))),
@@ -1427,6 +1428,7 @@ const returnToLatest = async () => {
 }
 
 const userNameById = (userId) => {
+  if(departmentFromId(userId))return departmentToken(departmentFromId(userId))
   if(userId==='__all__')return '所有人'
   if(userId==='__managers__')return '所有项目经理+客户经理'
   const user = userOptions.value.find(item => String(item.id) === String(userId))
@@ -1732,19 +1734,21 @@ const handleSend = async (automatic = false) => {
       ? {
           content: composer.content.trim(),
           contentJson:composer.contentJson,
-          mentionedUserIds: composer.mentionedUserIds.filter(id=>!['__all__','__managers__'].includes(id)),
-          mentionAll:composer.mentionedUserIds.includes('__all__'),
-          mentionManagers:composer.mentionedUserIds.includes('__managers__'),
+          ...mentionSelection(composer.mentionedUserIds.map(id=>({id}))),
           ...(attachmentsEnabled.value ? { attachmentIds: pendingImages.map(item => item.attachment.id) } : {})
         }
       : {
           content: composer.content.trim(),
           contentJson: composer.contentJson,
-          mentionedUserIds: composer.mentionedUserIds.filter(id=>!['__all__','__managers__'].includes(id)),
-          mentionAll:composer.mentionedUserIds.includes('__all__'),
-          mentionManagers:composer.mentionedUserIds.includes('__managers__'),
+          ...mentionSelection(composer.mentionedUserIds.map(id=>({id}))),
           attachmentIds: pendingImages.map(item => item.attachment.id)
         }
+    const tags = (payload.mentionDepartments || []).map(name=>'@'+departmentToken(name)).filter(tag=>!payload.content.includes(tag))
+    if (tags.length) {
+      const prefix = tags.join(' ')
+      payload.content = prefix + ' ' + payload.content
+      if (payload.contentJson) payload.contentJson = {...payload.contentJson,content:[{type:'paragraph',content:[{type:'text',text:prefix}]},...(payload.contentJson.content||[])]}
+    }
     if(payload.mentionManagers&&!payload.content.includes('@所有项目经理+客户经理')){payload.content='@所有项目经理+客户经理 '+payload.content;if(payload.contentJson)payload.contentJson={...payload.contentJson,content:[{type:'paragraph',content:[{type:'text',text:'@所有项目经理+客户经理'}]},...(payload.contentJson.content||[])]}}
     if(payload.mentionAll&&!payload.content.includes('@所有人')){payload.content='@所有人 '+payload.content;if(payload.contentJson)payload.contentJson={...payload.contentJson,content:[{type:'paragraph',content:[{type:'text',text:'@所有人'}]},...(payload.contentJson.content||[])]}}
     payload.replyToMessageId = replyToMessage.value?.id || null
@@ -1798,6 +1802,10 @@ const handleSend = async (automatic = false) => {
 
 const messageMentions = (message) => {
   if(message.metadata?.mentionAll || message.metadata?.mention_all)return [{mentionedUserId:'__all__',mentionedUserName:'所有人'}]
+  if (mentionedDepartments(message).length) return [
+    ...mentionedDepartments(message).map(name=>({mentionedUserId:departmentMention(name).id,mentionedUserName:name})),
+    ...explicitMentions(message),
+  ]
   if (Array.isArray(message?.mentions) && message.mentions.length) return message.mentions
   if (message?.mentionedUserId && message?.mentionedUserName) {
     return [{ mentionedUserId: message.mentionedUserId, mentionedUserName: message.mentionedUserName }]

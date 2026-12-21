@@ -19,7 +19,10 @@ const mode=ref('clients');const app=createApp({render:()=>h('div',{},[h('button'
     def api(route):
         path=urlparse(route.request.url).path
         if path=='/api/clients/c1':
-            if route.request.method=='PUT':writes.append(route.request.post_data_json);client.update(route.request.post_data_json)
+            if route.request.method=='PUT':
+                writes.append(route.request.post_data_json)
+                client.update(route.request.post_data_json)
+                client['contact_names'] = [p['name'] for p in client['contact_people']]
             result=client
         elif path=='/api/clients/page':result={'items':[client],'total':1}
         elif path in ['/api/clients/','/api/clients/options']:result=[client]
@@ -43,7 +46,7 @@ const mode=ref('clients');const app=createApp({render:()=>h('div',{},[h('button'
         dialog=page.locator('.el-dialog:visible');expect(dialog.get_by_role('textbox',name='客户联系人1',exact=True)).to_have_value('张先生');expect(dialog.get_by_role('textbox',name='客户联系人2',exact=True)).to_have_value('李女士')
         dialog.get_by_role('button',name='添加客户联系人',exact=True).click();dialog.get_by_role('button',name='确定',exact=True).click();expect(dialog.get_by_role('textbox',name='客户联系人3',exact=True)).to_be_focused();assert not writes
         dialog.get_by_role('textbox',name='客户联系人3',exact=True).fill('赵先生')
-        dialog.get_by_role('button',name='确定',exact=True).click();expect(dialog).not_to_be_visible();assert writes[0]['contact_names']==['张先生','李女士','赵先生'],writes
+        dialog.get_by_role('button',name='确定',exact=True).click();expect(dialog).not_to_be_visible();assert [p['name'] for p in writes[0]['contact_people']]==['张先生','李女士','赵先生'],writes
         page.get_by_role('button',name='切换模块',exact=True).click();page.get_by_role('button',name='新增项目',exact=True).click()
         dialog=page.locator('.project-editor-dialog:visible')
         short=dialog.locator('[data-field-key="clientShortName"] input');short.fill('广州测试')

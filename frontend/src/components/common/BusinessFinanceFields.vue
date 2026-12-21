@@ -97,7 +97,7 @@
           <div v-if="!personalPricing" class="rate-actions"><el-button link type="danger" :disabled="disabled" @click="model.rates.splice(index,1)">移除明细</el-button></div>
         </section>
 
-        </section><p v-if="model.settlement.pricing_mode==='fixed'">当前采用固定收费，在下方总价区域填写金额。</p></template><template v-if="!recruitment" #fees><AdditionalServicePrices :client-id="project.client_id" v-model="model.additional_fees" v-model:workload-counts="model.workload_counts" :module="module" :rates="model.rates" :tax-basis="model.settlement.tax_basis" :readonly="disabled"/></template><template #total><section class="finance-pricing-region finance-settlement-section" data-dialog-field-search-group data-dialog-field-search-group-title="总价与说明">
+        </section><p v-if="model.settlement.pricing_mode==='fixed'">当前采用固定收费，在下方总价区域填写金额。</p></template><template #total><section class="finance-pricing-region finance-settlement-section" data-dialog-field-search-group data-dialog-field-search-group-title="总价与说明">
           <div class="region-heading"><h3 data-dialog-field-search-group-title>总价与说明</h3><div class="billing-mode"><span>计费口径</span><el-radio-group v-model="model.settlement.tax_basis" size="small" aria-label="计费口径"><el-radio-button value="excl_tax">不含税</el-radio-button><el-radio-button value="incl_tax">含税</el-radio-button><el-radio-button v-if="model.settlement.tax_basis==='legacy'" value="legacy">税口径未确认</el-radio-button></el-radio-group></div></div>
           <section v-if="dispatchActive" class="dispatch-summary">
             <h4>{{model.dispatchPricing?'客户薪资':'固定金额'}}汇总（进账核对金额）</h4>
@@ -142,7 +142,6 @@ import {salaryForm,breakdown,salaryText,dispatchFixedAmount} from '@/utils/dispa
 import FinanceNumberInput from '@/components/common/FinanceNumberInput.vue'
 import {discountPreview} from '@/utils/discountPreview'
 import FinancePriceTotalPanel from './FinancePriceTotalPanel.vue'
-import AdditionalServicePrices from './AdditionalServicePrices.vue'
 import FinanceSettingsDisclosure from './FinanceSettingsDisclosure.vue'
 import FinanceAmountCell from '@/components/common/FinanceAmountCell.vue'
 import api from '@/api'

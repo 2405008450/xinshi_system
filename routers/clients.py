@@ -38,7 +38,7 @@ router.include_router(followup_actions_router)
 
 CLIENT_FILTER_FIELDS = {
     "client_code", "client_name", "client_short_name", "english_name", "english_short_name",
-    "client_manager", "manager_contact", "field_level1", "field_level2", "country",
+    "contact_names", "client_manager", "manager_contact", "field_level1", "field_level2", "country",
     "province", "city", "district", "client_status", "cooperation_start_date", "remarks",
 }
 

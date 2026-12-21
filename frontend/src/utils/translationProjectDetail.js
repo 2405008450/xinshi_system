@@ -57,7 +57,7 @@ export const translationProjectDetailItems = [
   { label: '项目专员', key: 'projectSpecialistName' },
   { label: '项目助理', key: 'projectAssistantName' },
   { label: '排版专员', key: 'layoutSpecialistName' },
-  { label: '客户经理', key: 'clientManager' },
+  { label: '客户经理', key: 'clientManager', formatter: (value) => value || '未登记' },
   { label: '客户联系人', key: 'contactName' },
   { label: '项目状态', key: 'projectStatus', type: 'status' },
   { label: '文本类型', key: 'fileTypeSecondary', editable: true, maxlength: 100 },

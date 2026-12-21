@@ -1,3 +1,4 @@
+import {incomingStatusHelp} from './dec21OperationsHelp.js'
 import {financeDec20} from './dec20OperationsHelp.js'
 import {financeDec17Sections,certificateRecheckHelp} from './dec17OperationsHelp.js'
 import {certificateRulesHelp} from './translationCertificateHelp.js'
@@ -123,6 +124,7 @@ export const financeEntryComparison = [
 ]
 
 export const financeWorkflowSections = [
+ incomingStatusHelp,
  ...financeDec20,
  ...financeDec17Sections,
  {...certificateRulesHelp, summary:'', table:{headers:certificateRulesHelp.headers,rows:certificateRulesHelp.rows},
@@ -267,7 +269,7 @@ export const financeWorkflowSections = [
     '登记尾款时累计各次实际付款，与选定项目总价核对。金额不匹配需要原因，并保留“不匹配”标记；看到“已付全款”仍应检查核对结果。',
     '付款情况位于价格与付款窗口的最下面。“不匹配原因”与核对标签及对应总价排在同一行，窄窗口可换行；账户、截图及分期明细按所选付款状态显示。',
     '“清除选择”会清除当前付款选择和明细；不选择付款状态时不能留下明细。清除操作保留修改记录；已保存截图可从历史记录追溯。仅点击按钮后的草稿变化仍需保存。',
-    '先保存付款资料，再由有权限的行政部人员点击「确认全款」或在付款明细中点击「确认付款」。按窗口显示的确认人和确认时间核对处理结果。',
+    '先保存实收金额、收款账户和付款日期。上传银行流水后，系统优先核对已有付款。需要人工关联时，在「查账追账 → 进账核对」打开人工匹配，点击「查已有付款登记」，核实后确认关联。原付款不会重复入账。',
   ]},
   {id:'sync',title:'保存、自动同步与常见问题',paragraphs:[
     '主表直接编辑按单元格保存；已保存项目和子订单的价格与付款窗口点击保存后入库。新增项目／子订单中先点价格窗口保存，再提交外层项目，才会把价格、客户说明与参考价关联保存；不要只关掉外层新增窗口。',

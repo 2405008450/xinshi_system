@@ -10,6 +10,7 @@ from annotation_models import AnnotationProject
 from interpretation_models import InterpretationProject
 from recruitment_models import RecruitmentProject
 from project_client_manager import ProjectClientManagerChange
+from client_project_managers import account_manager_rows, consultation_manager_rows
 from annotation_progress_time import business_now, business_datetime
 from database import get_db
 from routers.auth import get_current_user, require_permission
@@ -67,7 +68,7 @@ def project_query(db,module,client_ids=None,sub_id=None):
         latest=select(change.id).where(change.project_type==module,change.project_id==model.id).order_by(change.revision.desc()).limit(1).correlate(model).scalar_subquery()
         query=query.outerjoin(change,change.id==latest)
         manager_id=change.new_manager_id
-        # 客户档案的旧client_manager兼容联系人字段，不能拿联系人姓名推测项目经理。
+        # 仅用项目最新登记，不能拿历史档案姓名或联系人推测经理。
         name=change.new_manager_name
     else:
         manager_id=model.client_manager_id
@@ -122,12 +123,40 @@ def state(kind,uid,groups,missing,changes):
     primaries=list(change.new_managers) if manual else [dict(key=item['key'],id=item['id'],name=item['name']) for item in leaders]
     return dict(owner_type=kind,owner_id=str(uid),revision=change.revision if change else 0,primary=primaries[0] if primaries else None,primaries=primaries,base_primaries=list(primaries),source='manual' if manual else 'auto',tie=not manual and len(leaders)>1,ranking=ranking,missing_projects=missing.get(scope,0),project_count=sum(item['count'] for item in ranking)+missing.get(scope,0))
 
+def manager_defaults(db, client_ids=None):
+    """仅取正式关联的公司账号。咨询与核实记录都不参与项目数量排名。"""
+    defaults = {}
+    for row in consultation_manager_rows(db, client_ids, active_only=True):
+        manager_id = str(row.customer_service_id)
+        person = dict(key=manager_id, id=manager_id, name=row.manager_name.strip())
+        for kind, uid in (('client', row.parent_client_id or row.client_id), ('sub_client', row.sub_client_id)):
+            if uid:
+                defaults.setdefault((kind, str(uid)), ('consultation', row.consultation_code, [person]))
+    for row in account_manager_rows(db, client_ids, active_only=True):
+        scope = ('sub_client', str(row.sub_client_id)) if row.sub_client_id else ('client', str(row.client_id))
+        source, _, managers = defaults.setdefault(scope, ('account', None, []))
+        if source == 'account':
+            manager_id = str(row.manager_id)
+            managers.append(dict(key=manager_id, id=manager_id, name=row.manager_name.strip()))
+    return defaults
+
+
+def apply_manager_default(value, default):
+    if not default or value['primaries'] or value['source'] == 'manual':
+        return
+    source, code, managers = default
+    value.update(source=source, primary=managers[0], primaries=managers, base_primaries=list(managers))
+    if source == 'consultation':
+        value['consultation_code'] = code
+
+
 def responsibility_states(db,client_ids=None):
     groups,missing,people,names=counts(db,client_ids);changes=latest_changes(db)
+    defaults=manager_defaults(db,client_ids)
     query=db.query(SubClient.id, SubClient.parent_client_id, SubClient.client_short_name, SubClient.client_name)
     if client_ids is not None:query=query.filter(SubClient.parent_client_id.in_(client_ids))
     subs=query.all()
-    scopes=set(groups)|set(changes)|{('sub_client',str(child.id)) for child in subs}|{('client',str(child.parent_client_id)) for child in subs}
+    scopes=set(groups)|set(missing)|set(changes)|set(defaults)|{('sub_client',str(child.id)) for child in subs}|{('client',str(child.parent_client_id)) for child in subs}
     if client_ids:scopes.update(('client',str(uid)) for uid in client_ids)
     values={scope:state(*scope,groups,missing,changes) for scope in scopes}
     exclusions={}
@@ -140,12 +169,18 @@ def responsibility_states(db,client_ids=None):
         for person in value['primaries']:
             if person['id'] in labels:person['name']=labels[person['id']]
     for child in subs:
+        child_key=('sub_client',str(child.id))
+        apply_manager_default(values[child_key],defaults.get(child_key))
         parent=values[('client',str(child.parent_client_id))]
         merged={item['key']:dict(item) for item in parent['primaries']}
-        for item in values[('sub_client',str(child.id))]['primaries']:
+        for item in values[child_key]['primaries']:
             if item['key'] in exclusions.get(str(child.parent_client_id),set()):continue
             value=merged.setdefault(item['key'],dict(item));value.setdefault('sub_clients',[]).append(child.client_short_name or child.client_name or str(child.id))
         parent['primaries']=list(merged.values());parent['primary']=parent['primaries'][0] if parent['primaries'] else None
+    # 母客户在子客户汇入之后再补空位，手动维护、项目排名和已有汇入名单优先。
+    for scope, default in defaults.items():
+        if scope[0]=='client':
+            apply_manager_default(values[scope],default)
     return values,people,names
 
 def serialize(row):
@@ -279,7 +314,7 @@ def project_manager_condition(db,model,user,manager_ids=None,only_mine=False,cli
     if ids:
         if hasattr(model,'client_manager_id'):return model.client_manager_id.in_(ids)
         from project_client_manager import manager_ids_expression
-        return manager_ids_expression('interpretation',model.id,ids,[],'')
+        return manager_ids_expression('translation' if model is TranslationProject else 'interpretation',model.id,ids)
     if not (client_manager or '').strip():return None
     from search_matching import keyword_any
     if hasattr(model,'client_manager_id'):
@@ -287,7 +322,7 @@ def project_manager_condition(db,model,user,manager_ids=None,only_mine=False,cli
         people=select(AppUser.id).where(keyword_any([AppUser.full_name,AppUser.username],client_manager))
         return model.client_manager_id.in_(people)
     from project_client_manager import manager_name_expression
-    return keyword_any([manager_name_expression('interpretation',model.id,'')],client_manager)
+    return keyword_any([manager_name_expression('translation' if model is TranslationProject else 'interpretation',model.id)],client_manager)
 
 
 def financial_query(db,query,model,user,manager_ids=None,only_mine=False,client_manager=None,manager_basis='customer',excluded_customers=''):

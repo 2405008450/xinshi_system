@@ -35,6 +35,7 @@ from interpretation_schedule_groups import attach as attach_schedule_groups, sav
 from interpretation_schemas import (
     PROJECT_TYPE_LABELS,
     InterpretationNamePreviewRequest,
+    InterpretationClientManagerUpdate,
     InterpretationProjectCreate,
     InterpretationProjectUpdate,
 )
@@ -402,18 +403,17 @@ def _apply_filters(
         empty = descriptor.get("op") == "is_empty"
         if field == "current_client_manager":
             from project_client_manager import manager_name_expression
-            expression = manager_name_expression("interpretation", InterpretationProject.id, func.coalesce(SubClient.client_manager, Client.client_manager))
+            expression = manager_name_expression("interpretation", InterpretationProject.id)
             query = apply_scalar_filter(query, expression, descriptor)
         elif field == "project_types":
             values = descriptor.get("value") or []
             query = query.filter(blank_condition(InterpretationProject.project_types, "collection") if empty else or_(*(InterpretationProject.project_types.contains([value]) for value in values)))
-        elif field in {"client_short_name", "client_code", "client_full_name", "client_domain", "current_client_manager", "manager_contact"}:
+        elif field in {"client_short_name", "client_code", "client_full_name", "client_domain", "manager_contact"}:
             parent_column, sub_column = {
                 "client_short_name": (Client.client_short_name, SubClient.client_short_name),
                 "client_code": (Client.client_code, SubClient.sub_client_code),
                 "client_full_name": (Client.client_name, SubClient.client_name),
                 "client_domain": (func.concat_ws(" / ", func.nullif(Client.field_level1, ''), func.nullif(Client.field_level2, '')), func.concat_ws(" / ", func.nullif(SubClient.field_level1, ''), func.nullif(SubClient.field_level2, ''))),
-                "current_client_manager": (Client.client_manager, SubClient.client_manager),
                 "manager_contact": (Client.manager_contact, SubClient.manager_contact),
             }[field]
             if empty:
@@ -486,7 +486,6 @@ def _resolve_client_identity(db: Session, data: dict) -> None:
         data.get("client_short_name"),
         data.get("client_code"),
         data.get("client_name"),
-        data.get("manager_contact"),
         registration_source="interpretation",
     )
     if client_id:
@@ -495,7 +494,7 @@ def _resolve_client_identity(db: Session, data: dict) -> None:
         data["sub_client_id"] = sub_client_id
 
 
-WRITE_ONLY_CLIENT_FIELDS = {"sub_client_short_name", "second_sub_client_short_name", "sub_client_name", "client_name", "client_short_name", "client_code", "manager_contact", "client_contact_method", "client_contact_description", "client_contact_version", "current_client_manager"}
+WRITE_ONLY_CLIENT_FIELDS = {"sub_client_short_name", "second_sub_client_short_name", "sub_client_name", "client_name", "client_short_name", "client_code", "client_contact_method", "client_contact_description", "client_contact_version"}
 NESTED_FIELDS = {"cancellation_details","status_change_reason", "client_manager_id", "client_manager_change_reason", "time_ranges", "language_directions", "interpreter_assignments", "interpreter_requirements", "role_assignments", "finance_draft"}
 
 
@@ -513,27 +512,24 @@ def _save_finance_draft(db, project, draft, actor_id):
     save(db, actor, 'project', project.id, draft, commit=False)
 
 
-def update_interpretation_client_manager(db: Session, client_id, sub_client_id, value) -> bool:
-    """沿用客户档案语义，子客户优先；历史人员可保留，新选择限启用客户专员。"""
-    from business_time import business_now
-    from workflow_crud import get_client_manager_candidates
+def update_interpretation_client_manager(
+    db: Session, project_id: UUID, payload: InterpretationClientManagerUpdate, actor_id: UUID,
+) -> Optional[InterpretationProject]:
+    """主表快捷调整与完整表单共用项目级经理记录，绝不修改客户档案。"""
+    from project_client_manager import apply, attach
 
-    model, selected_id = (SubClient, sub_client_id) if sub_client_id else (Client, client_id)
-    selected = db.query(model).filter(model.id == selected_id).with_for_update().first() if selected_id else None
-    if selected is None:
-        if value:
-            raise ValueError("请先选择或填写客户，再设置现客户经理")
-        return False
-    value = value.strip() or None if isinstance(value, str) else value
-    if (selected.client_manager or None) == value:
-        return False
-    if value is not None and not any(
-        (user.full_name or user.username) == value for user in get_client_manager_candidates(db)
-    ):
-        raise ValueError("现客户经理请选择系统中启用的客户专员")
-    selected.client_manager = value
-    selected.updated_at = business_now()
-    return True
+    project = (db.query(InterpretationProject).filter_by(id=project_id)
+               .with_for_update().populate_existing().first())
+    if not project:
+        return None
+    assert_fresh(project, project_progress_datetime(payload.expected_updated_at))
+    attach(db, 'interpretation', [project])
+    if project.client_manager_id != payload.client_manager_id:
+        apply(db, 'interpretation', project, payload.client_manager_id,
+              payload.client_manager_change_reason, actor_id)
+        project.updated_at = project_progress_datetime(business_now())
+        db.commit()
+    return get_interpretation_project(db, project_id)
 
 
 def _direction_required_total(payload) -> Optional[int]:
@@ -614,8 +610,6 @@ def create_interpretation_project(
     data = payload.model_dump(exclude=NESTED_FIELDS)
     data["required_interpreter_count"] = _direction_required_total(payload)
     _resolve_client(db, data)
-    if "current_client_manager" in payload.model_fields_set:
-        update_interpretation_client_manager(db, data.get("client_id"), data.get("sub_client_id"), data.get("current_client_manager"))
     from project_client_contact_details import save_project_contact_details
     save_project_contact_details(db,data)
     for key in WRITE_ONLY_CLIENT_FIELDS:
@@ -696,11 +690,6 @@ def update_interpretation_project(
     data["required_interpreter_count"] = _direction_required_total(payload)
     if payload.finance_draft is None:
         _resolve_client(db, data)
-    if "current_client_manager" in payload.model_fields_set:
-        target_client_id = data.get("client_id") or project.client_id
-        target_sub_client_id = data.get("sub_client_id") if data.get("client_id") else project.sub_client_id
-        if target_client_id:
-            update_interpretation_client_manager(db, target_client_id, target_sub_client_id, data.get("current_client_manager"))
     from project_client_contact_details import save_project_contact_details
     save_project_contact_details(db,data)
     for key in WRITE_ONLY_CLIENT_FIELDS:

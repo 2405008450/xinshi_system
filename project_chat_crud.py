@@ -628,6 +628,7 @@ def _create_chat_mentions(
     mentioned_user_id: Optional[UUID] = None,
     mentioned_user_ids: Optional[list[UUID]] = None,
     max_mentions: int = 20,
+    invite_ids=None,
 ) -> list[AppUser]:
     normalized_ids = _normalize_mentioned_user_ids(
         sender.id,
@@ -649,10 +650,11 @@ def _create_chat_mentions(
         raise ValueError('被提及的用户不存在或已停用')
 
     ordered_users = [users_by_id[user_id] for user_id in normalized_ids]
-    if message.annotation_project_id or message.project_id:
+    invitees = ordered_users if invite_ids is None else [person for person in ordered_users if person.id in invite_ids]
+    if invitees and (message.annotation_project_id or message.project_id):
         from chat_access_service import invite_mentioned_users
         invite_mentioned_users(db, 'annotation' if message.annotation_project_id else 'translation',
-            message.annotation_project_id or message.project_id, sender, ordered_users,
+            message.annotation_project_id or message.project_id, sender, invitees,
             baseline=max(0, (message.sequence_no or 0) - 1))
     mentions = [
         dict(
@@ -893,6 +895,7 @@ def create_project_chat_message(
     topic_id: Optional[UUID] = None,
     client_message_id: Optional[UUID] = None,
     reply_to_message_id: Optional[UUID] = None,
+    mention_departments: Optional[list[str]] = None,
 ) -> ChatProjectMessage:
     settings = get_project_chat_settings(db, project_id)
     if not bypass_enabled and (settings is None or not settings.enabled):
@@ -923,10 +926,16 @@ def create_project_chat_message(
         reply = db.query(ChatProjectMessage).filter_by(id=reply_to_message_id, project_id=project_id).first()
         if not reply or reply.recalled_at:
             raise ValueError('引用消息不存在或已撤回')
+    invite_ids = None
     if message_type == 'user':
-        from chat_mention_recipients import resolve_mentions
+        from chat_mention_recipients import resolve_mentions, department_metadata
+        if mention_departments:
+            invite_ids = set(mentioned_user_ids or [])
+            if mentioned_user_id:
+                invite_ids.add(mentioned_user_id)
+            event_data = {**(event_data or {}), **department_metadata(mention_departments, invite_ids)}
         mentioned_user_ids = resolve_mentions(db, 'translation', project_id, sender,
-            [*(mentioned_user_ids or []), *([mentioned_user_id] if mentioned_user_id else [])], mention_all, mention_managers)
+            [*(mentioned_user_ids or []), *([mentioned_user_id] if mentioned_user_id else [])], mention_all, mention_managers, mention_departments)
         mentioned_user_id = None
     normalized_json = normalize_rich_text_json(content_json, chat_images=True)
     if normalized_json and len(json.dumps(normalized_json, ensure_ascii=False)) > 100000:
@@ -985,7 +994,8 @@ def create_project_chat_message(
         sender,
         mentioned_user_id if message_type == 'user' else None,
         mentioned_user_ids if message_type == 'user' else None,
-        max_mentions=max(20,len(mentioned_user_ids or [])) if mention_all or mention_managers else 20,
+        invite_ids=invite_ids,
+        max_mentions=max(20,len(mentioned_user_ids or [])) if mention_all or mention_managers or mention_departments else 20,
     )
     mention_recipients = [user.id for user in mention_users]
 

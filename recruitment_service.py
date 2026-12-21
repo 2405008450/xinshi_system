@@ -246,7 +246,7 @@ def _apply_filters(
     return query
 
 
-def get_recruitment_projects(db: Session, *, skip=0, limit=100, extra_options=(), **filters) -> list[RecruitmentProject]:
+def get_recruitment_projects(db: Session, *, skip=0, limit=100, extra_options=(), project_ids=None, **filters) -> list[RecruitmentProject]:
     candidate_count = (
         select(func.count(RecruitmentCandidate.id))
         .where(RecruitmentCandidate.project_id == RecruitmentProject.id)
@@ -263,6 +263,8 @@ def get_recruitment_projects(db: Session, *, skip=0, limit=100, extra_options=()
         .outerjoin(Client, RecruitmentProject.client_id == Client.id)
         .outerjoin(SubClient, RecruitmentProject.sub_client_id == SubClient.id)
     )
+    if project_ids is not None:
+        query = query.filter(RecruitmentProject.id.in_(project_ids))
     rows = (
         _apply_filters(query, **filters)
         .distinct()
@@ -277,6 +279,39 @@ def get_recruitment_projects(db: Session, *, skip=0, limit=100, extra_options=()
     from project_client_name_path import attach_client_name_paths
     attach_client_name_paths(db, projects)
     return projects
+
+
+def recruitment_project_families(db: Session, skip=0, limit=100, **filters):
+    """先按命中项目的母单分页，再批量载入当前页的母单与命中子单。"""
+    from sqlalchemy import String, cast
+    from sqlalchemy.orm import aliased
+    from pagination_schemas import resolve_page_total
+
+    project = RecruitmentProject
+    parent = aliased(project)
+    key = project.idempotency_key
+    # SQLite 存储无连字符 UUID，PostgreSQL 转成文本后带连字符。
+    parent_key = func.replace(func.substr(key, len(DISPATCH_KEY) + 1, 36), '-', '')
+    matches = (db.query(project.id.label('item_id'), func.coalesce(parent.id, project.id).label('root_id'))
+               .select_from(project)
+               .outerjoin(parent, and_(key.startswith(DISPATCH_KEY),
+                          parent_key == func.replace(cast(parent.id, String), '-', '')))
+               .outerjoin(Client, project.client_id == Client.id)
+               .outerjoin(SubClient, project.sub_client_id == SubClient.id))
+    matched = _apply_filters(matches, **filters).distinct().subquery()
+    roots = select(matched.c.root_id)
+    items = get_recruitment_projects(db, project_ids=roots, skip=skip, limit=limit)
+    total = resolve_page_total(items, skip, lambda: db.query(func.count(func.distinct(matched.c.root_id))).scalar())
+    if items:
+        by_id = {p.id: p for p in items}
+        for item in items:
+            item.sub_orders = []
+        child_ids = select(matched.c.item_id).where(matched.c.root_id.in_(list(by_id)),
+                                                    matched.c.item_id != matched.c.root_id)
+        children = get_recruitment_projects(db, project_ids=child_ids, limit=None)
+        for child in sorted(children, key=lambda p: p.idempotency_key):
+            by_id[UUID(child.idempotency_key.split(':')[1])].sub_orders.append(child)
+    return dict(items=items, total=total)
 
 
 def count_recruitment_projects(db: Session, **filters) -> int:
@@ -336,14 +371,6 @@ def _unique_active_user_by_name(db: Session, name: Optional[str]) -> Optional[Ap
     return rows[0] if len(rows) == 1 else None
 
 
-def _default_client_manager(db: Session, client_id: Optional[UUID]) -> Optional[AppUser]:
-    manager_name = None
-    if client_id:
-        client = db.query(Client).filter(Client.id == client_id).first()
-        manager_name = client.client_manager if client else None
-    return _unique_active_user_by_name(db, manager_name) or _unique_active_user_by_name(db, DEFAULT_CLIENT_MANAGER_NAME)
-
-
 def _set_client_manager(db: Session, data: dict, existing: Optional[RecruitmentProject] = None) -> None:
     manager_id = data.get("client_manager_id")
     manager = None
@@ -352,7 +379,7 @@ def _set_client_manager(db: Session, data: dict, existing: Optional[RecruitmentP
         if not manager:
             raise ValueError("所选现客户经理不存在")
     elif existing is None:
-        manager = _default_client_manager(db, data.get("client_id"))
+        manager = _unique_active_user_by_name(db, DEFAULT_CLIENT_MANAGER_NAME)
         data["client_manager_id"] = manager.id if manager else None
     if manager:
         data["client_manager_name_snapshot"] = manager.full_name or manager.username
@@ -580,18 +607,43 @@ def dispatch_options(db, project_id, *, lock=False):
     return parent, {'months': [following] if previous else [current, following], 'previous': previous}
 
 
-def create_dispatch_child(db, project_id, month, previous, actor_id):
+def _dispatch_number(db, parent, month, exclude=None):
+    import re
+    from fastapi import HTTPException
+    if not re.fullmatch(r'[1-9][0-9]{3}-(0[1-9]|1[0-2])', month):
+        raise HTTPException(422, '请选择有效的子订单月份')
+    number = f'{parent.order_no}.{int(month[-2:]):03d}'
+    query = db.query(RecruitmentProject.id).filter_by(order_no=number)
+    if exclude:
+        query = query.filter(RecruitmentProject.id != exclude)
+    if query.first():
+        raise HTTPException(409, f'子订单 {number} 已存在，不能重复使用同一月份编号')
+    return number
+
+
+def _remember_dispatch_order(db, parent_id, new_id=None):
+    # 在首次调整月份之前记录原始生成顺序，避免修改月份或项目日期导致结算单元重排。
+    from pricing_scope_metadata import read_many, write
+    saved = read_many(db, 'dispatch_order', [parent_id])[parent_id].get('ids', [])
+    ids = [str(uid) for uid, in dispatch_children(db, parent_id).with_entities(
+        RecruitmentProject.id).order_by(RecruitmentProject.idempotency_key)]
+    order = [uid for uid in saved if uid in ids]
+    order.extend(uid for uid in ids if uid not in saved and uid != str(new_id))
+    if new_id:
+        order.append(str(new_id))
+    write(db, 'dispatch_order', parent_id, {'ids': order})
+
+
+def create_dispatch_child(db, project_id, month, previous, actor_id, *, specified=False, commit=True):
     from fastapi import HTTPException
     from project_client_manager import apply as assign_manager
     from project_workbench_service import (
         assignment_map_from_payload, ensure_project_responsibilities, role_assignments_for_project,
     )
     parent, options = dispatch_options(db, project_id, lock=True)
-    if previous != options['previous'] or month not in options['months']:
+    if previous != options['previous'] or (not specified and month not in options['months']):
         raise HTTPException(409, '可生成的月份已变化，请刷新后重试')
-    number = f'{parent.order_no}.{int(month[-2:]):03d}'
-    if db.query(RecruitmentProject.id).filter_by(order_no=number).first():
-        raise HTTPException(409, f'子订单 {number} 已存在，不能重复使用同一月份编号')
+    number = _dispatch_number(db, parent, month)
     fields = (
         'project_name', 'job_description', 'position_title', 'headcount_min', 'headcount_max',
         'project_status', 'client_id', 'sub_client_id', 'contact_name', 'customer_order_no',
@@ -614,6 +666,7 @@ def create_dispatch_child(db, project_id, month, previous, actor_id):
     ]
     db.add(child)
     db.flush()
+    _remember_dispatch_order(db, parent.id, child.id)
     # 每月使用独立候选人记录，复用人才档案，不沿用上月薪资或付款。
     for person in parent.candidates:
         if person.stage=='onboarded' or person.actual_onboard_date:
@@ -633,8 +686,58 @@ def create_dispatch_child(db, project_id, month, previous, actor_id):
         })
     db.flush()
     result = {'id': child.id, 'order_no': number, 'month': month}
-    db.commit()
+    if commit:
+        db.commit()
     return result
+
+
+def adjust_dispatch_month(db, project_id, month, previous, actor_id):
+    from fastapi import HTTPException
+    from sqlalchemy import inspect
+    from dispatch_settlement import parent_id, cycle
+    from recruitment_dispatch_payment import month_of, DispatchPayment
+    from business_reference_prices import client_id
+    from models import Client
+    from incoming_payments import index
+    from business_finance import record
+
+    child = db.get(RecruitmentProject, project_id)
+    if not month_of(child):
+        raise HTTPException(422, '仅全职外派月度子订单可以调整月份')
+    cid = client_id(child)
+    if cid:
+        db.query(Client.id).filter_by(id=cid).with_for_update().one()
+    parent, _ = dispatch_options(db, parent_id(child), lock=True)
+    child = db.query(RecruitmentProject).filter_by(id=project_id).with_for_update().populate_existing().one()
+    if month_of(child) != previous or parent_id(child) != parent.id:
+        raise HTTPException(409, '子订单月份已变化，请刷新后重试')
+    number = _dispatch_number(db, parent, month, child.id)
+    if month == previous:
+        return dict(id=child.id, order_no=child.order_no, month=month)
+    unit = cycle(db, child)
+    if not unit or unit['units'][0]['issued']:
+        raise HTTPException(409, '请先在对账窗口处理原对账单，再调整月份')
+    if inspect(db.connection()).has_table(DispatchPayment.__tablename__) and db.query(
+            DispatchPayment.id).filter_by(project_id=project_id).first():
+        raise HTTPException(409, '该子订单已有付款请求，不能调整月份')
+    payload = record(db, 'recruitment', project_id).payload
+    if (str(project_id) in index(db) or payload['settlement'].get('payments')
+            or (payload.get('invoice') or {}).get('invoice_status') not in (None, 'unissued')):
+        raise HTTPException(409, '该子订单已有收款或开票记录，不能调整月份')
+    _remember_dispatch_order(db, parent.id)
+    old = child.order_no
+    child.order_no = number
+    child.idempotency_key = f'{DISPATCH_KEY}{parent.id}:{month}'
+    child.updated_at = project_progress_datetime(business_now())
+    if child.email_subject_preview:
+        child.email_subject_preview = child.email_subject_preview.replace(old, number, 1)
+    note = f'调整子订单月份 {previous} → {month}，订单号 {old} → {number}'
+    for project in (parent, child):
+        _add_progress(db, project, operator_id=actor_id, note=note, occurred_at=child.updated_at)
+    record_project_operation(db, project_type='recruitment', operation_type='order_no_change', project=child,
+        actor_user_id=actor_id, operation_source='dispatch_month', previous_order_no=old, change_reason=note)
+    db.commit()
+    return dict(id=project_id, order_no=number, month=month)
 
 
 def delete_recruitment_project(

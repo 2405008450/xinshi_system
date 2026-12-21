@@ -6,7 +6,7 @@ from hashlib import sha256
 from fastapi import HTTPException
 
 from boc_receipt import SUPPORTED_CURRENCIES
-from icbc_payment_plans import payment_plans
+from icbc_payment_plans import payment_plans as read_payment_plans
 from incoming_layers import eligible_at, ranked_matches, restrict_payer
 from receipt_payer import payer_prefix
 
@@ -24,6 +24,8 @@ CMB_ACCOUNTS = {CMB:'赵震锋招行','ljq_cmb':'LUU招行'}
 PERSONAL = {ACCOUNT:'赵震锋工行', ABC:'赵震锋农行', **BOC_ACCOUNTS, **CMB_ACCOUNTS,
             ALIPAY:'公司（赵震锋）支付宝', WECHAT:'LULU微信', SHOP:'店铺公司微信'}
 SINGLE_RECEIPT = {ACCOUNT, ABC, SHOP, *BOC_ACCOUNTS}
+COMPANY = {'gz_gf':'广州公司公账', 'sh_gf':'上海公司公账',
+           'sz_pa_web':'深圳公司公账', 'sz_pa_mobile':'深圳公司公账'}
 PENDING = '已系统自动匹配但存疑'
 ROUND_REVIEW = '整百金额须人工核实'
 MASKED_REVIEW = '星号户名与客户全称的可见字符和位置一致，需人工确认'
@@ -57,6 +59,12 @@ def mobile_parser(account):
 
 def _matches_account(row, payment):
     from incoming_payments import clean
+    if row['account'] in COMPANY:
+        from finance_payment_screenshots import ACCOUNTS
+        names = {COMPANY[row['account']]}
+        for group in ACCOUNTS.values():
+            names.update(name for key,name in group.items() if COMPANY.get(key)==COMPANY[row['account']])
+        return clean(payment['method']) in {clean(name) for name in names}
     name = PERSONAL[row['account']]
     return clean(payment['method']) in (clean(name),clean(name)+'(手机版)')
 
@@ -224,13 +232,21 @@ def _book(target,manual=False):
                 resolution='人工核对' if manual else '系统自动核对')
 
 
+def payment_plans(db, units):
+    return read_payment_plans(db, units, include_incomplete=True)
+
+
 def _distance(day, plan):
+    if not plan.get('start_date'):
+        return None
     start = date.fromisoformat(plan['start_date'])
     end = date.fromisoformat(plan['end_date'])
     return max(0, (start-day).days, (day-end).days)
 
 
 def _date_issue(days, plan):
+    if days is None:
+        return '原登记付款日期缺失或无效'
     if plan['is_range'] and days:
         return '交易日期不在付款区间内'
     if days > 5:
@@ -246,7 +262,7 @@ def _plans(db, user, row, previous, cache, *, manual=False, other_currencies=Non
     if not manual and (masked or len(owners)>1 or any(client_level(cache['clients'],uid)==2 for uid in owners)):
         return
     preferred = masked or {uid:name for uid,name in owners.items() if client_level(cache['clients'],uid)}
-    if not masked and family_payer(cache.get('clients'), row.get('payer')):
+    if not masked and (row['account'] in COMPANY or family_payer(cache.get('clients'), row.get('payer'))):
         # 付款登记回退也只能自动关联该母客户，不能因合并同名项扩大到其他客户。
         preferred = owners
     if 'plans' not in cache:
@@ -295,8 +311,10 @@ def _plans(db, user, row, previous, cache, *, manual=False, other_currencies=Non
         unique.add(key)
         gap = abs(Decimal(compared) - amount)
         days = _distance(day, plan)
-        if not _matches_account(row,plan):
-            issues.append('付款方式不是'+PERSONAL[row['account']])
+        if not plan['method']:
+            issues.append('原登记未填写收款账户')
+        elif not _matches_account(row,plan):
+            issues.append('付款方式不是'+(COMPANY.get(row['account']) or PERSONAL[row['account']]))
         if gap and 'conversion' not in fields:
             issues.append('登记金额不同')
         if issue := _date_issue(days, plan):
@@ -329,6 +347,8 @@ def _link(item, manual=False):
 
 def _date_detail(item):
     days = item['days']
+    if days is None:
+        return '原登记付款日期缺失或无效，请对照流水核实'
     if item['payment']['is_range']:
         return f'交易日超出付款区间 {days} 天' if days else '交易日在付款区间内'
     return f'交易日与付款登记日相差 {days} 个自然日（允许相差 5 天）'
@@ -338,6 +358,62 @@ def _registration_customer(item, owners, cache):
     if owners and not _unit_owner(cache['clients'], owners, item['unit']):
         return ['付款登记所属客户与户名匹配的客户不同，请核实']
     return []
+
+
+def check_registration(db, user, row, previous, cache, owners, *, has_receivable=False):
+    """独立比对实收明细。缺少核对依据的历史记录不干扰有效应收。"""
+    from incoming_payments import client_key, family_payer, unit_matches_client
+    if len(owners)!=1 or not row.get('payer') or row.get('manual_input') or row.get('recheck_conflict'):
+        return None
+    uid, name = next(iter(owners.items()))
+    matches = [p for p in _plans(db,user,row,previous,cache)
+               if unit_matches_client(cache['clients'],uid,p['unit']) and not Decimal(p['gap'])
+               and (not p['payment']['method'] or _matches_account(row,p['payment']))]
+    if has_receivable:
+        # 无日期又无账户、已被其他流水占用或日期明确不符，均不能作为同笔付款的证据。
+        matches = [p for p in matches if not p['occupied'] and
+                   (bool(p['payment']['method']) if p['days'] is None else
+                    not _date_issue(p['days'],p['payment']))]
+    if not matches:
+        return None
+    details = _payer_details(row,cache)
+    def review(reason):
+        return dict(reason=reason, matched_client=True, amount_review=True, options=[],
+                    match_details=[*details,reason,'未新增实收，请核实原付款登记'])
+    incomplete = [p for p in matches if p['days'] is None or not p['payment']['method']]
+    if incomplete:
+        missing = '、'.join(dict.fromkeys(i for p in incomplete for i in p['issues'] if i.startswith('原登记')))
+        return review(f'找到同客户同金额的付款登记，{missing}，请在人工匹配中核实已有付款')
+    valid = [p for p in matches if not _date_issue(p['days'],p['payment'])]
+    if not valid:
+        nearest = min(matches,key=lambda p:p['days'])
+        return review('已有同账户同金额的付款登记，'+_date_issue(nearest['days'],nearest['payment']))
+    if len(valid)!=1:
+        return review(f'有 {len(valid)} 条付款登记符合条件，请人工选择')
+    hit = valid[0]
+    if hit['occupied']:
+        return review('该付款登记已关联其他流水，未重复匹配')
+    exact = (client_key(row['payer'])==client_key(name) and not row['payer'].endswith(('...','…'))
+             and not family_payer(cache['clients'],row['payer']) and hit['days']==0)
+    if hit['issues']:
+        return review('、'.join(hit['issues']))
+    result = _link(hit)
+    if exact:
+        result['reason']=''
+    else:
+        details.append('户名不完整、母子客户同名或付款日期有偏差，请人工确认')
+    return dict(result,match_details=[*details,_date_detail(hit),'已关联原付款登记，未重复入账'])
+
+
+def compare_candidates(registration, receivables, details):
+    # 两种途径均命中时不能自动选择其中一种，也不能新增第二笔实收。
+    if not registration:
+        return None
+    if receivables:
+        reason = '同一笔流水同时符合应收项目和已有付款登记，请人工选择'
+        return dict(registration_checked=True, matched_client=True, amount_review=True,
+                    options=[], reason=reason, match_details=[*details, reason, '尚未关联或新增实收'])
+    return dict(registration, registration_checked=True)
 
 
 def resolve_personal(db, user, row, previous, cache):
@@ -373,22 +449,27 @@ def resolve_personal(db, user, row, previous, cache):
             details.append('支付金额与用户实付金额一致' if row.get('shop_actual_amount')
                            else '已读取支付金额，未提供用户实付金额')
         matches, warning = _direct(db,user,row,previous,cache,details=details)
+        registration = check_registration(db,user,row,previous,cache,owners,has_receivable=bool(matches))
+        if combined := compare_candidates(registration, matches, details):
+            return combined
         if len(matches)>1:
             return dict(reason=f'全称、币种和应收金额一致的结算单元有 {len(matches)} 个，请人工选择',
-                        options=[], match_details=[*details, '同额多单，未继续查询付款登记'])
+                        options=[], match_details=[*details, '同额多单，未自动入账'])
         if matches:
             return dict(_book(matches[0]), match_details=[*details, '已按应收登记，未另行关联付款登记'])
         if warning:
             from incoming_payments import PROGRESS_REVIEW
             return dict(reason=warning, progress_review=warning==PROGRESS_REVIEW,
                         amount_review=True, matched_client=True, options=[],
-                        match_details=[*details, '应收款项需人工核实，未继续查询付款登记'])
+                        match_details=[*details, '应收款项需人工核实，未自动入账'])
     elif (not row.get('icbc_detail_amount') or
             row['icbc_detail_amount'] != row.get('icbc_transaction_amount') or
             row['icbc_detail_amount'] != row['amount']):
         return stop('工行两处金额缺失或不一致，需人工核实')
     else:
         details.append('收支详情与交易金额一致')
+        if linked:=check_registration(db,user,row,previous,cache,owners):
+            return dict(linked, registration_checked=True)
     if row['account'] in (ACCOUNT, SHOP) and row.get('payer'):
         details.append('本渠道按付款登记核对，不按户名直接登记应收款')
     if Decimal(row['amount']) % 100 == 0:
@@ -425,7 +506,7 @@ def resolve_personal(db, user, row, previous, cache):
         reason = '该付款登记已关联其他流水，未重复匹配'
         details.append(reason)
     elif same_amount:
-        reason = '、'.join(min(same_amount, key=lambda p:p['days'])['issues'])
+        reason = '、'.join(min(same_amount, key=lambda p:date.max.toordinal() if p['days'] is None else p['days'])['issues'])
     elif same_bank:
         reason = name+' 没有同金额的付款登记'
     else:
@@ -467,7 +548,7 @@ def _unpaid_suggestions(db, row, units, directory, owners, masked):
                              period=unit['period'], remaining=unit['remaining'],
                              gap=format(abs(Decimal(unit['remaining'])-amount),'.2f'),
                              date_gap=(at.date()-date.fromisoformat(unit['date'])).days))
-    by_amount = sorted(possible, key=lambda o:(Decimal(o['gap']),o['date_gap']))
+    by_amount = sorted(possible, key=lambda o:(Decimal(o['gap']),o['date_gap'] if o['date_gap'] is not None else date.max.toordinal()))
     by_day = sorted(possible, key=lambda o:(o['date_gap'],Decimal(o['gap'])))
     hits = [s for i,s in enumerate(by_amount) if i < 10 or not Decimal(s['gap']) or s['clientName'] or s['plan_match']]
     hits.extend(s for s in by_day[:10] if s not in hits)
@@ -482,7 +563,7 @@ def _unpaid_suggestions(db, row, units, directory, owners, masked):
             for s in hits if s['clientName'] or names.get(s['client'])]
 
 
-def registration_options(db, user, row, previous, *, client=None):
+def registration_options(db, user, row, previous, *, client=None, registration_only=False):
     """候选以付款明细为单位。同一单元的两期同额进度款不能合并。"""
     from incoming_payments import already_booked, client_level
     if already_booked(row, previous):
@@ -506,22 +587,23 @@ def registration_options(db, user, row, previous, *, client=None):
                          occupied=item['occupied'], issues=item['issues'], signature=item['signature']))
     def priority(o):
         return not (o.get('mask_priority') or o.get('sub_client_priority'))
-    options.sort(key=lambda o:(priority(o),bool(o['issues']),Decimal(o['gap']),o['date_gap']))
+    options.sort(key=lambda o:(priority(o),bool(o['issues']),Decimal(o['gap']),o['date_gap'] if o['date_gap'] is not None else date.max.toordinal()))
     foreign.sort(key=lambda o:(priority(o),Decimal(o['gap']), o['date_gap']))
-    unpaid = [] if client or row.get('target') else _unpaid_suggestions(db, row, cache['units'],cache.get('clients'),owners,masked)
-    direct = [] if client or row.get('registered_link') else _direct(db,user,row,previous,cache,manual=True)[0]
+    only_links = registration_only or client or row['account'] in COMPANY
+    unpaid = [] if only_links or row.get('target') else _unpaid_suggestions(db, row, cache['units'],cache.get('clients'),owners,masked)
+    direct = [] if only_links or row.get('registered_link') else _direct(db,user,row,previous,cache,manual=True)[0]
     priority_names = [o['clientName'] for o in direct + options + unpaid if o.get('clientName') in masked.values()]
     return dict(registration_mode=True, options=options, paid=[], unpaid=unpaid, direct=direct,
                 masked_names=list(dict.fromkeys([*priority_names, *sorted(set(masked.values()))])),
                 foreign=foreign, missing_rates=sorted(cache.get('missing_rates',[])))
 
 
-def confirm_registration(db, user, row, previous, choice, signature, difference_reason, *, quick=False, client=None):
+def confirm_registration(db, user, row, previous, choice, signature, difference_reason, *, quick=False, client=None, registration_only=False):
     from incoming_payments import already_booked
     if already_booked(row, previous):
         raise HTTPException(409, '该流水已登记，请勿重复匹配')
     cache = {}
-    if not quick and not client and not row.get('registered_link'):
+    if not registration_only and not quick and not client and not row.get('registered_link') and row['account'] not in COMPANY:
         for target in _direct(db,user,row,previous,cache,manual=True)[0]:
             if target['key']==choice and target['signature']==signature:
                 details = _payer_details(row, cache, masked_clients(db, row, cache))

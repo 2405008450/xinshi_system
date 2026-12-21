@@ -10,7 +10,7 @@
       <el-table-column prop="customerType" label="客户类型" min-width="125" />
       <el-table-column prop="projectName" label="项目名称" min-width="230" show-overflow-tooltip />
       <el-table-column prop="languagePair" :formatter="row=>certificateDirection(row.languagePair,isCertificateClient(row))" label="翻译方向" min-width="170" show-overflow-tooltip />
-      <el-table-column prop="clientManager" label="客户经理" min-width="110" />
+      <el-table-column prop="clientManager" :formatter="row => row.clientManager || '未登记'" label="客户经理" min-width="110" />
     </el-table>
     <el-pagination v-model:current-page="page" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" :total="total" layout="sizes, total, prev, pager, next" @current-change="load"  @size-change="page=1;load()"/>
     <p v-if="selected">已选：{{ selected.orderNo }} · {{ selected.clientShortName }} · {{ selected.projectName }}</p>

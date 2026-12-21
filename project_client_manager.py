@@ -2,7 +2,7 @@
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import Column, DateTime, Index, Integer, String, UniqueConstraint, Uuid, func, select, and_, or_, exists
+from sqlalchemy import Column, DateTime, Index, Integer, String, UniqueConstraint, Uuid, func, select
 from sqlalchemy.orm import Session, object_session
 
 from annotation_progress_time import business_datetime, business_now
@@ -37,27 +37,25 @@ def latest(db, project_type, project_id):
     ).order_by(ProjectClientManagerChange.revision.desc()).first()
 
 
-def manager_name_expression(project_type, project_id, fallback):
-    """有新记录时采用项目经理快照；历史项目继续显示原客户档案值。"""
+def manager_name_expression(project_type, project_id, fallback=None):
+    """只认项目登记。兼容旧调用签名，但忽略档案里的混用字段。"""
     row = ProjectClientManagerChange
-    value = select(func.coalesce(row.new_manager_name, '')).where(
+    return select(func.coalesce(row.new_manager_name, '')).where(
         row.project_type == project_type, row.project_id == project_id,
     ).order_by(row.revision.desc()).limit(1).correlate_except(row).scalar_subquery()
-    return func.coalesce(value, fallback)
 
 
-def manager_self_expression(project_type, project_id, user_id, names, fallback):
-    return manager_ids_expression(project_type,project_id,[user_id],names,fallback)
+def manager_self_expression(project_type, project_id, user_id, names=None, fallback=None):
+    return manager_ids_expression(project_type, project_id, [user_id])
 
 
-def manager_ids_expression(project_type, project_id, user_ids, names, fallback):
-    """有经理变更记录时按用户ID；未升级的历史项目才精确匹配客户档案姓名。"""
-    row=ProjectClientManagerChange
-    conditions=(row.project_type==project_type,row.project_id==project_id)
-    manager_id=select(row.new_manager_id).where(*conditions).order_by(row.revision.desc()).limit(1).correlate_except(row).scalar_subquery()
-    has_record=exists(select(row.id).where(*conditions).correlate_except(row))
-    names=[str(name).strip().lower() for name in names if str(name or '').strip()]
-    return or_(manager_id.in_(user_ids),and_(~has_record,func.lower(func.trim(fallback)).in_(names)))
+def manager_ids_expression(project_type, project_id, user_ids, names=None, fallback=None):
+    """按最新登记的账号筛选。联系人同名不能用来判定项目归属。"""
+    row = ProjectClientManagerChange
+    manager_id = select(row.new_manager_id).where(
+        row.project_type == project_type, row.project_id == project_id,
+    ).order_by(row.revision.desc()).limit(1).correlate_except(row).scalar_subquery()
+    return manager_id.in_(user_ids)
 
 
 def attach(db, project_type, projects):
@@ -72,17 +70,17 @@ def attach(db, project_type, projects):
         state = states.get(project.id)
         project.__dict__['_project_client_manager'] = state
         project.client_manager_id = state.new_manager_id if state else None
-        if project_type == 'translation' and state:
-            project.client_manager = state.new_manager_name
+        if project_type == 'translation':
+            project.client_manager = state.new_manager_name if state else None
 
 
-def interpretation_manager_name(project, fallback):
+def interpretation_manager_name(project, fallback=None):
     if '_project_client_manager' not in project.__dict__:
         db = object_session(project)
         if db:
             attach(db, 'interpretation', [project])
     state = project.__dict__.get('_project_client_manager')
-    return state.new_manager_name if state else fallback
+    return state.new_manager_name if state else None
 
 
 def apply(db, project_type, project, manager_id, reason, actor_id, *, creating=False):
@@ -95,9 +93,7 @@ def apply(db, project_type, project, manager_id, reason, actor_id, *, creating=F
     old_id = previous.new_manager_id if previous else (
         project.client_manager_id if project_type == 'recruitment' else None)
     old_name = previous.new_manager_name if previous else (
-        getattr(project, 'client_manager_name', None) if project_type == 'recruitment' else
-        getattr(project, 'current_client_manager', None) if project_type == 'interpretation' else
-        getattr(getattr(project, 'client', None), 'client_manager', None))
+        getattr(project, 'client_manager_name', None) if project_type == 'recruitment' else None)
     if not creating and old_id == manager_id:
         return
     if manager_id and (not manager or not manager.is_active or manager.is_deleted) and (creating or manager_id != old_id):

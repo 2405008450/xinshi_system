@@ -24,7 +24,7 @@ def _dates(timing, legacy):
                 is_range=False)
 
 
-def _entries(unit, source, registration):
+def _entries(unit, source, registration, *, include_incomplete=False):
     confirmation = registration.get('confirmation') or {}
     if (confirmation.get('is_paid') and confirmation.get('payment_option') == 'full'
             and confirmation.get('full_payment_source') != 'details'):
@@ -49,26 +49,29 @@ def _entries(unit, source, registration):
         if stage == 'mid':
             mid += 1
         method = (payment.get('payment_method') or '').strip()
-        if not method or payment.get('actual_amount') is None:
+        if (not method and not include_incomplete) or payment.get('actual_amount') is None:
             continue
         try:
             amount = Decimal(str(payment['actual_amount']))
             if not amount.is_finite() or amount <= 0 or amount != amount.quantize(Decimal('.01')):
                 continue
+        except (InvalidOperation, TypeError, ValueError, OverflowError):
+            continue
+        try:
             dates = _dates(payment.get('payment_timing'), payment.get('payment_time'))
         except (InvalidOperation, TypeError, ValueError, OverflowError):
             # 旧数据有误时不可推算付款日期、金额或放宽匹配条件。
-            continue
-        if dates:
+            dates = None
+        if dates or include_incomplete:
             label = {'full': '全款', 'deposit': '定金', 'mid': f'第{mid}次进度款', 'final': '尾款'}[stage]
             detail = payment.get('id') or f'legacy-{index}'
             yield dict(unit=unit, payment_id=f'{source}:{detail}', stage=stage, stage_label=label,
                        method=method, currency=payment.get('currency') or group_currency or 'CNY',
                        amount=format(amount, '.2f'),
-                       **dates)
+                       **(dates or {}))
 
 
-def _translation(db, units):
+def _translation(db, units, *, include_incomplete=False):
     from models import FinancePayment, FinanceRecord
     from translation_payment_confirmation import TranslationPaymentConfirmation as Confirmation, ready, record_value
 
@@ -96,10 +99,10 @@ def _translation(db, units):
             if order:
                 payments.sort(key=lambda p: order.get(p['id'], len(order)))
             yield from _entries(unit, f'translation:project:{root}',
-                                dict(confirmation=confirmation, payments=payments))
+                                dict(confirmation=confirmation, payments=payments), include_incomplete=include_incomplete)
 
 
-def _special(db, units):
+def _special(db, units, *, include_incomplete=False):
     from customer_statement_workspace import StatementWorkspace as Workspace
     from statement_document_status import number
 
@@ -118,7 +121,7 @@ def _special(db, units):
             for part in ([0, period] if period else [0]):
                 key = f'{month}:{part}'
                 if key in states:
-                    yield from _entries(unit, f'translation:special:{client}:{key}', states[key])
+                    yield from _entries(unit, f'translation:special:{client}:{key}', states[key], include_incomplete=include_incomplete)
 
 
 def project_registrations(db, module, ids):
@@ -132,7 +135,7 @@ def project_registrations(db, module, ids):
     return {uid: value.get('payment_registration') for uid, value in values.items()}
 
 
-def _business(db, units):
+def _business(db, units, *, include_incomplete=False):
     from interpretation_customer_finance import InterpretationCustomerFinance as Finance
 
     clients = {UUID(unit['client']) for unit in units if unit.get('board')}
@@ -156,7 +159,7 @@ def _business(db, units):
             if not board:
                 continue
             if board.get('payment_registration') is not None:
-                yield from _entries(unit, f"{module}:board:{unit['board']}", board['payment_registration'])
+                yield from _entries(unit, f"{module}:board:{unit['board']}", board['payment_registration'], include_incomplete=include_incomplete)
                 continue
             # 沿用对账单的旧项目付款带入范围，同项目拆到多份有效单时不能归给其中任一份。
             roots = {line['root_id'] for line in board['statement']['rows']
@@ -169,10 +172,10 @@ def _business(db, units):
         records = project_registrations(db, module, ids)
         for unit, uid in pairs:
             if records.get(uid):
-                yield from _entries(unit, f'{module}:project:{uid}', records[uid])
+                yield from _entries(unit, f'{module}:project:{uid}', records[uid], include_incomplete=include_incomplete)
 
 
-def payment_plans(db, units):
+def payment_plans(db, units, *, include_incomplete=False):
     """读取 candidates 的单元对应的手工实付。保留跨单歧义，同一来源的 payment_id 相同。"""
     groups = defaultdict(list)
     for unit in units:
@@ -180,4 +183,4 @@ def payment_plans(db, units):
             groups[_special if unit.get('special') else _translation].append(unit)
         else:
             groups[_business].append(unit)
-    return [payment for reader, batch in groups.items() for payment in reader(db, batch)]
+    return [payment for reader, batch in groups.items() for payment in reader(db, batch, include_incomplete=include_incomplete)]

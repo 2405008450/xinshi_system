@@ -51,7 +51,7 @@ def test_preview_merge_preserves_order_fields_and_signed_attachments(pair):
     assert expected[2] == selected[1]
     assert merge_contacts(db, target, selected, actor) == 2
     db.expire_all()
-    assert target.client_manager == "Ann" and target.manager_contact == "手机：123"
+    assert target.client_manager is None and target.manager_contact == "手机：123"
     assert contacts(db, target) == expected
     assert merge_contacts(db, target, selected, actor) == 0
     assert contacts(db, source) == source_before
@@ -64,6 +64,9 @@ def test_legacy_both_sides_and_omitted_inactive_contacts(pair):
     target.client_manager, target.manager_contact = "旧名", "原号码"
     source.client_manager, source.manager_contact = "新名", "新号码"
     db.flush()
+    assert contacts(db, source) == contacts(db, target) == []
+    _save(db, target, {"name": "旧名", "contact_method": "原号码"})
+    _save(db, source, {"name": "新名", "contact_method": "新号码"})
     assert merge_contacts(db, target, contacts(db, source), actor) == 1
     assert [row["contact_method"] for row in contacts(db, target)] == ["原号码", "新号码"]
     _save(db, target, {"name": "旧名", "contact_method": "原号码"})
@@ -114,6 +117,9 @@ def test_restricted_legacy_target_keeps_phone_when_converted_to_directory(pair):
     source.client_manager, source.manager_contact = "甲", "来源号码"
     target.client_manager, target.manager_contact = "乙", "历史号码"
     db.flush()
+    assert contacts(db, source) == contacts(db, target) == []
+    _save(db, target, {"name": "乙", "contact_method": "历史号码"})
+    _save(db, source, {"name": "甲", "contact_method": "来源号码"})
     db.info.pop("client_contacts_visible")
     assert merge_contacts(db, target, contacts(db, source), actor) == 1
     db.info["client_contacts_visible"] = True

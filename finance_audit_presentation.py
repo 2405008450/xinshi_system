@@ -34,9 +34,11 @@ def attach(units, rows, db=None):
         from models import TranslationProject,SubClient,Client
         from uuid import UUID
         from project_billing_periods import order_month
+        from project_client_manager import manager_name_expression
         from sqlalchemy import func
         query=db.query(TranslationProject.id,TranslationProject.order_no,TranslationProject.project_name,
-                       TranslationProject.sub_client_id,TranslationProject.client_manager,SubClient.client_short_name.label('sub_client_short_name'),
+                       TranslationProject.sub_client_id,manager_name_expression('translation',TranslationProject.id).label('client_manager'),
+                       SubClient.client_short_name.label('sub_client_short_name'),
                        func.coalesce(TranslationProject.client_id,SubClient.parent_client_id).label('client_id'),
                        Client.client_short_name).outerjoin(SubClient,SubClient.id==TranslationProject.sub_client_id).outerjoin(
                            Client,Client.id==func.coalesce(TranslationProject.client_id,SubClient.parent_client_id)).filter(TranslationProject.id.in_([UUID(uid) for uid in missing]))

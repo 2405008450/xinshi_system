@@ -193,14 +193,16 @@ def unread(db: Session = Depends(get_db), user: AppUser = Depends(get_current_us
 @router.get('/{project_id}/group')
 def group(project_id: UUID, db: Session = Depends(get_db), user: AppUser = Depends(get_current_user)):
     project = service.require_project(db, project_id, user)
+    from chat_mention_recipients import member_departments
     users = service.eligible_users(db)
     members = {m.user_id for m in db.query(AnnotationChatMember).filter_by(project_id=project_id).all()}
+    groups = member_departments(db, members)
     me = db.get(AnnotationChatMember, (project_id, user.id))
     return {'project_name': project.project_name, 'order_no': project.order_no,
             'following': bool(me and me.following),
             'last_read_sequence': me.last_read_sequence if me else 0,
-            'members': [{'id': u.id, 'name': u.full_name or u.username, 'username': u.username} for u in users if u.id in members],
-            'eligible_users': [{'id': u.id, 'name': u.full_name or u.username, 'username': u.username} for u in users if u.id in members],
+            'members': [{'id': u.id, 'name': u.full_name or u.username, 'username': u.username, 'mention_departments': groups.get(u.id, [])} for u in users if u.id in members],
+            'eligible_users': [{'id': u.id, 'name': u.full_name or u.username, 'username': u.username, 'mention_departments': groups.get(u.id, [])} for u in users if u.id in members],
             'invitable_users': [{'id': u.id, 'name': u.full_name or u.username, 'username': u.username} for u in users if u.id not in members]}
 
 

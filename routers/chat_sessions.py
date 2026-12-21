@@ -110,7 +110,9 @@ def conversation_participants(kind: Literal['annotation', 'translation', 'discus
         eligible = [row for row in candidates if row.id in allowed]
     else:
         eligible = [row for row in candidates if discussion_chat_service.can_view_room(db, row, room)]
-    item = lambda row: dict(id=row.id, name=row.full_name or row.username, username=row.username)
+    from chat_mention_recipients import member_departments
+    groups = member_departments(db, ids)
+    item = lambda row: dict(id=row.id, name=row.full_name or row.username, username=row.username, mention_departments=groups.get(row.id, []))
     return dict(members=[item(row) for row in users if row.id in ids], eligible_users=[item(row) for row in eligible])
 
 

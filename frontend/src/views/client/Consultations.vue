@@ -286,10 +286,10 @@
                 <el-descriptions-item label="客户简称" :client-row="getClientDetailRow(row)">
                   <span class="detail-value">{{ getClientDetailRow(row).client_short_name || '-' }}</span>
                 </el-descriptions-item>
-                <el-descriptions-item label="客户经理">
-                  <span class="detail-value">{{ getClientDetailRow(row).client_manager || '-' }}</span>
+                <el-descriptions-item label="客户联系人">
+                  <span class="detail-value">{{ getClientDetailRow(row).contact_names?.join('、') || '-' }}</span>
                 </el-descriptions-item>
-                <el-descriptions-item label="客户经理联系方式">
+                <el-descriptions-item label="客户联系人联系方式">
                   <span class="detail-value">{{ getClientDetailRow(row).manager_contact || '-' }}</span>
                 </el-descriptions-item>
                 <el-descriptions-item label="客户状态">
@@ -1262,7 +1262,7 @@
           <el-descriptions-item label="咨询类型">{{ confirmationTypeLabel }}</el-descriptions-item>
           <el-descriptions-item label="预计订单号">{{ confirmationPreview.order_no || '-' }}</el-descriptions-item>
           <el-descriptions-item label="客户简称" :client-row="confirmationPreview">{{ confirmationPreview.client_short_name || '-' }}</el-descriptions-item>
-          <el-descriptions-item label="客户经理联系方式">{{ confirmationPreview.manager_contact || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="客户联系人联系方式">{{ confirmationPreview.manager_contact || '-' }}</el-descriptions-item>
           <el-descriptions-item label="发件人" :span="2">
             {{ confirmationPreview.sender_name || '未识别' }}
             <span v-if="confirmationPreview.sender_email"> · {{ confirmationPreview.sender_email }}</span>
@@ -1313,7 +1313,7 @@
             />
           </el-form-item>
           <template v-if="confirmationPreview.project_type === 'translation'">
-            <el-form-item label="客户经理联系方式" prop="managerContact">
+            <el-form-item label="客户联系人联系方式" prop="managerContact">
               <el-input
                 v-model="confirmationForm.managerContact"
                 maxlength="100"
@@ -2574,7 +2574,7 @@ const confirmationSubjectPreview = computed(() => confirmationSubjectParts.value
 const confirmationMissingFields = computed(() => {
   return (confirmationPreview.missing_fields || []).filter((item) => !(
     confirmationPreview.project_type === 'translation'
-    && item === '客户经理联系方式'
+    && item === '客户联系人联系方式'
   ))
 })
 const regenerateConfirmationSubject = () => { if (!customMailSubject) confirmationForm.emailSubject = confirmationSubjectPreview.value }

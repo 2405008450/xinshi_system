@@ -106,6 +106,11 @@ class RecruitmentProject(TaxPriceMixin, Base):
     created_at: Mapped[datetime.datetime] = mapped_column(DateTime, nullable=False, server_default=text("CURRENT_TIMESTAMP"))
     updated_at: Mapped[datetime.datetime] = mapped_column(DateTime, nullable=False, server_default=text("CURRENT_TIMESTAMP"))
 
+    @property
+    def dispatch_month(self):
+        from recruitment_dispatch_payment import month_of
+        return month_of(self) if (self.idempotency_key or '').startswith('dispatch-month:') else None
+
     consultation: Mapped[Optional[Consultation]] = relationship(Consultation)
     client: Mapped[Optional[Client]] = relationship(Client)
     sub_client: Mapped[Optional[SubClient]] = relationship(SubClient)

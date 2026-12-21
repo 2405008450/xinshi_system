@@ -349,7 +349,9 @@ def test_finance_manager_sort_matches_project_display_before_pagination(setup):
 
     http, db, clients, _, manager, october, november, personal = setup
     clients[0].client_manager = 'Zulu'
-    clients[1].client_manager = 'Mike'
+    clients[1].client_manager = '联系人'
+    db.add(ProjectClientManagerChange(project_type='translation', project_id=personal.id,
+        revision=1, new_manager_id=uuid4(), new_manager_name='Mike', reason='登记客户经理'))
     db.add(ProjectClientManagerChange(project_type='translation', project_id=november.id,
         revision=1, new_manager_id=manager.id, new_manager_name='Alpha', reason='调整客户经理'))
     db.add(ProjectClientManagerChange(project_type='translation', project_id=october.id,
@@ -614,10 +616,13 @@ def test_monthly_settlement_only_includes_orders_in_the_same_period(setup):
 
 def test_finance_row_dropdowns_and_filters_share_month_and_manager_scope(setup):
     from models import TranslationSubOrder
+    from project_client_manager import ProjectClientManagerChange
 
     http, db, clients, _, user, october, november, personal = setup
-    clients[0].client_manager = user.full_name or user.username
-    clients[1].client_manager = '其他客户经理'
+    clients[0].client_manager = '联系人甲'
+    clients[1].client_manager = user.full_name or user.username
+    db.add(ProjectClientManagerChange(project_type='translation', project_id=november.id,
+        revision=1, new_manager_id=user.id, new_manager_name=user.full_name or user.username, reason='登记客户经理'))
     english, japanese, korean = '中文（简体）→英语（英国）', '中文（简体）→日语', '中文（简体）→韩语'
     october.language_pair, november.language_pair, personal.language_pair = korean, english, korean
     db.add(TranslationSubOrder(id=uuid4(), parent_project_id=november.id,

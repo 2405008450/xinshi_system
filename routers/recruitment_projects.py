@@ -28,14 +28,14 @@ from recruitment_schemas import (
     RecruitmentProgressUpdate,
     RecruitmentProjectCreate,
     RecruitmentProjectDetailResponse,
-    RecruitmentProjectResponse,
+    RecruitmentProjectResponse, RecruitmentProjectListRow,
     RecruitmentProjectStatusUpdate,
     RecruitmentProjectUpdate,
     RecruitmentResumeSourceCreate,
     RecruitmentResumeSourceResponse,
 )
 from recruitment_service import (
-    DISPATCH_KEY, dispatch_options, create_dispatch_child,
+    DISPATCH_KEY, dispatch_options, create_dispatch_child, adjust_dispatch_month,
     add_manual_progress,
     count_recruitment_projects,
     create_candidate,
@@ -45,7 +45,7 @@ from recruitment_service import (
     delete_candidate,
     delete_recruitment_project,
     get_recruitment_project,
-    get_recruitment_projects,
+    get_recruitment_projects, recruitment_project_families,
     get_resume_sources,
     patch_candidate,
     preview_recruitment_project_name,
@@ -219,8 +219,9 @@ def read_project_count(
     )}
 
 
-@router.get("/page", response_model=PageResponse[RecruitmentProjectResponse])
+@router.get("/page", response_model=PageResponse[RecruitmentProjectListRow])
 def read_project_page(
+    group_monthly: bool = False,
     skip: int = 0,
     limit: int = Query(100, ge=1, le=500),
     keyword: Optional[str] = None,
@@ -250,6 +251,8 @@ def read_project_page(
         created_date_end=created_date_end,
         field_filters=_field_filters(field_filters),
     )
+    if group_monthly:
+        return recruitment_project_families(db, skip=skip, limit=limit, **filters)
     items = get_recruitment_projects(db, skip=skip, limit=limit, **filters)
     return {
         "items": items,
@@ -336,16 +339,26 @@ def monthly_options(project_id: UUID, db: Session = Depends(get_db)):
 
 @router.post("/{project_id}/monthly-orders", status_code=201,
              dependencies=[Depends(require_any_permission("projects:write"))])
-def generate_monthly_order(project_id: UUID, month: str, previous: Optional[str] = None,
+def generate_monthly_order(project_id: UUID, month: str, previous: Optional[str] = None, specified: bool = False,
                            db: Session = Depends(get_db), current_user: AppUser = Depends(get_current_user)):
     try:
-        return create_dispatch_child(db, project_id, month, previous, current_user.id)
+        return create_dispatch_child(db, project_id, month, previous, current_user.id, specified=specified)
     except IntegrityError:
         db.rollback()
         raise HTTPException(409, '子订单创建冲突，请刷新后重试')
     except ValueError as exc:
         db.rollback()
         raise HTTPException(422, str(exc))
+
+
+@router.patch("/{project_id}/monthly-orders", dependencies=[Depends(require_any_permission("projects:write"))])
+def change_monthly_order(project_id: UUID, month: str, previous: str, db: Session = Depends(get_db),
+                         current_user: AppUser = Depends(get_current_user)):
+    try:
+        return adjust_dispatch_month(db, project_id, month, previous, current_user.id)
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, '子订单月份冲突，请刷新后重试')
 
 
 @router.put(

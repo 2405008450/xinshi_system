@@ -8,6 +8,7 @@ export function discussionMessagePayload(source) {
     clientMessageId: source.clientMessageId,
     replyToId: source.replyToId ?? null,
     mentionedUserIds: [...(source.mentionedUserIds || [])],
+    ...(source.mentionDepartments?.length ? {mentionDepartments:[...source.mentionDepartments]} : {}),
     mentionAll: !!source.mentionAll,
     ...(source.mentionManagers ? {mentionManagers:true} : {}),
   }

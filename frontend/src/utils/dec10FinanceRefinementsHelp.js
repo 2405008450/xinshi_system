@@ -4,9 +4,9 @@ const finance=[
 {id:'price-unit-total-panel',group:'价格与付款',title:'四类项目：单价与总价同框、税价选项卡及整理排版费用',paragraphs:[
 '价格与付款窗口将单价和总价放在同一个外框内，分为单价区域与总价区域。单价仍分别填写不含税和含税金额；招聘薪资倍数计价保留月薪、年薪及对应倍数。',
 '总价采用不含税总价／含税总价选项卡，不再用下拉选择；切换时展示对应税价的自动计算、折扣、调整后金额和项目金额，两种口径分别保留。笔译子订单汇总、固定收费的汇总入口也采用相同方式。',
-'笔译、口译和标注可在单价区域下方展开整理与排版费用。招聘项目不显示该区域。标注和招聘原明细总价移至总价区域的明细总价（选填），不与单价混放，留空按该明细单价与数量计算。',
+'仅笔译可在单价区域下方展开整理与排版费用。口译、标注和招聘不显示该区域。标注和招聘原明细总价移至总价区域的明细总价（选填），不与单价混放，留空按该明细单价与数量计算。',
 '固定收费在总价区域登记，笔译固定收费的折扣和调整后金额也在同一税价选项卡维护；子订单汇总继续按下级金额计算。结算模式、计价方式、客户及子客户结算设置保持默认折叠。'
-],images:['translation','interpretation','annotation','recruitment'].flatMap((module,index)=>[{src:`/help/20261211/price-${module}-metric-panel.png`,alt:['笔译','口译','标注','招聘'][index]+'单价与总价统一外框',caption:['笔译','口译','标注','招聘'][index]+'：单价、总价分区与税价选项卡（实际组件、演示数据）'},{src:`/help/20261211/price-${module}-metric-fees.png`,alt:['笔译','口译','标注','招聘'][index]+'单价下方整理与排版费用',caption:['笔译','口译','标注','招聘'][index]+'：展开整理与排版费用（实际组件、演示数据）'},{src:`/help/20261211/price-${module}-fixed-panel.png`,alt:['笔译','口译','标注','招聘'][index]+'固定收费总价区域',caption:['笔译','口译','标注','招聘'][index]+'：固定收费也在同一总价区域（实际组件、演示数据）'}]).filter(image=>!image.src.endsWith('/price-recruitment-metric-fees.png')).concat([{src:'/help/20261211/price-translation-aggregate-panel.png',alt:'笔译子订单汇总总价选项卡',caption:'笔译：原汇总分支取消税价下拉，改为选项卡（实际组件、演示数据）'}])},
+],images:['translation','interpretation','annotation','recruitment'].flatMap((module,index)=>[{src:`/help/20261211/price-${module}-metric-panel.png`,alt:['笔译','口译','标注','招聘'][index]+'单价与总价统一外框',caption:['笔译','口译','标注','招聘'][index]+'：单价、总价分区与税价选项卡（实际组件、演示数据）'},{src:`/help/20261211/price-${module}-metric-fees.png`,alt:['笔译','口译','标注','招聘'][index]+'单价下方整理与排版费用',caption:['笔译','口译','标注','招聘'][index]+'：展开整理与排版费用（实际组件、演示数据）'},{src:`/help/20261211/price-${module}-fixed-panel.png`,alt:['笔译','口译','标注','招聘'][index]+'固定收费总价区域',caption:['笔译','口译','标注','招聘'][index]+'：固定收费也在同一总价区域（实际组件、演示数据）'}]).filter(image=>!image.src.endsWith('-metric-fees.png') || image.src.endsWith('/price-translation-metric-fees.png')).concat([{src:'/help/20261211/price-translation-aggregate-panel.png',alt:'笔译子订单汇总总价选项卡',caption:'笔译：原汇总分支取消税价下拉，改为选项卡（实际组件、演示数据）'}])},
 
 {id:'price-settings-default-collapsed',group:'价格与付款',title:'四类项目价格窗口的结算设置默认折叠',paragraphs:[
 '从财务管理进入笔译、口译、标注或招聘，打开订单的“价格与付款”。结算模式、计价方式、客户结算设置、单价与总价、付款计划、付款情况均默认折叠，点击各自标题即可展开或收起。全职外派按付款周期分组，详见全职外派按月结算。',

@@ -29,12 +29,12 @@
       <SelectedMentionStatus :people="selectedPeople" :active="props.active" />
       <div v-if="mentionOpen" :id="mentionListId" ref="mentionMenu" class="group-mention-menu" :style="mentionStyle" role="listbox" aria-label="选择提及用户" @mousedown="keepMentionFocus">
         <div class="group-mention-heading">提及用户<span>↑↓ 选择 · Enter 确认</span></div>
-        <el-input v-model="mentionQuery" class="group-mention-search" clearable placeholder="搜索要 @ 的人员" aria-label="搜索要提及的人员" @input="mentionIndex = 0" @blur="onMentionBlur" @keydown="onKeydown" />
+        <el-input v-model="mentionQuery" class="group-mention-search" clearable placeholder="搜索人员或部门" aria-label="搜索要提及的人员" @input="mentionIndex = 0" @blur="onMentionBlur" @keydown="onKeydown" />
         <el-button v-if="mentionExternalAvailable && !mentionQuery.trim()" link size="small" @click="showExternalMentions = !showExternalMentions; mentionIndex = 0">{{ showExternalMentions ? '仅显示本群成员' : '显示群外人员' }}</el-button>
         <div class="group-mention-options">
           <template v-for="(user, index) in mentionCandidates" :key="user.id">
             <div v-if="!index || (user.mentionSection || user.outside) !== (mentionCandidates[index - 1].mentionSection || mentionCandidates[index - 1].outside)" class="group-mention-section" :class="{ 'is-outside': user.outside }">{{ user.mentionSection || (user.outside ? '群外人员 · 发送后邀请入群' : '本群成员') }}</div>
-            <button :id="`${mentionListId}-${index}`" type="button" role="option" :aria-selected="index === mentionIndex" :class="{ 'is-active': index === mentionIndex, 'is-outside': user.outside }" @mouseenter="mentionIndex=index" @click="selectMention(user)"><span class="group-mention-avatar">{{ user.name.slice(0, 1) }}</span><span class="group-mention-person"><span>{{ user.name }}</span><small v-if="user.outside">发送后邀请入群</small><ChatDesktopPresence v-if="!user.all && !user.managerGroup" :online="desktopPresence[user.id]" :work-status="workStatuses[user.id]" :loading="desktopPresenceLoading" /></span></button>
+            <button :id="`${mentionListId}-${index}`" type="button" role="option" :aria-selected="index === mentionIndex" :class="{ 'is-active': index === mentionIndex, 'is-outside': user.outside }" @mouseenter="mentionIndex=index" @click="selectMention(user)"><span class="group-mention-avatar">{{ user.name.slice(0, 1) }}</span><span class="group-mention-person"><span>{{ user.name }}</span><small v-if="user.departmentGroup">本会话 {{user.count}} 人</small><small v-if="user.outside">发送后邀请入群</small><ChatDesktopPresence v-if="!user.all && !user.managerGroup && !user.departmentGroup" :online="desktopPresence[user.id]" :work-status="workStatuses[user.id]" :loading="desktopPresenceLoading" /></span></button>
           </template>
           <div v-if="!mentionCandidates.length" class="group-mention-empty">没有匹配的用户</div>
         </div>
@@ -77,7 +77,7 @@ const plainContent = computed({
 })
 const maxLength = computed(() => Math.max(1, 10000 - rawContent.value.length + plainContent.value.length))
 function removeLegacyImage(id) { content.value = screenshotValue(rawContent.value, legacyImageIds.value.filter(value => value !== id)) }
-const { statuses: desktopPresence, workStatuses, loading: desktopPresenceLoading } = useDesktopPresence(computed(() => mentionCandidates.value.filter(user=>!user.all && !user.managerGroup).map(user => user.id)), computed(() => props.active && mentionOpen.value))
+const { statuses: desktopPresence, workStatuses, loading: desktopPresenceLoading } = useDesktopPresence(computed(() => mentionCandidates.value.filter(user=>!user.all && !user.managerGroup && !user.departmentGroup).map(user => user.id)), computed(() => props.active && mentionOpen.value))
 const selectedPeople = computed(() => (selectedMentionPeople?.() || []).filter(person => hasSelectedMention(content.value, person.name)))
 function keepMentionFocus(event) {
   // 搜索框需要获得焦点；候选按钮保留输入光标，确保选择时替换正确的 @ 文本。

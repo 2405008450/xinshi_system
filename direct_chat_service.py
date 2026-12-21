@@ -81,9 +81,9 @@ def send_message(db, project_id, user, payload):
     sender_id = user.id
     if not db.get(AppUser, other_id).is_active:
         raise HTTPException(400, '对方账号已停用')
-    from chat_mention_recipients import resolve_mentions
+    from chat_mention_recipients import resolve_mentions, department_metadata
     mentioned_ids = resolve_mentions(db, 'direct', project_id, user,
-        [*(payload.mentioned_user_ids or []), *([payload.mentioned_user_id] if payload.mentioned_user_id else [])], getattr(payload,'mention_all',False),getattr(payload,'mention_managers',False))
+        [*(payload.mentioned_user_ids or []), *([payload.mentioned_user_id] if payload.mentioned_user_id else [])], getattr(payload,'mention_all',False),getattr(payload,'mention_managers',False),getattr(payload,'mention_departments',()))
     if payload.client_message_id:
         existing = message_query(db, project_id).filter_by(sender_user_id=user.id, client_message_id=payload.client_message_id).first()
         if existing:
@@ -105,7 +105,8 @@ def send_message(db, project_id, user, payload):
     message = ChatProjectMessage(content_json=formatted, direct_conversation_id=project_id, sender_user_id=user.id,
         sender_name=user.full_name or user.username, content=payload.content.strip(), message_type='user',
         created_at=stamp.replace(tzinfo=None), updated_at=stamp.replace(tzinfo=None),
-        client_message_id=payload.client_message_id, reply_to_message_id=payload.reply_to_message_id, event_data={'mention_all':bool(getattr(payload,'mention_all',False)),'mention_managers':bool(getattr(payload,'mention_managers',False))})
+        client_message_id=payload.client_message_id, reply_to_message_id=payload.reply_to_message_id, event_data={'mention_all':bool(getattr(payload,'mention_all',False)),'mention_managers':bool(getattr(payload,'mention_managers',False)),
+        **department_metadata(getattr(payload,'mention_departments',()), payload.mentioned_user_ids or [])})
     db.add(message); db.flush()
     if payload.topic_id:
         from chat_topic_service import set_message_topic

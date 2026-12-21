@@ -190,8 +190,9 @@ PROJECT_COLUMNS = [
     ExportColumn("项目专员", lambda item: _role_name(item, "project_specialist")),
     ExportColumn("项目助理", lambda item: _role_name(item, "project_assistant")),
     ExportColumn("排版专员", lambda item: _role_name(item, "layout_specialist")),
-    ExportColumn("客户经理", _attr("client_manager")),
-    ExportColumn("客户经理联系方式", _attr("manager_contact"), width=24),
+    ExportColumn("客户经理", lambda project: _read(project, "client_manager") or "未登记"),
+    ExportColumn("客户联系人", _attr("contact_name")),
+    ExportColumn("客户联系方式", _attr("manager_contact"), width=24),
     ExportColumn("状态", lambda item: _status_label(_read(item, "project_status")), width=16),
     ExportColumn("文本类型", _attr("file_type_secondary")),
     ExportColumn("翻译文本领域一级", _attr("project_file_translation_domain_level1"), width=22),
@@ -469,7 +470,9 @@ def translation_projects_to_xlsx(
 ) -> bytes:
     """把已挂载关联数据的项目批次写成母订单、子订单和收费明细工作表。"""
     workbook = Workbook(write_only=True)
-    project_columns=PROJECT_COLUMNS if contacts_visible else [column for column in PROJECT_COLUMNS if column.label not in {'客户经理联系方式','邮件主题预览'}]
+    project_columns = PROJECT_COLUMNS if contacts_visible else [
+        column for column in PROJECT_COLUMNS if column.label not in {'客户联系人', '客户联系方式', '邮件主题预览'}
+    ]
     project_sheet = _make_sheet(workbook, "母订单", project_columns)
     sub_order_sheet = _make_sheet(workbook, "子订单", SUB_ORDER_COLUMNS)
     charge_sheet = _make_sheet(workbook, "子订单客户收费", CHARGE_COLUMNS)

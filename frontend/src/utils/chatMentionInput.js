@@ -25,12 +25,25 @@ export function hasSelectedMention(text, name) {
   return false
 }
 
+const departmentPrefix = '__department__'
+export const departmentToken = name => `部门【${name}】`
+export function departmentMention(name) {
+  return { id: departmentPrefix + name, name: departmentToken(name), full_name: name,
+    departmentGroup: true, outside: false, mentionSection: '按部门 · 仅本会话成员' }
+}
+export function departmentFromId(id) {
+  return typeof id === 'string' && id.startsWith(departmentPrefix) ? id.slice(departmentPrefix.length) : ''
+}
+export const isIndividualMention = id => !departmentFromId(id) && !['__all__','__managers__'].includes(id)
+
 // 普通用户和群组提醒是不同的接口字段，引用、恢复草稿时也不能把群组标识当作用户 ID。
 export function mentionSelection(selectedUsers) {
   const isAll = user => user.all || user.id === '__all__'
   const isManager = user => user.managerGroup || user.id === '__managers__'
+  const departments = [...new Set(selectedUsers.map(user => departmentFromId(user.id)).filter(Boolean))]
   return {
-    mentionedUserIds: selectedUsers.filter(user => !isAll(user) && !isManager(user)).map(user => user.id),
+    mentionedUserIds: selectedUsers.filter(user => !isAll(user) && !isManager(user) && !departmentFromId(user.id)).map(user => user.id),
+    ...(departments.length ? {mentionDepartments:departments} : {}),
     mentionAll: selectedUsers.some(isAll),
     mentionManagers: selectedUsers.some(isManager),
   }

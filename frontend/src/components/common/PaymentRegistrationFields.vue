@@ -15,14 +15,11 @@
             <el-button :disabled="incomingMatched" @click="openMatch()">{{matchLabel}}</el-button>
             <span v-if="confirmation.matchedOrderIds?.length">已选 {{confirmation.matchedOrderIds.length}} 笔</span>
           </template>
-          <template #confirm-full>
-            <el-button v-if="canConfirm" :disabled="cannotConfirm()" @click="confirmPayment()">{{confirmation.fullPaymentConfirmedAt?'重新确认全款':'确认全款'}}</el-button>
-          </template>
         </PaymentConfirmationFields>
         <TranslationSettlementNumbers v-if="projectId && !depositSelected" :project-id="projectId" :show-empty="isFull" />
         <el-form-item v-if="showDepositCurrency&&currencyOptions&&depositSelected" label="付款币种"><el-select v-model="confirmation.fullPaymentCurrency" :disabled="incomingMatched"><el-option v-for="currency in currencyOptions" :key="currency" :value="currency" /></el-select></el-form-item>
         <el-form-item v-if="currencyOptions&&hasFinal&&new Set(payments.map(item=>item.currency)).size>1" label="付款差额原因" :prop="`${prefix}.mismatchReason`"><el-input v-model="confirmation.mismatchReason" :disabled="incomingMatched" type="textarea" :rows="2" maxlength="2000" placeholder="多币种尾款与应收金额不一致时填写原因" /></el-form-item>
-        <p v-if="isFull&&!incomingMatched" class="payment-help">已确认全款，无需填写分期明细；切换时确认清除的明细会记入历史。</p>
+        <p v-if="isFull&&!incomingMatched" class="payment-help">已选择全款，无需填写分期明细；切换时确认清除的明细会记入历史。</p>
         <template v-if="depositSelected">
         <el-descriptions :column="3" border class="payment-summary"><el-descriptions-item label="预定付款金额合计">{{total('planned_amount')}}</el-descriptions-item><el-descriptions-item label="实收金额">{{total('actual_amount')}}</el-descriptions-item><el-descriptions-item label="付款状态"><strong v-if="refund" style="color:var(--el-color-danger)">{{fullDepositRefundOption.label}}</strong><template v-else>{{paymentStatus}}</template></el-descriptions-item></el-descriptions>
         <details :key="projectId" class="payment-details">
@@ -36,7 +33,6 @@
           <div class="payment-row-heading">
             <strong>{{sectionPrefix}}付款明细 {{index+1}} <el-tag v-if="item.incoming_matched" size="small" type="info">进账核对已关联</el-tag></strong>
             <div>
-              <el-button v-if="canConfirm" link type="primary" :disabled="cannotConfirm(item)" @click="confirmPayment(item)">{{item.confirmed_at?'重新确认':'确认付款'}}</el-button>
               <el-button link type="danger" :disabled="item.incoming_matched" @click="removePayment(index)">移除</el-button>
             </div>
           </div>
@@ -61,8 +57,8 @@
             :path="`paymentDraft.${index}.payment_timing`" :method-path="`paymentDraft.${index}.payment_method`"
             v-model:timing="item.payment_timing" :method="item.payment_method" @update:method="item.payment_method=$event;syncFromDetails()"/>
           <el-row :gutter="12">
-            <el-col :xs="24" :md="12"><el-form-item label="确认人"><ReadonlyField :model-value="item.confirmed_by_name || ''" source="auto" placeholder="待行政部确认" /></el-form-item></el-col>
-            <el-col :xs="24" :md="12"><el-form-item label="确认时间"><ReadonlyField :model-value="item.confirmed_at ? formatBusinessDateTime(item.confirmed_at) : ''" source="auto" placeholder="待行政部确认" /></el-form-item></el-col>
+            <el-col v-if="item.confirmed_at||item.confirmed_by_name" :xs="24" :md="12"><el-form-item label="历史确认人"><ReadonlyField :model-value="item.confirmed_by_name || ''" source="auto" placeholder="—" /></el-form-item></el-col>
+            <el-col v-if="item.confirmed_at||item.confirmed_by_name" :xs="24" :md="12"><el-form-item label="历史确认时间"><ReadonlyField :model-value="item.confirmed_at ? formatBusinessDateTime(item.confirmed_at) : ''" source="auto" placeholder="—" /></el-form-item></el-col>
           </el-row>
         </div>
         <el-button :disabled="terminalIncoming||payments.length>=100" @click="addPayment">新增付款明细</el-button>
@@ -94,8 +90,7 @@ import TranslationSettlementNumbers from './TranslationSettlementNumbers.vue'
 import {collectMatchTotals,formatMatchTotals} from '@/utils/paymentOrderMatching'
 import {fullDepositRefundOption,possibleDepositRefund,paymentConfirmationForm,fixFirstDepositStage,clearPaymentSelection} from '@/utils/paymentConfirmation'
 const form=defineModel({type:Object,required:true})
-const props=defineProps({statementTotals:Object,planOnly:Boolean,module:{type:String,default:'translation'},clientId:[String,Number],sectionPrefix:{type:String,default:''},projectId:String,draftTotals:{type:Array,default:null},summaryLabel:String,prefix:{type:String,default:'paymentConfirmation'},canConfirm:Boolean,confirmDisabled:Boolean,matchOrders:{type:Array,default:()=>[]},matchLabel:String,historyUrl:{type:String,default:''},currencyOptions:{type:Array,default:null},showDepositCurrency:{type:Boolean,default:true}})
-const emit=defineEmits(['confirm-payment'])
+const props=defineProps({statementTotals:Object,planOnly:Boolean,module:{type:String,default:'translation'},clientId:[String,Number],sectionPrefix:{type:String,default:''},projectId:String,draftTotals:{type:Array,default:null},summaryLabel:String,prefix:{type:String,default:'paymentConfirmation'},matchOrders:{type:Array,default:()=>[]},matchLabel:String,historyUrl:{type:String,default:''},currencyOptions:{type:Array,default:null},showDepositCurrency:{type:Boolean,default:true}})
 const confirmation=computed({get:()=>form.value.paymentConfirmation,set:value=>{form.value.paymentConfirmation=value}})
 // 旧单据没有计划字段，试填后清除应恢复原值，不产生一次无意义的付款修改。
 let hadPlanField
@@ -124,15 +119,6 @@ const incomingMatched=computed(()=>confirmation.value?.incomingMatched||payments
 const showReceiptCurrency=computed(()=>incomingMatched.value||confirmation.value?.incomingReviews?.length>0)
 const terminalIncoming=computed(()=>payments.value.some(item=>item.incoming_matched&&item.stage_type==='final'))
 const stageLabels={deposit:'定金',mid:'进度款',final:'尾款'}
-function cannotConfirm(item){
-  if(!props.canConfirm||props.confirmDisabled)return true
-  if(item)return item.incoming_matched||!item.id||item.actual_amount==null
-  return incomingMatched.value||confirmation.value.fullPaymentAmount==null
-}
-function confirmPayment(item){
-  if(cannotConfirm(item))return
-  emit('confirm-payment',item?.id??null)
-}
 const matching=ref(null)
 const matchTotals=ids=>collectMatchTotals(props.matchOrders,new Set(ids))
 const matchTotalsLabel=ids=>formatMatchTotals(matchTotals(ids),props.module,props.clientId)
@@ -168,7 +154,7 @@ function total(key){
   }
   return [...sums].map(([currency,value])=>`${currency} ${formatCents(value)}`).join(' / ')||formatCents(0n)
 }
-const paymentStatus=computed(()=>hasFinal.value?'尾款核对（实收金额）':payments.value.some(row=>Number(row.actual_amount)>0)?'已付定金／部分付款':'已确认定金（待补充明细）')
+const paymentStatus=computed(()=>hasFinal.value?'尾款核对（实收金额）':payments.value.some(row=>Number(row.actual_amount)>0)?'已付定金／部分付款':'已选择定金（待补充明细）')
 function addPayment(){if(!depositSelected.value||terminalIncoming.value||payments.value.length>=100)return;const stage=payments.value.length?'mid':'deposit';payments.value=[...payments.value,{...(props.currencyOptions?{currency:confirmation.value.fullPaymentCurrency||'CNY'}:{}),stage_type:stage,stage_no:payments.value.length+1,planned_amount:undefined,actual_amount:undefined,payment_time:null,payment_method:confirmation.value.paymentAccount||'',proofs:payments.value.length?'':confirmation.value.proofs||''}]}
 function ensureFirstDeposit(){if(!depositSelected.value)return;if(!payments.value.length&&!incomingMatched.value)addPayment();fixFirstDepositStage(confirmation.value,payments.value)}
 function updateReference(key){

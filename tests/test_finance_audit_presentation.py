@@ -1,4 +1,29 @@
 from finance_audit_presentation import attach,business_units,customer_page,filter_units
+from tests.test_chat_participant_access import environment
+from tests.test_customer_statements import context, project
+
+
+def test_external_statement_orders_and_special_invoices_use_latest_registration(context,monkeypatch):
+    import invoice_special_units as special
+    from project_client_manager import ProjectClientManagerChange
+
+    _,db,clients,_,actor=context
+    clients[0].client_manager='客户方联系人'
+    registered=project(db,clients[0],'001')
+    unassigned=project(db,clients[0],'002')
+    for revision,name in enumerate(['旧经理',actor.full_name],1):
+        db.add(ProjectClientManagerChange(project_type='translation',project_id=registered.id,
+            revision=revision,new_manager_id=actor.id,new_manager_name=name,reason='登记客户经理'))
+    db.commit()
+    ids=[str(registered.id),str(unassigned.id)]
+    [unit]=attach([dict(ledger_root_ids=ids)],[],db)
+    assert [row['client_manager'] for row in unit['audit_projects']]==[actor.full_name,None]
+
+    doc=dict(client_id=str(clients[0].id),board_id='s',name='特殊单据',totals={},project_ids=ids,
+             statement=dict(month='2026-11',rows=[]),invoice_required=True)
+    monkeypatch.setattr(special,'documents',lambda *a,**kw:[doc])
+    [invoice]=special.units(db,actor,'translation')
+    assert [row['client_manager'] for row in invoice['audit_projects']]==[actor.full_name,None]
 
 
 def row(uid,child=None,required=False):

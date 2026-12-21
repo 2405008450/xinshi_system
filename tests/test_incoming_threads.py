@@ -11,7 +11,8 @@ from models import AppNotification
 import incoming_threads as t
 
 
-def test_group_thread_mentions_replies_and_permissions(context,chat_env,monkeypatch):
+@pytest.mark.parametrize('proxy',[None,'williamzhao','lulu','ethan'])
+def test_group_thread_mentions_replies_and_permissions(context,chat_env,monkeypatch,proxy):
     _,db,clients,_,boss=context
     _,users=chat_env
     _,one,two=users
@@ -74,11 +75,24 @@ def test_group_thread_mentions_replies_and_permissions(context,chat_env,monkeypa
     note=work.Note(text='订单归属已核实，由我负责',fingerprint='token')
     with pytest.raises(HTTPException):
         work.finish(receipt.id,image,1,note,one.id,db,boss)
-    work.finish(receipt.id,image,1,note,one.id,db,one)
+    actor=one
+    if proxy:
+        boss.username=proxy
+        db.commit()
+        actor=boss
+        assert work.inbox(db,boss)['supervisor']
+        with pytest.raises(HTTPException):
+            work.finish(receipt.id,image,1,note,uuid4(),db,boss)
+        work.reply(receipt.id,image,1,note,one.id,db,boss)
+        pending=work.inbox(db,one)['items'][0]
+        assert pending['replies'][-1]['actor_id']==str(boss.id)
+        assert not pending['acknowledged'] and pending['own_assignment']
+    final=work.finish(receipt.id,image,1,note,one.id,db,actor)
+    assert final['actor_id']==str(actor.id) and final['owner_id']==str(one.id)
     with pytest.raises(HTTPException):
         work.finish(receipt.id,image,1,note,two.id,db,two)
-    assert t.threads(room,db,two)[0]['final']['actor']==one.full_name
-    assert work.inbox(db,one)['items'][0]['final']['actor']==one.full_name
+    assert t.threads(room,db,two)[0]['final']['actor']==actor.full_name
+    assert work.inbox(db,one)['items'][0]['final']['actor']==actor.full_name
     assert not work.inbox(db,two)['items']
     assert work.inbox(db,two)['matched'][0]['final']['text']==note.text
     assert not receipt.results[t.payments.KEY][0].get('target')

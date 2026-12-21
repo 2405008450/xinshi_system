@@ -14,6 +14,30 @@ from tests.test_incoming_payments import sample
 from tests.test_translation_payment_filters import independent
 
 
+def test_manager_reason_and_saved_delivery(context):
+    _, db, clients, _, boss = context
+    rows = [dict(image='image', receipt='receipt', line=n, payer=name, reason='需人工核对')
+            for n, name in enumerate(['对账客户0', '陌生付款人'])]
+    work.decorate_rows(db, rows, boss)
+    assert [r['manager_reason'] for r in rows] == ['客户未设置主负责人', '未匹配客户']
+    assert [r['can_designate'] for r in rows] == [False, True]
+    saved = dict(rows[0], delivery=dict(client=str(clients[0].id), managers={},
+                 fingerprint=work.identity(rows[0]), manager_reason='客户未设置主负责人'))
+    work.decorate_rows(None, [saved], boss, saved_only=True)
+    assert saved['manager_reason'] == '客户未设置主负责人' and not saved['can_designate']
+    saved['delivery'].pop('manager_reason')
+    work.decorate_rows(None, [saved], boss, saved_only=True)
+    assert saved['manager_reason'] == '未记录客户主负责人'
+
+
+@pytest.mark.parametrize('flags', [dict(matched_client=True), dict(no_projects=True)])
+def test_saved_match_without_delivery_cannot_designate(flags):
+    row = dict(image='image', receipt='receipt', line=3, reason='未匹配结算单元', **flags)
+    work.decorate_rows(None, [row], None, saved_only=True)
+    assert not row['can_designate']
+    assert row['manager_reason'] == '未记录客户主负责人'
+
+
 def test_grouped_delivery_and_delegation(context, monkeypatch):
     _, db, clients, _, boss = context
     boss.username = 'williamzhao'

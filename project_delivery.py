@@ -241,8 +241,7 @@ def send(db,actor,module,project_id,request_key,*,emergency=False,mail_id=None,a
             from project_client_manager import attach as attach_manager
             attach_manager(db,'interpretation',[project])
             manager_id=getattr(project,'client_manager_id',None)
-            manager_name=getattr(project,'current_client_manager',None)
-            target_ids={str(manager_id)} if manager_id else {str(person.id) for person in members if manager_name in {person.full_name,person.username}}
+            target_ids={str(manager_id)} if manager_id else set()
     else:
         # 标注、招聘不依赖邮件组或邮箱是否已配置。
         target_ids={str(project.client_manager_id)} if project.client_manager_id else set()

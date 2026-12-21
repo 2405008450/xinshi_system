@@ -21,7 +21,8 @@ def test_either_manager_matches_with_correct_total_and_paging(environment,module
     from workflow_models import ProjectWorkbenchResponsibility as Responsibility
     owner.full_name='赵经理'
     client=Client(id=uuid4(),client_name='我的客户',client_manager=owner.full_name)
-    foreign=Client(id=uuid4(),client_name='他人客户',client_manager='赵经理二')
+    # 即使旧档案姓名与本人完全相同，也不能命中未分配的第三条。
+    foreign=Client(id=uuid4(),client_name='他人客户',client_manager=owner.full_name)
     db.add_all([client,foreign]);db.flush()
     model={'translation':TranslationProject,'interpretation':InterpretationProject,'annotation':AnnotationProject,'consultation':Consultation}[module]
     rows=[model(id=uuid4(),client_id=foreign.id),model(id=uuid4(),client_id=client.id),model(id=uuid4(),client_id=foreign.id)]
@@ -31,7 +32,11 @@ def test_either_manager_matches_with_correct_total_and_paging(environment,module
         rows[0].project_manager_id=owner.id
     elif module=='consultation':
         rows[0].follow_up_person_id=owner.id
+        rows[1].customer_service_id=owner.id
     db.add_all(rows);db.flush()
+    if module in {'translation','interpretation'}:
+        from project_client_manager import apply
+        apply(db, module, rows[1], owner.id, '项目登记', owner.id, creating=True)
     if module in {'annotation','interpretation'}:
         field=module+'_project_id'
         db.add_all([Responsibility(id=uuid4(),role_code='project_manager',assignee_id=user.id,**{field:rows[0].id}) for user in [other,owner]])

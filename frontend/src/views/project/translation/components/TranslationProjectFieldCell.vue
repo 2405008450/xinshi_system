@@ -91,7 +91,7 @@ import BusinessDetailPopover from '@/components/common/BusinessDetailPopover.vue
 import { certificateDirection, isCertificateClient, isChineseEnglish } from '@/utils/translationCertificate'
 import { isFolderSummaryOrder } from '@/utils/translationFileCounts'
 import LanguagePairText from '@/components/common/LanguagePairText.vue'
-import TranslationClientManagerCell from './TranslationClientManagerCell.vue'
+import TranslationClientManagerCell from '@/components/common/ProjectClientManagerCell.vue'
 import {CaretBottom,Check} from '@element-plus/icons-vue'
 import PathActionButtons from '@/components/common/PathActionButtons.vue'
 import DeadlineHintCell from '@/components/common/DeadlineHintCell.vue'

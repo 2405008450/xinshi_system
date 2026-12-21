@@ -45,7 +45,7 @@ test('工作台、会议、财务和聊天的入口提供可读取的操作图',
       images.add(image.src)
     }
   }
-  assert.equal(images.size,18)
+  assert.equal([...images].filter(src=>src.startsWith('/help/20261219/')).length,18)
 })
 
 import {customerManagementHelpSections} from '../src/utils/customerManagementHelp.js'

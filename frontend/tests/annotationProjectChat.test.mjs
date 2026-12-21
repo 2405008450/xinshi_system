@@ -51,7 +51,7 @@ test('标注项目沟通默认收起查询筛选并使用悬浮小窗展示', ()
 test('标注和笔译聊天统一支持多人提醒与私有收藏', () => {
   assert.match(chatPanel, /v-model="composer\.mentionedUserIds"/)
   assert.match(chatPanel, /\smultiple\s/)
-  assert.match(chatPanel, /:multiple-limit="20"/)
+  assert.match(chatPanel, /individualMentionCount\.value >= 20 && isIndividualMention\(user\.id\)/)
   assert.match(chatPanel, /collapse-tags-tooltip/)
   assert.match(chatPanel, /messageMentions\(message\)\.slice\(0, 3\)/)
   assert.match(chatPanel, /消息收藏/)
@@ -91,7 +91,7 @@ test('标注和笔译聊天输入 @ 自动展开用户选择并保留原提醒�
   assert.match(chatPanel, /<span class="chat-composer__mention-anchor" aria-hidden="true" \/>/)
   assert.doesNotMatch(chatPanel, /class="chat-composer__at"/)
   assert.doesNotMatch(chatPanel, /handleMentionButtonClick/)
-  assert.match(chatPanel, /mentionedUserIds: composer\.mentionedUserIds/)
+  assert.match(chatPanel, /mentionSelection\(composer\.mentionedUserIds\.map/)
 })
 
 test('标注沟通消息支持多选后带入补充进度且不会影响笔译默认行为', () => {

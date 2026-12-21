@@ -72,7 +72,7 @@ import {quoteSpeakerMention,clearAutomaticQuoteMention} from '@/utils/quoteSpeak
 import ChatFormattedText from './ChatFormattedText.vue'
 import {rebaseTextFormat,formatText} from '@/utils/chatTextFormat'
 import DiscussionMentionInput from './DiscussionMentionInput.vue'
-import { mentionSelection as buildMentionSelection } from '@/utils/chatMentionInput'
+import { departmentMention, departmentFromId, mentionSelection as buildMentionSelection } from '@/utils/chatMentionInput'
 import ChatFileDropOverlay from './ChatFileDropOverlay.vue'
 import {createChatFileDrop} from '@/utils/chatFileDrop'
 import DiscussionSearchFilters from './DiscussionSearchFilters.vue'
@@ -488,10 +488,10 @@ async function reeditMessage(message) {
   const recovered = await recallDrafts.restore(message)
   if (!recovered || sending.value || retryPayload.value) return
   try {
-    const result = combineRecallDraft({ content: content.value, contentJson:contentJson.value, mentionIds: [...(mentionSelection.value.mentionedUserIds || []), ...(mentionSelection.value.mentionAll ? ['__all__'] : []),...(mentionSelection.value.mentionManagers ? ['__managers__'] : [])], replyTo: replyTo.value }, recovered)
+    const result = combineRecallDraft({ content: content.value, contentJson:contentJson.value, mentionIds: [...(mentionSelection.value.mentionedUserIds || []), ...(mentionSelection.value.mentionDepartments||[]).map(name=>departmentMention(name).id), ...(mentionSelection.value.mentionAll ? ['__all__'] : []),...(mentionSelection.value.mentionManagers ? ['__managers__'] : [])], replyTo: replyTo.value }, recovered)
     content.value = result.content;contentJson.value=result.contentJson||null; replyTo.value = result.replyTo
-    const selectedUsers = result.mentionIds.map(id => id === '__all__' ? { id, name: '所有人', all: true } : id==='__managers__'?{id,name:'所有项目经理+客户经理',managerGroup:true}: mentionUsers.value.find(person => String(person.id) === id) || recovered.mentions.find(person => person.id === id)).filter(Boolean)
-    mentionSelection.value = { selectedUsers, mentionedUserIds: result.mentionIds.filter(id => !['__all__','__managers__'].includes(id)),mentionManagers:result.mentionIds.includes('__managers__'), mentionAll: result.mentionIds.includes('__all__') }
+    const selectedUsers = result.mentionIds.map(id => departmentFromId(id) ? departmentMention(departmentFromId(id)) : id === '__all__' ? { id, name: '所有人', all: true } : id==='__managers__'?{id,name:'所有项目经理+客户经理',managerGroup:true}: mentionUsers.value.find(person => String(person.id) === id) || recovered.mentions.find(person => person.id === id)).filter(Boolean)
+    mentionSelection.value = { selectedUsers, ...buildMentionSelection(selectedUsers) }
     sendError.value = ''; draft.persistNow(); recallDrafts.forget(message)
     await nextTick(); input.value?.focus()
   } catch (e) { ElMessage.warning(e.message) }

@@ -55,12 +55,13 @@ def test_suggestions_and_access(api):
         result = http.get(path, params=params).json()
         assert result["exact_count"] == 0 and result["confirmation"] is None
         assert [item["client_code"] for item in result["items"]] == ["IMP-DEMO"]
-    for params in ({"contact_names":'["黄女士"]'}, {"contact_names":["赵先生", "吴老师"]}):
+    for params in ({"contact_names":'["黄女士"]'}, {"contact_names":["赵先生", "黄女士"]}):
         result = http.get(path, params=params).json()
         assert result["exact_count"] == 0 and result["total"] == 1
         assert result["items"][0]["reasons"] == ["客户联系人同名"]
         assert "不要公开" not in str(result)
     assert http.get(path, params={"contact_names":"陈经理"}).json()["total"] == 0
+    assert http.get(path, params={"contact_names":"吴老师"}).json()["total"] == 0
     assert http.get(path).json()["items"] == []
     assert http.get(path, params={"contact_names":"[123]"}).status_code == 422
     allowed.remove("clients:read")

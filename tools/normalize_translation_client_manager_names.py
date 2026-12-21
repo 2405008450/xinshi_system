@@ -18,13 +18,9 @@ from database import engine
 
 QUERY = """
 SELECT p.id, p.order_no, p.created_by, p.updated_at,
-       c.client_manager AS fallback, m.id AS history_id, m.revision,
-       m.new_manager_id, m.new_manager_name,
-       (SELECT json_agg(json_build_object('id', a.id, 'actor_id', a.actor_user_id))
-        FROM project_operation_audit a WHERE a.project_type='translation'
-          AND a.operation_type='create' AND a.project_id=p.id) AS creation_logs
-FROM translation_project p LEFT JOIN client c ON c.id=p.client_id
-LEFT JOIN LATERAL (SELECT * FROM project_client_manager_change h
+       m.id AS history_id, m.revision, m.new_manager_id, m.new_manager_name
+FROM translation_project p
+JOIN LATERAL (SELECT * FROM project_client_manager_change h
     WHERE h.project_type='translation' AND h.project_id=p.id
     ORDER BY revision DESC LIMIT 1) m ON true
 ORDER BY p.id
@@ -36,32 +32,27 @@ def project_query(project_type):
         raise ValueError('不支持的项目类型')
     if project_type == 'translation':
         return QUERY
-    # 口译优先取子客户档案；子客户经理为空时也不回退母客户，与业务属性一致。
     return QUERY.replace("'translation'", "'interpretation'").replace(
-        'FROM translation_project p LEFT JOIN client c ON c.id=p.client_id',
-        'FROM interpretation_project p LEFT JOIN client c ON c.id=p.client_id '
-        'LEFT JOIN sub_client s ON s.id=p.sub_client_id',
-    ).replace('c.client_manager AS fallback',
-              'CASE WHEN s.id IS NOT NULL THEN s.client_manager ELSE c.client_manager END AS fallback')
+        'FROM translation_project p', 'FROM interpretation_project p')
 
 
 def build_plan(rows, users):
     by_id = {str(u['id']): u for u in users}
     plan = []
     for row in rows:
-        old = row['new_manager_name'] if row['history_id'] else row['fallback']
-        if row['history_id'] and row['new_manager_id']:
+        # 规范已有登记的姓名，不为未登记或主动清空的项目推断经理。
+        if not row['history_id'] or not (row['new_manager_id'] or row['new_manager_name']):
+            continue
+        old = row['new_manager_name']
+        if row['new_manager_id']:
             manager = by_id.get(str(row['new_manager_id']))
             source = '保留项目已分配人员，统一姓名'
         else:
             matches = [u for u in users if old and old in (u['full_name'], u['username'])]
             if len(matches) > 1:
                 raise ValueError(f"人员匹配不唯一：{row['order_no']}")
-            manager = matches[0] if matches else by_id.get(str(row['created_by']))
-            source = '按历史人员值匹配姓名' if matches else '无效客户经理值，按项目创建者纠正'
-            if not matches and any(str(a['actor_id']) != str(row['created_by'])
-                                   for a in row['creation_logs'] or []):
-                raise ValueError(f"创建日志冲突：{row['order_no']}")
+            manager = matches[0] if matches else None
+            source = '按项目经理登记值匹配姓名'
         if not manager or not (manager['full_name'] or '').strip():
             raise ValueError(f"无法确认用户姓名：{row['order_no']}")
         if old == manager['full_name']:
@@ -95,9 +86,6 @@ def run():
     with engine.begin() as c:
         if args.apply:
             c.execute(text("SET LOCAL lock_timeout='5s'"))
-            c.execute(text('LOCK TABLE client IN SHARE MODE'))
-            if args.project_type == 'interpretation':
-                c.execute(text('LOCK TABLE sub_client IN SHARE MODE'))
             c.execute(text('LOCK TABLE project_client_manager_change IN SHARE ROW EXCLUSIVE MODE'))
             c.execute(text('LOCK TABLE app_user IN SHARE MODE'))
         else:

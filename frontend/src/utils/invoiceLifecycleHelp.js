@@ -1,3 +1,4 @@
+import {shot21} from './dec21OperationsHelp.js'
 const modules={translation:'笔译',interpretation:'口译',annotation:'标注',recruitment:'招聘'}
 const shots=(suffix,title)=>Object.entries(modules).map(([key,name])=>({src:`/help/20261211/invoice-${key}-${suffix}.png`,alt:`${name}：${title}`,caption:`${name}：${title}（实际组件、演示数据，点击放大）`}))
 export const invoiceLifecycleHelp=[
@@ -22,8 +23,10 @@ export const invoiceLifecycleHelp=[
  '勾选已开票、部分开票或已重开的有效结算单元，点击开票需求右侧的作废与红冲。选择作废或红冲，核对 IV 或 RI 编号和接收人，填写说明。',
  '开票主体资料、客户开票信息、结算单元、票种、税率、当时开票说明及原发票文件默认折叠，按需展开核对。作废票非当月开具，或历史开票日期没有记录时，发送前须再次确认；系统不会用最近编辑时间代替历史开票日期。',
  '开票人从通知打开需求，先点击需求收到回执，发送人可查看谁在何时收到。同批涉及多位开票人时，每人只能查看和处理分配给自己的单元；发送人可查看全批进度。',
+ '发送人与接收人可以是同一账号，仍需打开需求并点“需求收到回执”。已有处理中需求时，按提示核对需求编号、接收人和处理进度，避免重复申请。',
+ '提交时请等待进度提示。若失败，查看窗口底部的原因，核对保留的上传文件后重试。仅上传文件不会完成红冲。',
  '作废由开票人点击确认已作废。红冲必须上传红冲发票，再点击确认已红冲。执行后自动记录操作人及时间，同一结算单元的相关财务入口使用已作废或已红冲状态。不同单元不相互覆盖。'
- ],images:[...shots('void-request','作废需求编号、跨月确认及默认折叠资料'),...shots('red-upload','RI 红冲需求：收到回执、上传文件及执行'),...['interpretation','annotation','recruitment'].map(key=>({src:`/help/20261211/${key}-received-issuers.png`,alt:`${modules[key]}接收需求主体信息`,caption:`${modules[key]}：收到需求后核对各客户开票主体（演示数据）`}))]},
+ ],images:[shot21('bill','核对红冲需求编号后点击需求收到回执'),shot21('red','上传红冲发票后点击确认已红冲'),...shots('void-request','作废需求编号、跨月确认及默认折叠资料'),...shots('red-upload','RI 红冲需求：收到回执、上传文件及执行'),...['interpretation','annotation','recruitment'].map(key=>({src:`/help/20261211/${key}-received-issuers.png`,alt:`${modules[key]}接收需求主体信息`,caption:`${modules[key]}：收到需求后核对各客户开票主体（演示数据）`}))]},
  {id:'invoice-lifecycle-reissue',group:'发票流程',title:'作废或红冲后重开、多轮发票存储与筛选',paragraphs:[
  '原票作废或红冲后，重新勾选结算单元发送新的开票需求。上传新票并登记开票状态时，系统新增下一轮发票存储框，保留上一轮原票及对应红冲票，不能直接改回已开票来覆盖历史。',
  '作废后重开显示作废后再开；红冲后重开显示红冲后再开。再次重开出现（2）、（3）等次数。状态筛选选择作废后再开或红冲后再开，会同时匹配所有次数。',

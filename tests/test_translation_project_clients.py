@@ -39,14 +39,14 @@ def test_translation_project_response_keeps_parent_and_sub_client_separate():
         client_name="母客户全称",
         client_short_name="母客户",
         client_code="CL-001",
-        client_manager="母客户经理",
+        client_manager="母客户旧联系人",
         manager_contact="parent@example.com",
     )
     sub_client = SimpleNamespace(
         client_name="子客户全称",
         client_short_name="子客户",
         sub_client_code="CL-001.001",
-        client_manager="子客户经理",
+        client_manager="子客户旧联系人",
         manager_contact="sub@example.com",
     )
     project = SimpleNamespace(client=parent, sub_client=sub_client)
@@ -56,11 +56,101 @@ def test_translation_project_response_keeps_parent_and_sub_client_separate():
     assert project.client_name == "母客户全称"
     assert project.client_short_name == "母客户"
     assert project.client_code == "CL-001"
-    assert project.client_manager == "母客户经理"
+    assert project.client_manager is None
     assert project.manager_contact == "parent@example.com"
     assert project.sub_client_name == "子客户全称"
     assert project.sub_client_short_name == "子客户"
     assert project.sub_client_code == "CL-001.001"
+
+
+def test_translation_manager_and_contact_are_independent_in_project_views(environment):
+    from crud import get_translation_project, get_translation_project_by_no, get_translation_projects
+    from models import Client, TranslationProject
+    from project_client_manager import apply
+    from translation_list_projection import parse_fields, project_items
+    from translation_project_contact import TranslationProjectContact
+
+    db, (owner, member, _) = environment
+    client = Client(id=uuid4(), client_name='甲公司', client_short_name='甲', client_manager=owner.full_name)
+    projects = [TranslationProject(id=uuid4(), order_no=f'TP-261101-00{n}', project_name='测试',
+                                   created_by=owner.id, client_id=client.id) for n in (1, 2, 3)]
+    legacy, registered, cleared = projects
+    db.add_all([client, *projects, *(TranslationProjectContact(project_id=p.id, contact_name='客户代表') for p in projects)])
+    db.flush()
+    for project in (registered, cleared):
+        apply(db, 'translation', project, owner.id, None, owner.id, creating=True)
+        apply(db, 'translation', project, member.id, '调整', owner.id)
+    apply(db, 'translation', cleared, None, '移除', owner.id)
+    db.commit()
+    db.expunge_all()
+
+    def result(fields='clientManager,clientManagerId,contactName', **filters):
+        columns = parse_fields(fields)
+        return project_items(db, get_translation_projects(db, list_fields=columns, **filters), columns)
+
+    rows = result(sort='client_manager_asc')
+    assert [r['client_manager'] for r in rows] == [member.full_name, None, None]
+    assert [r['client_manager_id'] for r in rows] == [member.id, None, None]
+    assert all(r['contact_name'] == '客户代表' for r in rows)
+    assert result(fields='clientManagerId', order_no=registered.order_no)[0]['client_manager_id'] == member.id
+    assert result(keyword=owner.full_name) == []
+    assert [r['id'] for r in result(keyword=member.full_name)] == [registered.id]
+    assert result(field_filters={'client_manager': {'op': 'contains', 'value': owner.full_name}}) == []
+    assert {r['id'] for r in result(field_filters={'client_manager': {'op': 'is_empty'}})} == {legacy.id, cleared.id}
+    assert len(result(field_filters={'contact_name': {'op': 'contains', 'value': '客户代表'}})) == 3
+    assert get_translation_project(db, legacy.id).client_manager is None
+    assert get_translation_project_by_no(db, cleared.order_no).client_manager is None
+    assert get_translation_project(db, registered.id).client_manager == member.full_name
+    assert db.get(Client, client.id).client_manager == owner.full_name
+
+
+def test_translation_export_separates_employee_name_from_customer_contacts():
+    from io import BytesIO
+    from openpyxl import load_workbook
+    from translation_project_export_service import translation_projects_to_xlsx
+    record = dict(order_no='TP-261101-011', client_manager=None, contact_name='客户代表', manager_contact='external@example.org')
+
+    def exported(visible):
+        book = load_workbook(BytesIO(translation_projects_to_xlsx([[record]], contacts_visible=visible)))
+        headers, values = book['母订单'].values
+        return dict(zip(headers, values))
+
+    public = exported(True)
+    assert public['客户经理'] == '未登记'
+    assert public['客户联系人'] == record['contact_name']
+    assert public['客户联系方式'] == record['manager_contact']
+    assert '客户经理联系方式' not in public
+    restricted = exported(False)
+    assert restricted['客户经理'] == '未登记'
+    assert '客户联系方式' not in restricted and '客户联系人' not in restricted
+
+
+def test_translation_creation_and_edits_do_not_copy_the_other_role(case):
+    from models import AppUser, Client
+    from project_client_manager import ProjectClientManagerChange
+    from schemas import TranslationProjectCreate, TranslationProjectUpdate
+    from client_contact_people import ClientContactPerson
+
+    db, actor, crud = case
+    colleague = db.query(AppUser).filter_by(username='member').one()
+    client = Client(client_code='CL-TEST-002', client_name='乙公司', client_short_name='乙', client_manager='旧值')
+    db.add(client)
+    db.commit()
+    project = crud.create_translation_project(db, TranslationProjectCreate(
+        project_name='分离回归.docx', created_by=actor.id, client_id=client.id, contact_name='甲方代表',
+        client_manager_id=colleague.id, client_manager_change_reason='委派专员',
+    ), order_no='TP-261113-992')
+    assert (project.client_manager_id, project.contact_name) == (colleague.id, '甲方代表')
+    project = crud.update_translation_project(db, project.id, TranslationProjectUpdate(
+        contact_name='乙方代表'), actor_user_id=actor.id)
+    assert (project.client_manager_id, project.contact_name) == (colleague.id, '乙方代表')
+    assert db.query(ProjectClientManagerChange).filter_by(project_id=project.id).count() == 1
+    project = crud.update_translation_project(db, project.id, TranslationProjectUpdate(
+        client_manager_id=None, client_manager_change_reason='暂未指定'), actor_user_id=actor.id)
+    assert project.client_manager is None and project.client_manager_id is None
+    assert project.contact_name == '乙方代表'
+    assert db.get(Client, client.id).client_manager == '旧值'
+    assert {row.contact_name for row in db.query(ClientContactPerson).filter_by(client_id=client.id)} == {'甲方代表', '乙方代表'}
 
 
 def test_translation_project_response_allows_parent_without_sub_client():

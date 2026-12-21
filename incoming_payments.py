@@ -13,7 +13,7 @@ from uuid import UUID
 from fastapi import HTTPException
 from sqlalchemy import inspect, text
 from chat_time import now
-from icbc_matching import (BOC_ACCOUNTS, PERSONAL, SINGLE_RECEIPT, WALLETS, WECHAT, mobile_parser, masked_clients,
+from icbc_matching import (BOC_ACCOUNTS, COMPANY, check_registration, compare_candidates, PERSONAL, SINGLE_RECEIPT, WALLETS, WECHAT, mobile_parser, masked_clients,
                            confirm_registration, registration_options, resolve_personal, currency_unit)
 from icbc_receipt import _time as mobile_time
 from boc_receipt import boc_fingerprint, SUPPORTED_CURRENCIES, _income as mobile_amount
@@ -456,7 +456,9 @@ def timing(row):
 def confirmation(row):
     full = next((r for r in reversed(parts(row)) if r.get('stage','full')=='full'), None)
     payment = full or row
-    return dict(incoming_matched=True,is_paid=True,payment_option='full' if full else 'deposit',
+    return dict(incoming_matched=True,incoming_status=('已系统自动匹配但存疑' if payment.get('reason') else
+                '人工已核对' if payment.get('reviewer') or '人工核对' in (payment.get('resolution') or '') else '系统已成功核对'),
+                is_paid=True,payment_option='full' if full else 'deposit',
                 full_payment_amount=full['amount'] if full else None,
                 full_payment_currency=payment.get('currency') or 'CNY',payment_account=payment_method(payment),mismatch_reason=payment.get('difference_reason',''),
                 receipt_proofs='\n'.join(map(memo,parts(row))),payment_timing=timing(payment),**refund_fields(payment))
@@ -1511,12 +1513,24 @@ def resolve(db,user,row,previous,cache,choice=None):
                 *payer_match_details(directory, row['payer']), '结算单元：二级子客户需人工选择，未自动核对应收'])
         root = client_root(directory, uid)
         db.query(Client.id).filter_by(id=root).with_for_update().one()
-        options = [restrict_payer(o,directory,uid) for o in candidates(db,user,root,layered=True)
-                   if unit_matches_client(directory,uid,o)]
+        units = candidates(db,user,root,layered=True,summary=True)
+        cache[('registered',name)] = dict(clients=directory,units=units)
+        options = [restrict_payer({k:v for k,v in o.items() if k!='balances'},directory,uid) for o in units
+                   if unit_matches_client(directory,uid,o) and ('balances' not in o or currency_unit(o,'CNY'))]
         for option in options:
             option['clientName'] = client_full_name(directory, uid, option.get('clientName'))
         cache[name] = options if options or clients_with_projects(db,clients,directory) else None
     result = match(row,cache[name] or [],previous,choice,require_unique=family_payer(cache.get(None), name))
+    registration_cache = cache.get(('registered',name))
+    if registration_cache and not choice and row.get('account') in COMPANY:
+        if already_booked(row,previous):
+            return dict(reason='重复流水，未重复登记',options=[])
+        uid = payer_ids(cache[None],name)[0]
+        owners = {str(uid):client_full_name(cache[None],uid,row['payer'])}
+        registration = check_registration(db,user,row,previous,registration_cache,owners,
+                                          has_receivable=bool(result.get('target')))
+        if combined := compare_candidates(registration, result.get('target'), payer_match_details(cache[None],row['payer'])):
+            return combined
     if cache[name] is None and result.get('reason') == NO_AMOUNT_MATCH:
         result['reason'] = NO_PROJECTS
     return {**result,'matched_client':True,'similar':[],'suggestions':[],
@@ -1783,6 +1797,7 @@ def process(db,user,receipt,image,table,auto=True,*,reextract=False,match_only=F
                 item['conflict_originals'] = conflicts
                 item.pop('target',None)
                 item.pop('registered_link',None)
+                item.pop('registration_checked',None)
                 item['match_details'] = ['客户名：需人工核实', '复读结果与原记录冲突，未采用本次匹配结果']
                 item.update(reason='再次提取与原核对记录不一致，需人工核实',recheck_conflict=True)
                 counts['conflicts']+=1
@@ -1992,8 +2007,10 @@ def review(db,user,receipt,image,line,choice,version,action='review',stage='full
         result['match_details'] = ['客户名：未重新核对', '本次仅剔除流水，未执行匹配' if action=='exclude' else '已恢复流水，请重新核对']
     elif row.get('excluded'):
         raise HTTPException(409,'该行已剔除，请先恢复')
-    elif receipt.account in PERSONAL and (action in ('options','manual') and not clean(data.get('match_name'))
-                                      or action=='review' and row.get('registered_link')):
+    elif (action in ('options','manual') and (
+            data.get('registration_only') or row.get('registered_link')
+            or receipt.account in PERSONAL and not clean(data.get('match_name')))
+          or action=='review' and row.get('registered_link')):
         if action=='review':
             signature = row['registered_link']['signature']
         else:
@@ -2001,11 +2018,13 @@ def review(db,user,receipt,image,line,choice,version,action='review',stage='full
             signature = data.get('signature')
         if action=='options':
             try:
-                return registration_options(db,user,row,previous,client=data.get('registration_client'))
+                return registration_options(db,user,row,previous,client=data.get('registration_client'),
+                                            registration_only=data.get('registration_only',False))
             finally:
                 refresh(db)
         result.update(confirm_registration(db,user,row,previous,choice,signature,difference_reason,
-                                           quick=action=='review',client=data.get('registration_client')))
+                                           quick=action=='review',client=data.get('registration_client'),
+                                           registration_only=data.get('registration_only',False)))
     elif action in ('manual','options'):
         row=inputs(row,data)
         if action=='options':
@@ -2097,6 +2116,7 @@ def review(db,user,receipt,image,line,choice,version,action='review',stage='full
     row.pop('batch_removed',None)
     row.pop('mask_priority',None)
     row.pop('removed_target',None)
+    row.pop('registration_checked',None)
     if row.pop('registered_link',None):
         row.pop('match_name',None)
         row.pop('matched_client',None)

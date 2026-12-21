@@ -1,6 +1,9 @@
 <template>
   <details class="contact-names-editor" role="region" :aria-label="entityLabel+'联系人'" data-dialog-field-search-group :data-dialog-field-search-group-title="entityLabel+'联系人'">
     <summary class="contacts-region-summary"><strong>{{entityLabel}}联系人</strong></summary>
+    <p v-if="unverifiedName" class="el-text el-text--warning">
+      历史姓名「{{ unverifiedName }}」身份待核实。确认是{{entityLabel}}联系人后，请在下方填写。客户经理请在项目中登记。
+    </p>
     <header class="contacts-region-heading">
       <el-button link type="primary" @click="add">添加{{entityLabel}}联系人</el-button>
     </header>
@@ -60,11 +63,11 @@ import ReadonlyField from './ReadonlyField.vue'
 import ClientContactMethods from './ClientContactMethods.vue'
 import {useClientContactAccess} from '@/composables/useClientContactAccess'
 const {canViewClientContacts}=useClientContactAccess()
-const props=defineProps({modelValue:{type:Array,default:()=>[]},required:{type:Boolean,default:true},entityLabel:{type:String,default:'客户'}})
+const props=defineProps({modelValue:{type:Array,default:()=>[]},required:{type:Boolean,default:true},entityLabel:{type:String,default:'客户'},unverifiedName:String})
 const emit=defineEmits(['update:modelValue'])
 const contactMethodRules = [{ type: 'string', max: 5000, message: '联系方式合计不能超过 5000 个字符' }]
 const nameRules=row=>[
-  {required:props.required || names.value.length>1 || Boolean(row.department?.trim() || row.company?.trim() || row.company_wechat?.trim() || row.job_title?.trim() || row.contact_method?.trim() || row.description?.trim()),whitespace:true,message:'请填写联系人姓名',trigger:['blur','change']},
+  {required:props.required || names.value.length>1,whitespace:true,message:'请填写联系人姓名',trigger:['blur','change']},
   {validator:(_rule,value,done)=>{const key=String(value||'').trim().toLowerCase();done(key&&names.value.filter(item=>String(item.name||'').trim().toLowerCase()===key).length>1?new Error('联系人姓名不能重复'):undefined)},trigger:['blur','change']},
 ]
 const blank=()=>({name:'',contact_method:'',description:''})

@@ -2,7 +2,7 @@
   <section v-loading="loading||saving" class="oral-board-payment" data-dialog-field-search-group data-dialog-field-search-group-title="对账单付款情况">
     <el-alert v-if="error" :title="error" type="error" :closable="false"><el-button link @click="load">重新加载</el-button></el-alert>
     <AppForm v-if="form" ref="formRef" :model="form" :disabled="!canWrite||saving||loading" label-position="top" data-auto-draft="off">
-      <PaymentRegistrationFields :plan-only="planOnly" :module="module" :client-id="clientId" v-model="form" :section-prefix="sectionPrefix" :draft-totals="totals" summary-label="对账单" :history-url="`${url}/history?mode=${mode}&module=${module}`" :currency-options="interpretationCurrencies" :show-deposit-currency="false" :can-confirm="canManageHr()&&canWrite" :confirm-disabled="dirty||saving" @confirm-payment="confirmPayment"><template v-if="dispatchCycle" #plan-entry><DispatchCycle :cycle="dispatchCycle"/></template></PaymentRegistrationFields>
+      <PaymentRegistrationFields :plan-only="planOnly" :module="module" :client-id="clientId" v-model="form" :section-prefix="sectionPrefix" :draft-totals="totals" summary-label="对账单" :history-url="`${url}/history?mode=${mode}&module=${module}`" :currency-options="interpretationCurrencies" :show-deposit-currency="false"><template v-if="dispatchCycle" #plan-entry><DispatchCycle :cycle="dispatchCycle"/></template></PaymentRegistrationFields>
       <CollapsibleHint><p class="payment-help">{{notice}}</p></CollapsibleHint>
       <el-button v-if="canWrite" type="primary" :disabled="!dirty" @click="save">{{planOnly?'保存付款计划':'保存本对账单付款'}}</el-button>
     </AppForm>
@@ -16,7 +16,6 @@ import {computed,onBeforeUnmount,ref,watch} from 'vue'
 import api from '@/api'
 import {businessPaymentForm,businessPaymentPayload} from '@/utils/businessFinancePayment'
 import {interpretationCurrencies} from '@/utils/interpretationCustomerFinance'
-import {canManageHr} from '@/utils/permission'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 import AppForm from './AppForm.vue'
 import PaymentRegistrationFields from './PaymentRegistrationFields.vue'
@@ -43,7 +42,6 @@ function apply(data){
 }
 async function load(){controller?.abort();const request=controller=new AbortController(),seq=++sequence;loading.value=true;error.value='';try{const data=await api.get(url.value,{params:{mode:props.mode,module:props.module},signal:request.signal});if(seq===sequence)apply(data)}catch(e){if(!request.signal.aborted)error.value=getLocalizedErrorMessage(e,'对账单付款加载失败')}finally{if(seq===sequence)loading.value=false}}
 async function save(){if(!props.canWrite||saving.value||!dirty.value)return;try{await formRef.value.validate()}catch{return}saving.value=true;error.value='';try{apply(await api.put(url.value,{revision:revision.value,registration:registration()},{params:{mode:props.mode,module:props.module}}));emit('saved')}catch(e){error.value=getLocalizedErrorMessage(e,'对账单付款保存失败')}finally{saving.value=false}}
-async function confirmPayment(paymentId){if(dirty.value||saving.value||!props.canWrite)return;saving.value=true;error.value='';try{apply(await api.post(`${url.value}/confirm`,{revision:revision.value,payment_id:paymentId},{params:{mode:props.mode,module:props.module}}));emit('saved')}catch(e){error.value=getLocalizedErrorMessage(e,'付款确认失败')}finally{saving.value=false}}
 watch(()=>[props.projectId,props.boardId,props.mode,props.module],()=>{form.value=null;void load()},{immediate:true})
 watch(()=>props.version,()=>{if(!saving.value&&!dirty.value)void load()})
 onBeforeUnmount(()=>{sequence++;controller?.abort();emit('state-change',{dirty:false,busy:false})})

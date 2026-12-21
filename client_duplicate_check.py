@@ -93,7 +93,7 @@ def check(db, actor_id, client_name, client_short_name, *, exclude_id=None, cont
         return empty
     postgres = db.get_bind().dialect.name == "postgresql"
     source = select(
-        Client.id, Client.client_code, Client.client_name, Client.client_short_name, Client.client_manager,
+        Client.id, Client.client_code, Client.client_name, Client.client_short_name,
         _db_key(Client.client_name, postgres).label("full_key"),
         _db_key(Client.client_short_name, postgres).label("short_key"),
     )
@@ -109,15 +109,10 @@ def check(db, actor_id, client_name, client_short_name, *, exclude_id=None, cont
         exact = or_(*(column.in_(keys) for column in columns))
         similar = _similar(columns, (client_name, client_short_name), postgres)
         contact = false()
-        if people:
-            contact = _db_key(clients.c.client_manager, postgres).in_(people)
-            if contacts_ready(db):
-                active = select(ClientContactPerson.client_id).where(
-                    ClientContactPerson.client_id.is_not(None), ClientContactPerson.is_active.is_(True),
-                )
-                # 与档案展示保持一致，仅在没有在用联系人时回退到旧主联系人字段。
-                contact = or_(and_(contact, clients.c.id.not_in(active)), clients.c.id.in_(
-                    active.where(_db_key(ClientContactPerson.contact_name, postgres).in_(people))))
+        if people and contacts_ready(db):
+            contact = clients.c.id.in_(select(ClientContactPerson.client_id).where(
+                ClientContactPerson.client_id.is_not(None), ClientContactPerson.is_active.is_(True),
+                _db_key(ClientContactPerson.contact_name, postgres).in_(people)))
         # 所有重名项必须可见。联系人和近似名称只补足前 20 条候选。
         results = select(
             clients, exact.label("exact"), func.count().over().label("total"),
@@ -132,7 +127,7 @@ def check(db, actor_id, client_name, client_short_name, *, exclude_id=None, cont
     linked = _contacts(db, [row.id for row in rows])
     items = []
     for row in rows:
-        contacts = linked.get(row.id) or ([row.client_manager] if row.client_manager else [])
+        contacts = linked.get(row.id, [])
         reasons = []
         if full and full == row.full_key:
             reasons.append("客户全称相同")

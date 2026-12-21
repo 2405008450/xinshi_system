@@ -1,8 +1,10 @@
+from datetime import datetime
 from uuid import uuid4
 import pytest
 from fastapi import HTTPException
 from tests.test_chat_participant_access import environment
-from models import Client,SubClient,TranslationProject
+from models import Client,Consultation,SubClient,TranslationProject
+from client_account_manager import ClientAccountManager
 from interpretation_models import InterpretationProject
 from annotation_models import AnnotationProject
 from recruitment_models import RecruitmentProject
@@ -141,13 +143,105 @@ def test_migration_only_creates_new_table_and_is_idempotent():
     engine.dispose()
 
 def test_missing_project_registration_does_not_guess_from_contact_or_creator(environment):
+    from client_contact_people import replace
+    from client_project_managers import attach_client_project_managers
     db,users=environment
-    client=Client(id=uuid4(),client_name='未登记经理客户',client_manager=users[0].full_name)
+    client=Client(id=uuid4(),client_name='未登记经理客户',client_manager=users[0].username)
     db.add(client);db.flush()
-    db.add(TranslationProject(id=uuid4(),client_id=client.id,created_by=users[0].id,order_no='TP-LEGACY',project_name='无登记经理'))
+    replace(db,client,[users[0].username])
+    inquiry=Consultation(id=uuid4(),client_id=client.id,consultation_code='EQ-LEGACY',customer_service_id=users[1].id)
+    db.add(inquiry);db.flush()
+    db.add(TranslationProject(id=uuid4(),client_id=client.id,consultation_id=inquiry.id,created_by=users[0].id,order_no='TP-LEGACY',project_name='无登记经理'))
+    db.commit()
+    attach_client_project_managers(db,[client],read_consultations=True,read_projects=True)
+    assert [item['key'] for item in client.project_managers] == [str(users[1].id)]
+    value=service.summary(db,'client',client.id)
+    assert value['source']=='consultation' and value['consultation_code']=='EQ-LEGACY'
+    assert [p['key'] for p in value['primaries']]==[str(users[1].id)]
+    assert value['missing_projects']==1 and value['ranking']==[]
+    assert not db.query(ProjectClientManagerChange).count()
+    assert not db.query(service.ClientPrimaryManagerChange).count()
+    assert service.financial_query(db,db.query(TranslationProject),TranslationProject,users[1],only_mine=True).count()==1
+    assert service.financial_query(db,db.query(TranslationProject),TranslationProject,users[1],only_mine=True,manager_basis='project').count()==0
+    item={'client_id':client.id}
+    service.attach_finance_manager_roles(db,[item])
+    assert item['client_primary_manager_names']==[users[1].full_name]
+
+
+def test_earliest_enabled_consultation_manager_without_projects_and_manual_priority(environment):
+    db,(a,b,c)=environment
+    c.is_active=False
+    client=Client(id=uuid4(),client_name='无项目')
+    db.add(client)
+    for day,user in [(4,a),(1,None),(2,c),(3,b)]:
+        db.add(Consultation(id=uuid4(),client_id=client.id,consultation_code=f'Q{day}',
+            consultation_time=datetime(2026,1,day),customer_service_id=user.id if user else None))
+    db.commit()
+    state=service.responsibility_states(db)[0]['client',str(client.id)]
+    assert state['source']=='consultation' and state['consultation_code']=='Q3'
+    assert state['base_primaries']==[state['primary']] and state['primary']['id']==str(b.id)
+    assert state['project_count']==0 and state['revision']==0
+    assert str(client.id) in service.owned_scopes(db,b,only_mine=True)['client']
+    transfer=service.save(db,'client',client.id,service.Change(revision=0,action='handover',
+        source_key=str(b.id),manager_id=a.id,reason='交接没有项目的客户'),a)
+    assert transfer['source']=='manual' and transfer['primary']['id']==str(a.id)
+    assert str(client.id) not in service.owned_scopes(db,b,only_mine=True)['client']
+    restored=service.save(db,'client',client.id,service.Change(revision=1,action='auto',reason='恢复'),a)
+    assert restored['primary']['id']==str(b.id)
+    db.add(RecruitmentProject(id=uuid4(),order_no='R-1',client_id=client.id,client_manager_id=a.id))
+    db.commit()
+    current=service.summary(db,'client',client.id)
+    assert current['source']=='auto' and current['primary']['id']==str(a.id)
+
+
+def test_child_consultation_scoped_rollup_and_exclusion(environment):
+    from client_project_managers import attach_client_project_managers
+    db,(a,b,c)=environment
+    client=Client(id=uuid4(),client_name='客户')
+    child=SubClient(id=uuid4(),parent_client_id=client.id,client_name='关联子客户')
+    sibling=SubClient(id=uuid4(),parent_client_id=client.id,client_name='无关子客户',client_manager=b.full_name)
+    db.add_all([client,child,sibling,Consultation(id=uuid4(),sub_client_id=child.id,
+        consultation_code='Q-SUB',customer_service_id=b.id,consultation_time=datetime(2026,1,2)),
+        Consultation(id=uuid4(),client_id=client.id,consultation_code='Q-MAIN',
+            customer_service_id=c.id,consultation_time=datetime(2026,1,1))])
+    db.commit()
+    attach_client_project_managers(db,[client],read_consultations=True,read_projects=True)
+    assert [p['key'] for p in client.project_managers]==[str(c.id),str(b.id)]
+    summary=service.summary(db,'client',client.id)
+    assert summary['primary']['id']==str(b.id) and summary['primary']['sub_clients']==['关联子客户']
+    assert not summary['base_primaries']
+    assert service.summary(db,'sub_client',child.id)['consultation_code']=='Q-SUB'
+    assert service.summary(db,'sub_client',sibling.id)['primaries']==[]
+    after=service.save(db,'client',client.id,service.Change(revision=0,action='adjust',
+        manager_ids=[a.id],expected_primary_keys=[str(b.id)],reason='移除汇入人员'),c)
+    assert [p['id'] for p in after['primaries']]==[str(a.id)]
+    assert service.summary(db,'sub_client',child.id)['primary']['id']==str(b.id)
+
+
+def test_only_explicit_account_records_can_supply_a_historical_manager(environment):
+    from client_project_managers import attach_client_project_managers
+    db,(a,b,c)=environment
+    client=Client(id=uuid4(),client_name='已核实',client_manager=a.full_name)
+    db.add(client)
+    db.commit()
+    assert not service.summary(db,'client',client.id)['primaries']
+    for user in (a,b):
+        db.add(ClientAccountManager(client_id=client.id,manager_id=user.id,source='legacy_name',
+            source_name=user.full_name,reason='已核实的员工'))
     db.commit()
     value=service.summary(db,'client',client.id)
-    assert value['primaries']==[] and value['missing_projects']==1
+    assert value['source']=='account' and value['project_count']==0
+    assert {p['id'] for p in value['primaries']}=={str(a.id),str(b.id)}
+    db.add(Consultation(id=uuid4(),client_id=client.id,consultation_code='Q-PRIOR',customer_service_id=b.id))
+    db.commit()
+    value=service.summary(db,'client',client.id)
+    assert value['source']=='consultation' and value['primaries']==[value['primary']]
+    assert value['primary']['id']==str(b.id)
+    attach_client_project_managers(db,[client],read_consultations=True,read_projects=True)
+    assert [p['key'] for p in client.project_managers]==[str(b.id),str(a.id)]
+    assert all(p['account_source']=='legacy_name' for p in client.project_managers)
+    attach_client_project_managers(db,[client],read_consultations=False,read_projects=False)
+    assert not client.project_managers
 
 def test_finance_endpoints_use_responsibility_across_registered_managers(environment,monkeypatch):
     import business_finance as business

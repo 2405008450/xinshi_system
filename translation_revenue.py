@@ -344,7 +344,7 @@ def other_project_query(db, module, client_id, fields, detail_key=None):
             from models import AppUser
             from search_matching import keyword_any
             return model.client_manager_id.in_(select(AppUser.id).where(or_(*[keyword_any([AppUser.full_name,AppUser.username],name) for name in spec['names']])))
-        return manager_ids_expression(module,model.id,ids,spec['names'],func.coalesce(SubClient.client_manager,Client.client_manager))
+        return manager_ids_expression(module,model.id,ids)
     if fields and 'finance_manager_either' in fields:
         from client_primary_managers import scope_condition
         value=fields['finance_manager_either']['value']

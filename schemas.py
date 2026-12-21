@@ -1,7 +1,7 @@
 from typing import Optional
 from datetime import datetime, date, time
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator, field_serializer
@@ -238,7 +238,6 @@ class ClientBase(BaseModel):
     english_short_name: Optional[str] = None
     contact_names: Optional[list[str]] = Field(default=None, max_length=100)
     contact_people: Optional[list[ClientContactPersonInput]] = Field(default=None, max_length=100)
-    client_manager: Optional[str] = None
     manager_contact: Optional[str] = None
     field_level1: Optional[str] = None
     field_level2: Optional[str] = None
@@ -278,7 +277,6 @@ class ClientUpdate(BaseModel):
     english_short_name: Optional[str] = None
     contact_names: Optional[list[str]] = Field(default=None, max_length=100)
     contact_people: Optional[list[ClientContactPersonInput]] = Field(default=None, max_length=100)
-    client_manager: Optional[str] = None
     manager_contact: Optional[str] = None
     field_level1: Optional[str] = None
     field_level2: Optional[str] = None
@@ -295,9 +293,11 @@ class ClientUpdate(BaseModel):
 class ClientProjectManagerResponse(BaseModel):
     key: str
     name: str
+    account_source: Optional[str] = None
 
 
 class ClientResponse(ClientBase):
+    unverified_legacy_name: Optional[str] = None
     client_source_origin: str = 'manual'
     client_source_consultation_code: Optional[str] = None
     operator_name: Optional[str] = None
@@ -330,7 +330,7 @@ class ClientContactBase(BaseModel):
     client_code: Optional[str] = None
     client_name: Optional[str] = None
     client_short_name: Optional[str] = None
-    client_manager: Optional[str] = None
+    contact_name: Optional[str] = None
     manager_contact: Optional[str] = None
     visit_count: Optional[int] = 0
     visit_date: Optional[date] = None
@@ -352,7 +352,7 @@ class ClientContactUpdate(BaseModel):
     client_code: Optional[str] = None
     client_name: Optional[str] = None
     client_short_name: Optional[str] = None
-    client_manager: Optional[str] = None
+    contact_name: Optional[str] = None
     manager_contact: Optional[str] = None
     visit_count: Optional[int] = None
     visit_date: Optional[date] = None
@@ -385,7 +385,6 @@ class SubClientBase(BaseModel):
     english_short_name: Optional[str] = None
     contact_names: Optional[list[str]] = Field(default=None, max_length=100)
     contact_people: Optional[list[ClientContactPersonInput]] = Field(default=None, max_length=100)
-    client_manager: Optional[str] = None
     manager_contact: Optional[str] = None
     field_level1: Optional[str] = None
     field_level2: Optional[str] = None
@@ -435,7 +434,6 @@ class SubClientUpdate(BaseModel):
     english_short_name: Optional[str] = None
     contact_names: Optional[list[str]] = Field(default=None, max_length=100)
     contact_people: Optional[list[ClientContactPersonInput]] = Field(default=None, max_length=100)
-    client_manager: Optional[str] = None
     manager_contact: Optional[str] = None
     field_level1: Optional[str] = None
     field_level2: Optional[str] = None
@@ -449,6 +447,7 @@ class SubClientUpdate(BaseModel):
     expected_updated_at: Optional[datetime] = None
 
 class SubClientResponse(SubClientBase):
+    unverified_legacy_name: Optional[str] = None
     parent_sub_client_id: Optional[UUID] = None
     client_status: Optional[str] = Field(default="pending",validation_alias=AliasChoices("_auto_client_status","client_status"))
     cooperation_start_date: Optional[datetime] = Field(default=None,validation_alias=AliasChoices("_auto_cooperation_start_date","cooperation_start_date"))
@@ -1863,6 +1862,7 @@ class ProjectChatMessageCreate(BaseModel):
     mentioned_user_ids: list[UUID] = Field(default_factory=list, max_length=20)
     mention_all: bool = False
     mention_managers: bool = False
+    mention_departments: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(default_factory=list, max_length=100)
     attachment_ids: list[UUID] = Field(default_factory=list, max_length=9)
 
 
@@ -1878,6 +1878,7 @@ class AnnotationProjectChatMessageCreate(BaseModel):
     mentioned_user_ids: list[UUID] = Field(default_factory=list, max_length=20)
     mention_all: bool = False
     mention_managers: bool = False
+    mention_departments: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(default_factory=list, max_length=100)
     attachment_ids: list[UUID] = Field(default_factory=list, max_length=9)
     model_config = ConfigDict(extra='forbid')
 

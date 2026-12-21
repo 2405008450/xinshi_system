@@ -28,8 +28,9 @@
             {{row.image.slice(0,8)}} · 第 {{row.line}} 行
             <div v-if="row.notice_id===noticeId">本次通知</div>
           </template></el-table-column>
-          <el-table-column v-if="!boss&&!showMatched" label="通知回执" width="122"><template #default="{row}">
+          <el-table-column v-if="!showMatched" label="通知回执" width="122"><template #default="{row}">
             <span v-if="row.acknowledged">已确认收到</span>
+            <span v-else-if="boss&&!row.own_assignment">接收人未签收</span>
             <el-button v-else link type="primary" :disabled="signing" @click="sign(row)">确认收到整图</el-button>
           </template></el-table-column>
           <el-table-column label="交易时间" min-width="155"><template #default="{row}">{{formatBusinessDateTime(row.at)}}</template></el-table-column>
@@ -62,10 +63,10 @@
             <div v-for="reply in row.replies" :key="reply.at" class="note">{{reply.actor}} · {{formatBusinessDateTime(reply.at)}}<br/>{{reply.result}}</div>
             <template v-if="!showMatched">
               <el-input v-model="drafts[rowKey(row)]" type="textarea" :rows="2" maxlength="1000" show-word-limit placeholder="填写核实情况或待确认的问题" :disabled="sending.has(rowKey(row))"/>
-              <div v-if="!boss&&!row.final&&row.thread_ref">请在子会话中沟通，由最终负责人填写。</div>
+              <div v-if="!row.final&&row.thread_ref">请先在子会话中沟通确认负责人。</div>
               <el-button link type="primary" :disabled="!drafts[rowKey(row)]?.trim()" :loading="sending.has(rowKey(row))" @click="replyTo(row)">提交说明</el-button>
-              <div v-if="!boss&&!row.final">
-                <el-button type="primary" size="small" plain :disabled="!drafts[rowKey(row)]?.trim()||sending.has(rowKey(row))" @click="replyTo(row,true)">确认负责并填写</el-button>
+              <div v-if="!row.final">
+                <el-button type="primary" size="small" plain :disabled="!drafts[rowKey(row)]?.trim()||sending.has(rowKey(row))" @click="replyTo(row,true)">{{boss&&!row.own_assignment?'代为确认负责并填写':'确认负责并填写'}}</el-button>
               </div>
             </template>
           </template></el-table-column>
@@ -140,7 +141,9 @@ async function replyTo(row,final=false){
   if(!text||sending.has(key))return
   sending.add(key)
   try{
-    if(final)await ElMessageBox.confirm('由你负责这笔进账，其他参与人将看到你已填写。本次仅记录核对结论，不会新增收款。','确认负责并填写')
+    if(final)await ElMessageBox.confirm((boss.value&&!row.own_assignment
+      ?'确认由 '+row.manager+' 负责这笔进账，你将作为实际填写人记录。'
+      :'由你负责这笔进账，其他参与人将看到你已填写。')+'本次仅记录核对结论，不会新增收款。','确认负责并填写')
     await api.post(endpoint(row)+(final?'/finish':'/reply'),{text,fingerprint:row.assignment_token||row.fingerprint},{params:{manager_id:row.manager_id},retry:false})
     delete drafts[key]
     ElMessage.success(final?'已确认负责并同步填写结果':'核对说明已同步')
@@ -192,7 +195,7 @@ async function load(){
     matched.value=data.matched||[]
     boss.value=data.supervisor
     const currentNotice=props.noticeId&&items.value.find(row=>row.notice_id===props.noticeId)
-    if(!boss.value&&currentNotice&&!viewed){
+    if(currentNotice?.own_assignment&&!viewed){
       viewed=true
       receipt(currentNotice,'view').catch(()=>{viewed=false})
     }

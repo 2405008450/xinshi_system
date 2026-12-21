@@ -15,6 +15,7 @@ from interpretation_schemas import (
     InterpretationLanguageUpdate,
     InterpretationNamePreviewRequest,
     InterpretationNamePreviewResponse,
+    InterpretationClientManagerUpdate,
     InterpretationProjectCreate,
     InterpretationProjectDetailResponse,
     InterpretationProjectListResponse,
@@ -30,6 +31,7 @@ from interpretation_service import (
     get_interpretation_projects,
     list_interpretation_project_status_history,
     preview_interpretation_project_name,
+    update_interpretation_client_manager,
     update_interpretation_project,
     update_interpretation_project_status,
 )
@@ -373,22 +375,34 @@ def update_project_text_field(
         raise HTTPException(status_code=404, detail="口译项目不存在")
     try:
         if payload.field == "current_client_manager":
-            from concurrency import assert_fresh
-            from business_time import business_now
-            from interpretation_service import update_interpretation_client_manager
-
-            assert_fresh(project, payload.expected_updated_at)
-            changed = update_interpretation_client_manager(db, project.client_id, project.sub_client_id, payload.value)
-            if changed:
-                project.updated_at = business_now()
-        else:
-            changed = apply_text_field_update(project, payload, INTERPRETATION_TEXT_FIELDS)
+            raise ValueError("请刷新页面，选择客户经理账号并填写调整原因")
+        changed = apply_text_field_update(project, payload, INTERPRETATION_TEXT_FIELDS)
         if changed:
             db.commit()
     except ValueError as exc:
         db.rollback()
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return get_interpretation_project(db, project_id)
+
+
+@router.patch(
+    "/{project_id}/client-manager", response_model=InterpretationProjectDetailResponse,
+    dependencies=[Depends(require_any_permission("projects:write"))],
+)
+def update_project_client_manager(
+    project_id: UUID,
+    payload: InterpretationClientManagerUpdate,
+    db: Session = Depends(get_db),
+    current_user: AppUser = Depends(get_current_user),
+):
+    try:
+        project = update_interpretation_client_manager(db, project_id, payload, current_user.id)
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not project:
+        raise HTTPException(status_code=404, detail="口译项目不存在")
+    return project
 
 
 @router.patch(

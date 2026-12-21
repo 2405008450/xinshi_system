@@ -15,19 +15,29 @@
       </div>
       <small v-if="value.paymentOption==='once'">历史：已登记分次付款</small>
     </el-form-item>
-    <FullPaymentMatchFields :client-id="clientId" :module="module" :incoming-matched="incomingMatched" :hide-result="!detailsInPayments" @match-state="matchState=$event" v-if="value.isPaid&&(value.paymentOption==='full'||value.fullPaymentSource==='details')" :draft-totals="draftTotals" :summary-label="summaryLabel" :pricing-mode="pricingMode" :billing-tax-mode="billingTaxMode" :from-details="value.paymentOption!=='full'" @reference-change="emit('reference-change',$event)" :model-value="value" :project-id="projectId" :prefix="prefix" @update:model-value="emit('update:modelValue',$event)">
+    <FullPaymentMatchFields :client-id="clientId" :module="module" :incoming-matched="incomingMatched" :hide-result="value.paymentOption==='full'||!detailsInPayments" @match-state="matchState=$event" v-if="value.isPaid&&(value.paymentOption==='full'||value.fullPaymentSource==='details')" :draft-totals="draftTotals" :summary-label="summaryLabel" :pricing-mode="pricingMode" :billing-tax-mode="billingTaxMode" :from-details="value.paymentOption!=='full'" @reference-change="emit('reference-change',$event)" :model-value="value" :project-id="projectId" :prefix="prefix" @update:model-value="emit('update:modelValue',$event)">
       <template v-if="value.paymentOption==='full'&&$slots['match-full']" #match>
         <slot name="match-full" />
       </template>
     </FullPaymentMatchFields>
+    <div v-if="value.isPaid&&value.paymentOption==='full'" class="payment-checks">
+      <div>金额核对
+        <el-tag :type="matchState.status==='matched'?'success':matchState.status==='mismatch'?'danger':'info'">
+          {{matchState.status==='matched'?'与应收金额一致':matchState.status==='mismatch'?'与应收金额不一致':'待核对'}}
+        </el-tag>
+        <small>{{matchState.reference?'应收 '+matchState.reference.currency+' '+paymentAmount(matchState.reference.amount):'项目暂无可匹配总价'}}</small>
+      </div>
+      <div>进账核对
+        <el-tag :type="receiptStatus.includes('存疑')?'danger':receiptStatus.includes('待')?'warning':'success'">{{receiptStatus}}</el-tag>
+      </div>
+    </div>
     <PaymentProofFields :incoming-matched="incomingMatched" :path="prefix+'.paymentTiming'" :method-path="prefix+'.paymentAccount'"
       :timing="value.paymentTiming" :method="value.paymentAccount" @update:timing="update('paymentTiming',$event)" @update:method="update('paymentAccount',$event)"
-      v-if="value.isPaid&&!detailsInPayments" :proofs="value.proofs" :receipt-proofs="value.receiptProofs" @update:proofs="update('proofs',$event)" @update:receipt-proofs="update('receiptProofs',$event)"><template v-if="value.paymentOption==='full'" #status><el-tag size="small" :type="matchState.status==='matched'?'success':matchState.status==='mismatch'?'danger':'info'">{{matchState.status==='matched'?'已匹配':matchState.status==='mismatch'?'不匹配':'待核对'}}</el-tag><small>{{matchState.reference?matchState.reference.currency+' '+paymentAmount(matchState.reference.amount):'项目暂无可匹配总价'}}</small></template></PaymentProofFields>
-    <el-row v-if="value.isPaid && value.paymentOption==='full'" :gutter="12">
-      <el-col :xs="24" :md="12"><el-form-item label="确认人"><ReadonlyField :model-value="value.fullPaymentConfirmedByName || ''" source="auto" placeholder="待行政部确认" /></el-form-item></el-col>
-      <el-col :xs="24" :md="12"><el-form-item label="确认时间"><ReadonlyField :model-value="value.fullPaymentConfirmedAt ? formatDateTime(value.fullPaymentConfirmedAt) : ''" source="auto" placeholder="待行政部确认" /></el-form-item></el-col>
+      v-if="value.isPaid&&!detailsInPayments" :proofs="value.proofs" :receipt-proofs="value.receiptProofs" @update:proofs="update('proofs',$event)" @update:receipt-proofs="update('receiptProofs',$event)"></PaymentProofFields>
+    <el-row v-if="value.isPaid && value.paymentOption==='full' && (value.fullPaymentConfirmedAt||value.fullPaymentConfirmedByName)" :gutter="12">
+      <el-col :xs="24" :md="12"><el-form-item label="历史确认人"><ReadonlyField :model-value="value.fullPaymentConfirmedByName || ''" source="auto" placeholder="—" /></el-form-item></el-col>
+      <el-col :xs="24" :md="12"><el-form-item label="历史确认时间"><ReadonlyField :model-value="value.fullPaymentConfirmedAt ? formatDateTime(value.fullPaymentConfirmedAt) : ''" source="auto" placeholder="—" /></el-form-item></el-col>
     </el-row>
-    <slot v-if="value.isPaid && value.paymentOption==='full'" name="confirm-full" />
     <DraggableFormDialog v-model="historyVisible" title="付款修改记录" width="min(860px, calc(100vw - 32px))" top="5vh" append-to-body class="payment-confirmation-history">
       <div v-loading="historyLoading"><el-alert v-if="historyError" :title="historyError" type="error" :closable="false" /><el-empty v-else-if="!historyItems.length" description="暂无修改记录" /><div v-for="item in historyItems" :key="item.id" class="confirmation-history-item"><p>{{item.after.action||'修改付款情况'}} · {{formatDateTime(item.created_at)}} · {{item.actor_name}}</p><el-descriptions :column="1" border><el-descriptions-item label="修改前">{{paymentConfirmationLabel(item.before,paymentAmount)}}<p>信实收款截图及备注</p><ScreenshotText :text="item.before.receipt_proofs"/><p>客户支付截图及备注</p><ScreenshotText :text="item.before.proofs" /><PaymentDetailsHistoryTable :client-id="clientId" :module="module" :payments="item.before.payment_details||[]" /></el-descriptions-item><el-descriptions-item label="修改后">{{paymentConfirmationLabel(item.after,paymentAmount)}}<p>信实收款截图及备注</p><ScreenshotText :text="item.after.receipt_proofs"/><p>客户支付截图及备注</p><ScreenshotText :text="item.after.proofs" /><PaymentDetailsHistoryTable :client-id="clientId" :module="module" :payments="item.after.payment_details||[]" /></el-descriptions-item></el-descriptions></div><el-pagination v-model:current-page="historyPage" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" :total="historyTotal" layout="sizes, prev, pager, next" @current-change="loadHistory"  @size-change="historyPage=1;loadHistory()"/></div>
       <template #footer><el-button @click="historyVisible=false">关闭</el-button></template>
@@ -58,6 +68,14 @@ const refund=computed(()=>possibleDepositRefund(value.value)||props.payments?.so
 const incomingMatched=computed(()=>value.value.incomingMatched||!!props.payments?.some(item=>item.incoming_matched))
 function update(key,data){if(!incomingMatched.value)emit('update:modelValue',{...value.value,[key]:data})}
 const matchState=ref({status:'pending',reference:null})
+const receiptStatus=computed(()=>{
+  const item=value.value
+  const review=item.incomingReviews.find(r=>r.stage==='full')
+  if(review)return review.reason?'已系统自动匹配但存疑':
+    review.reviewer||review.resolution?.includes('人工核对')?'人工已核对':'系统已成功核对'
+  if(item.incomingMatched)return item.incomingStatus||'已关联进账'
+  return item.fullPaymentAmount>0?'已人工登记（待进账核对）':'待登记付款'
+})
 const switching=ref(false)
 async function selectStatus(option){
   if(switching.value||incomingMatched.value)return
@@ -74,4 +92,6 @@ const historyVisible=ref(false),historyLoading=ref(false),historyError=ref(''),h
 async function loadHistory(){historyLoading.value=true;historyError.value='';try{const data=await api.get(props.historyUrl||`/translation-payments/${props.projectId}/confirmation-history`,{params:{page:historyPage.value,page_size:listPageSize.value}});historyItems.value=data.items;historyTotal.value=data.total}catch(e){historyError.value=getLocalizedErrorMessage(e,'付款修改记录加载失败')}finally{historyLoading.value=false}}
 function openHistory(){historyPage.value=1;historyItems.value=[];historyVisible.value=true;void loadHistory()}
 </script>
-<style scoped>.payment-status-controls{display:flex;align-items:center;gap:20px;flex-wrap:wrap;min-width:0}.payment-status-controls>.el-button{flex:none;margin-left:0}.payment-confirmation-heading{display:flex;justify-content:flex-end;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px}.payment-confirmation-help{font-size:12px;color:var(--el-text-color-secondary);line-height:1.6;margin:0}.confirmation-history-item{margin-bottom:14px}:global(.payment-confirmation-history){display:flex;flex-direction:column;max-height:90vh;overflow:hidden}:global(.payment-confirmation-history>.el-dialog__body){min-height:0;overflow:auto;flex:1}:global(.payment-confirmation-history>.el-dialog__header),:global(.payment-confirmation-history>.el-dialog__footer){flex:none}</style>
+<style scoped>
+.payment-checks,.payment-checks>div{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.payment-checks{gap:12px 28px;margin:0 0 16px}.payment-status-controls{display:flex;align-items:center;gap:20px;flex-wrap:wrap;min-width:0}.payment-status-controls>.el-button{flex:none;margin-left:0}.payment-confirmation-heading{display:flex;justify-content:flex-end;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px}.payment-confirmation-help{font-size:12px;color:var(--el-text-color-secondary);line-height:1.6;margin:0}.confirmation-history-item{margin-bottom:14px}:global(.payment-confirmation-history){display:flex;flex-direction:column;max-height:90vh;overflow:hidden}:global(.payment-confirmation-history>.el-dialog__body){min-height:0;overflow:auto;flex:1}:global(.payment-confirmation-history>.el-dialog__header),:global(.payment-confirmation-history>.el-dialog__footer){flex:none}</style>

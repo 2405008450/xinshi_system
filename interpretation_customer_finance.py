@@ -550,7 +550,7 @@ def payment_history(target:UUID,page:int=Query(1,ge=1),db=Depends(get_db),user=D
 
 
 from interpretation_payment_registration import PaymentConfirm
-@router.post('/project/{target}/confirm-payment')
+# 保留历史确认处理函数，价格窗口不再开放确认接口。
 def confirm_payment(target:UUID,data:PaymentConfirm,db=Depends(get_db),user=Depends(get_current_user)):
     permission(db,user,'project',True)
     from interpretation_payment_registration import confirm

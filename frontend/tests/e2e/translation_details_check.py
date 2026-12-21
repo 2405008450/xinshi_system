@@ -38,7 +38,7 @@ ALL_COLUMN_KEYS = [
     "id", "orderNo", "projectName", "serviceContent", "taskType", "consultationId",
     "clientId", "subClientId", "clientName", "clientShortName", "clientCode",
     "subClientName", "subClientShortName", "subClientCode", "customerOrderNo",
-    "projectManagerName", "clientManager", "managerContact", "projectStatus",
+    "projectManagerName", "clientManager", "contactName", "projectStatus",
     "fileTypeSecondary", "projectFileTranslationDomainLevel1", "projectFileTranslationDomainLevel2",
     "projectFileTypeLevel1", "projectFileTypeLevel2", "projectFileFormat",
     "projectFileAttributeLevel1", "projectFileAttributeLevel2", "projectFileAttributeLevel3",
