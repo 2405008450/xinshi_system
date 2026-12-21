@@ -1349,6 +1349,11 @@ class FinanceRecord(Base):
         ForeignKeyConstraint(['edited_by'], ['app_user.id'], ondelete='SET NULL', name='fk_finance_record_edited_by'),
         PrimaryKeyConstraint('id', name='finance_record_pkey'),
         UniqueConstraint('project_id', name='uq_finance_record_project'),
+        CheckConstraint(
+            "invoice_status IN ('unissued', 'partial', 'issued', 'voided', 'red_credited', 'closed_mixed') "
+            "OR invoice_status ~ '^reissued_(void|red)(:([2-9]|[1-9][0-9]+))?$'",
+            name='finance_record_invoice_status_check',
+        ).ddl_if(dialect='postgresql'),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))

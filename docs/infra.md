@@ -450,3 +450,15 @@ Uvicorn 前最多尝试 24 次、间隔 5 秒，只读检查实际 UNC 目录（
 - `tools/chat_image_inventory.py` 只读输出附件记录及文件大小/SHA-256。合并文件时保留 `storage_name` 和附件 ID；同名不同哈希禁止覆盖，复制后再次盘点。局域网原图作为迁移备份保留。
 - 云端前端可采用 `deploy/Dockerfile.frontend-prebuilt` 封装已在本机构建和预算校验通过的 `dist/` 与 `nginx.conf`；构建上下文必须保留旧哈希资源，切换前为旧镜像加备份标签，切换后重新加载 HTTPS 网关以更新上游地址。
 - 回滚前端可使用旧镜像或旧入口文件；远程图片服务故障时禁止以自动恢复本地写入作为回滚方案，以免产生新的分散文件。
+
+## 云端人才附件挂载检查
+
+独立发布目录必须复用宿主机固定目录 `/home/ubuntu/apps/xinshi_system/data/talent_uploads`。重建业务后端前，按本次实际使用的环境文件及全部 Compose 覆盖文件展开配置。以下示例假定已设置发布所需环境变量并在发布根目录运行。
+
+```bash
+current=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/app/data/talent_uploads"}}{{.Source}}{{end}}{{end}}' xinshi_prod_backend) &&
+docker compose -f deploy/docker-compose.cloud.yml -f deploy/docker-compose.cloud.local.yml config --format json |
+  python3 deploy/check_talent_mount.py "$current"
+```
+
+检查失败时停止切换。旧发布目录若已有新附件，保留两边备份，经授权后仅补齐缺失文件，同名内容不同的文件逐个核对，不覆盖。切换前防止并发写入并复查，切换后再次核对实际挂载源及新旧附件可读性。检查脚本只读，不复制文件。

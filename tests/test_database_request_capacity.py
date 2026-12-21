@@ -268,3 +268,36 @@ def test_catalog_queue_absorbs_burst_and_preserves_capacity_for_sends():
         assert middleware.catalog_admission.borrowed_tokens == middleware.catalog_capacity.borrowed_tokens == 0
 
     anyio.run(check)
+
+
+@pytest.mark.parametrize('role', ['chat', 'business'])
+def test_cloud_background_concurrency(role, monkeypatch):
+    from database_request_capacity import role_capacity_settings
+    for key in ('DB_REQUEST_TRANSFER_LIMIT', 'DB_CHAT_SEND_RESERVE', 'DB_CHAT_READ_RESERVE'):
+        monkeypatch.delenv(key, raising=False)
+
+    async def check():
+        entered = []
+        release = anyio.Event()
+
+        async def endpoint(scope, receive, send):
+            entered.append(scope['path'])
+            await release.wait()
+
+        middleware = DatabaseRequestCapacityMiddleware(endpoint, limit=10, **role_capacity_settings(role))
+        uid = '12345678-1234-1234-1234-123456789abc'
+        requests = [('GET', '/notifications/unread-count')] * 3 + [('PATCH', '/translation-customer-finance/project/' + uid + '/table')]
+        if role == 'chat':
+            requests = [('GET', '/chat/sessions')] * 3 + [
+                ('POST', f'/chat/conversations/discussion/{uid}/message-stats'),
+                ('GET', f'/chat/discussions/{uid}/messages'),
+                ('POST', f'/chat/discussions/{uid}/messages')]
+        async with anyio.create_task_group() as group:
+            for method, path in requests:
+                group.start_soon(middleware, dict(type='http', method=method, path=path), None, None)
+            with anyio.fail_after(2):
+                while len(entered) < len(requests):
+                    await anyio.sleep(.001)
+            release.set()
+
+    anyio.run(check)

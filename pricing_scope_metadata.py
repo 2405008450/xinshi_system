@@ -30,20 +30,22 @@ def read_many(db, kind, ids):
     return {uid: deepcopy(cache[kind, uid]) for uid in ids}
 
 
-def write(db, kind, uid, payload):
+def write(db, kind, uid, payload, *, rows=None):
     if not ready(db):
         if any(payload.values()):
             raise HTTPException(503, '单价关联信息附表尚未初始化')
         return
-    row = next((candidate for candidate in db.new
+    row = rows.get(uid) if rows is not None else next((candidate for candidate in db.new
                 if isinstance(candidate, PricingScopeMetadata)
                 and candidate.kind == kind and candidate.entity_id == uid), None)
-    if row is None:
+    if rows is None and row is None:
         row = db.get(PricingScopeMetadata, (kind, uid))
     if row is None:
         if not any(payload.values()):return
         row = PricingScopeMetadata(kind=kind, entity_id=uid, payload=deepcopy(payload))
         db.add(row)
+        if rows is not None:
+            rows[uid] = row
     elif row.payload != payload:
         row.payload = deepcopy(payload)
         row.updated_at = business_now()

@@ -12,9 +12,11 @@ export function onPageInvalidated(reset) {
 if (typeof window !== 'undefined') window.addEventListener('auth-session-clearing', invalidatePageReads)
 
 function eligible(c) {
+  const notificationParams = /^\/?notifications(?:\/|\?|$)/.test(c.url) &&
+    c.paramsSerializer?.indexes === null && Object.keys(c.paramsSerializer).length === 1
   return c.method === 'get' && !c.data && !c.auth && !c.cancelToken && !c.onDownloadProgress &&
     !c.onUploadProgress && !c.refreshingScreenshotGrant && c.shareRead !== false &&
-    !c.paramsSerializer && !c.__retryCount && (!c.responseType || c.responseType === 'json') &&
+    (!c.paramsSerializer || notificationParams) && !c.__retryCount && (!c.responseType || c.responseType === 'json') &&
     !bypass.test(c.url) && !c.headers?.['X-Request-ID']
 }
 

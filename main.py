@@ -234,8 +234,7 @@ async def unexpected_exception_handler(request: Request, exc: Exception):
 
 from sqlalchemy.exc import OperationalError, TimeoutError as DatabasePoolTimeoutError
 from database_capacity import capacity_response
-from database_request_capacity import DatabaseRequestCapacityMiddleware, is_chat_message_send
-from database_pool_policy import integer_setting
+from database_request_capacity import DatabaseRequestCapacityMiddleware, is_chat_message_send, role_capacity_settings
 
 
 @app.exception_handler(OperationalError)
@@ -276,16 +275,7 @@ from routers import editor_screenshots
 app.include_router(editor_screenshots.router)
 app.add_middleware(EditorScreenshotMiddleware)
 app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=5)
-_is_chat_only_role = os.getenv("APP_ROLE", "all").strip().lower() == "chat"
-app.add_middleware(
-    DatabaseRequestCapacityMiddleware,
-    transfer_limit=integer_setting('DB_REQUEST_TRANSFER_LIMIT', 3 if _is_chat_only_role else 4, 0, 32),
-    chat_send_reserve=integer_setting('DB_CHAT_SEND_RESERVE', 4, 0, 32),
-    chat_catalog_limit=4,
-    chat_catalog_waiters=16 if _is_chat_only_role else 12,
-    chat_read_reserve=integer_setting('DB_CHAT_READ_RESERVE', 6 if _is_chat_only_role else 2, 0, 32),
-    chat_background_limit=6 if _is_chat_only_role else 8,
-)
+app.add_middleware(DatabaseRequestCapacityMiddleware, **role_capacity_settings(os.getenv('APP_ROLE', 'all')))
 
 
 @app.middleware("http")

@@ -7,6 +7,7 @@ from contextlib import AsyncExitStack
 from time import perf_counter
 
 from database import engine_options
+from database_pool_policy import integer_setting
 from performance_monitoring import current_metrics
 
 
@@ -25,6 +26,22 @@ _CHAT_AUXILIARY_PATH = re.compile(
 
 def is_chat_message_send(method, path):
     return method == 'POST' and _MESSAGE_CREATE_PATH.fullmatch(path.rstrip('/')) is not None
+
+
+def role_capacity_settings(role):
+    role = role.strip().lower()
+    chat = role == 'chat'
+    business = role == 'business'
+    # 云端每进程默认 10 个名额。文件、发送、读消息逐层预留后，
+    # 两个独立服务均保留 4 个普通名额，目录最多使用其中 3 个。
+    return dict(
+        transfer_limit=integer_setting('DB_REQUEST_TRANSFER_LIMIT', 1 if chat else 4, 0, 32),
+        chat_send_reserve=integer_setting('DB_CHAT_SEND_RESERVE', 1 if business else 4, 0, 32),
+        chat_read_reserve=integer_setting('DB_CHAT_READ_RESERVE', 1 if chat or business else 2, 0, 32),
+        chat_catalog_limit=3 if chat else 4,
+        chat_catalog_waiters=16 if chat else 12,
+        chat_background_limit=2 if chat else 8,
+    )
 
 
 class DatabaseRequestCapacityMiddleware:

@@ -29,9 +29,12 @@ def write(db,owner,root,order,items,**extra):
     return finance.save(db,owner,root.id,finance.PriceWrite(version=finance.read(db,root.id)['version'],order_id=order.id,prices=items,**extra))
 
 
-def test_first_price_inserts_charge_before_metadata(environment):
+@pytest.mark.parametrize('method', ['PATCH', 'PUT'])
+def test_first_price_inserts_charge_before_metadata(environment, method):
     db,(owner,_,_)=environment
     _,root,_,leaf=context(db,owner)
+    leaf.language_pair = '英语→简中；简中→英语'
+    db.commit()
     db.autoflush=False
     # 在隔离库中只对收费附表模拟生产库的即时外键检查。
     for table in ('translation_charge_direction','translation_charge_quantity_basis'):
@@ -40,8 +43,30 @@ def test_first_price_inserts_charge_before_metadata(environment):
             WHEN NOT EXISTS (SELECT 1 FROM translation_sub_order_charge_item WHERE id=NEW.charge_id)
             BEGIN SELECT RAISE(ABORT, 'missing charge'); END
         """)
-    write(db,owner,root,leaf,[item(metric='customer_auto:foreign_words')])
-    assert db.query(rates.TranslationChargeDirection).count()==1
+    from sqlalchemy.exc import IntegrityError
+    from models import TranslationSubOrderChargeItem
+
+    def submit():
+        fields = dict(version=finance.read(db,root.id)['version'], order_id=leaf.id,
+                      prices=[item(metric='customer_auto:foreign_words').model_dump(),
+                              item('简中→英语', '.2', metric='company_words').model_dump()])
+        if method == 'PATCH':
+            return finance.update_table(root.id, finance.TablePatch(**fields), db, owner)
+        return finance.update(root.id, finance.PriceWrite(**fields), db, owner)
+
+    db.connection().exec_driver_sql('''
+        CREATE TRIGGER reject_direction BEFORE INSERT ON translation_charge_direction
+        BEGIN SELECT RAISE(ABORT, 'reject direction'); END
+    ''')
+    db.commit()
+    with pytest.raises(IntegrityError, match='reject direction'):
+        submit()
+    assert db.query(TranslationSubOrderChargeItem).count() == 0
+    db.connection().exec_driver_sql('DROP TRIGGER reject_direction')
+    submit()
+    from translation_quantity_basis import TranslationChargeQuantityBasis
+    assert db.query(rates.TranslationChargeDirection).count() == 2
+    assert db.query(TranslationChargeQuantityBasis).count() == 2
 
 
 def test_mother_lists_missing_fields_for_children_outside_the_page(environment):

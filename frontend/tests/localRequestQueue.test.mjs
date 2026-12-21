@@ -158,3 +158,19 @@ test('付款截图进度不被同一截图的识别任务阻塞', async()=>{
     await job
   }
 })
+
+test('正式域名只排队高频读取，财务保存和发送消息不等锁，503 不在锁内重试', async () => {
+  const names = []
+  const queue = createLocalRequestQueue({ hostname: 'oa.example', shared: true, canceledError,
+    locks: { request: async (name, options, callback) => { names.push(name); return callback() } },
+    pause: () => assert.fail() })
+  for (const [method,url] of [['patch','/translation-customer-finance/project/id/table'],
+    ['post','/chat/direct/id/messages'],['get','/projects'],['post','/notifications/read-all']]) {
+    await queue({method,url}, async () => 'ok')
+  }
+  assert.deepEqual(names, [])
+  await queue({url:'/chat/sessions'}, async () => 'ok')
+  const error = {response:{status:503,headers:{'retry-after':'1'}}}
+  await assert.rejects(queue({url:'/notifications/unread-count'}, async () => {throw error}), e => e === error)
+  assert.deepEqual(names,['xinshi-local-api-chat-catalog','xinshi-local-api-notifications'])
+})

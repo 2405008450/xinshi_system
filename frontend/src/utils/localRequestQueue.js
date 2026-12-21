@@ -12,10 +12,15 @@ function retryDelay(milliseconds, signal, canceledError, config) {
 
 export function createLocalRequestQueue({ locks, hostname, shared = false, canceledError, slots = 2, pause = retryDelay }) {
   let nextSlot = 0
-  const local = shared || ['localhost', '127.0.0.1', '[::1]'].includes(hostname)
+  const local = ['localhost', '127.0.0.1', '[::1]'].includes(hostname)
   return async (config, send) => {
-    if (!local) return send(config)
+    const read = String(config.method || 'get').toLowerCase() === 'get'
+    const catalog = read && /^\/?chat\/(sessions|topics)\/?(?:\?|$)/.test(config.url || '')
+    const background = read && /^\/?notifications\/(?:unread-count)?(?:\?|$)/.test(config.url || '')
+    // 正式域名只对高频轮询跨标签页排队，写操作直接发送。
+    if (!local && (!shared || !(catalog || background))) return send(config)
     const sendRead = async () => {
+      if (!local) return send(config)
       for (let attempt = 0; ; attempt++) {
         try { return await send(config) }
         catch (error) {
@@ -35,17 +40,15 @@ export function createLocalRequestQueue({ locks, hostname, shared = false, cance
     if (config.signal?.aborted) throw canceledError(config)
     const auth = /^\/?auth\//.test(config.url || '')
     // 目录不能排在首页报表/上传之后；跨标签页仍只有一个目录请求在途。
-    const catalog = String(config.method || 'get').toLowerCase() === 'get' && /^\/?chat\/(sessions|topics)(?:\?|$)/.test(config.url || '')
     const mentionRead = String(config.method || 'get').toLowerCase() === 'get' && /^\/?chat\/(?:mentions(?:\/senders)?|sessions\/updates)\/?(?:\?|$)/.test(config.url || '')
     const options = String(config.method || 'get').toLowerCase() === 'get' && /^\/?(?:translation-customer-finance\/manager-options|departments)\/?$/.test(config.url || '')
     const report = String(config.method || 'get').toLowerCase() === 'get' && /^\/?translation-revenue\/?$/.test(config.url || '')
-    const read = String(config.method || 'get').toLowerCase() === 'get'
     const financePage = read && /^\/?(?:translation-customer-finance\/page|business-finance\/[^/]+\/page|interpretation-customer-finance\/page)\/?(?:\?|$)/.test(config.url || '')
     const receivedReports = read && /^\/?daily-reports\/received\/?(?:\?|$)/.test(config.url || '')
-    const background = read && /^\/?notifications(?:\/|\?|$)/.test(config.url || '')
+    const localNotification = local && read && /^\/?notifications(?:\/|\?|$)/.test(config.url || '')
     // 高频通知不能占满业务队列，慢财务也不能阻塞工作报告；每类仍跨标签页串行。
     const receiptProgress = read && /^\/?finance-payment-screenshots\/[^/]+\/[^/]+\/ocr\/[^/]+$/.test(config.url || '')
-    const name = receiptProgress ? 'xinshi-local-api-receipt-progress' : auth ? 'xinshi-local-api-auth' : mentionRead ? 'xinshi-local-api-chat-mentions' : catalog ? 'xinshi-local-api-chat-catalog' : options ? 'xinshi-local-api-options' : report ? 'xinshi-local-api-reports' : financePage ? 'xinshi-local-api-finance-page' : receivedReports ? 'xinshi-local-api-received-reports' : background ? 'xinshi-local-api-notifications' : `xinshi-local-api-${nextSlot++ % slots}`
+    const name = receiptProgress ? 'xinshi-local-api-receipt-progress' : auth ? 'xinshi-local-api-auth' : mentionRead ? 'xinshi-local-api-chat-mentions' : catalog ? 'xinshi-local-api-chat-catalog' : options ? 'xinshi-local-api-options' : report ? 'xinshi-local-api-reports' : financePage ? 'xinshi-local-api-finance-page' : receivedReports ? 'xinshi-local-api-received-reports' : (background || localNotification) ? 'xinshi-local-api-notifications' : `xinshi-local-api-${nextSlot++ % slots}`
     try {
       return await locks.request(name, { mode: 'exclusive', ...(config.signal ? { signal: config.signal } : {}) }, () => {
         if (config.signal?.aborted) throw canceledError(config)

@@ -417,7 +417,7 @@
             </template>
           </el-form-item>
           <CustomerTranslationPriceEditor :certificate-order="editor" :certificate-client="isCertificateClient(editor)" :section-prefix="regionPrefix" compact-actions hide-calculation-summary v-if="editor.pricingMode!=='fixed'" v-model="editor.prices"  :project-subtypes="editor.projectSubtypes||[]" :language-pair="editor.languagePair" :matrix="editor.wordCountMatrix" :disabled="saving" :reference-prices="referencePrices"><template #before-prices="{row}">
-            <template v-for="quote in [certificateQuote(editor,row)]" :key="row.languagePair">
+            <template v-for="quote in [certificateQuote(editor,row)]" :key="row?.languagePair">
               <el-form-item v-if="quote" label="客户含税单价" class="finance-reference-item">
                 <div class="finance-reference-content">
                   <strong>{{ quote.hint }}</strong>

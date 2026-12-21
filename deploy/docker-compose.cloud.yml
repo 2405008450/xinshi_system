@@ -128,7 +128,11 @@ services:
       - company_management_uploads:/app/data/company_management_uploads
       - annotation_custom_field_images:/app/data/annotation_custom_field_images
       - annotation_materials:/app/data/annotation_materials
-      - ../data/talent_uploads:/app/data/talent_uploads
+      - type: bind
+        source: /home/ubuntu/apps/xinshi_system/data/talent_uploads
+        target: /app/data/talent_uploads
+        bind:
+          create_host_path: false
     depends_on:
       postgres:
         condition: service_healthy

@@ -54,23 +54,39 @@ def invalidate(db):
     db.info.pop('translation_quantity_basis_cache',None);db.info.pop('translation_quantity_basis_loaded',None)
 
 
-def store(db,charge,mode,matrix=None):
-    # 新建收费行已经带有 UUID，尚未 flush 时数据库中不可能存在对应口径。
-    # 直接复用当前会话中的新对象，避免每条价格明细都发起一次无结果 SELECT。
-    pending = next((row for row in db.new
-                    if isinstance(row, TranslationChargeQuantityBasis) and row.charge_id == charge.id), None)
-    if mode in LEGACY_METRICS:
-        charge.metric_type=mode
-        if ready(db):
-            row = pending or db.get(TranslationChargeQuantityBasis,charge.id)
-            if row:db.delete(row)
-    else:
-        if not ready(db):
+def store(db, charge, mode, matrix=None, *, rows=None):
+    legacy = mode in LEGACY_METRICS
+    if legacy:
+        charge.metric_type = mode
+    if not ready(db):
+        if not legacy:
             from fastapi import HTTPException
-            raise HTTPException(503,'计价口径存储尚未初始化')
-        _,_,metric,_=resolve(matrix,mode)
-        charge.metric_type=storage_metric(metric) if metric else 'characters_no_spaces'
-        row = pending or db.get(TranslationChargeQuantityBasis,charge.id)
-        if row is None:row=TranslationChargeQuantityBasis(charge_id=charge.id);db.add(row)
-        row.mode=mode
+            raise HTTPException(503, '计价口径存储尚未初始化')
+        invalidate(db)
+        return
+
+    # 批量保存传入该订单的完整映射，未命中即可确定是新增口径。
+    if rows is None:
+        pending = next((r for r in db.new if isinstance(r, TranslationChargeQuantityBasis)
+                        and r.charge_id == charge.id), None)
+        row = pending or db.get(TranslationChargeQuantityBasis, charge.id)
+    else:
+        row = rows.get(charge.id)
+    if legacy:
+        if row is not None:
+            if rows is not None:
+                rows.pop(charge.id)
+            if row in db.new:
+                db.expunge(row)
+            else:
+                db.delete(row)
+    else:
+        _, _, metric, _ = resolve(matrix, mode)
+        charge.metric_type = storage_metric(metric) if metric else 'characters_no_spaces'
+        if row is None:
+            row = TranslationChargeQuantityBasis(charge_id=charge.id)
+            db.add(row)
+            if rows is not None:
+                rows[charge.id] = row
+        row.mode = mode
     invalidate(db)

@@ -1512,16 +1512,17 @@ def save_prices(db,user,project,owners,parents,key,payload):
         # 旧收费行的附表数据一次性载入。原实现会在每条明细的保存和删除分支中
         # 分别 db.get 语言方向、计价口径，价格明细较多时会形成明显的 N+1 查询。
         existing_ids=[row.id for row in existing]
-        if existing_ids:
-            db.query(rates.TranslationChargeDirection).filter(
-                rates.TranslationChargeDirection.charge_id.in_(existing_ids)
-            ).all()
-            if quantity_basis.ready(db):
-                db.query(quantity_basis.TranslationChargeQuantityBasis).filter(
-                    quantity_basis.TranslationChargeQuantityBasis.charge_id.in_(existing_ids)
-                ).all()
-            from pricing_scope_metadata import read_many as read_scope_metadata
-            read_scope_metadata(db, 'translation_charge', existing_ids)
+        import pricing_scope_metadata as scope
+        directions = rates.metadata(db, existing_ids)
+        bases = {}
+        scopes = {}
+        if existing_ids and quantity_basis.ready(db):
+            model = quantity_basis.TranslationChargeQuantityBasis
+            bases = {r.charge_id: r for r in db.query(model).filter(model.charge_id.in_(existing_ids))}
+        if existing_ids and scope.ready(db):
+            model = scope.PricingScopeMetadata
+            scopes = {r.entity_id: r for r in db.query(model).filter(
+                model.kind == 'translation_charge', model.entity_id.in_(existing_ids))}
         by_key={rates.rate_key(item):by_id[UUID(item['id'])] for item in rates.order_rates(db,owner,owner.language_pair or project.language_pair)}
         kept=set()
         charge_details=[]
@@ -1550,23 +1551,19 @@ def save_prices(db,user,project,owners,parents,key,payload):
         # 新收费行，再写语言方向和计价口径，仍由外层事务统一提交或回滚。
         if any(is_new for _,_,is_new in charge_details):
             db.flush()
-        for row,data,is_new in charge_details:
-            quantity_basis.store(db,row,data['metric'],owner.word_count_matrix)
-            meta = next((candidate for candidate in db.new
-                         if isinstance(candidate, rates.TranslationChargeDirection)
-                         and candidate.charge_id == row.id), None)
-            if meta is None and not is_new:
-                meta = db.get(rates.TranslationChargeDirection,row.id)
-            if meta is None:meta=rates.TranslationChargeDirection(charge_id=row.id);db.add(meta)
+        for row,data,_ in charge_details:
+            quantity_basis.store(db,row,data['metric'],owner.word_count_matrix,rows=bases)
+            meta = directions.get(row.id)
+            if meta is None:
+                meta = directions[row.id] = rates.TranslationChargeDirection(charge_id=row.id)
+                db.add(meta)
             meta.language_pair=data['language_pair'];meta.reference_id=data.get('reference_id');meta.reference_revision=data.get('reference_revision')
-            from pricing_scope_metadata import write as write_scope
-            write_scope(db,'translation_charge',row.id,{'project_subtype':data.get('project_subtype')})
+            scope.write(db,'translation_charge',row.id,{'project_subtype':data.get('project_subtype')},rows=scopes)
         for row in existing:
             if row.id not in kept:
-                if quantity_basis.ready(db):
-                    basis=db.get(quantity_basis.TranslationChargeQuantityBasis,row.id)
-                    if basis:db.delete(basis)
-                meta=db.get(rates.TranslationChargeDirection,row.id)
+                basis = bases.get(row.id)
+                if basis:db.delete(basis)
+                meta = directions.get(row.id)
                 if meta:db.delete(meta)
                 owner.customer_charge_items.remove(row);db.delete(row)
         owner.updated_at=moment
