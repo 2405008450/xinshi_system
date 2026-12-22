@@ -143,7 +143,7 @@ async function replyTo(row,final=false){
   try{
     if(final)await ElMessageBox.confirm((boss.value&&!row.own_assignment
       ?'确认由 '+row.manager+' 负责这笔进账，你将作为实际填写人记录。'
-      :'由你负责这笔进账，其他参与人将看到你已填写。')+'本次仅记录核对结论，不会新增收款。','确认负责并填写')
+      :'由你负责这笔进账，其他参与人将看到你已填写。')+'本次仅记录核对结论，不会新增收款。','确认负责并填写',{modalClass:'incoming-review-confirm'})
     await api.post(endpoint(row)+(final?'/finish':'/reply'),{text,fingerprint:row.assignment_token||row.fingerprint},{params:{manager_id:row.manager_id},retry:false})
     delete drafts[key]
     ElMessage.success(final?'已确认负责并同步填写结果':'核对说明已同步')
@@ -161,6 +161,7 @@ function registrationText(link){
 async function confirmLink(row){
   try{
     const {value}=await ElMessageBox.prompt([row.current_label,registrationText(row.registered_link),'确认后保留原付款，不重复入账。'].join(' · '),'确认现有关联',{
+      modalClass:'incoming-review-confirm',
       confirmButtonText:'确认关联',cancelButtonText:'取消',inputType:'textarea',inputValue:drafts[rowKey(row)]||row.final?.text||'',inputPlaceholder:'请填写确认原付款登记的依据',
       inputValidator:v=>!v?.trim()?'请填写人工匹配说明':v.length<=1000||'匹配说明不能超过1000字'
     })

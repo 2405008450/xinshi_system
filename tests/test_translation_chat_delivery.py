@@ -293,6 +293,83 @@ def test_full_email_body_is_preserved_and_failed_mail_never_dispatches(chat_case
     assert db.query(DiscussionMessage).count()==1
 
 
+def test_chat_only_keeps_project_screenshot(chat_case):
+    from io import BytesIO
+    from PIL import Image
+    from discussion_chat_models import DiscussionMessage
+    import editor_screenshot_service as shots
+    db, actor, staff, root, service = chat_case
+    buf = BytesIO()
+    Image.new('RGB', (20, 15), 'green').save(buf, 'PNG')
+    shot = shots.save_image(db, actor.id, buf.getvalue(), 'image/png')
+    marker = f"![截图]({shot['reference']})"
+    root.customer_requirement_professional = f'保留原有符号\n{marker}\n不要新增'
+    db.commit()
+    service.send(db, actor, root.id, uuid4())
+    message = db.query(DiscussionMessage).one()
+    assert root.customer_requirement_professional in message.content
+    uid, = shots.valid_references(message.content)
+    shots.check_chat_reference(db, staff[0], uid, message.id, 'discussion')
+
+
+@pytest.mark.parametrize('urgent', [False, True])
+def test_mail_images_in_discussion(chat_case, tmp_path, monkeypatch, urgent):
+    from io import BytesIO
+    from types import SimpleNamespace
+    from PIL import Image
+    from fastapi import HTTPException
+    from business_mail_models import BusinessMail
+    from discussion_chat_models import DiscussionMessage
+    import mail_inline_image_service as inline
+    import editor_screenshot_service as shots
+    db, actor, staff, root, service = chat_case
+    monkeypatch.setattr(inline, 'get_mail_inline_image_dir', lambda: tmp_path)
+    images = []
+    for color in ('red', 'blue'):
+        buf = BytesIO()
+        Image.new('RGB', (20, 15), color).save(buf, 'PNG')
+        images.append(inline.save_uploaded_image(db, uploaded_by=actor.id, filename='image.png',
+                                                content_type='image/png', content=buf.getvalue()))
+    subject = '（紧急）项目预告知' if urgent else '普通项目'
+    body = '补充说明：测试\n\n客户专业要求：\n如图 A & B\n\n客户特殊要求：保持格式\n结束'
+    html = (f'<p>补充说明：测试</p><p><br></p><p>客户专业要求：</p><p>如图 A &amp; B</p>'
+            f'<img data-mail-image-id="{images[1].id}"><p>客户特殊要求：保持格式</p>'
+            f'<img data-mail-image-id="{images[0].id}"><p>结束</p>')
+    mail = BusinessMail(id=uuid4(), source_kind='project_manual', project_type='translation',
+                        translation_project_id=root.id, subject=subject, body=body, body_html=html,
+                        status='sent', idempotency_key=str(uuid4()), created_by=actor.id)
+    db.add(mail)
+    db.flush()
+    inline.bind_images(db, images[1:], 'business_mail', mail.id)
+    intent = service.TranslationMailChatIntent(mail_id=mail.id, audience=[])
+    db.add(intent)
+    db.commit()
+    service.complete_mail_intent(db, mail, actor)
+    assert '未绑定' in intent.error
+    assert not db.query(DiscussionMessage).count() and not db.query(shots.Image).count()
+    inline.bind_images(db, images[:1], 'business_mail', mail.id)
+    db.commit()
+    service.complete_mail_intent(db, mail, actor)
+    assert not intent.error
+    service.complete_mail_intent(db, mail, actor)
+    message = db.query(DiscussionMessage).one()
+    assert db.query(shots.Image).count() == 2
+    first, second = list(shots.INLINE_SCREENSHOT_RE.finditer(message.content))
+    assert message.content.index('如图 A & B') < first.start() < message.content.index('客户特殊要求') < second.start() < message.content.index('结束')
+    for match, image in zip((first, second), reversed(images)):
+        uid, = shots.valid_references(match.group())
+        shot = db.get(shots.Image, uid)
+        assert shot.retention_kind == 'chat'
+        assert db.get(shots.Blob, shot.blob_sha256).content == inline.inline_image_path(image.storage_name).read_bytes()
+        shots.check_chat_reference(db, staff[0], uid, message.id, 'discussion')
+        with pytest.raises(HTTPException) as denied:
+            shots.check_chat_reference(db, SimpleNamespace(id=uuid4(), is_active=True), uid, message.id, 'discussion')
+        assert denied.value.status_code == 404
+        with pytest.raises(HTTPException):
+            shots.check_chat_reference(db, staff[0], uuid4(), message.id, 'discussion')
+    assert mail.body == body and mail.body_html == html
+
+
 def test_multiselect_services_are_in_mail_preview_and_project_chat(chat_case):
     from business_mail_service import build_preview
     from discussion_chat_models import DiscussionMessage

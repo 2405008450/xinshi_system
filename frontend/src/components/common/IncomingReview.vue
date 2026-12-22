@@ -1408,11 +1408,12 @@ async function save(row,action){
    }else if(manual&&amountOnly.value){
      await ElMessageBox.confirm(
        ['对方户名 '+(row.payer||data.payer),'入账客户 '+unit.clientName,unit.label,unit.period,'全款 CNY '+displayMoney(unit,unit.amount),'请核实该笔进账确实属于该客户。'].join(' · '),
-       amountWarning,{type:'warning',confirmButtonText:'核实无误，确认入账',cancelButtonText:'取消',confirmButtonClass:'el-button--danger'})
+       amountWarning,{modalClass:'incoming-review-confirm',type:'warning',confirmButtonText:'核实无误，确认入账',cancelButtonText:'取消',confirmButtonClass:'el-button--danger'})
      if(selected.value!==unit||active.value!==row||!amountOnly.value)return
      Object.assign(data,{confirm_amount_only:true,amount_client_id:unit.client,stage:'full'})
    }else{
-     await ElMessageBox.confirm([row.payer||data.payer||'原表第 '+row.line+' 行',row.amount||data.amount?(data.currency||currency(row))+' '+(row.amount||data.amount):'',verifyName?'请人工核实匹配客户：'+data.match_name:'',text].filter(Boolean).join(' · '),verifyName?'户名不同，请核实后登记':'确认核对结果')
+     await ElMessageBox.confirm([row.payer||data.payer||'原表第 '+row.line+' 行',row.amount||data.amount?(data.currency||currency(row))+' '+(row.amount||data.amount):'',verifyName?'请人工核实匹配客户：'+data.match_name:'',text].filter(Boolean).join(' · '),
+       verifyName?'户名不同，请核实后登记':'确认核对结果',{modalClass:'incoming-review-confirm'})
    }
  }catch{return}
  if(manual&&(active.value!==row||selected.value!==unit))return
@@ -1468,6 +1469,8 @@ async function removeBatch(row){
 .receivable-hints{padding:12px;border:1px solid var(--el-border-color-light);border-radius:6px;margin:10px 0;overflow-wrap:anywhere}
 .receivable-list{max-height:min(280px,32vh);overflow:auto}
 .receivable-list p{padding:8px 0;border-bottom:1px solid var(--el-border-color-lighter);margin:0}
+/* 会话通知的嵌套窗口从 10000 起排层，独立挂载的 MessageBox 默认沿用应用层级。 */
+:global(.el-overlay.incoming-review-confirm){z-index:100020!important}
 .delivery{color:#27634c;white-space:pre-wrap;overflow-wrap:anywhere;margin-bottom:5px}
 .entry-history summary{cursor:pointer;color:var(--el-color-primary)}
 .duplicate-history{margin-block:8px;max-height:min(320px,38vh);overflow:auto}

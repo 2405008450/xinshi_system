@@ -1,5 +1,6 @@
 """笔译项目发送到按业务日期归档的全员会话；独立幂等发送记录。"""
 import re
+from html.parser import HTMLParser
 from chat_catalog_read import catalog_cached
 from datetime import date
 from types import SimpleNamespace
@@ -249,6 +250,58 @@ def _chat_snapshot_html(original, body, body_html):
     return plain_text_to_html(body)
 
 
+class _MailImagePositions(HTMLParser):
+    """邮件编辑器的纯文本和 HTML 段落换行不同，按非空白字符定位图片。"""
+    def __init__(self):
+        super().__init__()
+        self.parts = []
+        self.length = 0
+        self.images = []
+
+    def handle_data(self, data):
+        text = ''.join(data.split())
+        self.parts.append(text)
+        self.length += len(text)
+
+    def handle_starttag(self, tag, attrs):
+        if tag == 'img':
+            self.images.append((self.length, UUID(dict(attrs)['data-mail-image-id'])))
+
+
+def _mail_chat_body(db, mail, actor):
+    from editor_screenshot_service import save_image
+    from mail_inline_image_service import bound_images, inline_image_path
+
+    parser = _MailImagePositions()
+    parser.feed(mail.body_html)
+    parser.close()
+    images = {item.id: item for item in bound_images(db, 'business_mail', mail.id)}
+    body = mail.body
+    positions = [i + 1 for i, char in enumerate(body) if not char.isspace()]
+    plain = ''.join(body.split())
+    rich = ''.join(parser.parts)
+    result, cursor = [], 0
+    for offset, image_id in parser.images:
+        image = images.get(image_id)
+        if not image or not image.content_type.startswith('image/'):
+            raise ValueError('群聊截图未绑定到该邮件')
+        try:
+            data = inline_image_path(image.storage_name).read_bytes()
+        except OSError as exc:
+            raise ValueError('群聊截图读取失败，请检查邮件正文图片') from exc
+        shot = save_image(db, actor.id, data, image.content_type, retention='chat', commit=False)
+        # 编辑后的两版正文可能不同。找不到可靠位置时在末尾保留图片和完整文字。
+        if plain.startswith(rich[:offset]):
+            index = positions[offset - 1] if offset else 0
+        else:
+            index = len(body)
+        result.extend((body[cursor:index], '\n![截图](' + shot['reference'] + ')'))
+        if index < len(body) and body[index] != '\n':
+            result.append('\n')
+        cursor = index
+    return ''.join(result) + body[cursor:]
+
+
 def send(db,actor,project_id,request_key,extra=(),mail_id=None):
     require_ready(db)
     project=db.query(TranslationProject).filter_by(id=project_id).with_for_update().first()
@@ -291,6 +344,11 @@ def send(db,actor,project_id,request_key,extra=(),mail_id=None):
     updated = with_amounts(body,fields,prepend=True)
     body_html = _chat_snapshot_html(body,updated,body_html)
     body = updated
+    chat_body = body
+    if mail_id and '<img' in (mail.body_html or ''):
+        # 使用实际发送的邮件，避免重新读取已被修改的项目字段。快照保留邮件格式。
+        chat_body = complete_chat_body(db, 'translation', project, _mail_chat_body(db, mail, actor))
+        chat_body = with_amounts(chat_body,fields,prepend=True)
     subject = re.sub(r'[，,]\s*[0-9]+批\s*\Z', '', subject)
     config,_=settings(db);at=business_now();day=at.date()
     targets,warnings=recipients(db,config,at,extra)
@@ -320,7 +378,7 @@ def send(db,actor,project_id,request_key,extra=(),mail_id=None):
         if str(person.id) in participant_ids and person.id not in existing:db.add(DiscussionMember(room_id=room.room_id,user_id=person.id,last_read_id=0,pinned=False,starred=False))
     db.flush()
     from automatic_project_notice import mark_automatic
-    content=mark_automatic(subject+'\n\n'+body)
+    content=mark_automatic(subject+'\n\n'+chat_body)
     # 讨论消息存 Text，完整保存正文，不截断；每次有独立 UUID 幂等键。
     message=DiscussionMessage(room_id=room.room_id,sender_id=actor.id,sender_name=actor.full_name or actor.username,client_message_id=request_key,content=content)
     db.add(message);db.flush()

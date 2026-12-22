@@ -247,7 +247,7 @@ def test_mixed_review_assignment(context, monkeypatch):
     assert work.dispatch_pending(db,boss)['updated']==0
 
 
-@pytest.mark.parametrize('mode', ['confirm', 'adjust', 'round', 'ambiguous'])
+@pytest.mark.parametrize('mode', ['confirm', 'manual_same', 'adjust', 'round', 'ambiguous'])
 def test_personal_registration_delivery_and_review(context, monkeypatch, mode):
     import icbc_matching as bank
     from tests.test_icbc_matching import registered
@@ -265,6 +265,10 @@ def test_personal_registration_delivery_and_review(context, monkeypatch, mode):
     amount = '300.00' if rounded else '240.00'
     plans = [registered('first', amount=amount), registered('second', amount='245.00'),
              registered('other', amount=amount if mode=='ambiguous' else '101.00')]
+    account = bank.ACCOUNT
+    if mode == 'manual_same':
+        account = bank.WECHAT
+        plans = [registered('first', amount=amount, method='LULU微信', stage='full', stage_label='全款')]
     for i, plan in enumerate(plans):
         client = clients[int(i==2)]
         plan['unit'].update(client=str(client.id), clientName=client.client_name, key='translation:'+str(i))
@@ -272,12 +276,12 @@ def test_personal_registration_delivery_and_review(context, monkeypatch, mode):
     monkeypatch.setattr(bank,'payment_plans',lambda *a:plans)
     db.commit()
     image = uuid4()
-    row = dict(image=str(image), line=3, account=bank.ACCOUNT, amount=amount,
+    row = dict(image=str(image), line=3, account=account, amount=amount,
                icbc_detail_amount=amount, icbc_transaction_amount=amount,
                fingerprint='demo', at='2026-11-23T09:30:01+08:00', currency='CNY',
                payer='' if rounded else clients[1].client_name)
     row.update(bank.resolve_personal(db,boss,row,[],{}))
-    receipt = Receipt(account=bank.ACCOUNT, content='test', created_by=boss.id, results={payments.KEY:[row]})
+    receipt = Receipt(account=account, content='test', created_by=boss.id, results={payments.KEY:[row]})
     db.add(receipt)
     work.commit_image(db,receipt,image,actor=boss)
     assert not work.inbox(db,other)['items']
@@ -293,6 +297,13 @@ def test_personal_registration_delivery_and_review(context, monkeypatch, mode):
     auth = 'demo', manager.id, db, manager
     if mode == 'confirm':
         work.confirm_link(*args,Review(match_note='已核对原付款'),*auth)
+    elif mode == 'manual_same':
+        option, = work.match(*args,Review(action='options', include_paid=True),*auth)['options']
+        assert option['registration']['payment_id'] == item['registered_link']['payment_id']
+        note = f'![截图](screenshot://{uuid4()}#{"a"*64})'
+        work.match(*args,Review(action='manual', registration_only=True, choice=option['key'],
+                                signature=option['signature'], match_note=note),*auth)
+        assert work.inbox(db,manager)['matched'][0]['match_note'] == note
     else:
         choices = work.match(*args,Review(action='options'),*auth)['options']
         assert {o['key'] for o in choices} == {'translation:0','translation:1'}
@@ -300,7 +311,7 @@ def test_personal_registration_delivery_and_review(context, monkeypatch, mode):
         work.match(*args,Review(action='manual',choice=option['key'],signature=option['signature'],
                                match_note='核对原登记'),*auth)
     result, = work.inbox(db,manager)['matched']
-    assert result['registration_review'] == {'round':'','confirm':'已确认原关联','adjust':'已调整匹配'}[mode]
+    assert result['registration_review'] == {'round':'','confirm':'已确认原关联','manual_same':'已确认原关联','adjust':'已调整匹配'}[mode]
     assert result['reviewer'] == manager.full_name
     assert not work.inbox(db,manager)['items']
     assert receipt.results[payments.KEY][0]['registered_link']['payment_id'] == plans[int(mode=='adjust')]['payment_id']

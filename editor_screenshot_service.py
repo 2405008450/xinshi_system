@@ -115,7 +115,7 @@ def grant(db,user_id,ids):
     db.add(row);db.commit();return str(row.id),int(api_time(row.expires_at).timestamp())
 
 
-def save_image(db,user_id,content,content_type,retention='business'):
+def save_image(db,user_id,content,content_type,retention='business', *, commit=True):
     require_ready(db)
     if retention not in {'business','chat'}:raise ValueError('截图保留类型无效')
     if retention == 'chat':
@@ -124,7 +124,7 @@ def save_image(db,user_id,content,content_type,retention='business'):
     else:
         from mail_inline_image_service import normalize_uploaded_image
         data,mime,*_=normalize_uploaded_image(content,content_type)
-    return _save_attachment(db, user_id, data, mime, retention)
+    return _save_attachment(db, user_id, data, mime, retention, commit=commit)
 
 
 def save_invoice_file(db, user_id, content, extension):
@@ -157,12 +157,15 @@ def store_blob(db, data, mime):
     return digest
 
 
-def _save_attachment(db, user_id, data, mime, retention):
+def _save_attachment(db, user_id, data, mime, retention, *, commit=True):
     digest = store_blob(db, data, mime)
     created = now()
     row = Image(id=uuid4(), blob_sha256=digest, uploaded_by=user_id, retention_kind=retention,
                 created_at=created, expires_at=created + CHAT_RETENTION if retention == 'chat' else None)
-    db.add(row);db.commit();return {'id':str(row.id),'reference':signed_reference(row.id),'size':len(data),'contentType':mime}
+    db.add(row)
+    if commit:
+        db.commit()
+    return {'id':str(row.id),'reference':signed_reference(row.id),'size':len(data),'contentType':mime}
 
 
 def check_chat_reference(db,user,image_id,message_id,kind=None):
