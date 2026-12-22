@@ -85,7 +85,7 @@ let timer,controller,sequence=0
 watch(keyword,value=>{clearTimeout(timer);if(!value.trim())query.value='';else timer=setTimeout(()=>{query.value=value},400)})
 watch([query,showAll],()=>{page.value=1})
 watch(()=>props.modelValue,value=>{if(value){syncCurrentUser();showAll.value=false;page.value=1;load()}else{sequence++;controller?.abort()}},{immediate:true})
-async function load(){syncCurrentUser();controller?.abort();controller=new AbortController();const current=++sequence;loading.value=true;error.value='';try{const data=await getDevelopmentTasks(controller.signal);if(current===sequence)rows.value=data.items||[]}catch(err){if(current===sequence&&!controller.signal.aborted)error.value=err.detail||'技术任务加载失败，请检查技术开发权限或重试'}finally{if(current===sequence)loading.value=false}}
+async function load(){syncCurrentUser();controller?.abort();controller=new AbortController();const current=++sequence;loading.value=true;error.value='';try{const data=await getDevelopmentTasks(controller.signal);if(current===sequence)rows.value=[...(data.items||[])].reverse()}catch(err){if(current===sequence&&!controller.signal.aborted)error.value=err.detail||'技术任务加载失败，请检查技术开发权限或重试'}finally{if(current===sequence)loading.value=false}}
 function select(row){emit('selected',row);visible.value=false}
 function created(row){creator.value=false;if(row?.id)select(row);else load()}
 onBeforeUnmount(()=>{clearTimeout(timer);sequence++;controller?.abort()})

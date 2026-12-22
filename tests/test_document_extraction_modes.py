@@ -10,6 +10,37 @@ from pptx import Presentation
 import document_word_count_worker as worker
 
 
+def test_failed_ocr_preserves_verified_counts_and_reason(tmp_path):
+    import pymupdf
+    import document_word_count_jobs as jobs
+    scan, blank, broken = [tmp_path / name for name in ('scan.pdf', 'blank.pdf', 'broken.pdf')]
+    with pymupdf.open() as doc:
+        doc.new_page()
+        doc.save(blank)
+        image = pymupdf.Pixmap(pymupdf.csRGB, (0, 0, 10, 10), False)
+        image.clear_with(100)
+        doc[0].insert_image(doc[0].rect, pixmap=image)
+        for _ in range(30):
+            doc.new_page()
+        doc.save(scan)
+    broken.write_bytes(b'not a pdf')
+    identity = jobs.submit('partial-qa', [(p.name, p) for p in (scan, blank, broken)])
+    for _ in range(200):
+        result = jobs.status('partial-qa', identity)
+        if result['status'] == 'completed':
+            break
+        time.sleep(.1)
+    assert result['status'] == 'completed'
+    files = {f['name']: f for f in result['files']}
+    assert '30' in files[scan.name]['message']
+    for path, pages in [(scan, 31), (blank, 1)]:
+        row = files[path.name]
+        assert row['metadata_only'] and row['words'] is None
+        assert row['documents'] == 1 and row['pages'] == pages
+    assert files[broken.name]['documents'] is None
+    assert result['documents'] == 2 and result['counted_files'] == 0
+
+
 def test_pages_only_pdf_never_runs_text_or_ocr(tmp_path, monkeypatch):
     from pypdf import PdfWriter
     path=tmp_path/'scan.pdf'

@@ -93,7 +93,7 @@
         </div>
       </template>
       <div v-else-if="result.recount && !pendingAction" class="counter-apply">
-        <el-button type="primary" :disabled="!!result.failed_files || !result.counted_files || (hasOcr && !ocrConfirmed)"
+        <el-button type="primary" :disabled="(!result.warning && (!!result.failed_files || !result.counted_files)) || (hasOcr && !ocrConfirmed)"
           @click="requestApply('replace')">确认覆盖我司工作量</el-button>
         <small>仅覆盖本次取得的统计项，保留其他数值。也可在下方单独回填。</small>
       </div>
@@ -104,7 +104,9 @@
           <el-option label="我司统计" value="company" />
         </el-select>
         <select v-model="metric" aria-label="统计结果回填口径" class="counter-metric-select"><option v-for="item in metrics" :key="item.key" :value="item.key">{{ item.label }}</option></select>
-        <el-button :disabled="!canApply" @click="apply">回填统计结果</el-button><small v-if="result.failed_files">存在未成功统计的文件，请处理后重新统计，避免回填不完整总量。</small>
+        <el-button :disabled="!canApply" @click="apply">回填统计结果</el-button>
+        <small v-if="result.warning" role="alert">{{ result.warning }}</small>
+        <small v-else-if="result.failed_files">存在未成功统计的文件，请处理后重新统计，避免回填不完整总量。</small>
         <small v-else-if="metric === 'pages' && result.pages == null">部分文件无法取得页数，可选择“份数”回填，页数请手动核对。</small>
       </div>
       <div v-if="replacing" class="counter-apply"><el-alert title="该字段已有统计。确认后只替换所选字段，其他统计保留。回填后仍需保存。" type="warning" :closable="false" /><el-button @click="replacing=false">取消替换</el-button><el-button type="primary" @click="requestApply('metric')">确认替换统计</el-button></div>
@@ -119,7 +121,7 @@ import {workloadTotals} from '@/utils/translationFileCounts'
 import {localWorkloadSource, matchingWorkloadPath, sameWorkloadPath, sharedWorkloadSource, workloadPath} from '@/utils/workloadSourcePath'
 import {extractedCertificate, identitySplit} from '@/utils/translationCertificate'
 import IdentitySplitNotice from './IdentitySplitNotice.vue'
-import {documentCountOptions, extractedDocuments} from '@/utils/folderExtraction'
+import {documentCountOptions, extractedDocuments, extractionWarning} from '@/utils/folderExtraction'
 import EmbeddedImageReport from './EmbeddedImageReport.vue'
 import DocumentExtractionOptions from './DocumentExtractionOptions.vue'
 import BankVariantSelect from './BankVariantSelect.vue'
@@ -249,8 +251,8 @@ function replaceWorkload(){
   if(splitCertificate.value && !statisticsOnly.value){
     if(hasOcr.value && !ocrConfirmed.value)return
     fillCertificate(result.value,fileSourceKey(result.value.files[0].name),true)
-  } else if (identitySplit(props.currentCertificate)) emit('clear-split')
-  if(props.certificate && pagesOnly.value && props.currentMatrix?.company?.documents!=null)delete values.documents
+  } else if (!result.value.warning && identitySplit(props.currentCertificate)) emit('clear-split')
+  if(props.certificate && (pagesOnly.value || result.value.warning) && props.currentMatrix?.company?.documents!=null)delete values.documents
   emit('apply',{dimension:'company',values})
   replacing.value=false
   notice.value='已回填我司工作量，请保存。'
@@ -363,6 +365,13 @@ function normalizeCountResult(data) {
   const counted = files.filter(file => file.status === 'counted')
   // 旧服务可能只有成功文件数和文件明细，无法识别的页数等指标保持为空。
   const totals = {...data, files, documents: data.documents ?? data.counted_files ?? counted.length}
+  if (data.status === 'completed' && files.some(file => file.metadata_only) &&
+      files.every(file => file.status === 'counted' || file.metadata_only)) {
+    const values = workloadTotals(files, mode.value)
+    for (const {key} of metrics.value) totals[key] = values[key] ?? null
+    totals.warning = extractionWarning(files)
+    return totals
+  }
   for (const {key} of metrics.value) {
     if (totals[key] == null) {
       totals[key] = counted.length && counted.every(file => Number.isSafeInteger(file[key]))
@@ -392,7 +401,7 @@ async function poll(id, token, sourceKey){
   }
 }
 function formatMetric(value){return Number.isSafeInteger(value) ? value.toLocaleString('zh-CN') : '—'}
-const canApply=computed(()=>result.value?.status==='completed' && result.value.counted_files>0 && result.value.failed_files===0 && (!hasOcr.value || ocrConfirmed.value) && Number.isSafeInteger(result.value[metric.value]) && result.value[metric.value]>=0)
+const canApply=computed(()=>result.value?.status==='completed' && (result.value.warning || (result.value.counted_files>0 && result.value.failed_files===0)) && (!hasOcr.value || ocrConfirmed.value) && Number.isSafeInteger(result.value[metric.value]) && result.value[metric.value]>=0)
 function apply(){
   if(!canApply.value)return
   const current=props.currentMatrix?.[dimension.value] || {}

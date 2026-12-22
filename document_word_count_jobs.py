@@ -571,6 +571,25 @@ def _count_single_file(file_index, name, original_path, target_path, hidden, ext
                 on_worker_end=on_worker_end,
             )
 
+    # 保留正文失败状态和原因。只有已验证的容器才能回填份数，不能按路径猜测。
+    if (extraction_mode == 'full' and row.get('status') in {'needs_ocr', 'failed'}
+            and (cancel_event is None or not cancel_event.is_set())):
+        metadata = None
+        if row['status'] == 'needs_ocr' and 'page_note' in row:
+            metadata = row
+        elif suffix in IMAGE_EXTENSIONS or suffix in {'.pdf', '.docx', '.xlsx', '.pptx'}:
+            probe = _doc_pool.execute(
+                dict(path=str(target_path), extraction_mode='pages_only', allow_ocr=False),
+                timeout=SINGLE_FILE_TIMEOUT, cancel_event=cancel_event,
+                on_worker_start=on_worker_start, on_worker_end=on_worker_end,
+            )
+            if probe.get('status') == 'counted':
+                metadata = probe
+        if metadata is not None:
+            row.update(metadata_only=True, documents=1, words=None,
+                       pages=metadata.get('pages'), page_note=metadata.get('page_note'),
+                       page_unit=metadata.get('page_unit'))
+
     if use_cache and row.get('status') == 'counted':
         _cache_put(cache_key, row)
     row['name'] = name
@@ -689,7 +708,8 @@ def status(owner, identity):
     good = []
     for index, row in enumerate(result['files']):
         counted = row['status'] == 'counted'
-        row['documents'] = (row.get('certificate') or {}).get('documents', 1) if counted else None
+        if not row.get('metadata_only'):
+            row['documents'] = (row.get('certificate') or {}).get('documents', 1) if counted else None
         if counted:
             good.append(row)
             # 只在返回时生成本次任务引用，不能把任务号写入文件缓存或带到下一次提取。
@@ -705,6 +725,6 @@ def status(owner, identity):
         # 旧任务缺少某项时不能将未知值当作零回填。
         result[field] = sum(r[field] for r in good) if all(r.get(field) is not None for r in good) else None
     result['counted_files'] = len(good)
-    result['documents'] = sum(row['documents'] for row in good)
+    result['documents'] = sum(row['documents'] or 0 for row in result['files'])
     result['failed_files'] = sum(r['status'] != 'counted' for r in result['files'])
     return result

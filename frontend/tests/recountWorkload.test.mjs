@@ -1,4 +1,5 @@
 import {test} from 'node:test'
+import {extractionWarning} from '../src/utils/folderExtraction.js'
 import assert from 'node:assert/strict'
 import {countFileBatches, workloadTotals, recallOrders, hasRecountExtension, recountParentNumbers} from '../src/utils/translationFileCounts.js'
 import {certificateChange,extractedCertificate,projectCertificate} from '../src/utils/translationCertificate.js'
@@ -11,6 +12,18 @@ test('目录重算累加所有成功文件，页数不完整时保留旧页数�
   assert.throws(()=>workloadTotals([]))
   assert.throws(()=>workloadTotals([...files,{status:'failed'}]))
   assert.deepEqual([...countFileBatches(Array(101).fill({size:1}))].map(batch=>batch.length),[50,50,1])
+})
+
+test('识别失败时只回填核实的份数和页数，目录不回填部分字数',()=>{
+  const scan={name:'scan.pdf',status:'failed',metadata_only:true,pages:55,message:'单文件 OCR 最多 30 页'}
+  const text={name:'text.pdf',status:'counted',pages:4,words:1114,foreign_words:1234}
+  assert.deepEqual(workloadTotals([scan],'full'),{documents:1,pages:55})
+  for(const files of [[scan,text],[text,scan]]) {
+    assert.deepEqual(workloadTotals(files,'full'),{documents:2,pages:59})
+    assert.match(extractionWarning(files),/scan.pdf.*30 页.*保留原字数/)
+  }
+  assert.deepEqual(workloadTotals([{...scan,pages:null},text],'full'),{documents:2})
+  assert.throws(()=>workloadTotals([scan,{status:'failed',message:'文件损坏'}],'full'),/文件损坏/)
 })
 
 test('目录展开按订单层级去重，不修改原编号和名称',()=>{

@@ -38,7 +38,7 @@ export function* countFileBatches(files) {
 // 一个订单对应整个目录时，只有所有文件都成功取得的指标才能覆盖旧合计。
 export function workloadTotals(files, mode) {
   if (!files.length) throw Error('未找到可统计的文件')
-  const failed = files.filter(file => file?.status !== 'counted')
+  const failed = files.filter(file => file?.status !== 'counted' && !file?.metadata_only)
   if (failed.length) throw Error(failed.length+' 个文件统计失败，保留原工作量。'+(failed[0]?.message || ''))
   const values = files.map(file => folderExtractionValues(file, mode))
   const totals = {}

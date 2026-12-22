@@ -27,9 +27,11 @@
       <el-table-column label="提取结果" min-width="185">
         <template #default="{row}">
           <span :class="{problem:row.error}">{{ row.blocked || row.error || (row.values && !row.saved ? hasChanges(row) ? '待核对' : '无变化' : row.status || '待提取') }}</span>
+          <div v-if="row.warning" class="problem" role="alert">{{ row.warning }}</div>
           <div v-if="row.categoryOnly" class="problem">未取得完整统计，保留原工作量，仅核对分类</div>
           <details v-if="row.results?.length" :open="row.results.length===1"><summary>{{ row.results.length }} 个文件</summary>
             <div v-for="(file,index) in row.results" :key="index">{{ file.name }} · 字数 {{ file.words ?? '—' }} · 页数 {{ file.pages ?? '—' }}
+              <div v-if="row.results.length>1 && file.status!=='counted'" class="problem">{{ file.message || '提取失败' }}</div>
               <span v-if="certificate && row.results.length>1 && file.certificate"> · {{ file.certificate.category }}
                 <CertificateReviewNotice v-if="!row.recognized || row.proposed?.review"
                   :certificate="extractedCertificate([file]) || file.certificate" />
@@ -92,7 +94,7 @@ import { notifyOrderCertificateSaved } from '@/utils/orderCertificateSync'
 import CertificateField from '@/components/common/CertificateField.vue'
 import CertificateReviewNotice from '@/components/common/CertificateReviewNotice.vue'
 import BankVariantSelect from '@/components/common/BankVariantSelect.vue'
-import { documentCountOptions, folderCountableFile, folderExtractionMetrics } from '@/utils/folderExtraction'
+import { documentCountOptions, extractionWarning, folderCountableFile, folderExtractionMetrics } from '@/utils/folderExtraction'
 import { normalizeWordCountMatrix } from '@/utils/wordCountMatrix'
 import DocumentExtractionOptions from '@/components/common/DocumentExtractionOptions.vue'
 import EmbeddedImageReport from '@/components/common/EmbeddedImageReport.vue'
@@ -130,7 +132,7 @@ function resetPreview(){
   for(const row of available.value) {
     const original=certificateSelection(row.certificate)
     if(original?.category==='银行流水' && row.proposed?.category==='银行流水')original.variant=row.proposed.variant
-    Object.assign(row,{status:'',error:'',values:null,results:null,ocr:'',proposed:original,recognized:false,categoryOnly:false})
+    Object.assign(row,{status:'',error:'',warning:'',values:null,results:null,ocr:'',proposed:original,recognized:false,categoryOnly:false})
   }
   notice.value='';progress.value=''
 }
@@ -255,8 +257,9 @@ async function extract(){
           if(extra.length)notice.value=extra.length+' 个文件仅计入目录合计，未新增订单：'+extra.slice(0,5).join('、')
         }
         const classified=settings.certificate && extractedCertificate(row.results,row.proposed)
-        row.categoryOnly=!!classified && row.results.some(file=>file.status==='needs_ocr')
+        row.categoryOnly=!!classified && row.results.some(file=>file.status==='needs_ocr' && !file.metadata_only)
         const values=row.categoryOnly ? {} : workloadTotals(row.results,mode.value)
+        row.warning=extractionWarning(row.results)
         if(signal.aborted)break
         const current=await getWordCountMatrix(row.type,row.id)
         if(signal.aborted)break
@@ -266,7 +269,7 @@ async function extract(){
         row.values=values
         row.recognized=!!classified
         if(classified)row.proposed=classified
-        if(mode.value==='pages_only' && certificate.value && row.before.documents!=null)delete row.values.documents
+        if((mode.value==='pages_only' || row.warning) && certificate.value && row.before.documents!=null)delete row.values.documents
         row.ocr=row.results.map(file=>file.ocr_text).filter(Boolean).join('\n')
         row.status=''
       }catch(error){row.error=signal.aborted?'已停止':getLocalizedErrorMessage(error,error.message || '提取失败')}

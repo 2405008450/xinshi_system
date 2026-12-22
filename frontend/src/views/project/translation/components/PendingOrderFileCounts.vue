@@ -235,13 +235,14 @@ async function start(refresh = props.recount) {
             ? extractedCertificate([statistics],previousTypes.get(item.fullPath)) : null
           const values = folderExtractionValues(statistics, props.extractionMode)
           const available = Object.keys(values).length
-          if (available && (!refresh || statistics?.status === 'counted')) {
+          if (available && (!refresh || statistics?.status === 'counted' || statistics?.metadata_only)) {
             const { id, orderNo, path, fullPath } = item
             const complete = available === metrics.value.length
             output.set(id, { id, orderNo, path, fullPath, values,
               certificate: props.certificate ? classification || withoutIdentitySplit(previousTypes.get(fullPath)) : undefined,
               images: statistics?.embedded_images,
-              status: complete ? 'counted' : 'partial', message: [complete ? '完成' : '部分口径无法统计', statistics?.page_note].filter(Boolean).join('；') })
+              status: complete ? 'counted' : 'partial', message: [complete ? '完成' : '部分口径无法统计',
+                !complete && statistics?.message, statistics?.page_note].filter(Boolean).join('；') })
           } else {
             fail(item, statistics?.message || '没有收到有效统计结果', statistics?.embedded_images)
             if(classification)Object.assign(output.get(item.id),{certificate:classification,classified:true})

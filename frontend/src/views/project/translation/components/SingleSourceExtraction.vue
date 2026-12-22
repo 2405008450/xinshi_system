@@ -35,7 +35,7 @@ import { recountFiles, inspectSingleSharedSource, uploadDocumentCount, waitForDo
 import { getLocalizedErrorMessage, getRawErrorDetail } from '@/utils/errorMessages'
 import { normalizeFolderRootInput } from '@/utils/translationFolderPaths'
 import { translationFileExtension, translationFileNameError } from '@/utils/translationFileName'
-import { documentCountOptions, folderCountableFile, folderExtractionValues, folderExtractionMetrics } from '@/utils/folderExtraction'
+import { documentCountOptions, extractionWarning, folderCountableFile, folderExtractionValues, folderExtractionMetrics } from '@/utils/folderExtraction'
 
 const props = defineProps({
   path: { type: String, default: '' },
@@ -201,17 +201,19 @@ async function recount(){
     const files=await recountFiles(path,local,signal,requestOptions.value)
     if(signal.aborted)return
     const classification=applyClassification(files)
-    if (classification && files[0].status === 'needs_ocr') {
+    if (classification && files[0].status === 'needs_ocr' && !files[0].metadata_only) {
       publish('已识别文件类型二级为' + classification.category + '。未取得字数，保留原工作量。')
       return
     }
     const values=workloadTotals(files,props.extractionMode)
-    if(pagesOnly.value && props.certificate && props.companyCounts?.documents!=null)delete values.documents
+    const warning=extractionWarning(files)
+    if((pagesOnly.value || warning) && props.certificate && props.companyCounts?.documents!=null)delete values.documents
     if(!props.canApplyCounts(values))throw Error('现有统计使用其他计量单位，请先调整')
     lastAutoCounts={}
     result.value=values
     imageReport.value=files.length===1 ? files[0].embedded_images : null
     emit('counts',values)
+    if(warning)return publish(warning)
     publish('已重新统计 '+files.length+' 个文件。'+(classification ? '已识别文件类型二级为'+classification.category+'。' : ''),'success')
   }catch(error){
     if(!signal.aborted && error.name!=='AbortError')publish(getLocalizedErrorMessage(error,error.message || '重新统计失败'),'error')
@@ -280,11 +282,11 @@ async function run(readSource) {
       const files = await waitForDocumentCount(jobId, signal)
       if (signal.aborted) return
       const [file] = files
-      needsOcr = file?.status === 'needs_ocr'
+      needsOcr = file?.status === 'needs_ocr' || file?.metadata_only
       imageReport.value = file?.embedded_images
       applyClassification(files, name)
       values = folderExtractionValues(file, props.extractionMode)
-      message = file?.message || file?.page_note
+      message = extractionWarning(files) || file?.message || file?.page_note
     }
     if (signal.aborted) return
     if (!Object.keys(values).length) {
@@ -294,7 +296,7 @@ async function run(readSource) {
     result.value = values
     const patch = { ...values }
     const existingDocuments = props.companyCounts?.documents
-    const keepDocuments = (!props.certificate || pagesOnly.value) && values.documents != null && existingDocuments != null && existingDocuments !== ''
+    const keepDocuments = (!props.certificate || pagesOnly.value || needsOcr) && values.documents != null && existingDocuments != null && existingDocuments !== ''
     if (keepDocuments) delete patch.documents
     const apply = props.canApplyCounts(patch)
     if (apply) {

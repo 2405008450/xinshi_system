@@ -18,7 +18,16 @@ export function folderExtractionMetrics(mode) {
 
 // 提取结果以实际文件为单位。即使无法取得页数，一个成功文件仍算一份。
 export function extractedDocuments(file) {
+  if (file?.metadata_only) return 1
   return file?.status === 'counted' ? file.certificate?.documents ?? 1 : null
+}
+
+export function extractionWarning(files) {
+  const incomplete = files.filter(file => file.metadata_only)
+  if (!incomplete.length) return ''
+  const first = incomplete[0]
+  const prefix = files.length > 1 ? `${incomplete.length} 个文件字数识别失败，${first.name}：` : '字数识别失败：'
+  return prefix + (first.message || '未识别到文字') + '。保留原字数，仅回填可核实的份数和页数。'
 }
 export function documentCountOptions(mode = 'full', options = {}, certificate = false) {
   return {
