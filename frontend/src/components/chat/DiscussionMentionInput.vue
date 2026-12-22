@@ -14,7 +14,8 @@
     <div v-if="open" class="discussion-mention-menu" role="listbox" aria-label="选择讨论提及人员" @mousedown.prevent>
       <p>@所有人仅提醒当前会话成员</p>
       <template v-for="(person,index) in candidates" :key="person.id">
-        <div v-if="!index || (person.mentionSection || !!person.outside) !== (candidates[index-1].mentionSection || !!candidates[index-1].outside)" class="discussion-mention-section" :class="{'is-outside':person.outside}">{{ person.mentionSection || (person.outside ? '群外人员 · 发送后邀请入群' : '本群成员') }}</div>
+        <DepartmentMentionToggle v-if="index === departmentIndex" :expanded="departmentsExpanded" @toggle="toggleDepartments" />
+        <div v-if="index !== departmentIndex && (!index || (person.mentionSection || !!person.outside) !== (candidates[index-1].mentionSection || !!candidates[index-1].outside))" class="discussion-mention-section" :class="{'is-outside':person.outside}">{{ person.mentionSection || (person.outside ? '群外人员 · 发送后邀请入群' : '本群成员') }}</div>
         <button type="button" role="option" :aria-selected="index===selected" :class="{'is-active':index===selected}" @mouseenter="selected=index" @click="choose(person)">
           <span class="discussion-mention-name">{{ person.name }}<small v-if="person.outside">发送后邀请入群</small></span>
           <small v-if="person.departmentGroup">本会话 {{person.count}} 人</small><small v-if="person.all">当前会话所有人</small>
@@ -28,6 +29,8 @@
   </div>
 </template>
 <script setup>
+import { useDepartmentMentions } from '@/composables/useDepartmentMentions'
+import DepartmentMentionToggle from '@/components/chat/DepartmentMentionToggle.vue'
 import {computed,nextTick,ref,watch} from 'vue'
 import { Picture, Paperclip } from '@element-plus/icons-vue'
 import api from '@/api'
@@ -67,7 +70,8 @@ watch(open, value=>{if(!value)showExternal.value=false})
 const current=localStorage.getItem('user_id')||''
 let trigger=-1
 const managerGroup = {id:'__managers__',name:'所有项目经理+客户经理',managerGroup:true}
-const candidates=computed(()=>[...(managerGroup.name.includes(query.value) ? [managerGroup] : []), ...mentionAudience(props.users.filter(person=>!person.outside),props.users.filter(person=>person.outside),{query:query.value,expanded:showExternal.value,currentUserId:current})])
+const allCandidates=computed(()=>[...(managerGroup.name.includes(query.value) ? [managerGroup] : []), ...mentionAudience(props.users.filter(person=>!person.outside),props.users.filter(person=>person.outside),{query:query.value,expanded:showExternal.value,currentUserId:current})])
+const { visible: candidates, expanded: departmentsExpanded, toggleIndex: departmentIndex, toggle: toggleDepartments } = useDepartmentMentions(allCandidates, open, query, selected)
 const {statuses:presence,workStatuses,loading:presenceLoading}=useDesktopPresence(computed(()=>candidates.value.filter(person=>!person.all&&!person.managerGroup&&!person.departmentGroup).map(person=>person.id)),open)
 watch([()=>props.selectedUsers,()=>props.modelValue],([selectedUsers,value])=>{
   // 文本与外部选人状态同一轮更新；保留本控件刚选中的人员，避免互相覆盖。

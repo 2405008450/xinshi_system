@@ -46,6 +46,12 @@ def test_group_thread_mentions_replies_and_permissions(context,chat_env,monkeypa
     row,=t.threads(room,db,one)
     assert row['payer']==entry['payer'] and row['amount']=='358.00' and row['messages'][0]['mentioned']
     ref=UUID(row['client_id'])
+    review=t.thread_review(room,ref,receipt.id,db,one)
+    assert review['amount']=='358.00' and review['source_line']==4
+    assert review['manager_id']==str(one.id) and review['image']==str(image)
+    assert 'delivery' not in review and 'fingerprint' not in review
+    with pytest.raises(HTTPException):
+        t.thread_review(room,uuid4(),receipt.id,db,one)
     source=t.thread_source(room,ref,receipt.id,db,one)
     assert source['source_line']==4 and source['screenshot']==receipt.content
     assert '原表第 4 行' in row['messages'][0]['text']

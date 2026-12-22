@@ -160,6 +160,8 @@ def edit_entry(db, user, receipt, image, line, *, version, fingerprint, values):
     row.update(updates)
     if core:
         _reset_match(row, receipt.account)
+        row['account'] = receipt.account
+        incoming.save_amount_check(db, user, row, {}, receipt)
     elif not row.get('target'):
         row['manual_input'] = True
     at, actor = now().isoformat(), user.full_name or user.username

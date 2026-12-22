@@ -237,12 +237,13 @@ def set_customer_sent(db, project_id, actor, sent, *, order_id=None, special=Fal
     return {'customer_sent': action}
 
 
-def attach(db,result):
+def attach(db,result,*,details=None):
     ids=[UUID(item['id']) for item in result.get('items',[])]
     states={str(project_id):status for project_id,status in db.query(FinanceRecord.project_id,FinanceRecord.invoice_status).filter(FinanceRecord.project_id.in_(ids))} if ids else {}
     doc_model = documents.TranslationProjectDocuments
-    details = ({str(doc.project_id): document_invoice(doc) for doc in db.query(doc_model).filter(doc_model.project_id.in_(ids))}
-               if ids and documents.ready(db) else {})
+    if details is None:
+        details = ({str(doc.project_id): document_invoice(doc) for doc in db.query(doc_model).filter(doc_model.project_id.in_(ids))}
+                   if ids and documents.ready(db) else {})
     for item in result.get('items',[]):
         pending=[item]
         while pending:

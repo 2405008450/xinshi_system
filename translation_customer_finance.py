@@ -484,6 +484,22 @@ def preload_monthly_tax_projects(db, projects):
     cache.update(grouped)
 
 
+def prime_invoice_tax_modes(db):
+    # 与 latest_monthly_tax_mode 一样按更新时间、订单编号取首项。
+    groups = {tuple(sorted(p.id for p in peers)) for peers in db.info['translation_page_payments'].tax_groups.values()
+              if len(peers) > 1}
+    if not groups or not billing_tax.ready(db):
+        return
+    model = billing_tax.TranslationBillingTaxMode
+    ids = {uid for group in groups for uid in group}
+    rows = db.query(model.order_id, model.mode).filter(model.order_id.in_(ids)).order_by(
+        model.updated_at.desc(), model.order_id)
+    ranks = {uid: (index, mode) for index, (uid, mode) in enumerate(rows)}
+    cache = db.info.setdefault('translation_monthly_tax_modes', {})
+    for group in groups:
+        cache[group] = min((ranks[uid] for uid in group if uid in ranks), default=(0, None))[1]
+
+
 def latest_monthly_tax_mode(db, peers):
     if not billing_tax.ready(db):
         return None
@@ -2359,14 +2375,17 @@ def page(excluded_customers:str='',manager_basis:str=Query('customer',pattern='^
         items=filter_rows([tree(p,summary_only=True,include_version=False)['item'] for p in projects])
         total=projects[0]._page_total if projects else (crud.count_translation_projects(db,**filters) if skip else 0)
         return {'items':[process_row(item) for item in items],'total':total}
+    invoice_list = ledger_view and db.info.get('invoice_list_read', False)
+    if invoice_list:
+        prime_invoice_tax_modes(db)
     if not paginate_children:
         attach_boards(ledger_scope_projects if ledger_view else projects)
-        load_finance_details(db,ledger_scope_projects if ledger_view else projects)
+        load_finance_details(db,ledger_scope_projects if ledger_view else projects,tax_only=invoice_list)
     else:
         load_finance_details(db, projects, tax_only=True, include_billing_tax=summary_needs_billing_tax)
     original_subtotals=[]
     if all_matches:
-        matched=[tree(project,None if ledger_audit or audit_customer_groups else billing_month,summary_only=paginate_children,include_version=False,
+        matched=[tree(project,None if ledger_audit or audit_customer_groups else billing_month,summary_only=paginate_children or invoice_list,include_version=False,
             include_billing_tax_mode=summary_needs_billing_tax)['item'] for project in projects]
         settlement_nodes=list(matched)
         if ledger_view:
@@ -2465,7 +2484,11 @@ def page(excluded_customers:str='',manager_basis:str=Query('customer',pattern='^
             from finance_settlement_ledger import build as build_ledger
             if include_payment_status:attach_payment_status(db,{'items':settlement_nodes},settlement_states=payment_states)
             from translation_project_invoices import attach as attach_ledger_invoices
-            attach_ledger_invoices(db,{'items':settlement_nodes})
+            if invoice_list:
+                attach_ledger_invoices(db,{'items':settlement_nodes},details={
+                    str(p.id):getattr(p,'invoice_data',{}) or {} for p in ledger_scope_projects})
+            else:
+                attach_ledger_invoices(db,{'items':settlement_nodes})
             for node in settlement_nodes:
                 if node['id'] in payment_states:node.setdefault('ledger_payment_source_id',str(payment_states[node['id']][0]))
             units,settlement_summary=build_ledger(db,settlement_nodes,matched,months=billing_months or ([billing_month] if billing_month else None),project_period_months=bool(ledger_audit or audit_customer_groups))

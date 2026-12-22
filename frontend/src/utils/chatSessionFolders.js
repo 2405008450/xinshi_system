@@ -197,7 +197,12 @@ export function createSessionFolderIndex(sessions = [], nodes = []) {
           mMap = new Map()
           mentionByFolder.set(folderId, mMap)
         }
-        mMap.set(session.key, Math.max(mMap.get(session.key) || 0, mentionVal))
+        // 数字和跳转共用同一份会话，保留实际有未读提及的子订单。
+        const previous = mMap.get(session.key)
+        if (!previous || mentionVal > Number(previous.mentionUnread) ||
+            (mentionVal === Number(previous.mentionUnread) && !previous.mentionMessageIds?.length && session.mentionMessageIds?.length)) {
+          mMap.set(session.key, session)
+        }
       }
     }
   }
@@ -209,8 +214,8 @@ export function createSessionFolderIndex(sessions = [], nodes = []) {
   const mentionUnreads = new Map()
   for (const [folderId, mMap] of mentionByFolder.entries()) {
     let sum = 0
-    for (const value of mMap.values()) sum += value
+    for (const session of mMap.values()) sum += Number(session.mentionUnread)
     mentionUnreads.set(folderId, sum)
   }
-  return { counts, mentionUnreads }
+  return { counts, mentionUnreads, mentionByFolder }
 }

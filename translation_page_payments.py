@@ -1,4 +1,5 @@
 """笔译主表一次只读请求内批量复用的付款数据。"""
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from decimal import Decimal
 from functools import wraps
@@ -127,3 +128,19 @@ def translation_page_payments(endpoint):
             db.info.pop('incoming_index', None)
             db.info.pop('icbc_review_index', None)
     return wrapped
+
+
+@contextmanager
+def invoice_page_scope(db):
+    # 限于本次发票列表；后续开票、查账及付款写入仍重新校验。
+    if 'translation_page_payments' in db.info:
+        yield
+        return
+    db.info['translation_page_payments'] = PagePayments()
+    db.info['invoice_list_read'] = True
+    try:
+        yield
+    finally:
+        db.info.pop('translation_page_payments', None)
+        db.info.pop('translation_monthly_tax_preloaded', None)
+        db.info.pop('invoice_list_read', None)

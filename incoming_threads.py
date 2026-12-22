@@ -194,6 +194,42 @@ def start(data:Start,db=Depends(get_db),user=Depends(write)):
     return dict(room=str(room),message=message['id'])
 
 
+@router.get('/{room}/{ref}/review')
+def thread_review(room:UUID,ref:UUID,uid:UUID,db=Depends(get_db),user=Depends(actor)):
+    """只读当前子会话对应的已保存结果，不触发重新核对或发送通知。"""
+    from incoming_assignments import _result_fields, _summary_status, supervisor, authorized_rows
+    from permission_service import get_user_permission_codes
+    finance_room(db,user,room)
+    receipt = db.get(Receipt,uid)
+    results = (receipt.results or {}) if receipt else {}
+    for key,item in (results.get(KEY) or {}).items():
+        if item['room']!=str(room) or item['client_id']!=str(ref) or not root_message(db,room,item):
+            continue
+        entry = next((r for r in results.get(payments.KEY,[]) if thread_key(uid,r)==key),None)
+        if not entry:
+            break
+        row = dict(entry,account=receipt.account,receipt=str(uid))
+        result = dict(_result_fields(row),account=receipt.account,match_status=_summary_status(row),
+                      review_kind=kind(row),source_line=source_line(row),bank=item['bank'])
+        # 群内展示核对结论，只有原有核对权限的成员才能继续查询候选明细。
+        admin = can_manage_hr(db,user)
+        delivery=row.get('delivery') or {}
+        if not admin and str(user.id) in delivery.get('managers',{}):
+            if any(owner==str(user.id) for owner,_,_ in authorized_rows(db,user,[row],include_matched=True)):
+                result['manager_id']=str(user.id)
+        if admin or result.get('manager_id'):
+            result.update(receipt=str(uid),image=row['image'],line=row['line'],comparison_ref=row.get('comparison_ref'))
+            final=delivery.get('final') or {}
+            responsible=result.get('manager_id') and final.get('owner_id')==result['manager_id']
+            if pending(row) and ((admin and supervisor(user)) or responsible) and (
+                    set(get_user_permission_codes(db,user.id)) & {'*','projects:write','finance:write'}):
+                result.update(can_match=True,fingerprint=row.get('fingerprint'),edited_at=row.get('edited_at'),
+                              assignment_token=identity(row),status=kind(row),manager=user.full_name or user.username,
+                              assigned_client=delivery.get('client_name'))
+        return result
+    raise HTTPException(404,'该流水已变更或子会话已撤回，无法查看核对结果')
+
+
 @router.get('/{room}/{ref}/source')
 def thread_source(room:UUID,ref:UUID,uid:UUID,db=Depends(get_db),user=Depends(actor)):
     finance_room(db,user,room)

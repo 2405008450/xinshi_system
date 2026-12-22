@@ -33,7 +33,10 @@
         <el-button v-if="mentionExternalAvailable && !mentionQuery.trim()" link size="small" @click="showExternalMentions = !showExternalMentions; mentionIndex = 0">{{ showExternalMentions ? '仅显示本群成员' : '显示群外人员' }}</el-button>
         <div class="group-mention-options">
           <template v-for="(user, index) in mentionCandidates" :key="user.id">
-            <div v-if="!index || (user.mentionSection || user.outside) !== (mentionCandidates[index - 1].mentionSection || mentionCandidates[index - 1].outside)" class="group-mention-section" :class="{ 'is-outside': user.outside }">{{ user.mentionSection || (user.outside ? '群外人员 · 发送后邀请入群' : '本群成员') }}</div>
+            <DepartmentMentionToggle v-if="index === departmentIndex" :expanded="departmentsExpanded" @toggle="toggleDepartments" />
+            <div v-if="index !== departmentIndex && (!index || (user.mentionSection || user.outside) !== (mentionCandidates[index - 1].mentionSection || mentionCandidates[index - 1].outside))" class="group-mention-section" :class="{ 'is-outside': user.outside }"><button v-if="user.mentionSection === '项目经理' && projectManagers.length" type="button" class="mention-all-pm" @click="selectProjectManagers">项目经理 <span>@全部项目经理（{{ projectManagers.length }}人）</span></button>
+              <template v-else>{{ user.mentionSection || (user.outside ? '群外人员 · 发送后邀请入群' : '本群成员') }}</template>
+            </div>
             <button :id="`${mentionListId}-${index}`" type="button" role="option" :aria-selected="index === mentionIndex" :class="{ 'is-active': index === mentionIndex, 'is-outside': user.outside }" @mouseenter="mentionIndex=index" @click="selectMention(user)"><span class="group-mention-avatar">{{ user.name.slice(0, 1) }}</span><span class="group-mention-person"><span>{{ user.name }}</span><small v-if="user.departmentGroup">本会话 {{user.count}} 人</small><small v-if="user.outside">发送后邀请入群</small><ChatDesktopPresence v-if="!user.all && !user.managerGroup && !user.departmentGroup" :online="desktopPresence[user.id]" :work-status="workStatuses[user.id]" :loading="desktopPresenceLoading" /></span></button>
           </template>
           <div v-if="!mentionCandidates.length" class="group-mention-empty">没有匹配的用户</div>
@@ -46,6 +49,7 @@
     </div>
 </template>
 <script setup>
+import DepartmentMentionToggle from '@/components/chat/DepartmentMentionToggle.vue'
 import { chatFileAccept, chatFileHint } from '@/utils/chatFileTypes'
 import { hasSelectedMention } from '@/utils/chatMentionInput'
 import { screenshotIds, screenshotText, screenshotValue, screenshotPreview, screenshotEditorText, updateScreenshotText, editorSelection } from '@/utils/screenshotReferences'
@@ -61,7 +65,7 @@ import { useDesktopPresence } from '@/composables/useDesktopPresence'
 import { Close, Paperclip, Picture } from '@element-plus/icons-vue'
 import { useChatComposerHeight } from '@/composables/useChatComposerHeight'
 const { composerStyle, inputStyle, start, resizeByKeyboard } = useChatComposerHeight()
-const { selectedMentionPeople, contentTooLong, pendingImages, imageQueue, draft, props, composer, replyTo, cancelQuote, sending, retryPayload, files, chooseFile, uploadFile, removeFile, input, content, contentJson, mentionOpen, mentionListId, mentionQuery, mentionCandidates, showExternalMentions, mentionExternalAvailable, mentionIndex, onInput, closeMention, onKeydown, composing, finishComposition, paste, mentionMenu, mentionStyle, selectMention, cancelRetry, canSend, send, sendError } = inject('chatController')
+const { selectedMentionPeople, contentTooLong, pendingImages, imageQueue, draft, props, composer, replyTo, cancelQuote, sending, retryPayload, files, chooseFile, uploadFile, removeFile, input, content, contentJson, mentionOpen, mentionListId, mentionQuery, mentionCandidates, departmentIndex, departmentsExpanded, toggleDepartments, projectManagers, selectProjectManagers, showExternalMentions, mentionExternalAvailable, mentionIndex, onInput, closeMention, onKeydown, composing, finishComposition, paste, mentionMenu, mentionStyle, selectMention, cancelRetry, canSend, send, sendError } = inject('chatController')
 // 仅在发送时组合截图引用，文本框始终只编辑可见文字，兼容历史草稿。
 const legacyImageIds = computed(() => screenshotIds(content.value))
 const rawContent = computed(() => screenshotText(content.value))
@@ -97,6 +101,10 @@ async function insertMention() {
   await nextTick(); input.value?.focus(); textarea?.setSelectionRange(cursor + text.length, cursor + text.length); onInput()
 }
 </script>
+<style scoped>
+.group-mention-section button.mention-all-pm{display:flex;justify-content:space-between;width:100%;padding:0;border:0;background:transparent;color:inherit;font:inherit;cursor:pointer}
+.mention-all-pm span{color:var(--el-color-primary)}
+</style>
 <style scoped src="./chatConversation.css" />
 <style scoped>.group-composer{margin:10px 14px 14px;border:1px solid #dce4ee;border-radius:12px;padding:8px 12px 10px;background:#fff;box-shadow:0 2px 8px rgba(15,23,42,.03);transition:border-color .14s ease,box-shadow .14s ease}.group-compose-tools .el-icon{font-size:var(--chat-icon-size,15px)}.group-composer:focus-within{border-color:var(--color-primary,#334155);box-shadow:0 0 0 3px rgba(51,65,85,.08)}.group-compose-tools{flex-wrap:wrap;gap:4px}.group-compose-footer{justify-content:flex-end;gap:8px;margin-top:6px}.group-compose-shortcut{margin-right:auto;font-size:11px;color:#94a3b8}.chat-composer-resize{position:absolute;top:-5px;left:20%;width:60%;height:8px;padding:0;border:0;background:transparent;cursor:ns-resize;touch-action:none}.chat-composer-resize:focus-visible{outline:2px solid var(--el-color-primary)}.group-mention-search{flex-shrink:0;margin-bottom:5px}.group-mention-section{position:sticky;top:0;padding:5px 8px;border-radius:4px;background:#f1f5f9;color:#475569;font-size:11px;font-weight:600;border-bottom:1px solid #e2e8f0}.group-mention-section.is-outside{background:#fff7ed;color:#9a3412;border-top:2px solid #fed7aa;border-bottom-color:#ffedd5}.group-mention-options button small{margin-left:auto;flex:none;color:#9a3412;font-size:10px}
 </style>

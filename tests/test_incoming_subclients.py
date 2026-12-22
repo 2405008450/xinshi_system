@@ -118,6 +118,7 @@ def test_second_level_requires_manual_review_and_confirmation(clients, payer):
     counts, row, receipt, image = receive(db, actor, payer)
     assert not counts['booked'] and not row.get('target') and not incoming.index(db)
     assert row['matched_client'] is True and row['sub_client_review'] is True
+    assert row['amount_comparison']['receivables'] == 3
     assert '人工' in row['reason']
     result = incoming.review(db, actor, receipt, image, 2, None, '', action='options', include_paid=True)
     assert not result.get('amount_only')

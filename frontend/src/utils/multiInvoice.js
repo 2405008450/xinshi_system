@@ -18,11 +18,24 @@ export function invoiceRef(row, multi = false) {
   }
 }
 
-export async function loadInvoiceUnits(api, module, options) {
+export async function loadInvoiceUnits(api, module, options, progress) {
   const types = module === 'multi' ? selectedModules('all') : [module]
-  const batches = await Promise.all(types.map(async type => {
-    const data = await api.get('/invoice-parties/settlement-units/' + type, options)
-    return data.items.map(unit => ({ ...unit, module: type }))
+  const batches = types.map(() => [])
+  await Promise.all(types.map(async (type, index) => {
+    const url = '/invoice-parties/settlement-units/' + type
+    let cursor
+    do {
+      const offset = batches[index].length
+      const data = await api.get(url, progress ? {
+        ...options, params: { ...options.params, view: 'list', cursor, offset },
+      } : options)
+      // 缓存已过期时服务端从头返回最新结果，不混用两个版本。
+      if (cursor && data.offset === 0) batches[index] = []
+      batches[index].push(...data.items.map(unit => ({ ...unit, module: type })))
+      cursor = data.cursor
+      if (cursor && !data.items.length) throw new Error('发票分页未返回数据')
+      if (progress && (!offset || !cursor)) progress(batches.flat())
+    } while (cursor)
   }))
   return batches.flat()
 }

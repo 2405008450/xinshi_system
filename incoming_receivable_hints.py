@@ -2,9 +2,9 @@
 from bisect import bisect_left
 from collections import defaultdict
 from datetime import date, datetime
-from incoming_layers import date_priority, eligible_at
+from incoming_layers import date_priority, eligible_at, workday_window
 from chat_time import api_time
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 
 def amounts(unit):
@@ -56,17 +56,9 @@ def build_index(units):
     return {code:(sorted(group),group) for code,group in grouped.items()}
 
 
-def suggestions(row, units, directory, cache, *, all_hints=False):
-    from incoming_payments import client_full_name
-    if ('receivable_index',) not in cache:
-        cache[('receivable_index',)] = build_index(units)
-    numbers, groups = cache[('receivable_index',)].get(row.get('currency') or 'CNY', ([], {}))
-    value = Decimal(row['amount'])
-    at = datetime.fromisoformat(row['at'])
+def _by_distance(numbers, value):
     right = bisect_left(numbers, value)
     left = right - 1
-    seen, hits = set(), []
-    near = 0
     while left >= 0 or right < len(numbers):
         if left >= 0 and (right == len(numbers) or value-numbers[left] <= numbers[right]-value):
             amount = numbers[left]
@@ -74,6 +66,111 @@ def suggestions(row, units, directory, cache, *, all_hints=False):
         else:
             amount = numbers[right]
             right += 1
+        yield amount
+
+
+def _index(units, cache, code):
+    if ('receivable_index',) not in cache:
+        cache[('receivable_index',)] = build_index(units)
+    return cache[('receivable_index',)].get(code, ([], {}))
+
+
+def _compare_dates(row, units, payments):
+    """只检查同币种同额记录的日期，保留各渠道原有的入账限制。"""
+    from icbc_matching import _distance, _date_issue
+    try:
+        at = api_time(datetime.fromisoformat(row['at']))
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
+    day = at.date()
+    cutoff = workday_window(day)[1]
+    result = dict(cutoff=cutoff.isoformat(), eligible=0, missing_unit=0,
+                  same_day=0, in_range=0, within_five=0, overdue=0, outside_range=0, missing=0)
+    for unit in units:
+        try:
+            date.fromisoformat(unit['date'])
+            if eligible_at(row, unit, at):
+                result['eligible'] += 1
+        except (KeyError, TypeError, ValueError, OverflowError):
+            result['missing_unit'] += 1
+    for plan in payments:
+        try:
+            days = _distance(day, plan)
+            if days is None or plan['end_date'] < plan['start_date']:
+                key = 'missing'
+            elif _date_issue(days, plan):
+                key = 'outside_range' if plan['is_range'] else 'overdue'
+            elif plan['is_range'] and plan['start_date'] != plan['end_date']:
+                key = 'in_range'
+            else:
+                key = 'within_five' if days else 'same_day'
+        except (KeyError, TypeError, ValueError, OverflowError):
+            key = 'missing'
+        result[key] += 1
+    return result
+
+
+def compare_amount(db, user, row, cache, *, details=None):
+    """保存核对时的同币种统计，不按户名、日期或账户筛选，不向入账逻辑提供候选。"""
+    from icbc_matching import BOC_ACCOUNTS, COMPANY, PERSONAL, _units, payment_plans
+    account = row.get('account')
+    if account not in COMPANY and account not in PERSONAL:
+        return
+    code = row.get('currency') or (None if account in BOC_ACCOUNTS else 'CNY')
+    raw = row.get('amount') or row.get('ocr_income')
+    if not code or not raw:
+        return
+    try:
+        value = Decimal(str(raw))
+        if not value.is_finite() or value <= 0 or value != value.quantize(Decimal('.01')):
+            return
+    except InvalidOperation:
+        return
+    units = _units(db, user, cache)
+    numbers, groups = _index(units, cache, code)
+    if 'plans' not in cache:
+        cache['plans'] = payment_plans(db, units)
+    if ('payments_by_amount',) not in cache:
+        payments = defaultdict(dict)
+        for plan in cache['plans']:
+            payments[plan['currency'], Decimal(plan['amount'])][plan['payment_id']] = plan
+        cache[('payments_by_amount',)] = payments
+    same = cache[('payments_by_amount',)].get((code,value),{})
+    exact = {unit['key']:unit for unit, _ in groups.get(value, ())}
+    report = dict(currency=code, amount=format(value,'.2f'), receivables=len(exact),
+                  registrations=len(same), near=0)
+    if dates := _compare_dates(row, exact.values(), same.values()):
+        report['dates'] = dates
+    # 与近似匹配列表一样，按最小差额取前十个不同单元。同一单元命中多种依据只计一次。
+    seen = set(exact)
+    nearest = []
+    for number in _by_distance(numbers, value):
+        for unit, basis in groups[number]:
+            if unit['key'] in seen:
+                continue
+            seen.add(unit['key'])
+            if not report['near']:
+                report.update(closest=format(number,'.2f'), gap=format(abs(number-value),'.2f'))
+            report['near'] += 1
+            nearest.append((unit, basis, number))
+            if report['near'] == 10:
+                break
+        if report['near'] == 10:
+            break
+    if details is not None:
+        from incoming_comparisons import collect
+        collect(db,row,cache,report,details,groups.get(value,()),nearest,same.values())
+    return report
+
+
+def suggestions(row, units, directory, cache, *, all_hints=False):
+    from incoming_payments import client_full_name
+    numbers, groups = _index(units, cache, row.get('currency') or 'CNY')
+    value = Decimal(row['amount'])
+    at = datetime.fromisoformat(row['at'])
+    seen, hits = set(), []
+    near = 0
+    for amount in _by_distance(numbers, value):
         gap = abs(amount-value)
         for unit, basis in groups[amount]:
             day = unit['date']
@@ -99,7 +196,7 @@ def suggestions(row, units, directory, cache, *, all_hints=False):
 def explain(result, row, units, directory, cache):
     hits = suggestions(row,units,directory,cache)
     exact = sum(hit['exact'] for hit in hits)
-    message = f'跨四类项目核对应收：同额 {exact} 个，近似 {len(hits)-exact} 个'
+    message = f'跨四类项目核对应收：未按户名筛选，按交易日期限定范围后，同额 {exact} 个，近似 {len(hits)-exact} 个'
     if exact:
         message += '。金额一致，客户名称未匹配，须人工确认'
     elif hits:

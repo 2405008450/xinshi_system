@@ -62,3 +62,20 @@ test('合开保存只更新所选项目类型和单元，原需求记录保留',
   assert.equal(updated[2].invoice_version, 'new')
   assert.deepEqual(updated[2].invoice_request_records, [{ id: 'old' }])
 })
+
+
+test('分批加载保留筛选条件，失效的快照整体替换', async () => {
+  const offsets = [], sizes = []
+  const api = { get: async (_, { params }) => {
+    offsets.push(params.offset)
+    assert.equal(params.view, 'list')
+    assert.equal(params.only_mine, true)
+    if (!params.cursor) return { items: [{ id: 'old' }], cursor: 'a' }
+    if (params.offset === 1) return { items: [{ id: 'next' }], cursor: 'a', offset: 1 }
+    return { items: [{ id: 'new' }], offset: 0 }
+  } }
+  const rows = await loadInvoiceUnits(api, 'translation', { params: { only_mine: true } }, items => sizes.push(items.length))
+  assert.deepEqual(offsets, [0, 1, 2])
+  assert.deepEqual(sizes, [1, 1])
+  assert.deepEqual(rows, [{ id: 'new', module: 'translation' }])
+})

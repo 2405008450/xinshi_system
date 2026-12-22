@@ -101,12 +101,13 @@ def ledger_workspaces(db, clients, *, special_only=False):
                   FROM json_array_elements(f.value) WITH ORDINALITY AS b(board, pos)
             ) ELSE f.value END)
             FROM json_each(w.payload) AS f
+            WHERE NOT :invoice_list OR f.key NOT IN ('_financial_invoice_units', '_invoice_project_events')
         ) AS payload
         FROM customer_statement_workspace w
         WHERE w.client_id = ANY(:clients)
           AND (NOT :special OR (w.payload->'boards')::jsonb @> '[{"settlement_scope":"special"}]'::jsonb)
     """)
-    return db.execute(query, {'clients':list(clients), 'special':special_only})
+    return db.execute(query, {'clients':list(clients), 'special':special_only, 'invoice_list':bool(db.info.get('invoice_list_read'))})
 
 
 def build(db,all_nodes,matched,*,months=None,project_period_months=False):
@@ -120,7 +121,7 @@ def build(db,all_nodes,matched,*,months=None,project_period_months=False):
     clients.update(UUID(link['client_id']) for node in all_nodes for link in node.get('statement_status',[]) if link.get('client_id'))
     workspace_rows={row.client_id:row for row in ledger_workspaces(db,clients)}
     terms={str(uid):(row.payload.get('collection_terms') or {}) for uid,row in workspace_rows.items()}
-    names={str(row.id):row.client_short_name or row.client_name for row in db.query(Client).filter(Client.id.in_(clients))} if clients else {}
+    names={str(row.id):row.client_short_name or row.client_name for row in db.query(Client.id,Client.client_short_name,Client.client_name).filter(Client.id.in_(clients))} if clients else {}
     units=[];represented=set()
     board_numbers={}
     if workspace_rows and number_ready(db):

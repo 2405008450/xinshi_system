@@ -1,0 +1,73 @@
+<template>
+  <details class="incoming-result" @toggle.self="expanded=$event.target.open">
+          <summary>
+            <b :class="{warning:row.reason===reviewPending||row.recheck_conflict}">{{status}}</b>
+            <span class="payer-result">{{incomingPayerSummary(row)}}</span>
+            <span v-if="reviewStateKeys(row,status,kind).has(registrationState)" class="registration-result">
+              {{registrationState}} · {{row.registered_link?'已关联原付款，未重复入账':row.reason}}
+            </span>
+          </summary>
+        <IncomingBreakdown :row="row" :interactive="expanded" :on-candidate="onCandidate">
+          <template #query><slot name="query"/></template>
+        </IncomingBreakdown>
+        <details v-if="assignmentHints[kind]" :key="kind"><summary>{{kind}} · 说明</summary>{{assignmentHints[kind]}}</details>
+        <slot name="delivery"/>
+        <div v-if="row.target?.possible_deposit_refund" class="warning">
+          <el-tag type="danger" size="small">可能需退定金</el-tag>
+          已收定金 {{currency(row)}} {{displayMoney(row.target,row.target.deposit_amount)}}，本次已收全款
+        </div>
+        <div v-if="summary&&row.removed_target&&!row.target">原匹配 · {{row.removed_target.clientName}} {{row.removed_target.label}} {{stageLabel(row)}}</div>
+        <DispatchCycle v-if="row.target?.dispatch_cycle" :cycle="row.target.dispatch_cycle"/><div v-if="row.target">{{row.target.clientName}} · {{row.target.label}} · {{row.target.period}} · {{stageLabel(row)}}</div>
+        <div v-if="row.target?.match_basis">{{basisText(row.target)}}</div>
+        <IncomingMissingProjects :projects="row.target?.missing_projects"/>
+        <slot name="extractions"/>
+        <div v-if="row.duplicate_payment">原匹配 · {{row.duplicate_payment.label}} · {{row.duplicate_payment.period}} · {{stageLabel(row.duplicate_payment)}}</div>
+        <div v-if="row.registered_link">已关联原付款 {{row.registered_link.currency}} {{displayMoney(row,row.registered_link.amount)}} · {{paymentDate(row.registered_link)}}</div>
+        <div v-if="row.registered_link?.conversion">{{conversionText(row.registered_link,row)}}</div>
+        <div v-if="row.reviewer">{{actionLabel(row)}} · {{row.reviewer}} · {{formatBusinessDateTime(row.reviewed_at)}}</div>
+        <div v-else-if="row.target">系统自动核对</div>
+        <div v-if="row.match_note" class="match-note">匹配说明：{{row.match_note}}</div>
+        <div v-if="row.target&&row.duplicate_detected_at" class="warning">重复流水，已保留原付款 · {{formatBusinessDateTime(row.duplicate_detected_at)}}</div>
+        <slot name="candidates"/>
+        <details v-if="row.history?.length"><summary>核对历史</summary>
+          <div v-for="(r,i) in row.history" :key="i">
+            {{(r.target||r.removed_target)?.label}} {{(r.target||r.removed_target)?.period}} {{r.target||r.removed_target?stageLabel(r):''}} {{r.amount?currency(r)+' '+r.amount:''}} {{actionLabel(r)}} {{r.reviewer}} {{r.difference_reason}} {{r.reviewed_at||r.processed_at?formatBusinessDateTime(r.reviewed_at||r.processed_at):''}}
+            <IncomingBreakdown :row="{...r,account:r.account||row.account}"/>
+
+            <span v-if="r.match_note" class="match-note">匹配说明：{{r.match_note}}</span>
+            <span v-if="r.target?.possible_deposit_refund" class="warning">{{refundMessage(r.target)}}</span>
+            <IncomingPartyDetails :row="r"/>
+            <span v-if="r.registered_link?.conversion">{{r.registered_link.currency}} {{displayMoney(r,r.registered_link.amount)}} · {{conversionText(r.registered_link,r)}}</span>
+          </div>
+        </details>
+        <slot/>
+  </details>
+</template>
+<script setup>
+import {incomingPayerSummary} from '@/utils/incomingMatchDetails'
+import {registrationState,reviewStateKeys,assignmentHints} from '@/utils/incomingReviewKinds'
+import {formatBusinessDateTime} from '@/utils/dateTime'
+import IncomingBreakdown from './IncomingBreakdown.vue'
+import IncomingMissingProjects from './IncomingMissingProjects.vue'
+import IncomingPartyDetails from './IncomingPartyDetails.vue'
+import DispatchCycle from './DispatchCycle.vue'
+import {ref} from 'vue'
+import {actionLabel,basisText,conversionText,currency,displayMoney,paymentDate,refundMessage,stageLabel} from '@/utils/incomingResultText'
+const expanded=ref(false)
+const reviewPending='已系统自动匹配但存疑'
+defineProps({row:{type:Object,required:true},kind:String,status:String,summary:Boolean,onCandidate:Function})
+</script>
+<style scoped>
+.incoming-result>summary{display:grid;grid-template-columns:.85em minmax(0,1fr);gap:0 .25em;align-items:baseline}
+.incoming-result>summary::before{content:'▶';font-size:.8em}
+.incoming-result[open]>summary::before{content:'▼'}
+.incoming-result>summary>*{grid-column:2;min-width:0}
+.incoming-result:not([open])>summary>*{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.incoming-result .payer-result,.registration-result{font-size:13px;font-weight:400;color:var(--el-text-color-regular)}
+.incoming-result .match-step{display:block;overflow-wrap:anywhere}
+.incoming-result[open]>summary{margin-bottom:4px}
+.incoming-result[open]>summary>.payer-result:first-of-type{display:none}
+.match-note{display:block;white-space:pre-wrap;overflow-wrap:anywhere}
+.warning{color:var(--el-color-danger)}
+summary{cursor:pointer}
+</style>

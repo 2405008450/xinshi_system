@@ -66,13 +66,13 @@ def matches_statement(unit,client_id,months,period):
     return str(value)==str(period)
 
 
-def ledger(db,user,module,manager_ids=None,only_mine=False,manager_basis='customer',client_id=None,excluded_customers='',*,incoming=False,months=None,period=None):
+def ledger(db,user,module,manager_ids=None,only_mine=False,manager_basis='customer',client_id=None,excluded_customers='',*,incoming=False,months=None,period=None,invoice_list=False):
     from invoice_special_units import units as special_units
     scoped=client_id and (months or period) and not incoming
     roots=statement_candidates(db,client_id,months,period) if scoped and module=='translation' else None
     standard=[] if roots==[] else standard_ledger(db,user,module,manager_ids,only_mine,manager_basis,client_id,excluded_customers,
-                             settlement_scope=None if incoming else 'standard',roots=roots)
-    special=special_units(db,user,module,client_id,manager_ids,only_mine,manager_basis,standard,excluded_customers,months=months)
+                             settlement_scope=None if incoming else 'standard',roots=roots,invoice_list=invoice_list)
+    special=special_units(db,user,module,client_id,manager_ids,only_mine,manager_basis,standard,excluded_customers,months=months,invoice_list=invoice_list)
     if incoming:
         from incoming_special_units import with_special_units
         return with_special_units(standard, special)
@@ -81,7 +81,7 @@ def ledger(db,user,module,manager_ids=None,only_mine=False,manager_basis='custom
     return [u for u in result if matches_statement(u,client_id,months,period)] if scoped else result
 
 
-def standard_ledger(db,user,module,manager_ids=None,only_mine=False,manager_basis='customer',client_id=None,excluded_customers='',*,settlement_scope='standard',roots=None):
+def standard_ledger(db,user,module,manager_ids=None,only_mine=False,manager_basis='customer',client_id=None,excluded_customers='',*,settlement_scope='standard',roots=None,invoice_list=False):
     if module!='translation':
         from business_finance import ledger as read
         return read(module,client_id=client_id,only_mine=only_mine,manager_ids=manager_ids,manager_basis=manager_basis,excluded_customers=excluded_customers,db=db,user=user)['audit_units']
@@ -89,10 +89,14 @@ def standard_ledger(db,user,module,manager_ids=None,only_mine=False,manager_basi
     # Resolve FastAPI's declarative defaults for the same read-only service call.
     defaults={key:(value.default.default if isinstance(value.default,Param) else value.default)
               for key,value in inspect.signature(page).parameters.items()}
-    defaults.update(db=db,user=user,ledger_view=True,include_invoice_status=True,include_payment_status=True,
+    defaults.update(db=db,user=user,ledger_view=True,include_invoice_status=True,include_payment_status=not invoice_list,
                     manager_ids=manager_ids,only_mine=only_mine,manager_basis=manager_basis,excluded_customers=excluded_customers,client_id=client_id,
                     skip=0,limit=100000,settlement_scope=settlement_scope,audit_customer_groups=True,statement_root_filter=roots)
-    return page(**defaults)['items']
+    if not invoice_list:
+        return page(**defaults)['items']
+    from translation_page_payments import invoice_page_scope
+    with invoice_page_scope(db):
+        return page(**defaults)['items']
 
 
 def storage_key(module,unit):
@@ -177,13 +181,27 @@ def install(router):
     def read(module:Module,manager_ids:list[UUID]|None=Query(None),only_mine:bool=False,
              excluded_customers:str='',manager_basis:Literal['customer','project','either']='customer',client_id:UUID|None=None,
              months:list[str]|None=Query(None,max_length=120),period_number:int|None=Query(None,ge=1),
+             view:Literal['full','preview','list','detail']='full',unit_id:str='',cursor:str='',offset:int=0,
              db=Depends(get_db),user=Depends(require_any_permission('projects:read','projects:write','finance:read','finance:write'))):
         from customer_statement_workspace import MONTH
         if months and any(not MONTH.fullmatch(m) for m in months):raise HTTPException(422,'账单月份无效')
         if (months or period_number) and not client_id:raise HTTPException(422,'请指定对账单客户')
-        units=present(db,module,ledger(db,user,module,manager_ids,only_mine,manager_basis,client_id,excluded_customers,
-                                      months=months,period=period_number))
-        attach_request_history(db,module,units)
+        import invoice_list
+        args=(db,user,module,manager_ids,only_mine,manager_basis,client_id,excluded_customers)
+        if view=='preview':
+            return {'items':[] if months or period_number else invoice_list.preview(*args)}
+        scope=(user.id,module,tuple(manager_ids or ()),only_mine,manager_basis,client_id,excluded_customers,tuple(months or ()),period_number)
+        if view=='list' and cursor:
+            cached=invoice_list.page(scope,cursor,max(0,offset))
+            if cached is not None:return cached
+        units=ledger(*args,months=months,period=period_number,invoice_list=view!='full')
+        if view=='detail':
+            units=[unit for unit in units if str(unit['id'])==unit_id]
+            if len(units)!=1:raise HTTPException(409,'结算单元已变更，请重新加载')
+        present(db,module,units)
+        attach_request_history(db,module,units,number_only=view=='list')
+        if view=='list':
+            return invoice_list.page(scope,cursor,0,[invoice_list.summary(unit) for unit in units])
         return {'items':units}
 
     @router.put('/settlement-units/{module}/{client_id}')
@@ -252,7 +270,7 @@ def request_scope(unit,module):
             'label':unit.get('ledger_label') or unit.get('project_name'),'invoice_scope':unit.get('invoice_scope','standard')}
 
 
-def match_request_history(module,units,requests):
+def match_request_history(module,units,requests,*,number_only=False):
     """Match explicit settlement identities before falling back to legacy project scopes."""
     ordered=sorted(requests,key=lambda item:str(item['created_at']),reverse=True)
     for unit in units:
@@ -271,6 +289,9 @@ def match_request_history(module,units,requests):
                 special=snapshot.get('settlement_scope')=='special' or snapshot.get('mode') in ('special','special_statement')
                 matches=not special and any(str(row.get('anchor_id') or row.get('project_id') or row.get('id')) in roots for row in projects)
             if matches:
+                if number_only:
+                    records[str(request['id'])]={'request_number':snapshot.get('request_number'),'created_at':request['created_at']}
+                    break
                 records[str(request['id'])]={'id':str(request['id']),'sender':snapshot.get('sender') or '未记录',
                     'created_at':request['created_at'],'request_number':snapshot.get('request_number')}
                 if request.get('module')=='multi':records[str(request['id'])]['module']='multi'
@@ -308,7 +329,7 @@ def request_history_query(db,units):
     return query.filter(or_(*conditions)).order_by(R.created_at.desc(),R.id.desc())
 
 
-def attach_request_history(db,module,units):
+def attach_request_history(db,module,units,*,number_only=False):
     if not units:return
     from sqlalchemy import inspect as db_inspect
     requests=[]
@@ -328,7 +349,7 @@ def attach_request_history(db,module,units):
         for (history,) in query:
             requests.extend(request for request in (history or {}).values()
                             if request.get('module','interpretation') in (module,'multi'))
-    match_request_history(module,units,requests)
+    match_request_history(module,units,requests,number_only=number_only)
 
 
 def sync_project_statuses(db,module,unit,payload,user):

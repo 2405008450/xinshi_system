@@ -120,7 +120,7 @@ def remove_images(row,user,removed):
 
 
 def public_results(results):
-    return {k:v for k,v in (results or {}).items() if k!='_incoming_threads'}
+    return {k:v for k,v in (results or {}).items() if k not in ('_incoming_threads','_comparison_details')}
 
 
 def serialize(row):

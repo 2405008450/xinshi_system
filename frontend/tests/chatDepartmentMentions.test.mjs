@@ -41,3 +41,23 @@ test('撤回再编辑保留部门标记，不将原部门成员变成单独邀�
   const restored=combineRecallDraft({},captureRecallDraft(message,'self'))
   assert.deepEqual(restored.mentionIds,['a',departmentMention('客户部').id])
 })
+
+test('部门初始折叠，展开可选，搜索直接显示，清空或重新打开后折叠', async () => {
+  const { ref } = await import('vue')
+  const { useDepartmentMentions } = await import('../src/composables/useDepartmentMentions.js')
+  const rows = ref([{id:'all'},departmentMention('IT部'),{id:'a'}])
+  const query = ref(''), open = ref(true), cursor = ref(1)
+  const menu = useDepartmentMentions(rows, open, query, cursor)
+  assert.equal(menu.toggleIndex.value, 1)
+  assert.deepEqual(menu.visible.value.map(row => row.id), ['all','a'])
+  menu.toggle()
+  assert.equal(menu.visible.value[1].departmentGroup, true)
+  assert.equal(cursor.value, 0)
+  open.value = false
+  open.value = true
+  assert.equal(menu.visible.value.length, 2)
+  query.value = 'IT'
+  assert.equal(menu.visible.value.length, 3)
+  query.value = ''
+  assert.equal(menu.visible.value.length, 2)
+})

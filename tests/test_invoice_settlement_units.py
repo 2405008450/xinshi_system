@@ -43,6 +43,13 @@ def test_statement_invoice_keeps_whole_unit_and_rejects_stale_write(setup):
     unit=response.json()['items'][0]
     assert unit['ledger_kind']=='statement' and len(unit['ledger_root_ids'])==2
     url='/invoice-parties/settlement-units/translation'
+    assert http.get(url,params={'view':'preview'}).json()['items']
+    brief=http.get(url,params={'view':'list'}).json()['items'][0]
+    assert brief['invoice_summary'] and 'proofs' not in brief['unit_invoice']
+    assert len(brief['audit_projects'])==2
+    detail=http.get(url,params={'view':'detail','client_id':str(clients[0].id),'unit_id':unit['id']}).json()['items'][0]
+    for key in ('invoice_version','ledger_amounts','ledger_root_ids'):
+        assert brief[key]==detail[key]==unit[key]
     for month in ('2026-10','2026-11'):
         scoped=http.get(url,params={'client_id':str(clients[0].id),'months':month}).json()['items']
         assert [u['id'] for u in scoped]==[unit['id']]
@@ -181,3 +188,22 @@ def test_oral_monthly_request_upload_keeps_both_members(environment,monkeypatch)
             requests.update(uid,requests.Action(revision=updated['revision'],action='complete'),db,receiver)
         assert error.value.status_code==422
     finally:source.MODULE.reset(token)
+
+
+def test_invoice_summary_pages_keep_scope_and_do_not_mix_snapshots(monkeypatch):
+    import invoice_list
+    from collections import OrderedDict
+    monkeypatch.setattr(invoice_list, '_pages', OrderedDict())
+    rows = [{'id': index} for index in range(227)]
+    first = invoice_list.page(('actor', 'translation'), '', 0, rows)
+    token = first['cursor']
+    assert len(first['items']) == 20 and first['total'] == 227
+    assert invoice_list.page(('other', 'translation'), token, 20) is None
+    assert invoice_list.page(('actor', 'annotation'), token, 20) is None
+    second = invoice_list.page(('actor', 'translation'), token, 20)
+    last = invoice_list.page(('actor', 'translation'), token, 220)
+    assert first['items'] + second['items'] + last['items'] == rows
+    assert not last['cursor']
+    monkeypatch.setattr(invoice_list, 'monotonic', lambda: float('inf'))
+    assert invoice_list.page(('actor', 'translation'), token, 20) is None
+    assert invoice_list.page(('actor', 'translation'), token, 0, rows)['items'] == rows

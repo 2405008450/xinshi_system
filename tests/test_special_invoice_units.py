@@ -19,6 +19,14 @@ def assert_shared(db,actor,module,client_id,board_id):
     assert len(found)==1
     unit=found[0]
     assert unit['invoice_scope']=='special' and unit['audit_projects'][0]['payment_method']=='special'
+    import invoice_list
+    preview=invoice_list.preview(db,actor,module,None,False,'customer',client_id,'')
+    assert all('order_no' in row for row in preview)
+    optimized=service.present(db,module,service.ledger(db,actor,module,client_id=client_id,invoice_list=True))
+    brief=invoice_list.summary(next(item for item in optimized if item['id']==unit['id']))
+    assert brief['invoice_version']==unit['invoice_version']
+    assert brief['ledger_amounts']==unit['ledger_amounts']
+    assert 'invoice' not in brief['special_document']
     previous=deepcopy(unit['special_document']['statement'])
     saved=service.save_unit(db,actor,module,client_id,service.UnitWrite(unit_id=unit['id'],version=unit['invoice_version'],invoice_status='issued',proofs='本单发票',customer_sent=True))
     assert saved['unit_invoice']['invoice_status']=='issued'

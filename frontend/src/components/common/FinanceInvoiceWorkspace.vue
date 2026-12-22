@@ -102,7 +102,14 @@
           <span v-else class="combined-hint">同一客户、同一币种可跨项目合开，子客户不限。可跨页勾选。</span>
         </template>
       </div>
-      <FinanceAuditTable v-loading="loading" :rows="paged" :columns="columns" :settings-key="module+'.invoice.settlement'" :module="multi?'all':module" :offset="(page-1)*size" custom-operations :column-filters="columnFilters" @filter="setColumnFilter" @sort="sort=$event" @price="openByProject" @statement="openByStatement">
+      <div v-if="loading||reading" role="status" class="invoice-loading">
+        {{reading?'正在读取发票详情…':units.length?'已加载 '+units.length+' 个结算单元，正在补齐其余项目…':'正在核算结算单元及开票金额…'}}
+      </div>
+      <div v-if="showPreview" class="invoice-preview">
+        <strong>项目预览（合并结算前）</strong>
+        <div v-for="item in preview" :key="item.id">{{item.order_no}} · {{item.project_name}}</div>
+      </div>
+      <FinanceAuditTable v-else v-loading="loading&&!units.length"  :rows="paged" :columns="columns" :settings-key="module+'.invoice.settlement'" :module="multi?'all':module" :offset="(page-1)*size" custom-operations :column-filters="columnFilters" @filter="setColumnFilter" @sort="sort=$event" @price="openByProject" @statement="openByStatement">
         <template #amount="{row}">
           <div class="invoice-amount-label">{{row.unit.invoice_scope==='special'?'实际结算金额':'应收金额'}}</div>
           <ReadonlyField :model-value="formatFinanceAmounts(row.amounts,row.module,row)" source="auto"/>
@@ -130,7 +137,7 @@
           </el-table-column>
           <el-table-column label="发票状态" width="120">
             <template #default="{row}">
-              <el-button link @click="historyRow=row">{{row.unit.invoice_required===false&&!['voided','red_credited','reissued_void','reissued_red'].includes(invoiceStatusBase(row.unit.unit_invoice?.invoice_status))?'无需':statusLabel(row)}}</el-button>
+              <el-button link @click="showHistory(row)">{{row.unit.invoice_required===false&&!['voided','red_credited','reissued_void','reissued_red'].includes(invoiceStatusBase(row.unit.unit_invoice?.invoice_status))?'无需':statusLabel(row)}}</el-button>
             </template>
           </el-table-column>
           <el-table-column label="是否发客户" width="130">
@@ -138,7 +145,7 @@
           </el-table-column>
           <el-table-column label="开票需求编号" min-width="200">
             <template #default="{row}">
-              <el-button v-if="row.unit.unit_invoice?.request_number||row.unit.invoice_request_records?.[0]?.request_number" link @click="historyRow=row">{{row.unit.unit_invoice.request_number||row.unit.invoice_request_records?.[0]?.request_number}}</el-button>
+              <el-button v-if="row.unit.unit_invoice?.request_number||row.unit.invoice_request_records?.[0]?.request_number" link @click="showHistory(row)">{{row.unit.unit_invoice.request_number||row.unit.invoice_request_records?.[0]?.request_number}}</el-button>
               <span v-else>-</span>
             </template>
           </el-table-column>
@@ -190,7 +197,7 @@
 import { matchesStatementInvoiceUnit } from '../../utils/statementInvoiceScope.js'
 import {ElMessage} from 'element-plus'
 import FinancePageSplitHint from './FinancePageSplitHint.vue'
-import {computed,defineAsyncComponent,nextTick,onBeforeUnmount,reactive,ref,watch} from 'vue'
+import {computed,defineAsyncComponent,nextTick,onBeforeUnmount,reactive,ref,shallowRef,watch} from 'vue'
 import api from '@/api'
 import DraggableFormDialog from './DraggableFormDialog.vue'
 import AppForm from './AppForm.vue'
@@ -226,11 +233,14 @@ const multi=computed(()=>props.module==='multi')
 const moduleKeys=selectedModules('all')
 const emit=defineEmits(['update:modelValue','saved','invoice-saved'])
 const canWrite=hasPermission('projects:write')||hasPermission('finance:write'),delegatedAllowed=useDelegatedInvoiceAccess(()=>props.modelValue&&!multi.value)
-const managers=ref(financeManagerSelection(props.query,!props.scopeOrder)),units=ref([]),loading=ref(false),error=ref(''),tab=ref('invoice'),page=ref(1),size=ref(20),sort=ref({}),columnFilters=reactive({}),opened=ref(null),saving=ref(false),uploading=ref(false),requestVisible=ref(false),requestIds=ref([]),requestUnit=ref(null),requestUnits=ref([]),selected=ref(new Set())
+const managers=ref(financeManagerSelection(props.query,!props.scopeOrder)),units=shallowRef([]),loading=ref(false),error=ref(''),tab=ref('invoice'),page=ref(1),size=ref(20),sort=ref({}),columnFilters=reactive({}),opened=ref(null),saving=ref(false),uploading=ref(false),requestVisible=ref(false),requestIds=ref([]),requestUnit=ref(null),requestUnits=ref([]),selected=ref(new Set())
 const defaultFilters=()=>({modules:[],client:'',keyword:'',months:[],status:'',required:'',clients:[],projectStatuses:[],statementMode:'',settlementScope:''})
 const advancedVisible=ref(false),filters=reactive(defaultFilters()),applied=ref({...filters}),draft=reactive({invoice_status:'issued',proofs:'',customer_sent:false})
 const original=ref('')
-let controller,sequence=0,timer,saveTimer
+let controller,sequence=0,timer,saveTimer,detailController
+const preview=shallowRef([]),reading=ref(false)
+const showPreview=computed(()=>loading.value&&!units.value.length&&preview.value.length&&
+  !Object.values(applied.value).some(v=>Array.isArray(v)?v.length:v)&&!Object.keys(columnFilters).length)
 const invoiceReadOnly=computed(()=>!!opened.value&&['voided','red_credited'].includes(opened.value.unit.unit_invoice?.invoice_status)&&!opened.value.unit.unit_invoice?.pending_issue_request)
 const editableStatusOptions=invoiceStatusOptions.filter(item=>['unissued','partial','issued'].includes(item.value))
 const dirty=computed(()=>!!opened.value&&JSON.stringify(draft)!==original.value),columns=financeAuditColumns.slice(0,6)
@@ -334,7 +344,7 @@ async function sendAdjustment(){
   finally{openingAdjustment.value=false}
 }
 async function sendSelected(){
-  if(!canIssue.value||!await confirmClose())return
+  if(loading.value||!canIssue.value||!await confirmClose())return
   const rows=selection.value
   requestUnit.value=null
   requestUnits.value=rows.map(row=>invoiceRef(row,multi.value))
@@ -350,13 +360,48 @@ function reset(){selected.value.clear();Object.assign(filters,defaultFilters());
 function setColumnFilter({key,value}){if(!multi.value)selected.value.clear();columnFilters[key]=value;page.value=1}
 async function confirmClose(){clearTimeout(saveTimer);if(uploading.value||saving.value)return false;if(dirty.value){await save();return !dirty.value}return true}
 const editor=ref(null)
+function readParams(){
+  return {...managers.value,client_id:props.statementFilter?.clientId||props.scopeOrder?.clientId||props.query.client_id,
+    months:props.statementFilter?.months,period_number:props.statementFilter?.periodNumber||undefined}
+}
+async function fullRow(row){
+  detailController?.abort()
+  const request=detailController=new AbortController()
+  reading.value=true
+  try{
+    const data=await api.get('/invoice-parties/settlement-units/'+row.module,{
+      params:{...readParams(),view:'detail',unit_id:row.unit.id,client_id:row.unit.client_id||readParams().client_id},
+      paramsSerializer:{indexes:null},signal:request.signal,timeout:300000,
+    })
+    if(request.signal.aborted)return
+    const unit=data.items.find(item=>item.id===row.unit.id)
+    if(!unit||unit.invoice_version!==row.unit.invoice_version){
+      ElMessage.warning('结算范围或金额已变更，请重新加载后查看')
+      return
+    }
+    return invoiceRows([{...unit,module:row.module}],props.module)[0]
+  }catch(e){
+    if(!request.signal.aborted)ElMessage.error(getLocalizedErrorMessage(e,'发票详情读取失败'))
+  }finally{if(detailController===request)reading.value=false}
+}
+async function showHistory(row){
+  const full=await fullRow(row)
+  if(full)historyRow.value=full
+}
 async function toggle(row){
-  const invoice=row.unit.unit_invoice||{}
+  if(loading.value){ElMessage.info('正在补齐发票列表，请稍候');return}
+  if(reading.value)return
+  let invoice=row.unit.unit_invoice||{}
   const active=opened.value?.id===row.id
   const state=row.unit.invoice_required===false?'not_required':invoice.invoice_status
   if (!invoice.multi_request_id&&invoiceActionDisabled(state,active)) return
   if (!await confirmClose()) return
   if (active){opened.value=null;return}
+  if(row.unit.invoice_summary){
+    row=await fullRow(row)
+    if(!row)return
+    invoice=row.unit.unit_invoice||{}
+  }
   opened.value=row
   const reissue=['voided','red_credited'].includes(invoice.invoice_status)&&invoice.pending_issue_request
   const issuedAgain=['reissued_void','reissued_red'].includes(invoiceStatusBase(invoice.invoice_status))
@@ -379,16 +424,32 @@ function afterRequest(){
 async function load(){
   controller?.abort()
   const request=controller=new AbortController(),seq=++sequence
+  detailController?.abort()
   loading.value=true;error.value='';selected.value.clear()
-  try{
-    const items=await loadInvoiceUnits(api,props.module,{
-      params:{...managers.value,client_id:props.statementFilter?.clientId||props.scopeOrder?.clientId||props.query.client_id,
-        months:props.statementFilter?.months,period_number:props.statementFilter?.periodNumber||undefined},
-      paramsSerializer:{indexes:null},signal:request.signal,timeout:60000,
-    })
-    if(seq!==sequence)return
+  preview.value=[]
+  if(!dirty.value)units.value=[]
+  const params=readParams()
+  const options={params,paramsSerializer:{indexes:null},signal:request.signal,timeout:300000}
+  const current=()=>seq===sequence&&!request.signal.aborted
+  function publish(items){
+    if(!current())return
     units.value=props.statementFilter?items.filter(unit=>matchesStatementInvoiceUnit(unit,props.statementFilter)):items
-    if(historyRow.value)historyRow.value=allRows.value.find(row=>row.id===historyRow.value.id)||null
+  }
+  try{
+    if(!props.statementFilter&&!props.scopeOrder&&!multi.value&&!props.initialSettlementScope){
+      api.get('/invoice-parties/settlement-units/'+props.module,{...options,params:{...params,view:'preview'}})
+        .then(data=>{if(current()&&loading.value)preview.value=data.items}).catch(()=>{})
+    }
+    const items=await loadInvoiceUnits(api,props.module,options,publish)
+    if(!current())return
+    publish(items)
+    if(historyRow.value){
+      const previous=historyRow.value
+      const row=allRows.value.find(row=>row.id===previous.id)
+      const refreshed=row?await fullRow(row):null
+      if(!current())return
+      if(historyRow.value===previous)historyRow.value=refreshed
+    }
     if(!dirty.value)opened.value=null
     page.value=1
   }catch(e){
@@ -434,12 +495,16 @@ function queueSave(){clearTimeout(saveTimer);if(canWrite&&dirty.value&&!uploadin
 watch(()=>JSON.stringify(draft),queueSave)
 watch(uploading,value=>{if(!value)queueSave()})
 async function beforeClose(done){if(await confirmClose())done()}
-watch(()=>[props.modelValue,props.module],([value])=>{if(value){tab.value='invoice';Object.assign(filters,defaultFilters(),{settlementScope:props.initialSettlementScope});apply();void load()}else controller?.abort()},{immediate:true})
-onBeforeUnmount(()=>{sequence++;controller?.abort();clearTimeout(timer);clearTimeout(saveTimer)})
+watch(()=>[props.modelValue,props.module],([value])=>{if(value){tab.value='invoice';Object.assign(filters,defaultFilters(),{settlementScope:props.initialSettlementScope});apply();void load()}else {controller?.abort();detailController?.abort()}},{immediate:true})
+onBeforeUnmount(()=>{sequence++;controller?.abort();detailController?.abort();clearTimeout(timer);clearTimeout(saveTimer)})
 defineExpose({confirmClose})
 </script>
 <style>.settlement-invoice-workspace{display:flex;flex-direction:column;max-height:90vh;overflow:hidden}.settlement-invoice-workspace>.el-dialog__body{flex:1;min-height:0;overflow:auto}.settlement-invoice-workspace>.el-dialog__header,.settlement-invoice-workspace>.el-dialog__footer{flex:none}.settlement-invoice-workspace>.el-dialog__footer{border-top:1px solid var(--el-border-color-light)}</style>
-<style scoped>.invoice-selection-warning{color:var(--el-color-danger)}
+<style scoped>
+.invoice-loading{color:var(--el-color-primary);padding:6px 0}
+.invoice-preview{max-height:48vh;overflow:auto;line-height:2.3;color:var(--el-text-color-secondary)}
+.invoice-preview div{border-bottom:1px solid var(--el-border-color-light)}
+.invoice-selection-warning{color:var(--el-color-danger)}
 .combined-amount{color:var(--el-color-primary)}
 .combined-hint{font-size:13px;color:var(--el-text-color-secondary)}
 .combined-selection{max-height:min(360px,48vh);overflow:auto}

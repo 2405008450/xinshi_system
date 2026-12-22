@@ -484,11 +484,16 @@ const mentionTotal = computed(() => props.messageNotificationTotal ?? mentionUnr
 const messageBadgeTotal = computed(() => mentionTotal.value)
 const directUnreadTotal=computed(()=>directUnreadCount([...props.sessions,...props.searchSessions]))
 const notificationBadgeTotal = computed(() => notificationFeed.unread.value)
-function openFolderUnread(id){
- pane.value='messages';selectedFolder.value=id;tab.value='all';annotationMode.value='mention';keyword.value='';applyKeyword();
- const target=firstUnreadMentionSession(visibleSessions.value);
- if(props.narrow&&!props.sidebarOpen)emit('toggle-sidebar');
- if(target?.messageId)emit('locate-mention',target);else if(target)emit(target.opened?'select':'open',target);
+function openFolderUnread(id, sessions) {
+  const target = firstUnreadMentionSession([...sessions].sort((a,b)=>compareMentionSessions(a,b)))
+  if (!target) return
+  pane.value = 'messages'
+  annotationMode.value = 'group'
+  selectFolder(id)
+  keyword.value = ''
+  applyKeyword()
+  if (target.messageId) emit('locate-mention', target)
+  else emit(target.opened ? 'select' : 'open', target)
 }
 function badgeClick(key){selectPane(key)}
 function showMentionInbox() {

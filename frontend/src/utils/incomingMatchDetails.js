@@ -52,23 +52,68 @@ export function incomingMatchSteps(row) {
 
 import { accountChecks } from './incomingAccountChecks.js'
 
+function dateSummary(report, add) {
+  const { dates, receivables, registrations } = report
+  if (!receivables && !registrations) {
+    add('日期','未找到同币种同额应收或付款登记，没有可比对的日期')
+    return
+  }
+  if (receivables) {
+    const late = receivables - dates.eligible - dates.missing_unit
+    add('日期',`跨客户同额应收 ${receivables} 个，${dates.eligible} 个符合来单及建单日期要求（最晚 ${dates.cutoff}，交易后首个工作日）`,false,'eligible')
+    if (late) add('日期',`${late} 个结算单元的来单或建单日期晚于截止日`,true,'late')
+    if (dates.missing_unit) add('日期',`${dates.missing_unit} 个结算单元的日期缺失或无效`,true,'missing_unit')
+  } else add('日期','没有同额未结清应收可比对项目日期')
+  if (!registrations) return add('日期','没有同额人工付款登记可比对付款日期')
+  add('日期',`跨客户、跨账户同额付款登记 ${registrations} 条，同日 ${dates.same_day} 条，落在付款区间内 ${dates.in_range} 条`,false,'payment_dates')
+  if (dates.within_five) add('日期',`${dates.within_five} 条付款日期相差 1 至 5 个自然日`,false,'within_five')
+  if (dates.overdue) add('日期',`${dates.overdue} 条付款日期相差超过 5 个自然日`,true,'overdue')
+  if (dates.outside_range) add('日期',`${dates.outside_range} 条不在登记的付款区间内`,true,'outside_range')
+  if (dates.missing) add('日期',`${dates.missing} 条付款登记日期缺失或无效`,true,'missing')
+}
+
 // 只归类实际核对过程，不能用当前规则倒推旧流水已经执行了哪些检查。
 export function incomingBreakdown(row, transactionTime = '') {
   const names = incomingPayerSummary(row).replace(/^客户名[：:]/,'')
   const groups = new Map([['金额',[]],['客户名',[{text:names}]],['日期',[]]])
-  const add = (label,text,warning=false) => {
+  const add = (label,text,warning=false,detail) => {
     if (!groups.has(label)) groups.set(label,[])
     const items = groups.get(label)
-    if (!items.some(i=>i.text===text)) items.push({text,warning})
+    if (!items.some(i=>i.text===text)) items.push(detail?{text,warning,detail}:{text,warning})
   }
   const warnings = incomingMatchWarnings(row)
+  const report = row.amount_comparison
+  if (report) {
+    if (report.dates) dateSummary(report,add)
+    const { currency, amount, receivables, registrations, near, closest, gap } = report
+    const items = groups.get('金额')
+    items.push({text:currency+' '+amount+(row.amount?'':'（原图识别值，待核实）')})
+    add('金额','跨四类项目，仅比同币种金额，不限客户名、日期及收款账户')
+    if (receivables || registrations) {
+      items.push({text:'同额应收（未结清） '+receivables+' 个结算单元', detail:'exact', matched:receivables>0})
+      items.push({text:'同额人工付款登记 '+registrations+' 条', detail:'payments', matched:registrations>0})
+      if (report.net_count!=null && receivables) add('金额',`其中实际待收同额 ${report.net_count} 个`,false,'net')
+    } else add('金额','已核对，未找到同额应收或付款登记')
+    if (near) items.push({text:`近似金额取最近 ${near} 个结算单元，最近 ${currency} ${closest}，相差 ${gap}`, near:true,detail:'near'})
+    else add('金额','没有其他可比较的未结清单元')
+  }
+  if (report?.payer_count!=null) {
+    add('交叉匹配',`客户名符合 ${report.payer_count} 个客户`,false,'projects')
+    add('交叉匹配',`金额符合 ${report.receivables} 个结算单元`,false,'exact')
+    add('交叉匹配',`客户名和金额同时符合 ${report.combined} 个`,!report.combined,'combined')
+    if(report.combined_date!=null) add('交叉匹配',`客户名、金额和日期同时符合 ${report.combined_date} 个`,!report.combined_date,'combined_date')
+  }
   const lines = [...incomingMatchSteps(row),...warnings]
   const evidence = [names,...lines].join('\n')
   for (const line of lines) {
+    if (report && /^未继续核对应收和付款登记$|^流水信息不完整，未继续核对/.test(line)) {
+      add('核对说明','比对结果仅供参考，未自动关联或入账')
+      continue
+    }
     const warning = warnings.includes(line) || line.includes('金额一致，客户名称未匹配')
     const count = /^付款登记：(.+) 共 (\d+) 条，其中同额 (\d+) 条/.exec(line)
     if (count) {
-      add('金额','付款登记同额 '+count[3]+' 条')
+      add('金额',(report?'按收款方式和日期范围筛选后，':'')+'付款登记同额 '+count[3]+' 条')
       add('付款登记',count[1]+' 共 '+count[2]+' 条')
       continue
     }
@@ -96,13 +141,19 @@ export function incomingBreakdown(row, transactionTime = '') {
   }
   const skipped = /未重复核对|未继续核对|未再次核对/.test(evidence)
   if (!groups.get('金额').length) add('金额', !row.amount ? '待核实原图金额'
-    : skipped ? '本次未继续比对' : row.registered_link ? '已关联原付款登记' : '未记录金额比对结果')
-  if (row.amount && !groups.get('金额').some(i=>i.text.includes(amount)))
+    : skipped ? '本次未继续比对' : row.registered_link ? '已关联原付款登记' : '这条记录未保存金额比对明细')
+  if (!report && row.amount && !groups.get('金额').some(i=>i.text.includes(amount)))
     groups.get('金额').unshift({text:amount})
-  if (!groups.get('日期').length) add('日期', !row.at ? '未取得有效交易日期'
+  if (!groups.get('日期').length) add('日期', !row.at ? '未取得有效交易日期，无法比对'
+    : !row.amount && !report ? '未取得可核对的金额，无法筛选同额记录比对日期'
     : skipped ? '本次未继续比对' : /同额 0 条|没有同金额的付款登记/.test(evidence)
-      ? '无同额付款登记可比对日期' : '未记录日期比对结果')
+      ? '无同额付款登记可比对日期' : '已识别交易日期，这条记录未保存日期比对明细')
   if (transactionTime) groups.get('日期').unshift({text:transactionTime})
+  if (report && (row.mask_priority || row.masked_payer || row.payer?.includes('*'))) {
+    const group=groups.get('客户名')
+    const item=group.find(i=>i.text.includes('可见字符'))||group[0]
+    item.detail='projects'
+  }
   const checks = accountChecks(row.account,evidence)
   return {sections:Array.from(groups,([label,items])=>({label,items,other:checks[label]||[]}))}
 }

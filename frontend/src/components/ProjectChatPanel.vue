@@ -430,8 +430,10 @@
                 placeholder="@人员或部门（可多选）"
                 class="chat-composer__mention"
               >
-                <template #header><el-button link size="small" @mousedown.prevent @click="showExternalMentions = !showExternalMentions">{{ showExternalMentions ? '仅显示本群成员' : '显示群外人员' }}</el-button></template>
-                <el-option-group v-for="section in mentionUserGroups" :key="section.label" :label="section.label"><el-option v-for="user in section.users" :key="user.id" :label="user.full_name || user.username" :value="user.id" :disabled="mentionOptionDisabled(user)"><span>{{ user.full_name || user.username }}</span><small v-if="user.departmentGroup"> · 本会话 {{user.count}} 人</small><small v-if="user.outside" class="mention-outside-hint">发送后邀请入群</small><ChatDesktopPresence v-if="!user.all && !user.managerGroup && !user.departmentGroup" class="mention-desktop-state" :online="desktopPresence[user.id]" :work-status="workStatuses[user.id]" :loading="desktopPresenceLoading" /></el-option></el-option-group>
+                <template #header>
+                  <DepartmentMentionToggle v-if="departmentIndex >= 0" :expanded="departmentsExpanded" @toggle="toggleDepartments" />
+                  <el-button link size="small" @mousedown.prevent @click="showExternalMentions = !showExternalMentions">{{ showExternalMentions ? '仅显示本群成员' : '显示群外人员' }}</el-button></template>
+                <el-option-group v-for="section in visibleMentionGroups" :key="section.label" :label="section.label"><el-option v-for="user in section.users" :key="user.id" :label="user.full_name || user.username" :value="user.id" :disabled="mentionOptionDisabled(user)"><span>{{ user.full_name || user.username }}</span><small v-if="user.departmentGroup"> · 本会话 {{user.count}} 人</small><small v-if="user.outside" class="mention-outside-hint">发送后邀请入群</small><ChatDesktopPresence v-if="!user.all && !user.managerGroup && !user.departmentGroup" class="mention-desktop-state" :online="desktopPresence[user.id]" :work-status="workStatuses[user.id]" :loading="desktopPresenceLoading" /></el-option></el-option-group>
               </el-select>
               <span class="chat-composer__mention-count">{{ individualMentionCount }}/20</span>
             </div>
@@ -530,8 +532,10 @@
                   style="width: 100%"
                   @change="handleMentionSelectionChange"
                 >
-                  <template #header><el-button link size="small" @mousedown.prevent @click="showExternalMentions = !showExternalMentions">{{ showExternalMentions ? '仅显示本群成员' : '显示群外人员' }}</el-button></template>
-                <el-option-group v-for="section in mentionUserGroups" :key="section.label" :label="section.label"><el-option v-for="user in section.users" :key="user.id" :label="user.full_name || user.username" :value="user.id" :disabled="mentionOptionDisabled(user)"><span>{{ user.full_name || user.username }}</span><small v-if="user.departmentGroup"> · 本会话 {{user.count}} 人</small><small v-if="user.outside" class="mention-outside-hint">发送后邀请入群</small><ChatDesktopPresence v-if="!user.all && !user.managerGroup && !user.departmentGroup" class="mention-desktop-state" :online="desktopPresence[user.id]" :work-status="workStatuses[user.id]" :loading="desktopPresenceLoading" /></el-option></el-option-group>
+                  <template #header>
+                  <DepartmentMentionToggle v-if="departmentIndex >= 0" :expanded="departmentsExpanded" @toggle="toggleDepartments" />
+                  <el-button link size="small" @mousedown.prevent @click="showExternalMentions = !showExternalMentions">{{ showExternalMentions ? '仅显示本群成员' : '显示群外人员' }}</el-button></template>
+                <el-option-group v-for="section in visibleMentionGroups" :key="section.label" :label="section.label"><el-option v-for="user in section.users" :key="user.id" :label="user.full_name || user.username" :value="user.id" :disabled="mentionOptionDisabled(user)"><span>{{ user.full_name || user.username }}</span><small v-if="user.departmentGroup"> · 本会话 {{user.count}} 人</small><small v-if="user.outside" class="mention-outside-hint">发送后邀请入群</small><ChatDesktopPresence v-if="!user.all && !user.managerGroup && !user.departmentGroup" class="mention-desktop-state" :online="desktopPresence[user.id]" :work-status="workStatuses[user.id]" :loading="desktopPresenceLoading" /></el-option></el-option-group>
                 </el-select>
               </div>
             </el-popover>
@@ -595,6 +599,8 @@
 </template>
 
 <script setup>
+import { useDepartmentMentions } from '@/composables/useDepartmentMentions'
+import DepartmentMentionToggle from '@/components/chat/DepartmentMentionToggle.vue'
 import { cachedChatImage } from '@/utils/chatLocal'
 import ChatLocalPreview from '@/components/chat/ChatLocalPreview.vue'
 import { useChatLocal } from '@/composables/useChatLocal'
@@ -798,6 +804,9 @@ const mentionUserGroups = computed(() => {
   return [...groups.values()]
 })
 const messages = ref([])
+const { visible: visibleMentionGroups, expanded: departmentsExpanded, toggleIndex: departmentIndex, toggle: toggleDepartments } = useDepartmentMentions(
+  mentionUserGroups, desktopPresenceOpen, mentionSearchQuery, null, section => section.users[0]?.departmentGroup,
+)
 const interactionRoot = ref(), references = ref(), replyToMessage = ref(null)
 const messageInteractions = useChatMessageInteractions({projectId:computed(()=>String(props.projectId)),projectType:computed(()=>props.projectType),messages,active:computed(()=>props.active)})
 async function startMessageReply(message) { replyToMessage.value=message;await nextTick();interactionRoot.value?.querySelector('.chat-composer textarea, .chat-composer [contenteditable="true"]')?.focus() }

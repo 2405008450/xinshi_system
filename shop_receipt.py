@@ -78,6 +78,7 @@ def parse_shop(table):
     elif payment_difference(payment,actual) >= 1:
         issue = '支付金额与用户实付金额不一致'
     elif not at:
+        row['ocr_income'] = payment
         issue = ('交易时间未通过校验，请对照原图核实日期和时分秒'
                  if _single(times) or row.get('ocr_time_text') else '未识别到交易时间，请对照原图补充')
     else:
