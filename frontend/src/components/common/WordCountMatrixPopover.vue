@@ -26,7 +26,7 @@
           <strong>{{ readOnly ? '当前统计仅供查看' : '填写当前订单的统计数量' }}</strong>
           <p>各级订单独立填报。字数类、份数、页数与时长可同时填写，分钟和小时可切换。0 表示已登记为零，预统计不用于计算费用。</p>
         </div>
-        <el-tag size="small" :type="hasChanges ? 'warning' : 'info'">{{ readOnly ? '只读查看' : hasChanges ? '未保存修改' : (aggregated ? '下级自动汇总' : (localMode ? '随项目保存' : '已保存统计')) }}</el-tag>
+        <el-tag size="small" :type="hasChanges ? 'warning' : 'info'">{{ readOnly ? '只读查看' : hasChanges ? '未保存修改' : (aggregated ? '文件夹汇总' : (localMode ? '随项目保存' : '已保存统计')) }}</el-tag>
       </div>
       <OrderWordCountSource :order="draft" />
       <IdentitySplitNotice v-if="draft?.pendingSplit" :certificate="draft.pendingSplit.certificate" />
@@ -34,7 +34,9 @@
       <el-alert v-if="hasDuration" title="本项目可能属于标注项目，请与标注项目部沟通。" type="warning" :closable="false" show-icon />
       <el-alert v-if="pathChange" type="warning" :closable="false" show-icon
         :title="'保存工作量时将同步原文路径至 ' + pathChange.source_path + (entityType === 'project' ? '，并更新原目录下匹配的子订单路径。' : '')" />
-      <small v-if="!readOnly && aggregated">汇总订单请在下级文件订单提取工作量。</small>
+      <small v-if="!readOnly && aggregated">请在下级文件订单提取工作量。打开时自动核对已保存的下级合计，确认后覆盖原值。</small>
+      <FolderSummaryRefresh v-if="visible && aggregated && !loading && !readOnly && !localMode && !splitLocked"
+        :id="entityId" :type="entityType" :disabled="saving || hasChanges" @saving="saving=$event" @saved="summarySaved" />
       <el-collapse v-if="!readOnly && draft && !aggregated && !splitLocked && !loading" class="file-counter-collapse">
         <el-collapse-item title="选择文件／UNC 共享路径自动统计" name="files">
           <DocumentWordCounter :certificate="certificateClient || !!savedOrder || !!currentCertificate" :current-certificate="certificateDraft || currentCertificate"
@@ -44,7 +46,7 @@
             :key="matrixOwner" :current-matrix="draft" @apply="applyFileCount" />
         </el-collapse-item>
       </el-collapse>
-      <div ref="matrixBody" v-loading="loading" class="word-count-matrix__body">
+      <div ref="matrixBody" v-loading="loading" :inert="saving || loading" class="word-count-matrix__body">
         <table>
           <thead>
             <tr>
@@ -135,6 +137,7 @@ import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, reactive, re
 import { ElMessage } from 'element-plus'
 import ReadonlyField from './ReadonlyField.vue'
 import DocumentWordCounter from './DocumentWordCounter.vue'
+import FolderSummaryRefresh from './FolderSummaryRefresh.vue'
 import IdentitySplitNotice from './IdentitySplitNotice.vue'
 import { getWordCountMatrix, patchWordCountMatrix } from '@/api/wordCountMatrices'
 import { getProjectFilesByProject } from '@/api/projectFiles'
@@ -392,6 +395,10 @@ const rows = computed(() => {
 })
 const hasEditableRows = computed(() => rows.value.some(row => !rowReadonly(row)))
 
+async function summarySaved(){
+  await loadMatrix()
+  if(visible.value && draft.value)emit('saved',draft.value,{})
+}
 async function loadMatrix() {
   opened.value = true
   editing.value = false

@@ -12,6 +12,10 @@
     <p class="recount-note">按原路径重新统计，目录包含子文件夹。只覆盖我司统计中成功取得的数值，文件和订单编号保持不变。拆页订单需先撤销拆页。</p>
     <p v-if="certificate" class="recount-note">{{ mode==='full' ? '自动填入文件类型二级，请核对红字项。混合身份证文件会列出待拆页码，点击“确认更新”时生成下级子订单。' : 'B 模式保留原文件类型二级。' }}银行流水沿用原版本，可手动改选。</p>
     <p v-if="notice" class="problem">{{ notice }}</p>
+    <FolderSummaryRefresh v-if="visible && summaryTarget && !extracting && !pending.length"
+      v-bind="summaryTarget" :pages-only="mode==='pages_only'" :revision="summaryRevision"
+      :disabled="saving" @saving="saving=$event" @saved="summarySaved" />
+    <p v-else-if="summaryTarget && pending.length" class="recount-note">确认更新文件订单后，将自动核对上级合计。覆盖原统计前会显示差异并请您确认。</p>
     <el-table :data="rows" border row-key="id" size="small" max-height="50vh">
       <el-table-column width="50" fixed>
         <template #header><el-checkbox aria-label="全选可提取订单" :disabled="busy || !available.length"
@@ -99,9 +103,18 @@ import { normalizeWordCountMatrix } from '@/utils/wordCountMatrix'
 import DocumentExtractionOptions from '@/components/common/DocumentExtractionOptions.vue'
 import EmbeddedImageReport from '@/components/common/EmbeddedImageReport.vue'
 import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'
+import FolderSummaryRefresh from '@/components/common/FolderSummaryRefresh.vue'
 
 const notice=ref('')
 const saveResult=ref(null)
+const summaryTarget=ref(null), summaryRevision=ref(0)
+function summarySaved(updated){
+  for(const item of updated){
+    const row=rows.value.find(row=>row.id===item.id)
+    if(row)for(const cell of item.cells)row.before[cell.metric]=cell.after
+  }
+  emit('saved')
+}
 const emit = defineEmits(['saved'])
 const visible=ref(false), rows=ref([]), mode=ref('full'), options=ref({}), certificate=ref(false)
 const extracting=ref(false), saving=ref(false), progress=ref(''), files=ref([])
@@ -195,6 +208,8 @@ async function open(orders, project, type='suborder'){
     if(!list.length)return ElMessage.warning('未找到可重新统计的原文件订单')
     if(version!==generation)return
     certificate.value=isCertificateClient(project)
+    summaryTarget.value=type==='suborder' && orders.length===1 ? {type,id:orders[0].id}
+      : list.some(row=>row.type==='suborder') ? {type:'project',id:project.id} : null
     saveResult.value=null
     rows.value=list
     visible.value=true
@@ -319,7 +334,10 @@ async function save(){
       ? {type:'success', title:`${success}，已更新 ${count} 单` + (onlyType && onlyType<count ? `，其中 ${onlyType} 单仅更新文件类型二级` : '')}
       : {type:count?'warning':'error', title:`已更新 ${count} 单，失败 ${failed} 单，请查看失败行的提示`}
     if(targets.some(row=>row.splitApplied))saveResult.value.title+='，已按证件类型生成下级子订单'
-    if(count)emit('saved')
+    if(count){
+      summaryRevision.value++
+      emit('saved')
+    }
   }finally{saving.value=false}
 }
 defineExpose({open})

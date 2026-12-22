@@ -9,6 +9,57 @@ from word_count_schemas import WordCountMatrixPatch
 from word_count_service import get_word_count_matrix, patch_word_count_matrix
 
 
+def test_confirmed_folder_refresh_uses_complete_leaves_and_checks_conflicts(environment):
+    import pytest
+    from fastapi import HTTPException
+    from word_count_service import folder_summary_changes
+    db, (actor, _, _) = environment
+    root, folder, leaf, _ = orders(db, actor)
+    root.project_name = '文件夹'
+    folder.sub_project_name = '下级目录'
+    sibling = TranslationSubOrder(id=uuid4(), parent_project_id=root.id,
+        sub_order_no=root.order_no+'.002', sub_project_name='第二份.pdf')
+    db.add(sibling)
+    for node, metrics in [(root, dict(documents=5, pages=1209, words=100, foreign_words=45)),
+                          (folder, dict(documents=10, pages=500)),
+                          (leaf, dict(documents=1, pages=55, words=0, foreign_words=4)),
+                          (sibling, dict(documents=1, pages=12, words=30))]:
+        for key, value in metrics.items():
+            db.add(WordCountMetric(id=uuid4(), project_id=root.id if node is root else None,
+                sub_order_id=None if node is root else node.id, dimension='company',
+                metric_type=key, count_value=value))
+    db.add(WordCountMetric(id=uuid4(), project_id=root.id, dimension='customer',
+                           metric_type='pages', count_value=900))
+    db.commit()
+    preview = folder_summary_changes(db, 'project', root.id, pages_only=True)
+    assert [r['id'] for r in preview] == [str(folder.id), str(root.id)]
+    assert preview[-1]['cells'] == [dict(metric='documents', before=5, after=2),
+                                    dict(metric='pages', before=1209, after=67)]
+    assert folder_summary_changes(db, 'suborder', leaf.id, pages_only=True) == preview
+    assert get_word_count_matrix(db, 'project', root.id)['company']['pages'] == 1209
+    db.query(WordCountMetric).filter_by(sub_order_id=leaf.id, metric_type='pages').update({'count_value':56})
+    db.commit()
+    with pytest.raises(HTTPException) as exc:
+        folder_summary_changes(db, 'project', root.id, pages_only=True, confirmed=preview, actor_id=actor.id)
+    assert exc.value.status_code == 409
+    db.rollback()
+    assert get_word_count_matrix(db, 'suborder', folder.id)['company']['pages'] == 500
+    preview = folder_summary_changes(db, 'project', root.id, pages_only=True)
+    folder_summary_changes(db, 'project', root.id, pages_only=True, confirmed=preview, actor_id=actor.id)
+    assert folder_summary_changes(db, 'project', root.id, pages_only=True) == []
+    saved = get_word_count_matrix(db, 'project', root.id)
+    assert saved['customer']['pages'] == 900
+    assert saved['company']['pages'] == 68 and saved['company']['words'] == 100
+    preview = folder_summary_changes(db, 'project', root.id)
+    assert preview[-1]['cells'] == [dict(metric='words', before=100, after=30)]
+    assert saved['company']['foreign_words'] == 45
+    # 缺失中间层不能静默遗漏文件后再覆盖母单。
+    leaf.sub_order_no = root.order_no + '.099.001'
+    db.commit()
+    with pytest.raises(HTTPException, match='层级不完整'):
+        folder_summary_changes(db, 'project', root.id)
+
+
 def test_word_count_edits_are_visible_in_finance_and_audited(environment):
     import translation_customer_finance as finance
     from translation_finance_audit import history

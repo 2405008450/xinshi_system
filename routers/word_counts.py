@@ -10,7 +10,7 @@ from models import AppUser
 from permission_service import user_has_permission
 from routers.auth import get_current_user, require_any_permission, require_permission
 from word_count_schemas import WordCountMatrixPatch, WordCountMatrixResponse
-from word_count_service import get_word_count_matrix, patch_word_count_matrix
+from word_count_service import folder_summary_changes, get_word_count_matrix, patch_word_count_matrix
 
 
 router = APIRouter(
@@ -34,6 +34,21 @@ def read_word_count_matrix(
     )
     return get_word_count_matrix(db, entity_type, entity_id, dispatch_id,
                                  read_files=read_files, write_source=write_source)
+
+
+@router.get("/{entity_type}/{entity_id}/folder-summary")
+def preview_folder_summary(entity_type: Literal["project", "suborder"], entity_id: UUID,
+                           pages_only: bool = False, db: Session = Depends(get_db)):
+    return folder_summary_changes(db, entity_type, entity_id, pages_only=pages_only)
+
+
+@router.post("/{entity_type}/{entity_id}/folder-summary")
+def refresh_folder_summary(entity_type: Literal["project", "suborder"], entity_id: UUID,
+                           confirmed: list[dict], pages_only: bool = False, db: Session = Depends(get_db),
+                           current_user: AppUser = Depends(get_current_user)):
+    require_permission('projects:write')(current_user, db)
+    return folder_summary_changes(db, entity_type, entity_id, pages_only=pages_only,
+                                  confirmed=confirmed, actor_id=current_user.id)
 
 
 @router.get("/{entity_type}/{entity_id}/certificate-reviews")

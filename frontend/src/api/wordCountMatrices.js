@@ -1,5 +1,11 @@
 import api from './index'
 
+export const previewFolderSummary = (type, id, pagesOnly) =>
+  api.get(`/word-count-matrices/${type}/${id}/folder-summary`, {params:{pages_only:pagesOnly}})
+
+export const refreshFolderSummary = (type, id, pagesOnly, changes) =>
+  api.post(`/word-count-matrices/${type}/${id}/folder-summary`, changes, {params:{pages_only:pagesOnly}})
+
 export const getCertificateReviews = (entityType, entityId) =>
   api.get(`/word-count-matrices/${entityType}/${entityId}/certificate-reviews`)
 

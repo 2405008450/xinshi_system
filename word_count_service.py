@@ -557,6 +557,78 @@ def patch_word_count_matrix(
     return result
 
 
+def folder_summary_changes(db, entity_type, entity_id, *, pages_only=False, confirmed=None, actor_id=None):
+    """预览或确认文件夹统计。逐级使用完整的文件数据，忽略中间层旧合计。"""
+    from translation_certificate_rates import certificate_summary
+    from translation_page_service import file_name
+    from translation_entry_deadlines import project_status
+
+    entity = _load_entity(db, entity_type, entity_id)
+    project_id = entity.id if entity_type == 'project' else entity.parent_project_id
+    query = db.query(TranslationProject).filter_by(id=project_id)
+    if confirmed is not None:
+        query = query.populate_existing().with_for_update()
+    project = query.one()
+    owners = attach_entity_matrices(db, [project])
+    children = {}
+    numbers = {node.sub_order_no for node in owners.values() if node is not project}
+    for node in owners.values():
+        if node is not project:
+            parent = node.sub_order_no.rsplit('.', 1)[0]
+            if parent != project.order_no and parent not in numbers:
+                raise HTTPException(409, '订单层级不完整，无法安全汇总，请核对上级订单')
+            children.setdefault(parent, []).append(node)
+    keys = ('documents', 'pages') if pages_only else (
+        'documents', 'pages', 'words', 'characters_no_spaces', 'cjk_chars_korean_words', 'foreign_words')
+    changes = []
+    target = project.order_no if entity_type == 'project' else entity.sub_order_no
+
+    def visit(node):
+        number = project.order_no if node is project else node.sub_order_no
+        direct = children.get(number, [])
+        current = node.word_count_matrix['company']
+        # 拆页、按语向拆单等仍以原文件为单位，不把同一份原文重复累计。
+        if getattr(node, 'page_split', None):
+            return {}
+        if not certificate_summary(file_name(node), len(direct)):
+            return current
+        if (getattr(node, 'simple_requirement_word_count_matrix', None)
+                or any(child.network_file_path == '同上一级订单' for child in direct)):
+            return {}
+        parts = [visit(child) for child in sorted(direct, key=lambda child: child.sub_order_no)]
+        totals = {key: sum(part[key] for part in parts) for key in keys
+                  if all(part.get(key) is not None for part in parts)}
+        if number == target or target.startswith(number + '.') or number.startswith(target + '.'):
+            cells = [{'metric': key, 'before': current[key], 'after': value}
+                     for key, value in totals.items() if current[key] != value]
+            if cells:
+                changes.append(dict(id=str(node.id), type='project' if node is project else 'suborder',
+                                    number=number, cells=cells))
+        return totals
+
+    visit(project)
+    if confirmed is None:
+        return changes
+    if not changes or confirmed != changes:
+        raise HTTPException(409, '上级或下级工作量已变化，请重新核对汇总差异')
+    try:
+        project_status(db, project_id)
+        for change in changes:
+            node = owners[UUID(change['id'])]
+            kind = change['type']
+            before = _metric_values(_entity_metric_rows(db, kind, node.id))
+            for cell in change['cells']:
+                _apply_cell(db, owner_filters=_owner_filters(kind, node.id), dimension='company',
+                            metric_type=cell['metric'], value=cell['after'], updated_by=actor_id)
+            db.flush()
+            _record_word_count_changes(db, kind, node, before, actor_id)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return changes
+
+
 def validate_matrix_regions(matrix):
     for dimension in ('company', 'customer'):
         validate_word_count_region(dimension, getattr(matrix, dimension).model_dump())
