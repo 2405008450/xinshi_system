@@ -1,4 +1,4 @@
-"""行政部组织架构权限、跨部门归属、撤销和额外权限隔离；仅内存 SQLite。"""
+"""行政与财务部组织架构权限、跨部门归属、撤销和额外权限隔离；仅内存 SQLite。"""
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -12,14 +12,18 @@ import work_report_access
 @pytest.fixture
 def organization(environment,monkeypatch):
  db,(admin,person,zhao)=environment
- admin.department='行政部';person.department='项目部';zhao.username='williamzhao'
- dept=Department(name='行政部');db.add(dept);db.commit()
+ admin.department='行政与财务部';person.department='项目部';zhao.username='williamzhao'
+ dept=Department(name='行政与财务部');db.add(dept);db.commit()
  monkeypatch.setattr('notification_ws.broadcast_to_users',lambda *args:None)
  return db,admin,person,zhao,dept
 
 
 def test_administration_dynamic_permission_and_revocation(organization):
  db,admin,person,zhao,dept=organization
+ from models import UserRole
+ # 排除共享会话夹具授予的项目读取角色，单独验证部门附加权限。
+ db.query(UserRole).filter_by(user_id=admin.id).delete()
+ db.commit()
  granted={'system:users:read','system:organization:write'}
  assert set(get_user_permission_codes(db,admin.id))==granted
  assert department_service.catalog(db,admin)['canManage']

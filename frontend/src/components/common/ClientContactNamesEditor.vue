@@ -41,12 +41,12 @@
             <ClientContactMethods :model-value="row.contact_method" :label="`联系人${index+1}联系方式`"
               @update:model-value="value=>update(index,'contact_method',value)" />
           </details>
-          <ReadonlyField v-else model-value="仅客户部、销售部、行政部可查看" source="locked" />
+          <ReadonlyField v-else model-value="仅客户部、销售部、行政与财务部可查看" source="locked" />
         </el-form-item>
         <el-form-item label="所在微信（即公司手机）" :prop="['contact_people',index,'company_wechat']" class="contact-company-wechat-field">
           <el-input v-if="canViewClientContacts" :model-value="row.company_wechat ?? ''" maxlength="200" placeholder="填写公司手机或微信账号（选填）"
             :aria-label="`联系人${index+1}所在微信（即公司手机）`" @update:model-value="value=>update(index,'company_wechat',value)" />
-          <ReadonlyField v-else model-value="仅客户部、销售部、行政部可查看" source="locked" />
+          <ReadonlyField v-else model-value="仅客户部、销售部、行政与财务部可查看" source="locked" />
         </el-form-item>
         <el-form-item label="说明" :prop="['contact_people',index,'description']" class="contact-description-field">
           <el-input :model-value="row.description" type="textarea" :autosize="{minRows:1,maxRows:3}" maxlength="5000"

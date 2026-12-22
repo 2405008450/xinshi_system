@@ -17,6 +17,7 @@
 .chat-header-command-row :deep(.el-button:hover),.chat-header-command-row :deep(.chat-session-close-btn:hover){background:var(--chat-hover-bg,#f1f5f9);border-color:var(--chat-border,#e2e8f0);color:var(--chat-text,#1e293b)}
 .chat-header-command-row :deep(.chat-session-close-btn:hover){background:var(--chat-danger-bg,#fee2e2);border-color:var(--chat-danger-border,#fecaca);color:var(--chat-danger,#dc2626)}
 .chat-header-command-row :deep(.chat-session-close-btn:focus-visible){outline:2px solid var(--color-primary,#334155);outline-offset:1px}
+.chat-header-command-row :deep(.el-button.finance-thread-trigger){width:auto;padding-inline:8px;white-space:nowrap}
 .chat-header-command-row :deep(.el-button>span){display:inline-flex;align-items:center;justify-content:center;gap:0;flex-direction:row}
 .chat-header-command-row :deep(.el-icon){width:var(--chat-icon-size,15px);height:var(--chat-icon-size,15px);font-size:var(--chat-icon-size,15px)!important;line-height:1;flex:none}
 .chat-header-command-row :deep(.group-member-count){position:absolute;top:0;right:0;min-width:12px;height:13px;padding:0 2px;font-size:9px;line-height:13px;background:#e8eef5;border-radius:6px}

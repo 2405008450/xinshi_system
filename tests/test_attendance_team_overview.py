@@ -15,7 +15,7 @@ def test_departments_and_weekend_nights_last(environment,monkeypatch):
     monkeypatch.setattr(overview.service,'shifts_for',shifts)
     result=overview.overview(db,users[0])
     assert len(result['weekly'])==15 and len(result['weekend'])==6
-    assert {row['department'] for row in result['weekly']}=={'行政部','IT部','项目部'}
+    assert {row['department'] for row in result['weekly']}=={'行政与财务部','IT部','项目部'}
     assert [row['department'] for row in result['weekly']]==sorted(row['department'] for row in result['weekly'])
     assert [row['night_duty'] for row in result['weekend']]==[False]*4+[True]*2
     assert all(row['department']=='IT部' for row in result['weekend'][-2:])

@@ -1,9 +1,10 @@
 """客户联系方式按部门授权；不按管理员角色额外放行。"""
+from department_utils import ADMIN_DEPARTMENT_NAMES
 import json
 from sqlalchemy import inspect
 from department_models import Department, DepartmentMember
 
-ALLOWED_DEPARTMENTS = {'客户部','客户','销售部','销售','行政部','行政','行政部门'}
+ALLOWED_DEPARTMENTS = {'客户部','客户','销售部','销售','行政',*ADMIN_DEPARTMENT_NAMES}
 
 
 def can_view_client_contacts(db,user):

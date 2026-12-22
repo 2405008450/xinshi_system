@@ -97,9 +97,12 @@ def wallet_mask(row):
 
 
 def masked_clients(db, row, cache):
+    return masked_name_clients(db,wallet_mask(row),cache)
+
+
+def masked_name_clients(db, mask, cache):
     """每颗星只代替一个字符。不能靠总长度推断全星号户名，也不做子串匹配。"""
     from incoming_payments import clean, client_directory, client_full_name
-    mask = wallet_mask(row)
     if not mask or not any(c.isalnum() for c in mask):
         return {}
     if 'clients' not in cache:

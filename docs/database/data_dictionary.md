@@ -1568,7 +1568,7 @@ resource_request_dispatch_default：kind varchar(16) PK（circle/post/developmen
 
 ### 工作日报告统计口径
 
-仅赵震锋及当前行政部（主部门或跨部门成员）可以统计。仅已确认报告计为已写；当前启用未删除人员，自账号创建日期起统计，未来日期不计。2025、2026 年使用国务院公布的放假及调休安排，未知年份拒绝统计，不按普通周末推测。按日给出应写、已写、未写人数与人员 UUID；按周/月返回每人缺报的全部具体工作日。部门及姓名筛选在同一查询范围内应用，跨部门人员去重。人员范围采用当前名册，不以此替代历史劳动关系或请假考勤。
+仅赵震锋及当前行政与财务部（主部门或跨部门成员）可以统计。仅已确认报告计为已写；当前启用未删除人员，自账号创建日期起统计，未来日期不计。2025、2026 年使用国务院公布的放假及调休安排，未知年份拒绝统计，不按普通周末推测。按日给出应写、已写、未写人数与人员 UUID；按周/月返回每人缺报的全部具体工作日。部门及姓名筛选在同一查询范围内应用，跨部门人员去重。人员范围采用当前名册，不以此替代历史劳动关系或请假考勤。
 
 ### 新咨询对接及工作报告二级行（2026-10-24）
 
@@ -1681,7 +1681,7 @@ resource_request_dispatch_default：kind varchar(16) PK（circle/post/developmen
 | updated_by | uuid | 最近调整人 |
 | updated_at | timestamptz | UTC+8 操作时间，接口显式 +08:00 |
 
-排班管理归入侧栏“人事管理”，仅在用且未删除的行政部成员可读写，包括当前跨部门名册及部门别名；超级管理员角色不绕过部门限制。工作台“排班安排”接口仅返回本人班次，无他人选择参数及编辑入口。六个排班行组：客户/销售部、HR部、项目部（翻译+标注）、排版部、IT部门、行政部；每周、每月班次及周末值班均包含行政部。客户与销售仅在本模块合并显示，不改组织架构、部门筛选或已有人员归属。班次存储保留全部工作时段，客户部居家晚班包括 21:00–23:00；不推断周末、节假日或请假制度，不改旧日排班数据。
+排班管理归入侧栏“人事管理”，仅在用且未删除的行政与财务部成员可读写，包括当前跨部门名册及部门别名；超级管理员角色不绕过部门限制。工作台“排班安排”接口仅返回本人班次，无他人选择参数及编辑入口。六个排班行组：客户/销售部、HR部、项目部（翻译+标注）、排版部、IT部门、行政与财务部；每周、每月班次及周末值班均包含行政与财务部。客户与销售仅在本模块合并显示，不改组织架构、部门筛选或已有人员归属。班次存储保留全部工作时段，客户部居家晚班包括 21:00–23:00；不推断周末、节假日或请假制度，不改旧日排班数据。
 
 迁移：tools/apply_monthly_shift_migration.py，仅创建新表，不修改旧表及已有业务记录。默认展示下月；快捷上月、本月按 UTC+8 当前日历月份定位。历史月份独立保存，切换月份不复制或覆盖其他月份。
 
@@ -1701,7 +1701,7 @@ resource_request_dispatch_default：kind varchar(16) PK（circle/post/developmen
 
 ### weekend_duty_plan（周末值班安排，2026-10-25）
 
-仅行政部可读取、调整，与 monthly_shift_plan 独立存储。由 tools/apply_weekend_duty_migration.py 幂等创建；启动不自动建表。
+仅行政与财务部可读取、调整，与 monthly_shift_plan 独立存储。由 tools/apply_weekend_duty_migration.py 幂等创建；启动不自动建表。
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
@@ -1727,7 +1727,7 @@ resource_request_dispatch_default：kind varchar(16) PK（circle/post/developmen
 | updated_by | UUID | 最近调整人 |
 | updated_at | timestamptz | UTC+8 当前时刻；接口携带 +08:00 |
 
-GET/PUT /monthly-shifts/weekly?week=YYYY-MM-DD：行政部门可管理，输入周内任意日期归一至周一，响应包含 week_start、week_end、ready、revision、assignments、shifts、departments。GET /monthly-shifts/weekly/mine?week=YYYY-MM-DD：仅返回登录人自己的 assignment，不接受其他用户选择。参与部门及班次沿用 monthly_shift；停用人员旧记录可保留或移除，不允许新增无效人员。周与月保留各自版本及主键，不进行历史数据迁移。由 tools/apply_weekly_shift_migration.py 显式幂等建表，启动不自动迁移。
+GET/PUT /monthly-shifts/weekly?week=YYYY-MM-DD：行政与财务部可管理，输入周内任意日期归一至周一，响应包含 week_start、week_end、ready、revision、assignments、shifts、departments。GET /monthly-shifts/weekly/mine?week=YYYY-MM-DD：仅返回登录人自己的 assignment，不接受其他用户选择。参与部门及班次沿用 monthly_shift；停用人员旧记录可保留或移除，不允许新增无效人员。周与月保留各自版本及主键，不进行历史数据迁移。由 tools/apply_weekly_shift_migration.py 显式幂等建表，启动不自动迁移。
 
 
 ### fixed_shift_config（固定班次人员配置，2026-10-25）
@@ -1737,10 +1737,10 @@ GET/PUT /monthly-shifts/weekly?week=YYYY-MM-DD：行政部门可管理，输入�
 | id | integer PK | 单例配置键，业务固定为 1 |
 | assignments | json | current 固定人员列表（user_id、department、shift，每人唯一）；versions 按 week_start/month_start 保留生效快照 |
 | revision | integer | 乐观锁版本，防止覆盖其他管理员的修改 |
-| updated_by | uuid | 最后设置的行政部账号 |
+| updated_by | uuid | 最后设置的行政与财务部账号 |
 | updated_at | timestamptz | UTC+8 业务更新时间 |
 
-GET/PUT /monthly-shifts/fixed 仅允许在用行政部成员访问。新增配置由 tools/apply_fixed_shift_migration.py 幂等创建，不修改既有表。固定班次按 UTC+8 当前日期应用于本周及以后周、本月及以后月：读取时合并到相同单元格，保存时服务端强制保留固定位置，员工只读视图同步生效。设置前的历史周期不受影响，已自动带入的历史周期按生效快照保留，不随之后改班或取消固定消失；停用或删除账号不再带入当前及未来周期。取消固定后，已保存的周期记录仍保留，未保存周期不再自动带入。周末值班不使用固定班次配置。启动不执行结构迁移。
+GET/PUT /monthly-shifts/fixed 仅允许在用行政与财务部成员访问。新增配置由 tools/apply_fixed_shift_migration.py 幂等创建，不修改既有表。固定班次按 UTC+8 当前日期应用于本周及以后周、本月及以后月：读取时合并到相同单元格，保存时服务端强制保留固定位置，员工只读视图同步生效。设置前的历史周期不受影响，已自动带入的历史周期按生效快照保留，不随之后改班或取消固定消失；停用或删除账号不再带入当前及未来周期。取消固定后，已保存的周期记录仍保留，未保存周期不再自动带入。周末值班不使用固定班次配置。启动不执行结构迁移。
 
 
 ### attendance_day / attendance_leave（旧版打卡兼容及现行请假，2026-10-25）
@@ -1751,7 +1751,7 @@ GET/PUT /monthly-shifts/fixed 仅允许在用行政部成员访问。新增配�
 
 `attendance_leave`：id UUID 主键（同步旧 employee_leave 使用相同 id）；client_id UUID 唯一请求键；user_id UUID 外键 app_user；start_at / end_at timestamptz；reason text（1–500 字）；days JSON（逐日班次及班次内请假分钟快照）；created_at timestamptz。按 user_id/start_at/end_at 建索引。请假日期最多跨 31 天，时段不能重叠，必须至少覆盖一个有效工作班次；不计午休与班间休息。审批待开发，保存即生效。
 
-接口 /attendance/today、/check-out、/leave/preview、/leave、/mine 只处理本人；/attendance/report 仅行政部可读，姓名/账号关键词和组织部门范围同时用于明细、总数、人员累计及周期合计。统计按周一至周日或自然月。工作台“排班安排”更名“排班与考勤”，旧考勤页面只是空数据演示 UI，已替换；本迁移不删除其他现有业务表。
+接口 /attendance/today、/check-out、/leave/preview、/leave、/mine 只处理本人；/attendance/report 仅行政与财务部可读，姓名/账号关键词和组织部门范围同时用于明细、总数、人员累计及周期合计。统计按周一至周日或自然月。工作台“排班安排”更名“排班与考勤”，旧考勤页面只是空数据演示 UI，已替换；本迁移不删除其他现有业务表。
 
 桌面端成功登录或有效会话次日重新进入系统（POST /attendance/arrival）时，由服务端时间生成上班打卡，校验 UA、Client Hints 及客户端设备类型（手机/平板不计）；登录失败不打卡。每日保留首次登录；没有有效班次不生成记录，并返回明确状态。登记失败不伪造成功，不影响正常登录。下班按钮必须成功提交事务并重读后才返回打卡成功；手机禁止签退。跨午夜最多取前一天未签退记录，自然日期独立于工作报告 07:00 规则。
 
@@ -1938,19 +1938,19 @@ POST /weekend-duty/transfer 将来源周六、周日对应到目标周六、周�
 | 表 | 字段 | 类型与语义 |
 | --- | --- | --- |
 | home_office_application_restriction | user_id | UUID 主键，外键 app_user。未登记时按现行资格及额度规则申请 |
-| home_office_application_restriction | restricted | boolean。行政部暂停或恢复该人员新的普通居家办公资格及日期申请 |
+| home_office_application_restriction | restricted | boolean。行政与财务部暂停或恢复该人员新的普通居家办公资格及日期申请 |
 | home_office_application_restriction | updated_by / updated_at | UUID 外键 app_user / timestamptz。记录最近一次操作人及时间 |
-| home_office_quota_reduction | user_id / year | UUID 外键 app_user + integer 联合主键。行政部可维护当年与下一年 |
+| home_office_quota_reduction | user_id / year | UUID 外键 app_user + integer 联合主键。行政与财务部可维护当年与下一年 |
 | home_office_quota_reduction | days / reason | integer 0～12，0 表示取消调减 / text 记录调整理由。年度上限最低为 0 天 |
 | home_office_quota_reduction | updated_by / updated_at | UUID 外键 app_user / timestamptz。记录最近一次操作人及时间 |
 
 索引 ix_home_office_qualification_user(user_id,created_at)、ix_home_office_application_user_date(user_id,requested_date)，唯一约束 uq_home_office_user_date(user_id,requested_date)。按人员事务锁串行校验，年度补录与申请使用相同锁，不能通过并发越过额度。
 
-资格：按入职日期顺延日历月，满3个月可提交资格申请，理由必填，批准人为行政部职务“总经理”的赵震锋；满6个月自动有资格。资格申请待审批不视为获批，满6个月自动资格不依赖审批状态。缺入职日期提示填写，不推定资格。tools/configure_home_office_approver.py 仅按用户明确指令配置赵震锋的行政部总经理职务，先唯一匹配在用姓名与行政部，保留其他部门成员、主部门及职务，不更改系统角色。
+资格：按入职日期顺延日历月，满3个月可提交资格申请，理由必填，批准人为行政与财务部职务“总经理”的赵震锋；满6个月自动有资格。资格申请待审批不视为获批，满6个月自动资格不依赖审批状态。缺入职日期提示填写，不推定资格。tools/configure_home_office_approver.py 仅按用户明确指令配置赵震锋的行政与财务部总经理职务，先唯一匹配在用姓名与行政与财务部，保留其他部门成员、主部门及职务，不更改系统角色。
 
 普通居家额度：按自然月最多2次、自然季度4天、自然半年8天、自然年最多12天，待审批和已批准申请均占用额度。自然季度为1–3月、4–6月、7–9月、10–12月，半年为1–6月、7–12月。年度额度按入职满3个月之后在该年剩余月份折算：一个月覆盖至少20个日历日计1天，不足20日不计；完整年度最多12天。多个上限同时达到时全部提示并阻止新增申请。用户已明确自然年口径，不附加滚动12个月上限。
 
-年度占用＝行政补录的普通居家系统外历史天数＋系统内待审批/已批准日期申请。补录不得重复包含系统已有日期申请，不包含公司要求居家加班；只有年度总数时不编造月、季度或半年分配。当前年度未补录时不能申请，须先登记实际数（含0天）；未来尚未发生的年度按历史数0预留申请。历史超额可据实补录，后续申请一律禁止。补录只允许行政部编辑当前年，记录每次修改，提交后推送 home_office_usage_changed 刷新本人工作台。个人接口只读本人，行政接口可看全体及最近500条申请。
+年度占用＝行政补录的普通居家系统外历史天数＋系统内待审批/已批准日期申请。补录不得重复包含系统已有日期申请，不包含公司要求居家加班；只有年度总数时不编造月、季度或半年分配。当前年度未补录时不能申请，须先登记实际数（含0天）；未来尚未发生的年度按历史数0预留申请。历史超额可据实补录，后续申请一律禁止。补录只允许行政与财务部编辑当前年，记录每次修改，提交后推送 home_office_usage_changed 刷新本人工作台。个人接口只读本人，行政接口可看全体及最近500条申请。
 
 普通有居家申请的日期，打卡快照标记 home_office_day；包括待审批日期也要求签退真实工作声明，但不因此授予资格或批准申请。客户部居家晚班仍两段；其他普通居家按原班次，签退可填写扣除无效分钟及原因。
 
@@ -2106,7 +2106,7 @@ JSON 的 `internships`、`annotation`、`interpretation`、`translation`、`othe
 
 ## 人事招聘需求（2026-10-29）
 
-- 独立于业务招聘项目；招聘管理位于入职管理左边，访问权限沿用HR行政部。
+- 独立于业务招聘项目；招聘管理位于入职管理左边，访问权限沿用HR行政与财务部。
 - 新表 `hr_recruitment_requirement`：id UUID PK；client_id UUID UNIQUE（新增幂等）；demand_no varchar(32) UNIQUE；request_date date；position varchar(200)；reason text；headcount integer（服务端校验1..100000整数）；details text；revision integer；is_deleted boolean；created_by/updated_by UUID FK app_user；created_at/updated_at timestamptz。索引 `(request_date, is_deleted)`。
 - 需求编号按需求日期分日生成RT-YYMMDD-NNN，如RT-261029-001。PostgreSQL按日事务锁串行分配；编号不可手填，修改需求日期不改变已有编号。软删除记录继续保留编号，不回收序号。
 - 搜索按空白分词AND，可跨编号、日期、岗位、原因、人数、具体需求匹配，%/_等作字面量；列表与总数同条件，400ms防抖、回车、清空立即查询、取消旧请求和防止旧结果覆盖。
@@ -2157,7 +2157,7 @@ JSON 的 `internships`、`annotation`、`interpretation`、`translation`、`othe
 - 新表 `hr_recruitment_candidate`，模型HrRecruitmentCandidate（避免与业务RecruitmentCandidate混淆）：id UUID PK，client_id UUID UNIQUE（新增幂等），requirement_id UUID FK hr_recruitment_requirement.id；applicant_name varchar(200)；first_interview_at/second_interview_at timestamptz NULL；first_interview_done/second_interview_done boolean；first_result/second_result text；willingness varchar(30)（空=待确认、candidate_withdrew=候选人放弃、company_declined=信实放弃、yes=是）；willingness_reason text；onboarding_date date NULL；actual_onboarded boolean NULL（仅预留，不开放写入）；revision integer，is_deleted boolean；created_by/updated_by UUID FK app_user；created_at/updated_at timestamptz。索引 `(requirement_id,is_deleted)`。
 - 应聘人点击弹窗编辑姓名和两轮面试。任一轮选是必须填对应时间及结果；选否不保存该轮结果（可保留安排时间）。时间输入须带时区，接口归一UTC+8。二面不强制先有一面，未另设用户未定义的流程限制。
 - 入职意愿选候选人放弃/信实放弃必须弹窗填原因；选是必须弹窗填入职日期，自动带入主表入职时间；不自动认定是否已入职，不创建人员档案。待确认不填放弃原因或入职日期。是否入职为只读预留，API拒绝写入预留字段及伪造城市/岗位。
-- HR权限沿用行政部，面试弹窗通过公共AppForm动态必填规则、公共拖拽弹窗及字段定位，固定头尾和中部滚动；候选人姓名可点击直接编辑面试。主表字段设置、详情小窗、关键词AND搜索、400ms防抖取消旧请求、分页同条件、删除管理、revision冲突保护和新增client_id幂等。
+- HR权限沿用行政与财务部，面试弹窗通过公共AppForm动态必填规则、公共拖拽弹窗及字段定位，固定头尾和中部滚动；候选人姓名可点击直接编辑面试。主表字段设置、详情小窗、关键词AND搜索、400ms防抖取消旧请求、分页同条件、删除管理、revision冲突保护和新增client_id幂等。
 - tools/apply_hr_recruitment_process_migration.py幂等仅创建新表及必要索引约束，不ALTER原招聘需求、候选人或人员表；自动迁移保持关闭。
 
 
@@ -2174,9 +2174,9 @@ JSON 的 `internships`、`annotation`、`interpretation`、`translation`、`othe
 - 指定人员配置入口 `tools/configure_named_fixed_shifts.py`：默认只读预览；显式执行需同时核对主机、项目、Git、数据库、配置版本及8个账号和真实姓名。仅调整指定人员，保留其余人员，不改组织归属、不生成打卡和通知；已应用时不重复提升版本。
 
 
-### 行政部组织架构权限（2026-10-30）
+### 行政与财务部组织架构权限（2026-10-30）
 
-不修改角色关联或数据库结构。在服务端按当前有效主部门、跨部门成员及部门别名，向在用行政部人员动态授予 `system:users:read` 与 `system:organization:write`；移出行政部后立即撤销动态授予，原有角色授权独立保留。新增组织架构权限覆盖部门目录、人员归属/职务、人员基础资料增删改、办公室配置和工作报告/任务查看设置。Ethan、Jimmy和超级管理员的既有部门管理权限保留。不会自动授予系统用户管理、角色分配、密码重置、邮件账号管理等额外权限。前端使用会话接口返回的有效权限，服务端每次写入独立校验。行政部编辑报告查看规则时，始终保留赵震锋作为原配置主体，不自动把操作人加入报告查看范围；审计操作者仍记录实际登录人员。
+不修改角色关联或数据库结构。在服务端按当前有效主部门、跨部门成员及部门别名，向在用行政与财务部人员动态授予 `system:users:read` 与 `system:organization:write`；移出行政与财务部后立即撤销动态授予，原有角色授权独立保留。新增组织架构权限覆盖部门目录、人员归属/职务、人员基础资料增删改、办公室配置和工作报告/任务查看设置。Ethan、Jimmy和超级管理员的既有部门管理权限保留。不会自动授予系统用户管理、角色分配、密码重置、邮件账号管理等额外权限。前端使用会话接口返回的有效权限，服务端每次写入独立校验。行政与财务部编辑报告查看规则时，始终保留赵震锋作为原配置主体，不自动把操作人加入报告查看范围；审计操作者仍记录实际登录人员。
 
 
 ### 招聘需求计划到岗日期与招聘过程自动呈现（2026-10-30）
@@ -2209,7 +2209,7 @@ JSON 的 `internships`、`annotation`、`interpretation`、`translation`、`othe
 
 2/4小时申请当日普通打卡最多两组，两组不绑定上下午时间；必须前一组签退后开始后一组，后组不重复记首次迟到。已有超过两组普通记录时不接受当日部分时长申请。不改变班次预定上下班时刻或居家固定轮班属性。
 
-真实签退超过下一次预定上班时刻时，仍可签退，必须填写原因和晚于签退的后续上班时间；保留真实签退时刻，不伪造回填。系统将后续组快照的`late_start_at`设置为此基准，原15分钟宽限保留；迟到折算请假和年终奖追责共用此计算。不把顺延前的空档自动计算为加班。行政部收到记录通知，员工和行政均可查看全程。
+真实签退超过下一次预定上班时刻时，仍可签退，必须填写原因和晚于签退的后续上班时间；保留真实签退时刻，不伪造回填。系统将后续组快照的`late_start_at`设置为此基准，原15分钟宽限保留；迟到折算请假和年终奖追责共用此计算。不把顺延前的空档自动计算为加班。行政与财务部收到记录通知，员工和行政均可查看全程。
 
 新增接口：GET/POST `/attendance/clock-corrections`；POST `/{id}/confirm`（行政）和`/{id}/cancel`（本人待确认）；现有check-out新增`cross_day_reason`、带时区`next_start`。补卡写入、确认仍只支持电脑端，手机继续仅支持请假和延迟上班。通知只发相关人员，确认后刷新本人工作台；行政通知可直达考勤管理的补卡与跨日记录区。所有时间按UTC+8，测试使用隔离SQLite及拦截API，不生成真实申请、打卡或通知。
 
@@ -2860,7 +2860,7 @@ id UUID 主键；client_id / sub_client_id UUID 分别关联 client / sub_client
 
 - 口译、标注、招聘新增/编辑表单的关键区统一展示客户简称、全称、客户联系人、联系人联系方式、联系人说明；说明为选填，联系人必填标记由公共表单规则驱动。联系人详情复用既有 `client_contact_person` 与 `client_contact_person_detail`，本轮不新增数据表或数据库列。
 - 项目写入接口增加仅用于同步客户资料的 `client_contact_method`、`client_contact_description`、`client_contact_version`，保存后从项目实体参数中移除。按所选母/子客户及联系人姓名精确更新；不覆盖其他联系人，校验联系人详情版本，过期返回409。
-- 客户联系方式明文仅对客户部、销售部（含销售）、行政部成员开放，支持主部门及共享部门成员关系；管理员角色本身不绕过部门限制。`/client-contact-people/access` 返回可见能力，联系人接口返回姓名、说明、联系方式及版本，受限用户不返回联系方式明文。
+- 客户联系方式明文仅对客户部、销售部（含销售）、行政与财务部成员开放，支持主部门及共享部门成员关系；管理员角色本身不绕过部门限制。`/client-contact-people/access` 返回可见能力，联系人接口返回姓名、说明、联系方式及版本，受限用户不返回联系方式明文。
 - 统一响应脱敏覆盖客户、子客户、项目及嵌套联系人JSON；受限用户不返回历史邮件主题中的客户联系方式。项目导出同样移除联系方式与可能包含联系方式的历史邮件主题，项目邮件预览按当前用户部门隐藏联系方式。
 - 受限用户仍可编辑联系人说明等普通业务资料；后台保留原联系方式，防止空值表单覆盖隐藏数据。客户/子客户写入、项目写入及旧联系人跟进更新遵循同一规则。
 - 已有无时区客户更新时间继续写入香港本地时间，联系人名录更新时间带时区；不改历史时间或已有字段结构。
@@ -2997,7 +2997,7 @@ id UUID 主键；client_id / sub_client_id UUID 分别关联 client / sub_client
 - 接口 contact_people[].department/company 可省略，省略时保留原值，空串清除。适用于客户和子客户。
 - 使用 tools/apply_client_contact_affiliation_migration.py 创建新表，启动时不自动迁移。
 
-口译、标注、招聘项目表单通过 `client_contact_job_title`、`client_contact_department`、`client_contact_company` 同步所选联系人的职位、部门与公司，复用上述联系人表，不新增项目表字段。字段省略时保留原值、空串时清除；`client_contact_version` 同时校验联系方式、说明和这三项资料，冲突返回 409。联系方式仍仅客户部、销售部、行政部可查看和维护。
+口译、标注、招聘项目表单通过 `client_contact_job_title`、`client_contact_department`、`client_contact_company` 同步所选联系人的职位、部门与公司，复用上述联系人表，不新增项目表字段。字段省略时保留原值、空串时清除；`client_contact_version` 同时校验联系方式、说明和这三项资料，冲突返回 409。联系方式仍仅客户部、销售部、行政与财务部可查看和维护。
 
 
 ### 特殊结算独立单据与多组开票资料（2026-11-22）
@@ -3254,7 +3254,7 @@ id UUID 主键；client_id / sub_client_id UUID 分别关联 client / sub_client
 | start / end | VARCHAR(5) | 所选报告日期内的 HH:mm 起止时间；eaten=true 时结束晚于开始，false 时清空 |
 | minutes | INTEGER 非空，0≤值<1440 | 后端由起止时间计算，未用晚餐为0；不接收客户端自报分钟数 |
 
-接口 `dinner` 为 `{eaten,start,end,minutes}`；保存请求仅使用前三字段，省略保持既有记录。草稿可恢复，正式统计仅包含已确认报告。行政部接口 `GET /daily-reports/dinner-statistics` 按每周（周一至周日）、自然月汇总人员的实际晚餐分钟数、用晚餐次数及每日明细；支持人员／部门／多关键词筛选和10/20/50分页。统计无记录报告数，不回填历史。实际晚餐时间不重复抵扣加班；既有打卡固定20分钟抵扣及补班、调休等余额规则保持不变。
+接口 `dinner` 为 `{eaten,start,end,minutes}`；保存请求仅使用前三字段，省略保持既有记录。草稿可恢复，正式统计仅包含已确认报告。行政与财务部接口 `GET /daily-reports/dinner-statistics` 按每周（周一至周日）、自然月汇总人员的实际晚餐分钟数、用晚餐次数及每日明细；支持人员／部门／多关键词筛选和10/20/50分页。统计无记录报告数，不回填历史。实际晚餐时间不重复抵扣加班；既有打卡固定20分钟抵扣及补班、调休等余额规则保持不变。
 
 
 ## 工作报告三级分类（2026-11-29）
@@ -3453,7 +3453,7 @@ id UUID 主键；client_id / sub_client_id UUID 分别关联 client / sub_client
 
 ## finance_delegated_invoice（代开发票项目）
 
-仅客户专员、销售专员及行政部可读写；四类项目按 module 隔离，不并入普通项目发票金额。
+仅客户专员、销售专员及行政与财务部可读写；四类项目按 module 隔离，不并入普通项目发票金额。
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
@@ -3822,7 +3822,7 @@ id UUID 主键，account 收款账户代码，draft_key 在编时等于账户代
 
 内部财务群子会话使用 `finance_payment_screenshot.results._incoming_threads`，按凭证、图片及流水标识保存交易快照、群消息关联、参与人和子会话回复。群成员权限按讨论服务校验，财务凭证接口不返回讨论内容。群内 @ 沿用讨论提及，铃铛通知 `incoming_thread` 按群首条消息的客户端 UUID 定位。子会话回复中的 `notice_ids` 按接收人 ID 保存各自的通知 ID，接口只返回当前用户的 `notice_id`，供点击通知时定位具体回复。未保存此映射的历史通知仍定位到原子会话。流水 `delivery.thread_ref`、`thread_owners` 关联讨论及参与的客户主负责人，`delivery.final` 记录最终负责人、实际填写人、说明与 +08:00 时间。确认负责不生成收款。
 
-进账核对通知沿用 `results._incoming[].delivery` 保存分派记录。`client` 为唯一命中的客户或子客户 ID，`fingerprint` 关联原流水，`managers` 按客户经理账号 ID 保存姓名，`sent_at` 为首次发送时间，`notes` 记录行政部说明，`events` 记录查看、回执、进入匹配、结果及实际操作人和对应客户经理。业务时间使用带 +08:00 的 ISO 字符串。只向当前仍有归属的接收人、赵震锋和 Ethan 开放待核明细。行政部在原核对列表查看处理进度。
+进账核对通知沿用 `results._incoming[].delivery` 保存分派记录。`client` 为唯一命中的客户或子客户 ID，`fingerprint` 关联原流水，`managers` 按客户经理账号 ID 保存姓名，`sent_at` 为首次发送时间，`notes` 记录行政与财务部说明，`events` 记录查看、回执、进入匹配、结果及实际操作人和对应客户经理。业务时间使用带 +08:00 的 ISO 字符串。只向当前仍有归属的接收人、赵震锋和 Ethan 开放待核明细。行政与财务部在原核对列表查看处理进度。
 
 “客户无项目”和“未匹配结算单元”按截图和主负责人合并通知，分派时的类别记录在 `delivery.status`。核实为新系统以前的项目后，`results._incoming[].legacy_project` 保存必填说明，`reviewer_id`、`reviewer`、`reviewed_at` 记录实际核实人及时间，不生成付款关联。
 

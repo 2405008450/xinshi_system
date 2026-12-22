@@ -30,12 +30,13 @@
           </template></el-table-column>
           <el-table-column v-if="!showMatched" label="通知回执" width="122"><template #default="{row}">
             <span v-if="row.acknowledged">已确认收到</span>
-            <span v-else-if="boss&&!row.own_assignment">接收人未签收</span>
+            <span v-else-if="row.readonly||(boss&&!row.own_assignment)">接收人未签收</span>
             <el-button v-else link type="primary" :disabled="signing" @click="sign(row)">确认收到整图</el-button>
           </template></el-table-column>
           <el-table-column label="交易时间" min-width="155"><template #default="{row}">{{formatBusinessDateTime(row.at)}}</template></el-table-column>
           <el-table-column label="付款户名 / 客户" min-width="165"><template #default="{row}">
             {{row.payer||'户名未提供'}}<IncomingPayerCandidate :row="row"/>
+            <div>{{row.dispatch_reason}}</div>
           </template></el-table-column>
           <el-table-column v-if="!showMatched" label="结算单元 / 核对结果" min-width="244"><template #default="{row}">
             <IncomingResult :key="rowKey(row)" :row="row" :kind="row.review_kind||row.status"
@@ -51,15 +52,22 @@
             <div>{{row.reviewer}} · {{formatBusinessDateTime(row.matched_at)}}</div>
             <div class="note">{{row.match_note}}</div>
           </template></el-table-column>
-          <el-table-column v-else label="行政部补充说明" min-width="220"><template #default="{row}">
+          <el-table-column v-else label="行政与财务部补充说明" min-width="220"><template #default="{row}">
             <div v-for="note in row.notes" :key="note.at" class="note">{{note.text}}<br/><small>{{note.author}} · {{formatBusinessDateTime(note.at)}}</small></div>
             <span v-if="!row.notes.length">-</span>
           </template></el-table-column>
           <el-table-column label="客户经理核对说明" min-width="238"><template #default="{row}">
+            <details v-if="row.activity?.length">
+              <summary>处理记录（{{row.activity.length}}）</summary>
+              <div v-for="e in row.activity" :key="e.at" class="note">{{formatBusinessDateTime(e.at)}} · {{e.actor}} · {{e.action}} {{e.result}}</div>
+            </details>
+            <div v-for="move in row.transfers" :key="move.at" class="note">
+              <b>{{move.from_name}} 转交给 {{move.to_name}}</b> · {{formatBusinessDateTime(move.at)}}<br/>{{move.note}}
+            </div>
             <div v-if="row.final" class="note"><b>{{row.final.actor}} 已填写</b> · {{formatBusinessDateTime(row.final.at)}}<br/>{{row.final.text}}</div>
             <el-button v-if="row.thread_ref" link type="primary" @click="openThread(row)">打开子会话</el-button>
             <div v-for="reply in row.replies" :key="reply.at" class="note">{{reply.actor}} · {{formatBusinessDateTime(reply.at)}}<br/>{{reply.result}}</div>
-            <template v-if="!showMatched">
+            <template v-if="!showMatched&&!row.readonly">
               <el-input v-model="drafts[rowKey(row)]" type="textarea" :rows="2" maxlength="1000" show-word-limit placeholder="填写核实情况或待确认的问题" :disabled="sending.has(rowKey(row))"/>
               <div v-if="!row.final&&row.thread_ref">请先在子会话中沟通确认负责人。</div>
               <el-button link type="primary" :disabled="!drafts[rowKey(row)]?.trim()" :loading="sending.has(rowKey(row))" @click="replyTo(row)">提交说明</el-button>
@@ -68,15 +76,40 @@
               </div>
             </template>
           </template></el-table-column>
-          <el-table-column v-if="!showMatched" label="操作" fixed="right" :width="bank.rows.some(r=>r.status==='客户无项目')?166:106"><template #default="{row}">
-            <span v-if="row.thread_ref&&!row.final&&!boss">待确认负责人</span>
-            <span v-else-if="row.thread_ref&&!row.assigned_client&&!row.registered_link">待行政部指定客户</span>
+          <el-table-column v-if="!showMatched" label="操作" fixed="right" :width="190"><template #default="{row}">
+            <div v-if="row.own_assignment&&!row.final" class="handoff">
+              <el-popover title="转交待核流水" trigger="click" placement="left" :width="350" @show="prepareTransfer(row)">
+                <template #reference><el-button link type="primary">转交</el-button></template>
+                <div v-if="handoff.key===rowKey(row)" class="handoff-form">
+                  <div>{{row.payer}} · {{row.currency||'CNY'}} {{row.amount}}</div>
+                  <el-select v-model="handoff.recipient" :teleported="false" filterable placeholder="客户部、销售部在职人员">
+                    <el-option v-for="p in handoff.people" :key="p.id" :label="p.name+'（'+p.account+'）'" :value="p.id"/>
+                  </el-select>
+                  <el-input type="textarea" v-model="handoff.note" maxlength="1000" placeholder="转交说明（选填）"/>
+                  <small>转交后由对方处理，行政与财务部同步收到通知。</small>
+                  <small v-if="row.thread_ref">接收人将加入内部财务群，可查看群内历史消息和流水截图。</small>
+                  <el-button type="primary" :disabled="!handoff.recipient" :loading="sending.has(rowKey(row))" @click="transfer(row)">确认转交</el-button>
+                </div>
+              </el-popover>
+              <IncomingThreadStart assigned :key="rowKey(row)" :row="row" @sent="saved"/>
+            </div>
+            <span v-if="row.readonly">仅查看</span>
+            <template v-else>
+            <span v-if="row.refund_review">请核实是否需要退回定金</span>
+            <span v-else-if="row.thread_ref&&!row.final&&!boss">待确认负责人</span>
+            <span v-else-if="row.dispatch_reason==='户名识别不一致'">请先对照原图核实户名</span>
+            <span v-else-if="(row.thread_ref||row.dispatch_reason)&&!row.assigned_client&&!row.registered_link">待行政与财务部指定客户</span>
             <template v-else-if="row.registered_link">
               <div><el-button link type="primary" @click="confirmLink(row)">确认关联</el-button></div>
               <el-button link type="primary" @click="matcher.start(row)">人工匹配和调整</el-button>
+              <small>（暂停使用）</small>
             </template>
-            <el-button v-else link type="primary" @click="matcher.start(row)">{{boss?'代为匹配':'人工匹配'}}</el-button>
+            <template v-else>
+              <el-button link type="primary" @click="matcher.start(row)">{{boss?'代为匹配':'人工匹配'}}</el-button>
+              <small>（暂停使用）</small>
+            </template>
             <IncomingLegacyProject v-if="(!row.thread_ref||row.final||boss)&&row.status==='客户无项目'" :key="[row.receipt,row.image,row.line,row.manager_id,row.fingerprint].join('/')" :row="row" @saved="saved" @refresh="load"/>
+            </template>
           </template></el-table-column>
         </el-table>
       </section>
@@ -97,6 +130,7 @@ import {useIncomingSync} from '@/composables/useIncomingSync'
 import {formatBusinessDateTime} from '@/utils/dateTime'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 import IncomingLegacyProject from './IncomingLegacyProject.vue'
+import IncomingThreadStart from './IncomingThreadStart.vue'
 import IncomingReview from './IncomingReview.vue'
 import IncomingAssignmentHint from './IncomingAssignmentHint.vue'
 
@@ -130,9 +164,30 @@ const groups=computed(()=>{
 const drafts=reactive({}),sending=reactive(new Set())
 const rowKey=row=>[row.receipt,row.image,row.line,row.manager_id,row.assignment_token||row.fingerprint].join('/')
 const endpoint=row=>['/incoming-assignments',row.receipt,row.image,row.line].join('/')
-const canPick=row=>!row.thread_ref||((row.final||boss.value)&&(row.assigned_client||row.registered_link))
+const canPick=row=>!row.readonly&&!row.refund_review&&(!row.thread_ref||((row.final||boss.value)&&(row.assigned_client||row.registered_link)))
+const handoff=ref({})
+async function prepareTransfer(row){
+  const key=rowKey(row)
+  handoff.value={key,people:[],recipient:'',note:''}
+  try{
+    const people=await api.get('/incoming-assignments/transfer-options')
+    if(handoff.value.key===key)handoff.value.people=people
+  }catch(e){ElMessage.error(getLocalizedErrorMessage(e,'读取转交名单失败'))}
+}
+async function transfer(row){
+  const key=rowKey(row)
+  if(sending.has(key)||handoff.value.key!==key)return
+  sending.add(key)
+  try{
+    const {recipient,note}=handoff.value
+    await api.post(endpoint(row)+'/transfer',{recipient,note,fingerprint:row.assignment_token},{retry:false})
+    ElMessage.success('已转交并通知接收人')
+    saved()
+  }catch(e){ElMessage.error(getLocalizedErrorMessage(e,'转交失败'))}
+  finally{sending.delete(key)}
+}
 async function openThread(row){
-  try{await openFinanceThread(await api.get('/incoming-threads/locate/'+row.thread_ref))}
+  try{await openFinanceThread(await api.get('/incoming-threads/locate/'+row.thread_ref,{params:{uid:row.receipt}}))}
   catch(e){ElMessage.error(getLocalizedErrorMessage(e,'无法打开子会话'))}
 }
 async function replyTo(row,final=false){
@@ -192,7 +247,7 @@ async function load(){
     error.value=''
     items.value=data.items
     matched.value=data.matched||[]
-    boss.value=data.supervisor
+    boss.value=data.supervisor||data.observer
     const currentNotice=props.noticeId&&items.value.find(row=>row.notice_id===props.noticeId)
     if(currentNotice?.own_assignment&&!viewed){
       viewed=true
@@ -208,6 +263,8 @@ useIncomingSync(load)
 onBeforeUnmount(()=>request?.abort())
 </script>
 <style scoped>
+.handoff{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:6px}
+.handoff-form{display:grid;gap:10px;max-width:100%}
 .heading{display:flex;gap:16px;align-items:center}
 .assigned-incoming{padding:8px 0;min-width:0}
 details{margin-top:8px}

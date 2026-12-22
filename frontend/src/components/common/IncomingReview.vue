@@ -14,7 +14,7 @@
     <div ref="fullHost"/>
   </DraggableFormDialog>
   <Teleport :to="fullHost || 'body'" :disabled="!expanded || !fullHost">
-  <div class="bank">
+  <div class="bank" :class="{'summary-bank':summary}">
     <template v-if="!assigned">
     <IncomingAssignmentHint v-if="!expanded"/>
     <div v-if="summary || $slots.heading" class="review-heading">
@@ -26,7 +26,7 @@
       </div>
     </div>
     <template v-if="summary">
-      <div class="toolbar">
+      <div class="toolbar scope-row">
         <el-select v-model="accountGroup" clearable placeholder="全部账户类型">
           <el-option v-for="title in Object.keys(groups)" :key="title" :label="title" :value="title"/>
         </el-select>
@@ -62,7 +62,7 @@
         <el-button @click="expanded=true">最大化查看</el-button>
       </div>
     </div>
-    <div class="toolbar">
+    <div class="toolbar query-row">
       <el-input v-model="search" clearable class="incoming-search" placeholder="搜索户名、流水详情、订单、金额、账期、核对人、核对结果" @keyup.enter="query"/>
       <el-select v-if="!summary&&keys.length>1" v-model="bank" clearable filterable
         aria-label="搜索银行或收款账户" placeholder="搜索银行或收款账户" style="width:248px">
@@ -78,6 +78,7 @@
         </template>
       </el-select>
       <el-date-picker v-model="dates" type="daterange" value-format="YYYY-MM-DD" start-placeholder="交易开始日期" end-placeholder="交易结束日期" @change="v=>{if(v){extractionDay='';batch=''}}"/>
+      <div class="status-row">
       <el-select v-model="state" multiple collapse-tags collapse-tags-tooltip clearable fit-input-width
         popper-class="incoming-state-dropdown" placeholder="全部核对状态" style="width: 324px;max-width:100%">
         <template v-for="s in states" :key="s">
@@ -121,6 +122,7 @@
         <el-button @click="clearAdvanced">清空高级条件</el-button><el-button @click="advanced=false">关闭</el-button>
       </el-popover>
       <el-button link @click="emit('refresh')">{{assigned?'刷新':'刷新已保存记录'}}</el-button>
+      </div>
     </div>
     <div v-for="parent in selectedParents" :key="parent" class="reason-breakdown">
       <strong>{{parent}}共 {{stateCounts.get(parent)??0}} 笔</strong>
@@ -155,15 +157,15 @@
         <span>{{channel.images}} 张截图 · 提取 {{channel.batches}} 次 · 进账 {{channel.count}} 笔</span>
       </div>
     </div>
-    <p><span v-if="summary">{{summaryCounts.images}} 张截图 · {{rows.length}} 条记录 · 系统匹配 {{summaryCounts.system}} · 人工匹配 {{summaryCounts.manual}} · </span>{{batch&&selectedBatch?'截图提取 · '+batchLabel(selectedBatch):extractionDay?'按提取日期 · '+extractionDay:dates?.length?'交易日期 · 全部提取批次':'全部提取批次'}} · 进账 {{incomeRows.length}} 笔 · {{incomeTotals}}
+    <p v-if="!summary">{{batch&&selectedBatch?'截图提取 · '+batchLabel(selectedBatch):extractionDay?'按提取日期 · '+extractionDay:dates?.length?'交易日期 · 全部提取批次':'全部提取批次'}} · 进账 {{incomeRows.length}} 笔 · {{incomeTotals}}
     </p>
     <p v-if="loadingDay" role="status">正在查询原提取批次及覆盖记录…</p>
     <el-alert v-else-if="dayError" :title="dayError" type="error" :closable="false"/>
-    <p v-else-if="summary||(batch||extractionDay)&&scope.some(r=>r.archived_override)" class="archive-tip">
+    <p v-else-if="!summary&&(batch||extractionDay)&&scope.some(r=>r.archived_override)" class="archive-tip">
       仅统计当前有效流水的笔数和金额。重复流水、已覆盖和已剔除的记录仅供备查，未匹配的截图可选“未关联项目”查看。
     </p>
     <el-alert v-if="error&&!active" :title="error" type="error" :closable="false"/>
-    <IncomingNoticeGroup :key="noticeRevision" :groups="notices"/>
+    <IncomingNoticeGroup v-if="!summary" :key="noticeRevision" :groups="notices"/>
     <details v-if="duplicateHistory.length" class="entry-history duplicate-history" :open="state.includes('重复流水')">
       <summary>重复流水历史记录（{{duplicateHistory.length}}）</summary>
       <div v-for="old in duplicateHistory" :key="[old.receipt,old.image,old.line,old.extracted_at].join('/')">
@@ -195,6 +197,7 @@
       <el-checkbox :model-value="checked.size===eligible.length" :indeterminate="checked.size>0&&checked.size<eligible.length"
         @change="toggleChecked(eligible,$event)">全选筛选结果（{{eligible.length}} 笔可匹配）</el-checkbox>
       <el-button type="primary" plain size="small" :disabled="busy||!checked.size" @click="batchMatch">批量人工匹配（{{checked.size}}）</el-button>
+      <small>（暂停使用）</small>
       <span>仅查询候选，入账需逐笔确认</span>
     </div>
     <el-table :data="pageRows" :empty-text="loadingDay?'正在查询…':dayError?'查询失败，请刷新':'暂无进账记录'" :max-height="expanded?'max(340px, calc(100vh - 260px))':420">
@@ -266,7 +269,7 @@
           <div>{{Object.values(row.primary_managers||row.delivery?.managers||{}).join('、')||row.manager_reason||'未记录客户主负责人'}}</div>
           <div v-if="admin&&row.assignable" class="owner-actions">
             <IncomingThreadStart :key="entryKey(row)" :row="row" @sent="emit('refresh')"/>
-            <el-tooltip v-if="!row.assigned_client&&(row.can_designate??!row.delivery?.client)" content="手动指定客户并通知其主负责人" placement="top" :show-after="250">
+            <el-tooltip v-if="row.can_designate??(!row.assigned_client&&!row.delivery?.client)" content="手动指定客户并通知其主负责人" placement="top" :show-after="250">
               <el-button link type="primary" aria-label="手动指定客户并通知其主负责人" @click.stop="designate(row)">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
                   <circle cx="9" cy="7" r="4"/><path d="M2 21v-2a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v2M19 7v6m-3-3h6"/>
@@ -359,7 +362,7 @@
         </div>
         </IncomingResult>
       </template></el-table-column>
-      <el-table-column v-if="canReviewLine" label="行政部核对" min-width="205"><template #default="{row}">
+      <el-table-column v-if="canReviewLine" label="行政与财务部核对" min-width="205"><template #default="{row}">
         <span v-if="row.archived_override">历史记录，只读</span>
         <span v-else-if="row.legacy_project">已在原财务总表登记</span>
         <template v-else>
@@ -367,6 +370,7 @@
         <template v-if="!row.excluded">
         <el-button v-if="!row.duplicate_payment" link :type="amountCount(row)?'danger':'primary'" :disabled="busy||!!matchQueue.get(row)?.pending"
           @click="requestMatch(row)">{{row.target?'查看与调整':amountCount(row)?'仅金额匹配':'人工匹配'}}</el-button>
+        <small v-if="!row.target&&!row.duplicate_payment">（暂停使用）</small>
         <el-button v-if="row.target&&row.reason" link :disabled="busy" type="primary" @click="save(row,'review')">确认核对</el-button>
         <el-button v-if="canRetry(row)" link
           :loading="retrying===url(row)" :disabled="busy||batchRunning" @click="save(row,'retry')">{{retrying===url(row)?'正在核对…':'仅再次核对本笔'}}</el-button>
@@ -392,7 +396,7 @@
         <strong>{{active.target&&!active.reviewer?'系统匹配':'人工匹配'}} · {{accounts[active.account]?.name}}</strong>
         <template v-if="assigned&&!threadAdmin">
           <span>客户经理 {{active.manager}} · {{formatBusinessDateTime(active.at)}}</span>
-          <span v-for="note in assignmentNotes" :key="note.at" class="delivery">行政部 · {{note.author}} · {{note.text}}</span>
+          <span v-for="note in assignmentNotes" :key="note.at" class="delivery">行政与财务部 · {{note.author}} · {{note.text}}</span>
         </template>
         <el-button v-if="!assigned" link @click="emit('preview',active)">查看原图</el-button>
         <template v-if="!active.fingerprint">
@@ -505,7 +509,7 @@
           </p>
         </details>
         <el-table :data="options" max-height="380"
-          :empty-text="assigned&&active.registered_link?'该客户暂无可选付款登记，请联系行政部核实':registrationMode?'未找到同币种付款登记，可填写客户全称查询待收单元':'截至交易后首个工作日未找到可匹配的同币种结算单元'">
+          :empty-text="assigned&&active.registered_link?'该客户暂无可选付款登记，请联系行政与财务部核实':registrationMode?'未找到同币种付款登记，可填写客户全称查询待收单元':'截至交易后首个工作日未找到可匹配的同币种结算单元'">
           <el-table-column v-if="amountOnly||registrationMode||sort==='name'" prop="clientName" label="客户全称" min-width="184">
             <template #default="{row}">{{row.clientName}}<div v-if="row.mask_priority" class="warning">星号户名待确认</div></template>
           </el-table-column>
@@ -887,11 +891,6 @@ const accountBreakdown=computed(()=>incomingAccountBreakdown(
  state.value.length?matchingRows.value.filter(matchesState):matchingRows.value,
  incomeRows.value,
 ))
-const summaryCounts=computed(()=>({
- images:new Set(rows.value.map(imageId)).size,
- system:currentRows.value.filter(r=>r.target&&matchOrigin(r)==='system').length,
- manual:currentRows.value.filter(r=>r.target&&matchOrigin(r)==='manual').length
-}))
 const entrySort=ref(null)
 const sortedRows=computed(()=>sortIncomingEntries(rows.value,entrySort.value,category,states.value))
 watch(entrySort,()=>{page.value=1})
@@ -1237,7 +1236,7 @@ async function start(r,cached=null,candidate=null){
 async function pickCandidate(row,item){
  const payment=!!item.date_status
  if(row.registered_link&&!payment){
-   error.value='本笔已关联付款，请在同额付款登记中选择要调整的记录。'
+   error.value='本笔已关联付款，请在“同额”选项卡中点击“匹配此登记”。'
    return
  }
  if(!row.fingerprint&&!draft.value.amount){
@@ -1483,6 +1482,19 @@ async function removeBatch(row){
 :global(.extraction-options .el-select-dropdown__item){max-width:calc(100vw - 48px)}
 .toolbar>.incoming-search{width:min(420px,100%)}
 .toolbar>:deep(.el-date-editor){max-width:350px}
+.status-row{display:contents}
+.summary-bank{container-type:inline-size}
+.summary-bank .toolbar{gap:8px;margin:8px 0}
+.summary-bank .status-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;grid-column:1/-1;width:100%}
+.summary-bank .status-row .el-button{margin-left:0}
+.summary-bank .status-row>.el-select:first-child{width:clamp(220px,28%,324px)!important}
+@container (min-width:860px){
+  .summary-bank .scope-row{display:grid;grid-template-columns:1fr 1.45fr 1fr 1fr 1.6fr}
+  .summary-bank .query-row{display:grid;grid-template-columns:minmax(186px,1.5fr) minmax(164px,.8fr) minmax(190px,1fr) minmax(264px,1.25fr)}
+  .summary-bank .toolbar>.el-input,.summary-bank .toolbar>.el-select,.summary-bank .toolbar>:deep(.el-date-editor){
+    width:100%!important;min-width:0;max-width:none
+  }
+}
 /* 下拉挂在 body 上，已选区预留两行，更多标签在区内滚动。 */
 :global(.incoming-state-dropdown .el-select-dropdown__item){
   padding-inline:12px 34px;

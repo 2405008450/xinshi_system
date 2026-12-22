@@ -102,20 +102,27 @@ def test_single_retry_masked_alipay_refreshes_saved_report_only_for_selected_lin
     monkeypatch.setattr(incoming,'candidates',lambda *a,**kw:pytest.fail('查看已存明细不能重跑核对'))
     snapshot = assignments.comparison(owner.id,UUID(old['image']),old['line'],shown['comparison_ref'],db=db,user=actor)
     assert snapshot['saved'] and snapshot['projects'][0]['names']==['测试春']
+    project = snapshot['projects'][0]
+    resolved = snapshot['order_details'][project['module']][project['client']][project['orderNo']]
+    assert resolved['id'] and resolved['name'] == project['projectName']
     assert snapshot['near'][0]['gap']=='200.00'
 
 
-def test_comparison_distinguishes_basis_owner_and_registration():
+@pytest.mark.parametrize('account',['alipay','lulu','zzf_abc','zzf_boc','ljq_boc','zzf_cmb','ljq_cmb',
+                                    'gz_gf','sh_gf','sz_pa_web','sz_pa_mobile'])
+def test_comparison_distinguishes_basis_owner_and_registration(account):
     from incoming_receivable_hints import compare_amount
     from incoming_comparisons import read_details
     from types import SimpleNamespace
     import json
-    row = dict(account='alipay',amount='300.00',payer='*春',image='img',line=1,
+    row = dict(account=account,amount='300.00',currency='CNY',payer='*春' if account in ('alipay','lulu') else '青春',image='img',line=1,
                at='2026-12-09T12:04:45+08:00')
     base = dict(client='a',clientName='青春',key='one',amount='300',remaining='300',received='0',date='2026-12-08')
     other = dict(base,key='two',client='b',clientName='其他客户',remaining='1200',amount='1200',
                  _pricing=dict(items=[('root','TP-123','',300)]))
-    late = dict(base,key='three',date='2026-12-11')
+    late = dict(base,key='three',date='2026-12-11',created='2026-12-11T10:00:00+08:00',
+                _pricing=dict(schedule=dict(items=[dict(label='付款计划',paid=False,amount='300',
+                                                         timing=dict(date='2026-12-10'))])))
     paid = dict(base,key='paid',full=True,remaining='0',received='300')
     plan = dict(unit=paid,payment_id='test',currency='CNY',amount='300',start_date='2026-12-09',
                 end_date='2026-12-09',is_range=False,signature='private')
@@ -123,6 +130,7 @@ def test_comparison_distinguishes_basis_owner_and_registration():
     details = {}
     report = compare_amount(None,None,row,cache,details=details)
     assert (report['receivables'],report['net_count'],report['combined'],report['combined_date'])==(3,2,2,1)
+    assert report['rank_counts']==dict(exact=4,combined_date=2,combined=1,eligible=0)
     assert details['exact'][1]['basis']=='TP-123 项目计费金额'
     assert len(details['projects'])==3 and details['projects'][-1]['full']
     assert len(details['payments'])==1 and details['payments'][0]['date_status']=='same_day'
@@ -134,6 +142,28 @@ def test_comparison_distinguishes_basis_owner_and_registration():
     with patch('incoming_payments.client_directory',return_value=cache['clients']):
         view = read_details(None,None,receipt,row,assigned=True)
     assert len(view['exact'])==2 and all(i['client']=='a' for i in view['exact'])
+    assert [i['rule'] for i in view['ranked']]==[None,'B','A']
+    assert view['ranked'][1]['plan_hints'][0].startswith('B · 付款计划')
+
+
+def test_missing_snapshot_only_queries_on_explicit_read(monkeypatch):
+    from types import SimpleNamespace
+    import incoming_comparisons as comparisons
+    receipt=SimpleNamespace(results={})
+    row=dict(image='img',line=8,account='alipay',amount_comparison={'amount':'300'})
+    calls=[]
+    def lookup(db,user,row,cache,details):
+        calls.append(row['line'])
+        details.update(exact=[],near=[],payments=[],projects=[],names={},currency='CNY')
+        return dict(amount='300')
+    monkeypatch.setattr(comparisons,'compare_amount',lookup)
+    for mode in ('saved','orders'):
+        assert comparisons.read_details(None,None,receipt,row,mode=mode)['missing']
+    assert not calls
+    assert comparisons.read_details(None,None,receipt,row,mode='current')['ranked']==[]
+    assert calls==[8] and not receipt.results
+    assert comparisons.read_details(None,None,receipt,row)['missing']
+    assert calls==[8]
 
 
 def test_invalid_date_checks_amount_without_booking(ledger):

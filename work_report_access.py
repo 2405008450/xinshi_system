@@ -1,4 +1,4 @@
-"""工作报告查看范围：行政部及赵震锋配置，按当前部门名册解析发送范围。"""
+"""工作报告查看范围：行政与财务部及赵震锋配置，按当前部门名册解析发送范围。"""
 from datetime import datetime
 from uuid import UUID, uuid4
 
@@ -71,7 +71,7 @@ def same_viewing_access(user):
 
 def require_configurator(user,db=None):
     if not can_configure(user,db):
-        raise HTTPException(403, '仅行政部及赵震锋可查看和配置工作报告设置')
+        raise HTTPException(403, '仅行政与财务部及赵震锋可查看和配置工作报告设置')
 
 
 def ready(db):
@@ -381,7 +381,7 @@ def missing_alerts(db, user, department_id=None, keyword=None, sender_id=None):
 
 
 def report_statistics(db,user,anchor,period,department_id=None,keyword=None,sender_id=None):
-    if not can_statistics(db,user):raise HTTPException(403,'仅行政部及赵震锋可以统计工作报告')
+    if not can_statistics(db,user):raise HTTPException(403,'仅行政与财务部及赵震锋可以统计工作报告')
     from datetime import timedelta
     from task_models import DailyReport
     from work_report_calendar import period_bounds,is_workday,CALENDARS

@@ -19,9 +19,9 @@ def api(route):
  if path.endswith('/company'):result={'year':2026,'usage_people':[{'user_id':'person','name':'测试员工','manual_used_days':manual,'revision':revision,'system_used_days':len(applications),'annual_used':manual+len(applications),'annual_limit':12,'history':[]}],'applications':applications,'qualification_requests':qualifications}
  elif path.endswith('/usage'):manual=request.post_data_json['used_days'];revision+=1;result={'message':'今年已居家天数已保存并更新本人工作台'}
  elif path.endswith('/qualification'):
-  qualifications.append({'id':'q','reason':request.post_data_json['reason'],'status':'pending','created_at':'2026-10-28T09:00:00+08:00'});result={**overview(),'message':'资格申请已通知行政部；审批待开发'}
+  qualifications.append({'id':'q','reason':request.post_data_json['reason'],'status':'pending','created_at':'2026-10-28T09:00:00+08:00'});result={**overview(),'message':'资格申请已通知行政与财务部；审批待开发'}
  elif path.endswith('/apply'):
-  applications.append({'id':'new','requested_date':request.post_data_json['requested_date'],'reason':request.post_data_json['reason'],'status':'pending','created_at':'2026-10-28T09:00:00+08:00'});result={**overview(),'message':'申请已通知行政部；审批待开发'}
+  applications.append({'id':'new','requested_date':request.post_data_json['requested_date'],'reason':request.post_data_json['reason'],'status':'pending','created_at':'2026-10-28T09:00:00+08:00'});result={**overview(),'message':'申请已通知行政与财务部；审批待开发'}
  elif path.endswith('/today'):result={'can_home_overtime_check_in':overtime is None,'home_overtime_record':overtime,'sessions':[overtime] if overtime else []}
  elif path.endswith('/check-in'):
   overtime={'id':'overtime','segment':2,'check_in':'2026-10-28T19:00:00+08:00','check_out':None,'shift':{'code':'company_home_overtime','label':'公司要求居家加班','overtime_only':True,'home_office_day':True,'periods':[]}};result={'message':'居家加班上班打卡成功','record':overtime}
@@ -37,13 +37,13 @@ with sync_playwright() as pw:
  page.get_by_role('button',name='切换行政视图',exact=True).click();panel.get_by_role('button',name='补录 / 修改',exact=True).click();dialog=page.get_by_role('dialog',name='补录今年已居家天数 · 测试员工',exact=True)
  dialog.get_by_role('spinbutton').fill('0');dialog.get_by_role('button',name='保存补录',exact=True).click();expect(dialog).not_to_be_visible();assert manual==0
  page.get_by_role('button',name='切换行政视图',exact=True).click();expect(panel.get_by_role('button',name='居家办公申请',exact=True)).to_be_enabled();expect(panel).to_contain_text('0天；系统内申请：1天')
- panel.get_by_role('button',name='居家办公申请',exact=True).click();dialog=page.get_by_role('dialog',name='居家办公申请',exact=True);dialog.get_by_role('button',name='提交并通知行政部',exact=True).click();expect(dialog).not_to_be_visible();expect(panel.get_by_role('button',name='居家办公申请',exact=True)).to_be_disabled();assert len(applications)==2
+ panel.get_by_role('button',name='居家办公申请',exact=True).click();dialog=page.get_by_role('dialog',name='居家办公申请',exact=True);dialog.get_by_role('button',name='提交并通知行政与财务部',exact=True).click();expect(dialog).not_to_be_visible();expect(panel.get_by_role('button',name='居家办公申请',exact=True)).to_be_disabled();assert len(applications)==2
  panel.get_by_role('button',name='居家加班',exact=True).click();dialog=page.get_by_role('dialog',name='居家加班上班打卡',exact=True);expect(dialog).to_contain_text('不占普通居家办公次数');dialog.get_by_role('button',name='打卡',exact=True).click();expect(dialog).not_to_be_visible();assert writes[-1][1]['work_mode']=='company_home_overtime'
  panel.get_by_role('button',name='居家加班下班打卡',exact=True).click();dialog=page.get_by_role('dialog',name='下班打卡确认',exact=True);expect(dialog).to_contain_text('真实、有效的工作时间');expect(dialog).not_to_contain_text('提前到达公司')
  dialog.locator('.el-form-item').filter(has_text='2. 请确认').locator('.el-radio').filter(has_text=re.compile('^是$')).click();dialog.locator('.el-form-item').filter(has_text='是否扣除中间的无效时间').locator('.el-radio').filter(has_text=re.compile('^是$')).click();dialog.get_by_role('spinbutton').fill('20');dialog.get_by_role('textbox').fill('中途处理私人事务');dialog.get_by_role('button',name='打卡',exact=True).click();expect(dialog).not_to_be_visible()
  assert writes[-1][1]['invalid_minutes']==20 and len(applications)==2
- qualified=False;panel.get_by_role('button',name='刷新',exact=True).click();panel.get_by_role('button',name='申请居家办公资格',exact=True).click();dialog=page.get_by_role('dialog',name='申请居家办公资格',exact=True);before=len(writes);dialog.get_by_role('button',name='提交并通知行政部',exact=True).click();expect(dialog.locator('.el-form-item__error')).to_contain_text('请填写申请理由');assert len(writes)==before
- dialog.get_by_role('textbox').fill('希望减少通勤时间');dialog.get_by_role('button',name='提交并通知行政部',exact=True).click();expect(dialog).not_to_be_visible();expect(panel.get_by_role('button',name='申请居家办公资格',exact=True)).to_be_disabled()
+ qualified=False;panel.get_by_role('button',name='刷新',exact=True).click();panel.get_by_role('button',name='申请居家办公资格',exact=True).click();dialog=page.get_by_role('dialog',name='申请居家办公资格',exact=True);before=len(writes);dialog.get_by_role('button',name='提交并通知行政与财务部',exact=True).click();expect(dialog.locator('.el-form-item__error')).to_contain_text('请填写申请理由');assert len(writes)==before
+ dialog.get_by_role('textbox').fill('希望减少通勤时间');dialog.get_by_role('button',name='提交并通知行政与财务部',exact=True).click();expect(dialog).not_to_be_visible();expect(panel.get_by_role('button',name='申请居家办公资格',exact=True)).to_be_disabled()
  assert not errors,errors
  print(json.dumps({'manual_usage_reflected':True,'annual_and_month_cap_disabled':True,'application_submitted':True,'qualification_reason_required':True,'company_home_overtime_independent':True,'overtime_statement_and_deduction':True,'approval_pending_visible':True,'page_errors':errors}))
  browser.close()

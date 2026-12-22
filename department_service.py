@@ -80,9 +80,29 @@ def catalog(db, user):
                      [{'id': name, 'name': name, 'revision': 0, 'userCount': counts.get(name,0)} for name in DEFAULT_DEPARTMENTS]}
 
 
+def _rename_department(db, row, name, actor_id):
+    """调用方须先锁定目录并检查重名。系统维护时不冒用账号。"""
+    aliases = list(dict.fromkeys([*(row.aliases or []),row.name]))
+    aliases = [item for item in aliases if item != name]
+    mapping = {old:name for old in [row.name,*aliases]}
+    db.query(AppUser).filter(AppUser.department.in_(mapping)).update({AppUser.department:name},synchronize_session=False)
+    for schedule in db.query(WorkSchedule).order_by(WorkSchedule.id).with_for_update().all():
+        changed = False
+        for field in ['shift_table','leave_notes','urgent_table_zh_en','urgent_table_en_zh','dept_person_data','not_scheduled_tasks']:
+            previous = getattr(schedule,field)
+            updated = rename_fields(previous,mapping)
+            if updated != previous:
+                setattr(schedule,field,updated)
+                changed = True
+        if changed:
+            schedule.updated_by = actor_id
+            schedule.updated_at = now().replace(tzinfo=None)
+    row.name = name; row.aliases = aliases
+
+
 def save(db, user, name, department_id=None, revision=None):
     if not can_manage(db,user):
-        raise HTTPException(403,'仅行政部、ethan、jimmy 和超级管理员可管理部门')
+        raise HTTPException(403,'仅行政与财务部、ethan、jimmy 和超级管理员可管理部门')
     if not ready(db):
         raise HTTPException(503,'部门目录尚未初始化')
     # 串行化目录编辑，防止两个部门同时改为同名或占用历史别名。
@@ -96,22 +116,7 @@ def save(db, user, name, department_id=None, revision=None):
         raise HTTPException(409,'部门名称已存在或属于其他部门的历史名称')
     if row:
         if row.name != name:
-            aliases = list(dict.fromkeys([*(row.aliases or []),row.name]))
-            aliases = [item for item in aliases if item != name]
-            mapping = {old:name for old in [row.name,*aliases]}
-            db.query(AppUser).filter(AppUser.department.in_(mapping)).update({AppUser.department:name},synchronize_session=False)
-            for schedule in db.query(WorkSchedule).all():
-                changed = False
-                for field in ['shift_table','leave_notes','urgent_table_zh_en','urgent_table_en_zh','dept_person_data','not_scheduled_tasks']:
-                    previous = getattr(schedule,field)
-                    updated = rename_fields(previous,mapping)
-                    if updated != previous:
-                        setattr(schedule,field,updated)
-                        changed = True
-                if changed:
-                    schedule.updated_by = user.id
-                    schedule.updated_at = now().replace(tzinfo=None)
-            row.name = name; row.aliases = aliases
+            _rename_department(db,row,name,user.id)
         row.revision += 1
     else:
         row = Department(name=name,aliases=[],revision=1)

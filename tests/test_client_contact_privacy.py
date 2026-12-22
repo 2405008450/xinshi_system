@@ -13,7 +13,7 @@ from routers.client_management_window import read_window
 from fastapi import Response
 
 
-@pytest.mark.parametrize('department,allowed',[('客户部',True),('销售部',True),('销售',True),('行政部',True),('IT部',False),('项目部',False),('',False)])
+@pytest.mark.parametrize('department,allowed',[('客户部',True),('销售部',True),('销售',True),('行政与财务部',True),('IT部',False),('项目部',False),('',False)])
 def test_department_access_is_explicit(environment,department,allowed):
     db,(user,_,_)=environment
     user.department=department
@@ -24,7 +24,7 @@ def test_secondary_department_membership_is_supported(environment):
     db,(user,_,_)=environment
     from department_models import Department,DepartmentMember
     user.department='项目部'
-    department=Department(id=uuid4(),name='行政部',aliases=[])
+    department=Department(id=uuid4(),name='行政与财务部',aliases=[])
     db.add(department);db.flush();db.add(DepartmentMember(department_id=department.id,user_id=user.id));db.flush()
     assert can_view_client_contacts(db,user)
 

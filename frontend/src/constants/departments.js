@@ -11,6 +11,8 @@ export const DEPARTMENT_NAMES = reactive([
 ])
 
 const DEPARTMENT_ALIASES = reactive({
+  行政部: '行政与财务部',
+  行政部门: '行政与财务部',
   招聘项目: '其他',
   翻译部: 'IT部'
 })

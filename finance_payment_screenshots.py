@@ -44,7 +44,7 @@ read = require_any_permission('projects:read','finance:read','projects:write','f
 
 def require_incoming_department(db=Depends(get_db), user=Depends(read)):
     if not can_manage_hr(db,user):
-        raise HTTPException(403,'仅行政部可访问进账核对')
+        raise HTTPException(403,'仅行政与财务部可访问进账核对')
 
 
 router = APIRouter(prefix='/finance-payment-screenshots', tags=['付款截图'],
@@ -135,7 +135,7 @@ def index(db=Depends(get_db), user=Depends(read)):
     editable = bool(permissions & {'*','projects:write','finance:write'})
     drafts = {r.account:serialize(r) for r in db.query(Receipt).filter(Receipt.draft_key.isnot(None))}
     return dict(groups=ACCOUNTS, drafts=drafts, can_write=editable, can_confirm=editable,
-                can_supervise=supervisor(user),
+                can_supervise=supervisor(user) or can_manage_hr(db,user),
                 can_review_line=editable and (user.username or '').casefold() in {'williamzhao','lulu','ethan'})
 
 
@@ -418,7 +418,7 @@ def ocr(key:str, uid:UUID, image_id:UUID, revision:int, db=Depends(get_db), user
             row.revision+=1
         archive_ready(row)
         from incoming_assignments import commit_image
-        commit_image(db,row,image_id,actor=user)
+        commit_image(db,row,image_id,actor=user,auto_threads=True)
         results = row.results
     return public_results(results)
 
@@ -428,7 +428,7 @@ def match_image(key:str, uid:UUID, image_id:UUID, revision:int, db=Depends(get_d
     from incoming_payments import needs_column_recovery, process, lock
     check_account(key)
     if not can_manage_hr(db,user):
-        raise HTTPException(403,'仅行政部人员可手动发起匹配')
+        raise HTTPException(403,'仅行政与财务部人员可手动发起匹配')
     lock(db)
     row=db.query(Receipt).filter_by(id=uid,account=key).with_for_update().first()
     if not row or image_id not in screenshots.references(row.content) or row.revision!=revision:
@@ -449,14 +449,14 @@ def match_image(key:str, uid:UUID, image_id:UUID, revision:int, db=Depends(get_d
     log_event(row,user,image_id,'匹配',counts=counts,matching=matching_result(row,image_id,True,audit),**audit)
     row.revision+=1
     from incoming_assignments import commit_image
-    commit_image(db,row,image_id,actor=user)
+    commit_image(db,row,image_id,actor=user,auto_threads=True)
     return public_results(row.results)
 
 
 @router.post('/{key}/{uid}/confirm')
 def confirm(key:str, uid:UUID, revision:int, db=Depends(get_db), user=Depends(write)):
     if not can_manage_hr(db,user):
-        raise HTTPException(403,'仅行政部人员可确认付款')
+        raise HTTPException(403,'仅行政与财务部人员可确认付款')
     row = draft(db,key,uid,revision)
     if not screenshots.references(row.content):
         raise HTTPException(422,'请先上传收款截图')
@@ -1014,7 +1014,7 @@ class UnitSearch(BaseModel):
 def search_receipt_units(data:UnitSearch,db=Depends(get_db),user=Depends(write)):
     from incoming_search import search_units
     if not can_manage_hr(db,user):
-        raise HTTPException(403,'仅行政部人员可查询进账匹配项目')
+        raise HTTPException(403,'仅行政与财务部人员可查询进账匹配项目')
     units = search_units(db,user,data.keyword.strip(),currency=data.currency,
                         at=api_time(data.at).isoformat() if data.at else None,amount=data.amount)
     if data.offset is None:
@@ -1047,7 +1047,7 @@ class Review(BaseModel):
 def _review_receipt(db,user,uid,key,*,writing):
     from incoming_payments import lock
     if not can_manage_hr(db,user):
-        raise HTTPException(403,'仅行政部人员可确认或调整进账')
+        raise HTTPException(403,'仅行政与财务部人员可确认或调整进账')
     query=db.query(Receipt).filter_by(id=uid,account=key).populate_existing()
     if writing:
         lock(db)
@@ -1094,7 +1094,8 @@ def review_payment(uid:UUID,image:UUID,line:int,data:Review,db=Depends(get_db),u
     result=review(db,user,receipt,image,line,**data.model_dump())
     if writing:
         from incoming_assignments import commit_image
-        commit_image(db,receipt,image,actor=user,only_line=line if data.action=='retry' else None)
+        commit_image(db,receipt,image,actor=user,only_line=line if data.action=='retry' else None,
+                     auto_threads=data.action=='retry')
     return result
 
 

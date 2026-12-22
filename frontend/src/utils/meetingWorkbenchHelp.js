@@ -123,6 +123,6 @@ meetingWorkbenchHelpSections.push(reportSubmissionHelp,attendancePopoverHelp)
 
 meetingWorkbenchHelpSections.push({id:'annual-all-departments-pagination',group:'考勤与安排',title:'年假汇总与请假明细：全部部门独立分页',paragraphs:[
  '入口：排班与考勤 → 年假抵扣／年假汇总。管理员按主部门查看所有有人员的部门；列表不先截取前20人再分组，因此后面的部门也会出现。没有可查看人员的部门不单列。',
- '每个部门独立翻页，翻动销售部不会切走行政部或项目部。下方每次请假明细沿用同样规则；分页只影响显示，不改变额度、抵扣和年度统计范围。',
+ '每个部门独立翻页，翻动销售部不会切走行政与财务部或项目部。下方每次请假明细沿用同样规则；分页只影响显示，不改变额度、抵扣和年度统计范围。',
  '可用部门标题折叠或展开人员，按姓名、账号、事由搜索后核对各部门结果；年度调整记录入口保留实际调整人、时间及前后方式。'
 ],images:[{src:'/help/20261210/annual-all-departments.png',alt:'年假汇总显示全部部门',caption:'实际年假组件：多个部门及其人数完整出现（演示数据）'},{src:'/help/20261210/annual-department-pagination.png',alt:'部门独立分页',caption:'展开销售部并切换部门内第二页，其他部门仍保留（演示数据）'}]})

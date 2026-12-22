@@ -9,7 +9,7 @@ test('开发会议区分填写的任务名称与实际关联的开发表单',()=
  assert.equal(meetingAssociationItems(meeting)[1].value,'DEV-001')
 })
 test('项目、客户及部门分别标明归属，内部会议编号和生命周期不作为业务关联显示',()=>{
- const meeting={association:{project:{project_type:'笔译项目',order_no:'TP-001',project_name:'测试项目'},clients:[{name:'客户甲'},{name:'客户乙'}],department_names:['IT部','行政部'],meeting_no:'MT-001',lifecycle:{status:'pending'}}}
+ const meeting={association:{project:{project_type:'笔译项目',order_no:'TP-001',project_name:'测试项目'},clients:[{name:'客户甲'},{name:'客户乙'}],department_names:['IT部','行政与财务部'],meeting_no:'MT-001',lifecycle:{status:'pending'}}}
  const rows=meetingAssociationItems(meeting)
  assert.deepEqual(rows.map(row=>row.label),['关联项目','关联部门','关联客户'])
  assert.equal(rows[0].value,'笔译项目 · TP-001 · 测试项目')

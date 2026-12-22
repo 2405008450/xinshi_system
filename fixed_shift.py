@@ -1,4 +1,4 @@
-"""固定班次配置；仅行政部管理，按 UTC+8 应用于当前及未来周期。"""
+"""固定班次配置；仅行政与财务部管理，按 UTC+8 应用于当前及未来周期。"""
 from datetime import datetime,timedelta
 from uuid import UUID
 from fastapi import HTTPException

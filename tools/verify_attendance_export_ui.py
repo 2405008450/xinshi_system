@@ -14,7 +14,7 @@ def api(route):
  if path.endswith('/export'):
   requests.append(parse_qs(urlparse(route.request.url).query));route.fulfill(content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',body=b'isolated-download');return
  if path.endswith('/export-directory'):
-  data={'departments':[{'id':'dept-a','name':'客户部'},{'id':'dept-b','name':'行政部'}],'people':[{'id':'person-a','name':'演示甲','username':'demo.a','departments':[{'id':'dept-a'}]},{'id':'person-b','name':'演示乙','username':'demo.b','departments':[{'id':'dept-b'}]}]}
+  data={'departments':[{'id':'dept-a','name':'客户部'},{'id':'dept-b','name':'行政与财务部'}],'people':[{'id':'person-a','name':'演示甲','username':'demo.a','departments':[{'id':'dept-a'}]},{'id':'person-b','name':'演示乙','username':'demo.b','departments':[{'id':'dept-b'}]}]}
  elif path.endswith('/report') or path.endswith('/mine'):data={'start':'2026-11-30','end':'2026-12-06','people':[],'records':[],'departments':[],'totals':{},'monthly_balances':[],'leaves':[]}
  else:data={}
  route.fulfill(content_type='application/json',body=json.dumps(data,ensure_ascii=False))

@@ -167,7 +167,7 @@ def save(target:UUID,board_id:str,data:Write,mode:workspace.Mode='monthly',db=De
 def confirm(target:UUID,board_id:str,data:PaymentConfirm,mode:workspace.Mode='monthly',db=Depends(get_db),user=Depends(get_current_user)):
     finance.permission(db,user,'project',True)
     from hr_access import can_manage_hr
-    if not can_manage_hr(db,user):raise HTTPException(403,'仅行政部人员可确认付款')
+    if not can_manage_hr(db,user):raise HTTPException(403,'仅行政与财务部人员可确认付款')
     client,storage,payload,ws,group,board=board_context(db,target,board_id,mode,True)
     if ws['revision']!=data.revision:raise HTTPException(409,'付款或对账单已修改，请重新读取')
     if _linked(db,board,ws):raise HTTPException(409,'请在进账核对中确认该笔流水')

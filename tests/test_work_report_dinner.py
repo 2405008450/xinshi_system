@@ -56,7 +56,7 @@ def test_admin_week_month_counts_permissions_pagination_and_missing(environment)
     from task_models import DailyReport
     from models import AppUser
     db,(admin,person,outsider)=environment
-    admin.department='行政部';person.department='IT部';db.commit()
+    admin.department='行政与财务部';person.department='IT部';db.commit()
     def report(day,value=None,status='finalized'):
         row=DailyReport(id=uuid4(),user_id=person.id,report_date=day,status=status)
         db.add(row);db.flush()

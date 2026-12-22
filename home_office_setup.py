@@ -1,4 +1,5 @@
-"""仅处理用户明确点名的赵震锋行政部总经理配置。"""
+"""仅处理用户明确点名的赵震锋行政与财务部总经理配置。"""
+from department_utils import ADMIN_DEPARTMENT_NAMES
 from fastapi import HTTPException
 from models import AppUser
 from department_models import Department,DepartmentMember
@@ -7,9 +8,9 @@ from chat_time import now
 
 def inspect_target(db):
     people=db.query(AppUser).filter_by(full_name='赵震锋',is_active=True,is_deleted=False).all()
-    departments=db.query(Department).filter(Department.name.in_(['行政部','行政部门'])).all()
+    departments=db.query(Department).filter(Department.name.in_(ADMIN_DEPARTMENT_NAMES)).all()
     if len(people)!=1:raise HTTPException(409,'赵震锋在用人员匹配不唯一，未作任何修改')
-    if len(departments)!=1:raise HTTPException(409,'行政部门匹配不唯一，未作任何修改')
+    if len(departments)!=1:raise HTTPException(409,'行政与财务部匹配不唯一，未作任何修改')
     person,department=people[0],departments[0]
     link=db.get(DepartmentMember,(department.id,person.id))
     return person,department,link

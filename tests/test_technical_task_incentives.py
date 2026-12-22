@@ -24,7 +24,7 @@ def amount(db, owner, value, number, reason=''):
 
 
 def hr(db, user):
-    user.department = '行政部'; db.commit(); return user
+    user.department = '行政与财务部'; db.commit(); return user
 
 
 def test_on_time_calendar_date_and_idempotent_amount_history(setup):

@@ -1,4 +1,5 @@
 """发票总窗口的代开发票项目，角色/部门限制不接受管理员身份绕过。"""
+from department_utils import ADMIN_DEPARTMENT_NAMES
 from decimal import Decimal
 from uuid import UUID
 from typing import Literal
@@ -38,11 +39,11 @@ def allowed(db, user):
     if set(get_user_roles_with_role_names(db,user.id)) & {'客户专员','销售专员','销售'}:
         return True
     from organization_service import department_condition
-    return bool(db.query(AppUser.id).filter(AppUser.id==user.id,department_condition(db,['行政部','行政部门'])).first())
+    return bool(db.query(AppUser.id).filter(AppUser.id==user.id,department_condition(db,ADMIN_DEPARTMENT_NAMES)).first())
 
 def authorize(db=Depends(get_db), user=Depends(get_current_user)):
     if not allowed(db,user):
-        raise HTTPException(403,'仅客户专员、销售专员和行政部可查看或维护代开发票')
+        raise HTTPException(403,'仅客户专员、销售专员和行政与财务部可查看或维护代开发票')
     return user
 
 def ready(db):

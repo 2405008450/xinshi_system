@@ -1,6 +1,7 @@
 """离职交接手续核心业务服务：审批状态机、交接清单、邮箱释放、账号停用与定时调度。"""
 from __future__ import annotations
 
+from department_utils import ADMIN_DEPARTMENT_NAMES
 import logging
 import os
 import secrets
@@ -90,7 +91,7 @@ STATUS_LABELS = {
 
 
 def is_hr_admin(db: Session, user: AppUser) -> bool:
-    """行政部门成员、组织架构管理员（ethan/jimmy）或超级管理员具备全量离职管理权限。"""
+    """行政与财务部成员、组织架构管理员（ethan/jimmy）或超级管理员具备全量离职管理权限。"""
     if not user or not user.is_active or getattr(user, 'is_deleted', False):
         return False
     if can_manage_hr(db, user):
@@ -103,7 +104,7 @@ def is_hr_admin(db: Session, user: AppUser) -> bool:
 
 def require_hr_admin(db: Session, user: AppUser) -> None:
     if not is_hr_admin(db, user):
-        raise HTTPException(403, '仅行政部门或系统管理员可执行此离职管理操作')
+        raise HTTPException(403, '仅行政与财务部或系统管理员可执行此离职管理操作')
 
 
 def _hr_recipient_ids(db: Session) -> list[UUID]:
@@ -115,7 +116,7 @@ def _hr_recipient_ids(db: Session) -> list[UUID]:
             .filter(
                 AppUser.is_active.is_(True),
                 AppUser.is_deleted.is_(False),
-                department_condition(db, ['行政部', '行政部门']),
+                department_condition(db, ADMIN_DEPARTMENT_NAMES),
             )
             .all()
         )
@@ -498,7 +499,7 @@ def create_offboarding_case(db: Session, current_user: AppUser, payload: Offboar
     hr_flag = is_hr_admin(db, current_user)
     if payload.initiate_source == 'hr_direct':
         if not hr_flag:
-            raise HTTPException(403, '仅行政部门或系统管理员可直接发起员工离职办理')
+            raise HTTPException(403, '仅行政与财务部或系统管理员可直接发起员工离职办理')
         if not payload.employee_id:
             raise HTTPException(422, '请选择离职员工')
         target_employee_id = payload.employee_id
@@ -656,7 +657,7 @@ def approve_offboarding_case(
 
     if case.status == 'pending_manager':
         if case.manager_approver_id != current_user.id and not hr_flag:
-            raise HTTPException(403, '仅指定直属主管或行政部门可审批此离职申请')
+            raise HTTPException(403, '仅指定直属主管或行政与财务部可审批此离职申请')
         case.status = 'pending_hr'
         case.manager_approved_at = moment
         case.manager_decision_note = payload.note
@@ -728,7 +729,7 @@ def reject_offboarding_case(
     moment = hk_now()
     if case.status == 'pending_manager':
         if case.manager_approver_id != current_user.id and not hr_flag:
-            raise HTTPException(403, '仅指定直属主管或行政部门可驳回此申请')
+            raise HTTPException(403, '仅指定直属主管或行政与财务部可驳回此申请')
         case.manager_decision_note = payload.note
         action = 'manager_rejected'
     elif case.status == 'pending_hr':
@@ -762,7 +763,7 @@ def cancel_offboarding_case(
     case = _load_case(db, case_id, for_update=True)
     hr_flag = is_hr_admin(db, current_user)
     if not (hr_flag or case.employee_id == current_user.id):
-        raise HTTPException(403, '仅行政部门或申请人本人可撤回/取消离职单')
+        raise HTTPException(403, '仅行政与财务部或申请人本人可撤回/取消离职单')
     if case.account_deactivated_at is not None or case.status not in ('pending_manager', 'pending_hr', 'handover_in_progress'):
         raise HTTPException(400, '账号已停用或离职单已终结，无法取消')
 
@@ -1170,7 +1171,7 @@ def update_checklist_item(db: Session, item_id: UUID, current_user: AppUser, pay
         raise HTTPException(400, '当前离职单状态不可更新交接项')
     hr_flag = is_hr_admin(db, current_user)
     if not (hr_flag or item.assignee_user_id == current_user.id):
-        raise HTTPException(403, '仅该交接项经办人或行政部门可办理此项')
+        raise HTTPException(403, '仅该交接项经办人或行政与财务部可办理此项')
 
     data = payload.model_dump(exclude_unset=True)
     if not hr_flag:
@@ -1212,7 +1213,7 @@ def update_checklist_item(db: Session, item_id: UUID, current_user: AppUser, pay
 def handle_transfer_tasks(db: Session, case_id: UUID, current_user: AppUser, payload: TransferWorkflowTasksPayload) -> dict:
     case = _load_case(db, case_id, for_update=True)
     if not (is_hr_admin(db, current_user) or case.manager_approver_id == current_user.id):
-        raise HTTPException(403, '仅行政部门或直属主管可执行一键任务转交')
+        raise HTTPException(403, '仅行政与财务部或直属主管可执行一键任务转交')
     if case.status not in ('handover_in_progress', 'deactivated'):
         raise HTTPException(400, '当前状态不可执行业务转交')
     target = db.query(AppUser).filter(AppUser.id == payload.target_user_id, AppUser.is_active.is_(True), AppUser.is_deleted.is_(False)).first()
@@ -1261,7 +1262,7 @@ def handle_transfer_tasks(db: Session, case_id: UUID, current_user: AppUser, pay
 def handle_transfer_managers(db: Session, case_id: UUID, current_user: AppUser, payload: TransferManagersPayload) -> dict:
     case = _load_case(db, case_id, for_update=True)
     if not (is_hr_admin(db, current_user) or case.manager_approver_id == current_user.id):
-        raise HTTPException(403, '仅行政部门或直属主管可执行项目主责转交')
+        raise HTTPException(403, '仅行政与财务部或直属主管可执行项目主责转交')
     if case.status not in ('handover_in_progress', 'deactivated'):
         raise HTTPException(400, '当前状态不可执行主责转交')
     target = db.query(AppUser).filter(AppUser.id == payload.target_user_id, AppUser.is_active.is_(True), AppUser.is_deleted.is_(False)).first()
@@ -1621,7 +1622,7 @@ def delete_attachment(db: Session, attachment_id: UUID, current_user: AppUser) -
     if not att:
         raise HTTPException(404, '附件不存在')
     if not (is_hr_admin(db, current_user) or att.uploaded_by == current_user.id):
-        raise HTTPException(403, '仅上传人或行政部门可删除此附件')
+        raise HTTPException(403, '仅上传人或行政与财务部可删除此附件')
     full_path = os.path.join(ATTACHMENT_ROOT, att.storage_name)
     db.delete(att)
     db.commit()

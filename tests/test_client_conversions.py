@@ -49,7 +49,7 @@ def test_conversions_and_privacy(customer):
     new = Conversion(version=result["version"], direction="entity_to_entity", customer_type="NGO",
                      client_short_name="公益", client_name="演示公益组织",
                      contact_people=[ClientContactPersonInput(name="小林"), ClientContactPersonInput(
-                         name="小张", department="行政部", contact_method="12345")])
+                         name="小张", department="行政与财务部", contact_method="12345")])
     result = convert(owner.id, new, db, user)
     assert not result["current"]["contact_people"][0].get("company_wechat")
     assert not result["items"][1]["can_adjust"]
@@ -65,7 +65,7 @@ def test_conversions_and_privacy(customer):
     assert len(result["items"]) == 3
     assert result["current"]["contact_names"] == ["小张"]
     assert owner.manager_contact == "12345" and owner.client_code == "CL-TEST"
-    assert result["current"]["contact_people"][0]["department"] == "行政部"
+    assert result["current"]["contact_people"][0]["department"] == "行政与财务部"
     assert all(row["actor_name"] == user.full_name and row["occurred_at"].endswith("+08:00") for row in result["items"])
     db.info["client_contacts_visible"] = False
     assert "test@example.invalid" not in str(detail(owner.id, record, db))

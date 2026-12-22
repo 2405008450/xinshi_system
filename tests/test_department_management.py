@@ -51,6 +51,28 @@ def test_rename_syncs_users_schedule_and_aliases_but_preserves_free_text(environ
     assert stale.value.status_code==409
 
 
+def test_administration_rename_preserves_members_and_access(environment,monkeypatch):
+    from department_models import Department,DepartmentMember
+    from hr_access import can_manage_hr
+    from models import WorkSchedule
+    db,(owner,member,outsider),service=prepare(environment,monkeypatch)
+    owner.department='行政部'
+    member.department=outsider.department='项目部'
+    row=Department(name='行政部',aliases=[])
+    db.add(row);db.flush()
+    db.add(DepartmentMember(department_id=row.id,user_id=member.id))
+    schedule=WorkSchedule(id=uuid4(),schedule_date=date(2026,12,22),dept_person_data=[{'dept':'行政部','remarks':'行政部'}])
+    db.add(schedule);db.commit()
+    original=row.id
+    assert can_manage_hr(db,owner) and can_manage_hr(db,member)
+    service.save(db,owner,'行政与财务部',row.id,row.revision)
+    db.expire_all()
+    assert row.id==original and row.aliases==['行政部']
+    assert owner.department==service.canonical_name(db,'行政部')=='行政与财务部'
+    assert schedule.dept_person_data==[{'dept':'行政与财务部','remarks':'行政部'}]
+    assert can_manage_hr(db,owner) and can_manage_hr(db,member) and not can_manage_hr(db,outsider)
+
+
 def test_initialization_preserves_existing_departments_and_is_repeatable(environment,monkeypatch):
     from department_models import Department
     from tools.apply_department_catalog_migration import apply_migration

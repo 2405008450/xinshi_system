@@ -10,7 +10,6 @@ import translation_customer_finance as finance
 import translation_payment_service as payments
 import translation_payment_confirmation as confirmation
 from models import FinancePayment, FinanceRecord
-from routers.translation_payments import confirm as confirm_payment
 
 
 def save(db,actor,row,current,details,amount=300,**extra):
@@ -31,10 +30,10 @@ def test_price_and_installments_save_together_and_reload(context):
     assert first['confirmed_by'] is None and first['confirmed_at'] is None
     request=payments.PaymentConfirm(version=saved['payment']['version'],payment_id=first['id'])
     with pytest.raises(HTTPException) as forbidden:
-        confirm_payment(row.id,request,db,actor)
+        payments.confirm(db,row,request,actor)
     assert forbidden.value.status_code==403
-    actor.department='行政部';db.commit()
-    saved['payment']=confirm_payment(row.id,request,db,actor)
+    actor.department='行政与财务部';db.commit()
+    saved['payment']=payments.confirm(db,row,request,actor)
     first=saved['payment']['payments'][0]
     assert first['confirmed_by'] == str(actor.id)
     assert first['confirmed_by_name'] == (actor.full_name or actor.username)
@@ -71,8 +70,8 @@ def test_full_payment_confirmation_survives_price_recheck(context):
     saved = save(db, actor, row, current, [], payment_option='full',
                  full_payment_amount=300, full_payment_total_key='billing:CNY')
     assert saved['payment']['confirmation']['full_payment_confirmed_at'] is None
-    actor.department='行政部';db.commit()
-    confirmed = confirm_payment(row.id,payments.PaymentConfirm(version=saved['payment']['version']),db,actor)['confirmation']
+    actor.department='行政与财务部';db.commit()
+    confirmed = payments.confirm(db,row,payments.PaymentConfirm(version=saved['payment']['version']),actor)['confirmation']
     assert confirmed['full_payment_confirmed_by'] == str(actor.id)
     assert confirmed['full_payment_confirmed_by_name'] == (actor.full_name or actor.username)
     assert confirmed['full_payment_confirmed_at'].endswith('+08:00')

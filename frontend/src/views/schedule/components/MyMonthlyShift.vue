@@ -4,7 +4,7 @@
     <div class="shift-person-search"><el-input v-model="personSearch" placeholder="搜索姓名，查看班次" aria-label="搜索班次人员" clearable @keyup.enter="applyPersonSearch" /><el-button @click="applyPersonSearch">查询</el-button><el-button @click="resetRememberedFilters(); applyPersonSearch()">重置</el-button></div>
     <WeeklyShiftHistoryDialog v-if="historyWeek" v-model="historyVisible" :week="historyWeek" :shifts="data.shifts||monthPlans[0]?.shifts" :departments="data.departments||monthPlans[0]?.departments" />
     <el-button v-if="scope==='mine'&&mode==='week'" link @click="historyWeek=week;historyVisible=true">修改记录</el-button>
-    <p>当前查看{{scope==='all'?'全部人员':'本人'}}的已同步班次安排；月度包含每周不同安排，跨月周共用记录。此处仅供查看，调整请联系行政部。</p>
+    <p>当前查看{{scope==='all'?'全部人员':'本人'}}的已同步班次安排；月度包含每周不同安排，跨月周共用记录。此处仅供查看，调整请联系行政与财务部。</p>
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
     <el-alert v-else-if="data.ready===false" :title="mode==='week'?'每周排班功能尚未初始化':'月度排班功能尚未初始化'" type="info" :closable="false" />
     <el-table v-else-if="appliedPersonSearch" :data="personSearchResults" border empty-text="所选时间内未找到该人员的已同步班次" class="shift-search-results">

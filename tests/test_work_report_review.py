@@ -56,7 +56,7 @@ def test_statistics_only_admin_department_or_zhao_confirmed_only(environment,mon
     db,(owner,viewer,sender)=environment
     from department_models import Department,DepartmentMember
     configure_user(db,owner)
-    department=Department(id=uuid4(),name='行政部',aliases=[],revision=1);db.add(department)
+    department=Department(id=uuid4(),name='行政与财务部',aliases=[],revision=1);db.add(department)
     db.add(DepartmentMember(department_id=department.id,user_id=viewer.id,position='成员'))
     for person in [owner,viewer,sender]:person.created_at=datetime(2026,10,9)
     db.commit()

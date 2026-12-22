@@ -1,4 +1,5 @@
 """补卡申请、行政确认及跨日签退的后续上班基准；所有过程留记录。"""
+from department_utils import ADMIN_DEPARTMENT_NAMES
 from attendance_recalculation import calculation_scope,project
 from datetime import date,datetime,timedelta
 from uuid import UUID,uuid4
@@ -85,7 +86,7 @@ class CorrectionWrite(BaseModel):
     @field_validator('reason')
     @classmethod
     def reason_required(cls,value):
-        if not value.strip():raise ValueError('请向行政部说明补卡原因')
+        if not value.strip():raise ValueError('请向行政与财务部说明补卡原因')
         return value.strip()
     @field_validator('requested_at')
     @classmethod
@@ -117,8 +118,8 @@ def clock_state(row):
 
 def notify(db,person,entity_id,title,content,owner_only=False):
     from organization_service import department_condition
-    recipients=[person] if owner_only else db.query(AppUser).filter(AppUser.is_active.is_(True),AppUser.is_deleted.is_(False),department_condition(db,['行政部','行政部门'])).all()
-    if not recipients:raise HTTPException(503,'行政部没有在用人员，记录尚未提交')
+    recipients=[person] if owner_only else db.query(AppUser).filter(AppUser.is_active.is_(True),AppUser.is_deleted.is_(False),department_condition(db,ADMIN_DEPARTMENT_NAMES)).all()
+    if not recipients:raise HTTPException(503,'行政与财务部没有在用人员，记录尚未提交')
     events=[];moment=now()
     for target in recipients:
         notice=AppNotification(id=uuid4(),recipient_user_id=target.id,title=title,content=content,notification_type='attendance_clock_correction',related_entity_id=entity_id,is_read=False,created_at=moment.replace(tzinfo=None));db.add(notice)
@@ -220,7 +221,7 @@ def submit(db,user,payload,editing=None):
         db.commit()
     except Exception:db.rollback();raise
     publish(events)
-    return {'message':'补卡申请已通知行政部，确认后生效','record':serialize(db,record)}
+    return {'message':'补卡申请已通知行政与财务部，确认后生效','record':serialize(db,record)}
 
 
 class CorrectionUpdate(CorrectionWrite):
@@ -406,7 +407,7 @@ def apply_late_checkout(db,user,row,payload,moment):
         following.shift_snapshot={**following.shift_snapshot,'late_start_at':payload.next_start.isoformat(),'start_adjustment_id':str(adjustment.id)}
         audit['updated_records'][-1]['after']=clock_state(following)
     adjustment.history=[*(adjustment.history or []),audit]
-    events=notify(db,user,adjustment.id,f'跨日/跨组签退记录 · {user.full_name or user.username}',f'原考勤日 {row.day}，本次签退 {moment.isoformat()}；后续上班基准 {payload.next_start.isoformat()}（仍保留15分钟宽限）。原因：{payload.cross_day_reason}。行政部可在考勤管理查看全程记录。')
+    events=notify(db,user,adjustment.id,f'跨日/跨组签退记录 · {user.full_name or user.username}',f'原考勤日 {row.day}，本次签退 {moment.isoformat()}；后续上班基准 {payload.next_start.isoformat()}（仍保留15分钟宽限）。原因：{payload.cross_day_reason}。行政与财务部可在考勤管理查看全程记录。')
     return events
 
 

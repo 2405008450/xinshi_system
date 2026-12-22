@@ -1,0 +1,25 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {matchesComparison,rankedComparisonGroups} from '../src/utils/incomingComparisonGroups.js'
+
+test('各收款账户按支付方式、规则和距离排序，交叉匹配互斥，实际待收同额成组',()=>{
+  const item=(key,rule,method_same,distance,net_exact=false,names=['甲'])=>
+    ({key,rule,method_same,distance,created_gap:distance,net_exact,names})
+  const ranked=[item(1,'A',false,0),item(2,'C',true,1),item(3,'A',true,4),
+    item(4,'B',true,0),item(5,'A',true,1),item(6,null,true,4),item(7,null,true,2),
+    item(8,'E',false,10,true,[]),item(9,'D',true,1,true,[]),item(10,null,false,1)]
+  const data=rankedComparisonGroups({ranked,near:[{gap:'10'},{gap:'2'}],projects:[]})
+  const keys=items=>items.map(i=>i.key)
+  assert.deepEqual(keys(data.combined_date),[5,3,4,2,1])
+  assert.deepEqual(keys(data.combined),[7,6,10])
+  assert.deepEqual(keys(data.eligible),[9,8])
+  assert.deepEqual(keys(data.exact),[5,3,4,2,7,6,1,10])
+  assert.deepEqual(data.near.map(i=>i.gap),['2','10'])
+})
+
+test('折叠订单的名称、编号、来稿日期与客户名可以跨字段组合搜索',()=>{
+  const row={module:'translation',client:'a',clientName:'客户甲',orders:['TP-01','TP-02']}
+  const orders={translation:{a:{'TP-02':{name:'合同',date:'2026-12-05'}}}}
+  assert.ok(matchesComparison(row,orders,'合同 tp-02 2026/12/05 客户甲'))
+  assert.ok(!matchesComparison(row,orders,'合同 客户乙'))
+})

@@ -14,12 +14,12 @@
       <div class="home-office-actions"><el-button type="primary" :disabled="!desktop||!data.ready||!data.can_apply_qualification||saving" @click="open('qualification')">申请居家办公资格</el-button><span>批准人：总经理 赵震锋；资格申请理由必填。</span></div>
       <div class="home-office-actions"><span>申请日期</span><el-date-picker v-model="requestedDate" type="date" value-format="YYYY-MM-DD" format="YYYY年MM月DD日" :clearable="false" :disabled="saving" aria-label="居家办公申请日期" /><el-button type="primary" :disabled="!desktop||!data.ready||!data.qualified||!data.quota_available||saving||loading" @click="open('application')">居家办公申请</el-button></div>
       <p>{{requestedDate}} 所属自然周期额度（含待审批申请）：月 {{data.month_hours||0}} / 16小时（2小时已用{{data.two_hour_count||0}}次，可拆分已用{{data.partial_hours||0}}/8小时）；季度 {{data.quarter_used||0}} / 4；半年 {{data.half_used||0}} / 8；年度 {{data.annual_used||0}} / {{data.annual_limit??'-'}}。</p>
-      <p>{{requestedDate.slice(0,4)}}年补录已居家：{{data.manual_used_days==null?'待行政部补录':`${data.manual_used_days}天`}}；系统内申请：{{data.system_used_days||0}}天；年度剩余：{{data.annual_remaining??0}}天。补录仅扣年度额度，未提供具体日期时不分摊到月、季度或半年。</p>
+      <p>{{requestedDate.slice(0,4)}}年补录已居家：{{data.manual_used_days==null?'待行政与财务部补录':`${data.manual_used_days}天`}}；系统内申请：{{data.system_used_days||0}}天；年度剩余：{{data.annual_remaining??0}}天。补录仅扣年度额度，未提供具体日期时不分摊到月、季度或半年。</p>
       <el-alert v-if="data.quota_reduction_days" type="warning" :closable="false"
         :title="`${data.quota_date?.slice(0,4)} 年居家办公额度已调减 ${data.quota_reduction_days} 天`"
         :description="data.quota_reduction_reason" />
       <el-alert v-if="data.limit_message" :title="data.limit_message" type="warning" :closable="false" />
-      <CollapsibleHint><p>每次申请2、4或8小时，所选时长必须符合剩余额度及组合；2/4小时当天须有两组上下班打卡，不限定时段。提交后通知行政部。未获批准前，请勿把待审批记录视为已获准居家。</p></CollapsibleHint>
+      <CollapsibleHint><p>每次申请2、4或8小时，所选时长必须符合剩余额度及组合；2/4小时当天须有两组上下班打卡，不限定时段。提交后通知行政与财务部。未获批准前，请勿把待审批记录视为已获准居家。</p></CollapsibleHint>
     </template>
     <template v-if="admin"><h4>公司要求居家加班记录（最近500条，不占普通居家额度）</h4><DepartmentPagedList :items="data.company_overtime||[]" :grouped="admin" v-slot="{rows}"><el-table :data="rows" border><el-table-column prop="name" label="人员" min-width="110" /><el-table-column label="日期" min-width="140"><template #default="{row}">{{annualLeaveDateLabel(row.day)}}</template></el-table-column><el-table-column label="上班打卡" min-width="175"><template #default="{row}">{{formatBusinessDateTime(row.check_in)}}</template></el-table-column><el-table-column label="下班打卡" min-width="175"><template #default="{row}">{{formatBusinessDateTime(row.check_out)}}</template></el-table-column><el-table-column prop="invalid_minutes" label="无效分钟" width="100" /><el-table-column prop="invalid_reason" label="扣除说明" min-width="160" show-overflow-tooltip /></el-table></DepartmentPagedList></template>
     <h4>{{admin?'最近500条居家日期申请' :'我的居家日期申请'}}</h4>
@@ -31,10 +31,10 @@
         <el-form-item v-if="kind==='application'" label="申请日期"><ReadonlyField :model-value="annualLeaveDateLabel(requestedDate)" source="locked" /></el-form-item>
         <el-form-item v-if="kind==='application'" label="申请时长" prop="minutes"><el-radio-group v-model="form.minutes"><el-radio v-for="minutes in [120,240,480]" :key="minutes" :value="minutes" :disabled="!data.allowed_minutes?.includes(minutes)">{{minutes/60}}小时</el-radio></el-radio-group></el-form-item>
         <el-form-item :label="kind==='qualification'?'申请理由':'申请说明（可选）'" prop="reason"><el-input v-model="form.reason" type="textarea" :rows="4" maxlength="1000" show-word-limit :disabled="saving" /></el-form-item>
-        <p>接收部门：行政部。<template v-if="kind==='qualification'">批准人：总经理 赵震锋。</template>审批：待开发。</p>
+        <p>接收部门：行政与财务部。<template v-if="kind==='qualification'">批准人：总经理 赵震锋。</template>审批：待开发。</p>
       </AppForm>
       <el-alert v-if="submitError" :title="submitError" type="error" :closable="false" />
-      <template #footer><el-button :disabled="saving" @click="visible=false">取消</el-button><el-button type="primary" :loading="saving" @click="submit">提交并通知行政部</el-button></template>
+      <template #footer><el-button :disabled="saving" @click="visible=false">取消</el-button><el-button type="primary" :loading="saving" @click="submit">提交并通知行政与财务部</el-button></template>
     </DraggableFormDialog>
     <DraggableFormDialog v-model="usageVisible" :title="`补录今年已居家天数 · ${usageTarget?.name||''}`" append-to-body width="min(650px, calc(100vw - 32px))" top="5vh" :close-on-click-modal="false" :before-close="closeUsage">
       <AppForm ref="usageFormRef" :model="usageForm" :rules="usageRules" label-position="top"><el-form-item label="今年已居家天数（普通居家、系统外历史）" prop="used_days"><el-input-number v-model="usageForm.used_days" :min="0" :max="366" :precision="0" :disabled="saving" /></el-form-item><el-form-item label="补录说明（可选）"><el-input v-model="usageForm.note" type="textarea" :rows="3" maxlength="500" :disabled="saving" /></el-form-item><CollapsibleHint><p>不计公司要求居家加班，请勿重复包含系统已有申请。保存后立即反映在本人工作台，并保留修改记录。</p></CollapsibleHint></AppForm>

@@ -460,7 +460,7 @@
                 </template>
               </el-table-column>
               <el-table-column prop="assignee_name" label="交接经办人" width="120">
-                <template #default="{ row }">{{ row.assignee_name || '行政部' }}</template>
+                <template #default="{ row }">{{ row.assignee_name || '行政与财务部' }}</template>
               </el-table-column>
               <el-table-column label="交接状态" width="100" align="center">
                 <template #default="{ row }">

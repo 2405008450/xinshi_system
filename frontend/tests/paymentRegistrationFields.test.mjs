@@ -52,7 +52,7 @@ test('客户付款金额按各自小数位显示，保留分币种实收原值',
 test('价格窗口取消全款和分期确认，已进账核对的全款不可清除',async t=>{
   const ctx=editor(t)
   const source=readFileSync(new URL('../src/components/common/PaymentRegistrationFields.vue',import.meta.url),'utf8')
-  assert.doesNotMatch(source,/确认全款|确认付款|待行政部确认|confirm-payment/)
+  assert.doesNotMatch(source,/确认全款|确认付款|待行政与财务部确认|confirm-payment/)
   const full={isPaid:true,paymentOption:'full',fullPaymentAmount:100,fullMatchStatus:'matched',receiptProofs:'银行 · 交易时间 2026-12-17'}
   for(const data of [{incomingMatched:true},{incoming_matched:true}]){
     const confirmation=paymentConfirmationForm({...full,...data})

@@ -6,6 +6,7 @@ from uuid import uuid4
 from fastapi import HTTPException
 
 from incoming_receivable_hints import _compare_dates, compare_amount
+from incoming_comparison_dates import ranked_details, uses_ranked_dates, lacks_payer_name
 
 
 def collect(db, row, cache, report, details, exact, nearest, payments):
@@ -14,18 +15,28 @@ def collect(db, row, cache, report, details, exact, nearest, payments):
 
     if 'clients' not in cache and None in cache:
         cache['clients'] = cache[None]
-    owners = masked_clients(db,row,cache) or _owners(db,row,cache)
+    owners = {} if lacks_payer_name(row) else masked_clients(db,row,cache) or _owners(db,row,cache)
     directory = cache.get('clients', {})
     value = Decimal(report['amount'])
     code = report['currency']
+    ranked_dates = uses_ranked_dates(row)
 
     def describe(unit):
         names = [name for uid,name in owners.items() if unit_matches_client(directory,uid,unit)]
         item = {k:unit[k] for k in ('client','subClientId','subClientIds','clientName','module',
                 'key','label','period','date','created','projectName','orderNo','full') if k in unit}
         item['names'] = names
-        item['orders'] = list(dict.fromkeys(order for _,order,_,_ in
-                              (unit.get('_pricing') or {}).get('items',[]) if order))
+        pricing = unit.get('_pricing') or {}
+        if ranked_dates:
+            item['schedule_dates'] = [dict(plan['timing'], label=plan['label'])
+                                      for plan in (pricing.get('schedule') or {}).get('items', [])
+                                      if isinstance(plan.get('timing'), dict) and Decimal(plan['amount']) == value]
+        item['orders'] = list(dict.fromkeys(pricing.get('orders') or
+                              [order for _,order,_,_ in pricing.get('items',[]) if order]))
+        if pricing.get('order_info'):
+            item['order_info'] = pricing['order_info']
+        elif unit.get('orderNo') and unit.get('id'):
+            item['order_info'] = {unit['orderNo']:dict(id=str(unit['id']),name=unit.get('projectName'))}
         return item
 
     def candidate(unit, basis, number):
@@ -43,7 +54,7 @@ def collect(db, row, cache, report, details, exact, nearest, payments):
         dates = _compare_dates(row,[],[payment])
         status = next((k for k in ('same_day','in_range','within_five','overdue','outside_range','missing')
                        if dates and dates[k]),'unknown')
-        fields = {k:payment.get(k) for k in ('payment_id','start_date','end_date','amount','stage_label','method')}
+        fields = {k:payment.get(k) for k in ('payment_id','start_date','end_date','amount','stage_label','method','is_range') if k in payment}
         details['payments'].append(dict(describe(payment['unit']),date_status=status,**fields))
     if owners and ('comparison_clients',) not in cache:
         index = defaultdict(list)
@@ -59,6 +70,12 @@ def collect(db, row, cache, report, details, exact, nearest, payments):
                     amount=unit.get('amount'),remaining=unit.get('remaining'),received=unit.get('received'))]
                 projects.append(item)
     details.update(projects=projects, names=owners, currency=code)
+    if ranked_dates:
+        ranked = ranked_details(row, details)['ranked']
+        report['rank_counts'] = dict(exact=len(ranked),
+            combined_date=sum(bool(i['names'] and i['rule']) for i in ranked),
+            combined=sum(bool(i['names'] and not i['rule']) for i in ranked),
+            eligible=sum(bool(not i['names'] and i['rule']) for i in ranked))
     report.update(payer_count=len(owners), net_count=sum(m['net_exact'] for m in matches),
                   combined=sum(bool(m['names']) for m in matches),
                   combined_date=sum(bool(m['names'] and m['eligible']) for m in matches)
@@ -74,13 +91,16 @@ def save_snapshot(receipt,row,details):
     receipt.results = {**receipt.results,'_comparison_details':snapshots}
 
 
-def read_details(db,user,receipt,row,*,assigned=False):
+def read_details(db,user,receipt,row,*,assigned=False,mode='saved'):
     from incoming_payments import client_directory, unit_matches_client
     snapshot = receipt.results.get('_comparison_details',{}).get(f"{row['image']}:{row['line']}")
-    saved = bool(snapshot and snapshot['ref']==row.get('comparison_ref'))
+    saved = bool(snapshot and snapshot.get('ref') and snapshot['ref']==row.get('comparison_ref')
+                 and snapshot.get('details') and row.get('amount_comparison'))
     if saved:
         details = snapshot['details']
         report = row['amount_comparison']
+    elif mode!='current':
+        return dict(saved=False,missing=True)
     else:
         details = {}
         report = compare_amount(db,user,row,{},details=details)
@@ -94,4 +114,45 @@ def read_details(db,user,receipt,row,*,assigned=False):
         for group in ('exact','near','payments','projects'):
             details[group] = [dict(item,names=[n for n in item['names'] if n in details['names'].values()])
                               for item in details[group] if client and unit_matches_client(directory,client,item)]
-    return dict(saved=saved,restricted=assigned,report=report,**details)
+    if lacks_payer_name(row):
+        # 已分派的客户不能当作截图中识别的付款人。旧快照也按此口径展示。
+        details = dict(details, names={}, projects=[])
+        for group in ('exact','near','payments'):
+            details[group] = [dict(item, names=[]) for item in details[group]]
+    if mode=='orders':
+        return dict(order_details=order_details(db,details))
+    orders = {}
+    details = dict(details)
+    for group in ('exact','near','payments','projects'):
+        details[group] = [dict(item) for item in details[group]]
+        for item in details[group]:
+            if info := item.pop('order_info',None):
+                orders.setdefault(item['module'],{}).setdefault(item['client'],{}).update(info)
+    return dict(saved=saved,restricted=assigned,report=report,order_details=orders,
+                **{**details, **ranked_details(row, details)})
+
+
+def order_details(db, details):
+    """只批量补齐当前用户可见的订单，旧快照也按订单号逐项定位，不能共用代表项目。"""
+    from incoming_payments import project_models, incoming_search_date
+    wanted = defaultdict(lambda: defaultdict(set))
+    for group in ('exact','near','payments','projects'):
+        for item in details.get(group,[]):
+            if not item.get('module') or not item.get('client'):
+                continue
+            for number in [*item.get('orders',[]),item.get('orderNo')]:
+                if number:
+                    wanted[item['module']][number].add(str(item['client']))
+    result = {}
+    for module,model in project_models().items():
+        if module not in wanted:
+            continue
+        numbers=wanted[module]
+        fields=[getattr(model,k) for k in ('customer_reception_time','customer_confirmation_time','customer_consultation_time') if hasattr(model,k)]
+        for project in db.query(model.id,model.client_id,model.order_no,model.project_name,*fields).filter(
+                model.order_no.in_(list(numbers))):
+            client=str(project.client_id)
+            if client in numbers[project.order_no]:
+                result.setdefault(module,{}).setdefault(client,{})[project.order_no]=dict(
+                    id=str(project.id),name=project.project_name,date=incoming_search_date(project))
+    return result

@@ -16,6 +16,16 @@
     <template v-if="current">
       <header>
         <small>{{current.bank}} · {{current.status}} {{current.uncertain?'· 金额待核实':''}}</small>
+        <el-popover :key="'invite-'+current.id" ref="inviteBox" title="邀请加入子会话" trigger="click" placement="left" :width="340" @show="loadInvitees">
+          <template #reference><el-button link type="primary">邀请成员</el-button></template>
+          <p>限客户部、销售部和行政与财务部在职人员。邀请只用于讨论，不转交核对责任。</p>
+          <el-select v-model="inviteIds" multiple filterable collapse-tags :teleported="false" :multiple-limit="20" placeholder="选择同事（可多选）">
+            <el-option v-for="p in invitees" :key="p.id" :value="p.id" :label="p.name+(p.member?'':'（未入群）')"/>
+          </el-select>
+          <p>未入群人员将同时加入内部财务群，可查看群历史消息和完整流水截图。</p>
+          <el-button type="primary" :disabled="!inviteIds.length" :loading="inviting" @click="invite">邀请并通知</el-button>
+        </el-popover>
+        <div v-if="current.candidate_names?.length">候选客户（待核实） · {{current.candidate_names.join('、')}}</div>
         <el-popover title="流水截图（只读）" :key="current.client_id" trigger="click" placement="bottom" :width="540" :popper-style="{maxWidth:'calc(100vw - 32px)'}" @show="loadSource(current)">
           <template #reference>
             <el-button link type="primary">查看流水截图（只读）{{current.source_line?' · 原表第 '+current.source_line+' 行':''}}</el-button>
@@ -237,6 +247,30 @@ onBeforeUnmount(()=>{
   disposed=true;clearTimeout(refreshTimer);clearInterval(timer);request?.abort()
   unsubscribe();stopNotice();stopReview();window.removeEventListener('incoming-thread-open',open)
 })
+const inviteBox=ref(),invitees=ref([]),inviteIds=ref([]),inviting=ref(false)
+async function loadInvitees(){
+  const t=current.value
+  inviteIds.value=[]
+  invitees.value=[]
+  try{
+    const list=await api.get('/incoming-threads/'+props.room+'/invite-options')
+    if(current.value?.id===t.id)invitees.value=list.filter(p=>![...t.owners,...(t.invited||[]),t.sender].includes(p.id))
+  }catch(e){ElMessage.error(getLocalizedErrorMessage(e,'邀请名单读取失败'))}
+}
+async function invite(){
+  const t=current.value
+  if(!t||inviting.value||!inviteIds.value.length)return
+  inviting.value=true
+  try{
+    await api.post('/incoming-threads/'+props.room+'/'+t.client_id+'/reply',{
+      receipt:t.receipt,text:'请加入该子会话，协助核实这笔流水。',invite:true,owners:inviteIds.value,client_id:newClientId()
+    },{retry:false})
+    inviteBox.value?.hide()
+    ElMessage.success('已邀请并通知')
+    enqueue()
+  }catch(e){ElMessage.error(getLocalizedErrorMessage(e,'邀请失败'))}
+  finally{inviting.value=false}
+}
 async function loadMembers(visible){
   if(!visible)return
   try{people.value=(await api.get('/chat/discussions/'+props.room+'/group')).members.filter(p=>p.id!==me)}
