@@ -99,6 +99,7 @@ def parse_icbc(table):
     elif first != second:
         issue = '收支详情金额与交易金额不一致'
     elif not at:
+        result['ocr_income'] = first
         issue = '交易时间缺失、无效或晚于当前时间'
     else:
         result.update(amount=first, fingerprint=sha256(f'{payer}|{at}|{first}'.encode()).hexdigest())

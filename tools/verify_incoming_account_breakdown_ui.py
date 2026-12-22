@@ -204,8 +204,12 @@ def verify_diagnostics(page, capture):
         assert first["y"] < second["y"] and bounds["height"] <= first["height"] + second["height"] + 1
         assert cell.bounding_box()["height"] <= bounds["height"] + 1
         heading.click()
+        expect(cell.locator('details.check')).to_have_count(3)
+        expect(cell.locator('details.check[open]')).to_have_count(0)
+        cell.locator('details.check > summary').first.click()
+        expect(cell.locator('details.check[open]')).to_have_count(1)
         expect(cell.get_by_text(BOC_WARNING, exact=True)).to_be_visible()
-        expect(cell).to_contain_text("其中同额 0 条")
+        expect(cell).to_contain_text("付款登记同额 0 条")
         expect(cell).to_contain_text("未匹配到同额应收" if index == 0 else "未核对应收金额")
     if capture:
         expect(page.locator(".el-loading-mask:visible")).to_have_count(0)
@@ -240,6 +244,116 @@ def verify_diagnostics(page, capture):
     expect(tabs.locator(".incoming-group-summary:visible .incoming-result")).to_have_count(2)
 
 
+def verify_assignment(page, responses):
+    report = dict(currency='CNY',amount='300.00',receivables=1,registrations=0,near=0,
+                  payer_count=1,combined=0,combined_date=0,net_count=1,
+                  dates=dict(cutoff='2026-12-10',eligible=1,missing_unit=0))
+    entry = dict(receipt='demo',image='image',line=8,account='alipay',bank='演示支付宝',
+                 manager_id='manager',manager='演示经理',payer='*春',assigned_client='演示春',
+                 at='2026-12-09T12:04:45+08:00',fingerprint='demo',mask_priority=True,
+                 status='个人账户未匹配',match_status='需人工核对',amount='300.00',currency='CNY',
+                 amount_comparison=report,comparison_ref='demo',notes=[],replies=[],
+                 match_details=['客户名：需人工核实','星号户名的可见字符和位置与 1 个客户一致'])
+    responses['/api/incoming-assignments'] = dict(supervisor=False,items=[entry],matched=[])
+    responses['/api/incoming-assignments/demo/image/8/comparison'] = dict(
+        saved=True,restricted=False,report=report,exact=[dict(names=[],label='笔译 · 多单合并 202610-01 · TP-001',clientName='演示甲',
+        key='translation:merged:test',orderNo='TP-001',orders=['TP-001','TP-002'],projectName='演示订单',
+        reference='300.00',remaining='300.00',basis='待收金额',eligible=True,net_exact=True,gap='0.00')],
+        projects=[dict(names=['演示春'],clientName='演示春',label='已结清订单',full=True,
+                  balances=[dict(currency='CNY',amount='180',received='180',remaining='0')])],
+        names={'id':'演示春'},payments=[],near=[dict(names=[],clientName='演示甲',orderNo=f'TP-{n}',
+              projectName='示例项目',label=f'笔译 · 示例项目 · TP-{n}',reference='301',remaining='301',gap='1')
+              for n in range(1,52)],currency='CNY')
+    page.goto(BASE + PAGE + '?assignment=1')
+    expect(page.get_by_text('候选客户：演示春（待核实）',exact=True)).to_be_visible()
+    page.get_by_title('只读查看整张流水截图').click()
+    expect(page.locator('.el-image-viewer__img')).to_be_visible()
+    page.locator('.el-image-viewer__close').click()
+    expect(page.locator('.el-image-viewer__img')).to_have_count(0)
+    cell = page.locator('.assigned-incoming .incoming-result')
+    heading = cell.locator(':scope > summary')
+    expect(heading).to_contain_text('需人工核对')
+    expect(heading).to_contain_text('客户名：需人工核实')
+    heading.click()
+    expect(cell).to_contain_text('客户名、金额和日期同时符合 0 个')
+    sections = cell.locator('details.check')
+    expect(sections.locator(':scope > summary strong')).to_have_text(['金额：','客户名：','日期：'])
+    expect(cell.locator('details.check[open]')).to_have_count(0)
+    for index in (1,2,0):
+        sections.nth(index).locator(':scope > summary').click()
+    expect(cell.locator('details.check[open]')).to_have_count(3)
+    for index in (1,2):
+        sections.nth(index).locator(':scope > summary').click()
+    expect(cell.locator('details.check[open]')).to_have_count(1)
+    cell.get_by_role('button',name=re.compile('^同额应收')).click()
+    panel = page.locator('.comparison:visible')
+    panel.get_by_role('button',name='查看流水截图 · 第 8 行').click()
+    expect(page.locator('.el-image-viewer__img')).to_be_visible()
+    page.locator('.el-image-viewer__close').click()
+    expect(page.locator('.el-image-viewer__img')).to_have_count(0)
+    expect(panel).to_be_visible()
+    expect(panel.locator('nav button').nth(0)).to_have_text('客户名＋金额＋日期 0')
+    expect(panel.locator('nav button').nth(1)).to_have_text('客户名＋金额 0')
+    expect(panel.locator('nav button').nth(2)).to_have_text('金额＋项目日期符合 1')
+    expect(panel.locator('.orders summary')).to_have_text('1. 演示甲 · 笔译 · 多单合并 202610-01')
+    expect(panel.get_by_text('订单 TP-001、TP-002')).not_to_be_visible()
+    panel.locator('.orders summary').click()
+    expect(panel.get_by_text('订单 TP-001、TP-002')).to_be_visible()
+    for tab in ('实际待收同额','同额付款登记'):
+        panel.locator('nav button').filter(has_text=tab).click()
+        expect(panel.locator('.explanation p').first).not_to_be_visible()
+        panel.locator('.explanation summary').click()
+        expect(panel.locator('.explanation p').first).to_be_visible()
+    panel.locator('nav button').filter(has_text='近似金额').click()
+    expect(panel.locator('article')).to_have_count(10)
+    expect(panel.locator('article b').first).to_have_text('1. 演示甲 · 笔译 · TP-1')
+    panel.locator('.btn-next').click()
+    expect(panel.locator('article b').first).to_have_text('11. 演示甲 · 笔译 · TP-11')
+    for size in (20,50,10):
+        panel.locator('.el-pagination .el-select').click()
+        page.locator('.el-select-dropdown__item:visible').filter(has_text=str(size)).click()
+        expect(panel.locator('article')).to_have_count(size)
+        expect(panel.locator('article b').first).to_have_text('1. 演示甲 · 笔译 · TP-1')
+        if size == 50:
+            panel.locator('.btn-next').click()
+            expect(panel.locator('article')).to_have_count(1)
+            expect(panel.locator('article b')).to_have_text('51. 演示甲 · 笔译 · TP-51')
+    panel.locator('.btn-next').click()
+    panel.get_by_role('button',name='客户名候选项目',exact=False).click()
+    expect(panel).to_contain_text('已结清订单')
+    panel.get_by_role('button',name='客户名＋金额＋日期',exact=False).click()
+    expect(panel).to_contain_text('没有符合条件的记录')
+    panel.locator('nav button').filter(has_text='同额单元').click()
+    panel.get_by_role('button',name='匹配',exact=True).click()
+    expect(page.locator('.match-form')).to_contain_text('多单合并 202610-01')
+    expect(panel).not_to_be_visible()
+    page.keyboard.press('Escape')
+    expect(page.locator('.match-form')).not_to_be_visible()
+    heading.click()
+    expect(cell.locator('.breakdown')).not_to_be_visible()
+    message = dict(id='100',author='演示人员',text='请核实',at=entry['at'],mentioned=True)
+    responses['/api/incoming-threads/demo'] = [dict(id='100',client_id='ref',receipt='demo',payer='*春',
+        bank=entry['bank'],names=['演示经理'],status='需人工核对',messages=[message],amount='300',currency='CNY')]
+    responses['/api/incoming-threads/demo/ref/review'] = dict(entry,can_match=True,
+        amount_comparison=dict(report,registrations=1,near=51,closest='301.00',gap='1.00'))
+    page.goto(BASE + PAGE + '?thread=1')
+    pane=page.locator('.finance-thread')
+    expect(pane.locator('.incoming-result[open]')).to_have_count(1)
+    expect(pane.locator('details.check[open]')).to_have_count(0)
+    pane.locator('details.check > summary').first.click()
+    for name,tab in [('同额人工付款登记','同额付款登记'),('近似金额','近似金额')]:
+        link=pane.get_by_role('button',name=re.compile('^'+name))
+        link.click()
+        expect(panel.locator('nav button[aria-pressed=true]')).to_contain_text(tab)
+        link.click()
+        expect(panel).not_to_be_visible()
+    pane.get_by_role('button',name=re.compile('^同额应收')).click()
+    expect(panel.locator('nav button[aria-pressed=true]')).to_have_text('同额单元 1')
+    expect(panel.locator('.orders summary')).to_contain_text('多单合并 202610-01')
+    panel.get_by_role('button',name='匹配',exact=True).click()
+    expect(page.locator('.match-form')).to_contain_text('多单合并 202610-01')
+
+
 def run(capture):
     template = html()
     errors = []
@@ -252,11 +366,24 @@ def run(capture):
     def guard(route):
         request = route.request
         url = urlsplit(request.url)
-        if url.netloc != "localhost:3000" or request.method != "GET":
+        if url.netloc=='localhost:3000' and url.path=='/api/incoming-assignments/demo/image/8' and request.method=='POST':
+            data=request.post_data_json
+            assert data['action']=='options' and data['candidate_page']['unit']=='translation:merged:test'
+            route.fulfill(json=dict(options=[dict(key='translation:merged:test',label='多单合并 202610-01',clientName='演示甲',
+                period='2026-10',module='translation',amount='300',remaining='300',received='0',gap='0',signature='test')]))
+        elif url.netloc != "localhost:3000" or request.method != "GET":
             errors.append(f"拦截非静态请求 {request.method} {url.path}")
             route.abort()
         elif url.path == PAGE:
-            route.fulfill(content_type="text/html", body=template)
+            body = template.replace('PaymentScreenshotsButton.vue','IncomingAssignments.vue') if url.query=='assignment=1' else template
+            if url.query=='thread=1':
+                body=template.replace('common/PaymentScreenshotsButton.vue','chat/FinanceThreadPane.vue').replace(
+                    'h(Panel)',"h(Panel,{room:'demo',target:'100',seq:1,active:true})").replace(
+                    '<div id="app">','<div id="app" style="display:flex;height:950px">')
+            route.fulfill(content_type="text/html", body=body)
+        elif url.path=='/api/incoming-assignments/demo/image/8/original':
+            import base64
+            route.fulfill(content_type='image/png',body=base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='))
         elif url.path.startswith("/api/"):
             if url.path not in responses:
                 errors.append(f"未模拟的 API {url.path}")
@@ -283,6 +410,9 @@ def run(capture):
                 verify_page(page, rows, capture and not skip_first)
                 assert not errors, errors
                 print("PASS 三类进账汇总及核对汇总", "首账户无记录" if skip_first else "全部账户")
+            verify_assignment(page,responses)
+            assert not errors, errors
+            print('PASS 负责人通知、候选客户、同额及交叉比对')
         finally:
             browser.close()
 

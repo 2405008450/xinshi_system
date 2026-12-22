@@ -25,7 +25,7 @@
         <el-table :data="bank.rows" max-height="410" border size="small" :row-class-name="highlight">
           <el-table-column label="截图 / 行号" width="140"><template #default="{row}">
 
-            {{row.image.slice(0,8)}} · 第 {{row.line}} 行
+            <IncomingOriginal :key="rowKey(row)" :row="row" compact/>
             <div v-if="row.notice_id===noticeId">本次通知</div>
           </template></el-table-column>
           <el-table-column v-if="!showMatched" label="通知回执" width="122"><template #default="{row}">
@@ -34,15 +34,13 @@
             <el-button v-else link type="primary" :disabled="signing" @click="sign(row)">确认收到整图</el-button>
           </template></el-table-column>
           <el-table-column label="交易时间" min-width="155"><template #default="{row}">{{formatBusinessDateTime(row.at)}}</template></el-table-column>
-          <el-table-column label="付款户名 / 归属客户" min-width="165"><template #default="{row}">
-            {{row.payer||'户名待核实'}}<div v-if="row.assigned_client!==row.payer">{{row.assigned_client}}</div>
+          <el-table-column label="付款户名 / 客户" min-width="165"><template #default="{row}">
+            {{row.payer||'户名未提供'}}<IncomingPayerCandidate :row="row"/>
           </template></el-table-column>
-          <el-table-column v-if="!showMatched" label="核对情况 / 处理提示" min-width="235"><template #default="{row}">
-            <CollapsibleHint :key="rowKey(row)+row.status" :title="row.status||'核对说明'">
-              <p v-for="(hint,index) in [assignmentHints[row.status],row.reason && incomingReason(row)].filter(Boolean)" :key="index">{{hint}}</p>
-            </CollapsibleHint>
-            <div v-if="row.current_label">当前关联 · {{row.current_label}}</div>
-            <div v-if="row.registered_link">{{registrationText(row.registered_link)}}</div>
+          <el-table-column v-if="!showMatched" label="结算单元 / 核对结果" min-width="244"><template #default="{row}">
+            <IncomingResult :key="rowKey(row)" :row="row" :kind="row.review_kind||row.status"
+              :on-candidate="canPick(row)?item=>matcher.start(row,null,item):undefined"
+              :status="row.status==='仅金额匹配'?'需人工核对':row.match_status||row.status"/>
           </template></el-table-column>
           <el-table-column label="进账金额" min-width="120"><template #default="{row}">{{row.currency||'CNY'}} {{row.amount||row.possible_income||'待核实'}}<div v-if="!row.fingerprint">待核实</div></template></el-table-column>
           <el-table-column v-if="showMatched" label="核对结果" min-width="260"><template #default="{row}">
@@ -90,9 +88,9 @@
 import {computed,onBeforeUnmount,onMounted,reactive,ref} from 'vue'
 import api from '@/api'
 import {ElMessage,ElMessageBox} from 'element-plus'
-import CollapsibleHint from './CollapsibleHint.vue'
-import {incomingReason} from '@/utils/incomingMatchDetails'
-import {assignmentHints} from '@/utils/incomingReviewKinds'
+import IncomingOriginal from './IncomingOriginal.vue'
+import IncomingResult from './IncomingResult.vue'
+import IncomingPayerCandidate from './IncomingPayerCandidate.vue'
 import {openFinanceThread} from '@/utils/financeThreads'
 import {reviewVersion} from '@/utils/incomingAccounts'
 import {useIncomingSync} from '@/composables/useIncomingSync'
@@ -132,6 +130,7 @@ const groups=computed(()=>{
 const drafts=reactive({}),sending=reactive(new Set())
 const rowKey=row=>[row.receipt,row.image,row.line,row.manager_id,row.assignment_token||row.fingerprint].join('/')
 const endpoint=row=>['/incoming-assignments',row.receipt,row.image,row.line].join('/')
+const canPick=row=>!row.thread_ref||((row.final||boss.value)&&(row.assigned_client||row.registered_link))
 async function openThread(row){
   try{await openFinanceThread(await api.get('/incoming-threads/locate/'+row.thread_ref))}
   catch(e){ElMessage.error(getLocalizedErrorMessage(e,'无法打开子会话'))}

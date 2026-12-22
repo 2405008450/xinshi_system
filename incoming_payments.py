@@ -140,7 +140,7 @@ def parse(table):
         spent = expense and not re.fullmatch(r'[-—–]+',expense) and receipt_amount(expense,allow_zero=True)!='0.00'
 
         def explain(reason):
-            # ocr_income 只展示原表收入列，不能用于查重、生成交易指纹或登记付款。
+            # ocr_income 仅供展示和金额统计，不能用于查重、生成交易指纹或登记付款。
             issue = _bank_column_issue(header, row, headers)
             currency = get('币种', '交易币种')
             income = receipt_amount(get(*_INCOME_COLUMNS, money=True))
@@ -150,7 +150,8 @@ def parse(table):
                 pending['ocr_time_text'] = ' '.join(dict.fromkeys(filter(None, (day, clock))))
             if not issue and raw:
                 pending['ocr_amount_text'] = raw
-            if not issue and income and currency in _RMB_VALUES and n not in table.get('uncertain', []):
+            if (not issue and income and n not in table.get('uncertain', []) and
+                    (currency in _RMB_VALUES or (not currency and not spent and (not timing or not name)))):
                 pending['ocr_income'] = income
             if not issue:
                 if table.get('layout') == 'pingan_mobile' and n in table.get('uncertain', []):
@@ -1490,6 +1491,18 @@ def _company_checks(row, units, result):
     return details
 
 
+def save_amount_check(db, user, row, cache, receipt=None):
+    from incoming_receivable_hints import compare_amount
+    row.pop('amount_comparison', None)
+    details = {} if receipt is not None else None
+    report = compare_amount(db, user, row, cache, details=details)
+    if report:
+        row['amount_comparison'] = report
+        if receipt is not None:
+            from incoming_comparisons import save_snapshot
+            save_snapshot(receipt,row,details)
+
+
 def resolve(db,user,row,previous,cache,choice=None):
     from models import Client
     if row.get('account') in PERSONAL:
@@ -1515,9 +1528,8 @@ def resolve(db,user,row,previous,cache,choice=None):
             result = unmatched_name(name,cache[None])
             if not clients:
                 from incoming_receivable_hints import explain
-                if ('all_receivables',) not in cache:
-                    cache[('all_receivables',)] = candidates(db,user,summary=True,layered=True)
-                return explain(result,row,cache[('all_receivables',)],cache[None],cache)
+                from icbc_matching import _units
+                return explain(result,row,_units(db,user,cache),cache[None],cache)
             return result
         directory, uid = cache[None], clients[0]
         if client_level(directory, uid)==2:
@@ -1817,6 +1829,7 @@ def process(db,user,receipt,image,table,auto=True,*,reextract=False,match_only=F
                 counts['linked']=counts.get('linked',0)+1
             elif item.get('target'):
                 counts['booked']+=1
+        save_amount_check(db,user,item,cache,receipt)
         previous.append(dict(item,_batch_credit=True) if item.get('target') else item)
         entries.append(item)
     entries[start:] = sorted(entries[start:], key=lambda entry:positions[entry['line']])
@@ -2018,6 +2031,7 @@ def review(db,user,receipt,image,line,choice,version,action='review',stage='full
     row.pop('amount_review', None)
     row.pop('sub_client_review', None)
     result = dict(target=None,reason='',options=[],resolution='已取消核对',stage=stage,difference_reason='')
+    comparison_cache = {}
     if action=='cancel' or (action=='review' and not choice):
         if not row.get('target'):
             raise HTTPException(409,'该笔匹配已删除，请刷新')
@@ -2127,7 +2141,7 @@ def review(db,user,receipt,image,line,choice,version,action='review',stage='full
         if receipt.account not in ('gz_gf','sh_gf','sz_pa_web','sz_pa_mobile',*PERSONAL) or not row.get('fingerprint') or row.get('manual_input') or row.get('target'):
             raise HTTPException(422,'请先撤销已有登记，人工录入的流水请使用人工匹配')
         row.pop('match_name',None)
-        result.update(resolve(db,user,row,previous,{}))
+        result.update(resolve(db,user,row,previous,comparison_cache))
         result['processed_at']=now().isoformat()
         if not result.get('registered_link'):
             result.update(resolution='重新核对')
@@ -2135,7 +2149,7 @@ def review(db,user,receipt,image,line,choice,version,action='review',stage='full
         original=next((o for o in row.get('options',[]) if o['key']==choice),None)
         if not original:
             raise HTTPException(409,'请从原核对候选中选择结算单元')
-        result=resolve(db,user,row,previous,{},choice)
+        result=resolve(db,user,row,previous,comparison_cache,choice)
         if not result.get('target') or any(original[field]!=result['target'][field] for field in ('roots','period','client','amount')):
             raise HTTPException(409,'结算单元内容已变化，请重新核对')
         if any(original.get(k)!=result['target'].get(k) for k in ('received','matched_root','matched_stage','mid_no','plan_stage')
@@ -2144,6 +2158,8 @@ def review(db,user,receipt,image,line,choice,version,action='review',stage='full
         result.update(reason='',resolution='人工核对')
     else:
         raise HTTPException(422,'请选择核对操作及结算单元')
+    if manual or action=='retry':
+        save_amount_check(db,user,row,comparison_cache,receipt)
     row.pop('batch_removed',None)
     row.pop('mask_priority',None)
     row.pop('removed_target',None)

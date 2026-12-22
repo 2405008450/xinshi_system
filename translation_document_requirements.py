@@ -173,8 +173,20 @@ def attach(db, projects):
     attach_payments(db,projects)
     from customer_statement_defaults import defaults_for_projects
     defaults=defaults_for_projects(db,projects)
-    rows = {row.project_id: row for row in db.query(TranslationProjectDocuments).filter(
-        TranslationProjectDocuments.project_id.in_([row.id for row in projects])).all()} if ready(db) else {}
+    rows = {}
+    if ready(db):
+        model = TranslationProjectDocuments
+        query = db.query(model)
+        if db.info.get('invoice_list_read') and db.get_bind().dialect.name == 'postgresql':
+            # 发票计价沿用所有内部设置，只省去报价单正文和旧附件历史。
+            from sqlalchemy import literal_column
+            settings = literal_column(
+                "(SELECT json_object_agg(k,v) FROM json_each(CASE WHEN json_typeof(quotation_data)='object' "
+                "THEN quotation_data ELSE '{}'::json END) "
+                "AS entry(k,v) WHERE left(k,1)='_' AND k <> '_invoice_history')", type_=JSON
+            )
+            query = db.query(model.project_id, model.statement_required, settings.label('quotation_data'))
+        rows = {row.project_id: row for row in query.filter(model.project_id.in_([p.id for p in projects]))}
     for project in projects:
         row = rows.get(project.id)
         project.statement_required_explicit=bool(row and row.statement_required is not None)

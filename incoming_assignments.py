@@ -217,6 +217,19 @@ def registration_review(row):
 def decorate_rows(db, rows, user, *, saved_only=False):
     # 打开窗口时以当时保存的通知对象为准，不按当前档案重新认领客户。
     routing = {} if saved_only else recipients(db, [r for r in rows if not r.get('archived_override')])
+    # 老通知只保存了客户 ID。仅批量补齐星号户名对应的名称，不重新匹配或重新分派。
+    labels = {}
+    if saved_only:
+        ids = set()
+        for row in rows:
+            saved = row.get('delivery') or {}
+            if (row.get('mask_priority') and saved.get('client') and not saved.get('client_name')
+                    and saved.get('fingerprint') == identity(row)):
+                ids.add(UUID(saved['client']))
+        if ids:
+            from models import Client, SubClient
+            labels = {str(uid):name for uid,name in db.query(Client.id,Client.client_name).filter(
+                Client.id.in_(ids)).union_all(db.query(SubClient.id,SubClient.client_name).filter(SubClient.id.in_(ids)))}
     originals = defaultdict(list)
     for old in rows:
         if old.get('source_line') and not old.get('archived_override'):
@@ -226,6 +239,7 @@ def decorate_rows(db, rows, user, *, saved_only=False):
         if saved_only:
             saved = delivery if delivery.get('fingerprint') == identity(row) else {}
             uid = saved.get('client')
+            row['assigned_client'] = saved.get('client_name') or labels.get(uid)
             people = saved.get('managers', {})
             row['manager_reason'] = saved.get('manager_reason')
         else:
@@ -305,7 +319,7 @@ def dispatch_image(db, receipt, image, rows, routing, remind_line=None, *, only_
         if old.get('fingerprint') != identity(row) or (old.get('client') != uid and not (old.get('thread_ref') and not old.get('client'))):
             old = {}
         entry['delivery'] = dict(**{k:old[k] for k in ('thread_owners','thread_ref','final') if k in old},
-                                 client=uid, status=kind(row), fingerprint=identity(row), managers=people,
+                                 client=uid, client_name=row.get('assigned_client'), status=kind(row), fingerprint=identity(row), managers=people,
                                  manager_reason=row.get('manager_reason') if not people else None,
                                  events=old.get('events', []), notes=old.get('notes', []), sent_at=old.get('sent_at') or
                                  (moment.isoformat() if people else None))
@@ -423,6 +437,68 @@ def dispatch_pending(db=Depends(get_db), user=Depends(write)):
     return dict(sent=len(pushes), updated=updated)
 
 
+def _result_fields(row):
+    # 与行政部共用结果展示，只投影核对依据，不下发其他客户候选、签名、原图或通知名单。
+    fields = ('payer','amount','currency','at','date_only','reason','resolution','stage','mid_no',
+              'mask_priority','masked_payer','matched_client','amount_only','registration_checked',
+              'match_details','amount_comparison','difference_reason','recognition_issue',
+              'sub_client_review','shop_payment_amount','shop_actual_amount','icbc_detail_amount',
+              'icbc_transaction_amount','reviewer','reviewed_at','processed_at','match_note','duplicate_detected_at')
+    result = {k:row[k] for k in fields if k in row}
+    for key in ('target','removed_target'):
+        if row.get(key):
+            result[key] = {k:row[key][k] for k in ('key','label','period','clientName','module','currency',
+                'match_basis','matched_order','remaining_after','possible_deposit_refund','deposit_amount',
+                'deposit_currency','mid_no','missing_projects','dispatch_cycle') if k in row[key]}
+    if link := row.get('registered_link'):
+        result['registered_link'] = {k:link[k] for k in ('payment_id','method','stage_label','amount',
+            'currency','start_date','end_date','time','is_range','conversion') if k in link}
+    return result
+
+
+@router.get('/{uid}/{image}/{line}/original')
+def assignment_original(uid:UUID,image:UUID,line:int,manager_id:UUID,db=Depends(get_db),user=Depends(read)):
+    from fastapi.responses import Response
+    import editor_screenshot_service as screenshots
+    receipt = db.get(Receipt,uid)
+    entry = next((r for r in (receipt.results or {}).get(payments.KEY,[])
+                  if r['image']==str(image) and r['line']==line),None) if receipt else None
+    if not entry or not any(owner==str(manager_id) for owner,_,_ in authorized_rows(
+            db,user,[dict(entry,receipt=str(uid),account=receipt.account)],include_matched=True)):
+        raise HTTPException(403,'无权查看该笔流水截图')
+    original = db.get(screenshots.Image,image)
+    if not original or not original.blob_sha256 or (
+            original.expires_at and screenshots.api_time(original.expires_at)<=screenshots.now()):
+        raise HTTPException(404,'原截图不存在或已过期')
+    blob = db.get(screenshots.Blob,original.blob_sha256)
+    if not blob or blob.content_type not in ('image/png','image/jpeg','image/webp','image/gif','image/bmp'):
+        raise HTTPException(404,'原截图不可用')
+    return Response(bytes(blob.content),media_type=blob.content_type,
+                    headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'})
+
+
+@router.get('/{uid}/{image}/{line}/comparison')
+def comparison(uid:UUID,image:UUID,line:int,version:str='',manager_id:UUID|None=None,
+               db=Depends(get_db),user=Depends(read)):
+    from incoming_comparisons import read_details
+    admin = can_manage_hr(db,user)
+    if not admin and not can_receive(db,user):
+        raise HTTPException(403,'无权查看核对明细')
+    receipt = db.query(Receipt).filter_by(id=uid).first()
+    entry = next((r for r in (receipt.results or {}).get(payments.KEY,[])
+                  if r['image']==str(image) and r['line']==line),None) if receipt else None
+    if not entry:
+        raise HTTPException(404,'流水不存在')
+    row = dict(entry,receipt=str(uid),account=receipt.account)
+    if not admin or manager_id:
+        if not row.get('delivery') or not any(owner==str(manager_id) for owner,_,_ in
+                authorized_rows(db,user,[row],include_matched=True)):
+            raise HTTPException(403,'无权查看该笔通知')
+    if version != (row.get('comparison_ref') or row.get('processed_at') or ''):
+        raise HTTPException(409,'核对结果已更新，请刷新后查看')
+    return read_details(db,user,receipt,row,assigned=not admin and not supervisor(user))
+
+
 @router.get('')
 def inbox(db=Depends(get_db), user=Depends(read)):
     if not can_receive(db, user):
@@ -452,10 +528,9 @@ def inbox(db=Depends(get_db), user=Depends(read)):
                                 label=row['target'].get('label'), stage=row.get('stage'),
                                 match_note=row.get('match_note'), matched_at=row.get('reviewed_at') or row.get('processed_at')))
             continue
+        item.update(_result_fields(row),match_status=_summary_status(row),review_kind=kind(row),
+                    comparison_ref=row.get('comparison_ref'),history=[_result_fields(h) for h in row.get('history',[])])
         if row.get('target'):
-            if link := row.get('registered_link'):
-                item['registered_link'] = {k:link.get(k) for k in ('payment_id','method','stage_label','amount','currency','start_date','end_date')}
-                item['target'] = {k:row['target'].get(k) for k in ('key','label','period','clientName')}
             item['current_label'] = row['target'].get('label')
         items.append(dict(item,
                           acknowledged=any(e['action']=='确认收到' and e['actor_id']==owner and

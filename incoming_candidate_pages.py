@@ -23,6 +23,8 @@ class CandidatePage(BaseModel):
     query: str = Field(default='', max_length=300)
     revision: str = Field(default='', max_length=64)
     unit: str = Field(default='', max_length=500)
+    order_no: str = Field(default='', max_length=100)
+    payment_id: str = Field(default='', max_length=500)
 
 
 def similarity(source, target):
@@ -89,9 +91,13 @@ def paginate(db,row,result,page):
             if group=='receivable_hints' and item['key'] in option_keys:
                 continue
             payment = item.get('registration') or {}
-            if page['unit'] and (group!='options' or item.get('key')!=page['unit']):
+            targeted = page['unit'] or page.get('order_no')
+            if targeted and (group!='options' or
+                    (page['unit'] and item.get('key')!=page['unit']) or
+                    (page.get('order_no') and item.get('orderNo')!=page['order_no']) or
+                    (page.get('payment_id') and payment.get('payment_id')!=page['payment_id'])):
                 continue
-            if (not page['unit'] and target.get('key') and group in ('options','foreign','direct')
+            if (not targeted and target.get('key') and group in ('options','foreign','direct')
                     and item.get('key') == target['key'] and payment.get('payment_id') == link.get('payment_id')):
                 current = item
                 continue
@@ -111,7 +117,7 @@ def paginate(db,row,result,page):
             elif mode=='gap':
                 distance = item.get('due_gap',distance)
             gap = Decimal(str(distance)) if distance is not None else Decimal('Infinity')
-            if page['unit']:
+            if targeted:
                 rank = (0,)
             elif mode in ('gap','net'):
                 if gap>limit:

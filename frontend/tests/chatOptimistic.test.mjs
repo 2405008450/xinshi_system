@@ -77,6 +77,7 @@ test('createSessionFolderIndex 与原有计数函数结果完全一致', () => {
   }
   assert.equal(index.counts.get(annotationFolderId), 2)
   assert.equal(index.mentionUnreads.get(annotationFolderId), 3)
+  assert.deepEqual([...index.mentionByFolder.get(annotationFolderId).keys()], ['annotation:1', 'annotation:2'])
   assert.equal(index.counts.get(resourceFolderId), 1)
 })
 

@@ -16,6 +16,21 @@ test('历史付款登记提示解释查询范围，只有原核对步骤明确�
 const base = { fingerprint:'demo', payer:'识别到的户名', amount:'358.00', currency:'CNY' }
 const reason = '赵震锋中行 CNY 没有同金额的付款登记'
 
+test('金额统计独立于自动入账，保留人工确认提醒',()=>{
+  const report={amount:'300.00',currency:'CNY',receivables:2,registrations:1,near:3,closest:'298.00',gap:'2.00'}
+  for (const account of automaticAccounts) {
+    const row={account,amount:'300.00',currency:'CNY',amount_comparison:report,
+      reason:'星号户名需人工确认',match_details:['未继续核对应收和付款登记']}
+    const {sections}=incomingBreakdown(row)
+    const items=sections[0].items
+    assert.equal(items.filter(i=>i.matched).length,2)
+    assert.ok(items.some(i=>i.near && i.text.includes('298.00，相差 2.00')))
+    assert.ok(sections.some(g=>g.items.some(i=>i.warning && i.text.includes('人工确认'))))
+    const empty=incomingBreakdown({...row,amount_comparison:{...report,receivables:0,registrations:0,near:0}})
+    assert.ok(empty.sections[0].items.some(i=>i.text.includes('已核对，未找到同额应收或付款登记')))
+  }
+})
+
 test('所有收款渠道显示户名摘要，具体依据、金额、付款登记及未入账原因展开后各显示一次', () => {
   assert.equal(automaticAccounts.length, 13)
   for (const account of automaticAccounts) {
@@ -72,8 +87,24 @@ test('各账户各结果保留三项，旧记录无凭据不推断日期或户�
       assert.deepEqual(report.sections.slice(0,3).map(g=>g.label),['金额','客户名','日期'])
       assert.ok(report.sections.every(g=>g.items.length))
       assert.ok(report.sections.slice(0,3).every(g=>g.other.length))
-      assert.equal(report.sections[2].items[0].text,'未记录日期比对结果')
+      assert.equal(report.sections[2].items[0].text,'已识别交易日期，这条记录未保存日期比对明细')
     }
+  }
+})
+
+test('星号户名仍显示同额日期统计，无同额时不误报日期异常',()=>{
+  for(const account of automaticAccounts){
+    const dates={cutoff:'2026-12-10',eligible:1,missing_unit:0,same_day:1,in_range:1,outside_range:1}
+    const row={account,payer:'**春',at:'2026-12-09T12:04:45+08:00',amount:'300.00',currency:'CNY',
+      reason:'星号户名需人工确认',match_details:['未继续核对应收和付款登记'],
+      amount_comparison:{dates,amount:'300.00',currency:'CNY',receivables:2,registrations:3,near:0}}
+    const items=incomingBreakdown(row,'2026/12/09 12:04:45').sections[2].items
+    assert.equal(items[0].text,'2026/12/09 12:04:45')
+    assert.ok(items.some(i=>i.text.includes('2026-12-10')))
+    assert.ok(items.some(i=>i.text.includes('同日 1 条')))
+    assert.ok(items.some(i=>i.warning && i.text.includes('不在登记的付款区间内')))
+    row.amount_comparison.receivables=row.amount_comparison.registrations=0
+    assert.match(incomingBreakdown(row).sections[2].items[0].text,/没有可比对的日期/)
   }
 })
 

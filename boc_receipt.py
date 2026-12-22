@@ -129,4 +129,6 @@ def parse_boc(table):
     else:
         yield dict(result, amount=amount, fingerprint=boc_fingerprint(payer,at,amount,currency))
         return
+    if amount and currency and len(headers)==1 and not any(t.startswith('支出金额') for _,t,_ in rows):
+        result['ocr_income'] = amount
     yield dict(result, reason='中行' + issue + '，需人工核实')

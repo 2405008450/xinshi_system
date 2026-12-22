@@ -1,0 +1,24 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {readdirSync,readFileSync} from 'node:fs'
+import {buildModuleHelp} from '../src/utils/moduleHelpContent.js'
+import {financeWorkflowSections} from '../src/utils/financeWorkflowHelp.js'
+import {chatNavigationHelpSections} from '../src/utils/chatNavigationHelp.js'
+
+test('分组、项目经理提醒、发票预览与进账详情均可在对应帮助中查阅',()=>{
+  for(const [sections,...labels] of [
+    [chatNavigationHelpSections,'@全部项目经理','红色数字','进账核对详情'],
+    [financeWorkflowSections,'项目预览（合并结算前）','实际待收同额','匹配说明'],
+    [buildModuleHelp('/annotation-details','标注项目'),'按部门','@全部项目经理'],
+    [buildModuleHelp('/finance-management/translation','笔译财务'),'同额付款登记','查看流水截图']
+  ]) for(const label of labels) assert.ok(JSON.stringify(sections).includes(label), label)
+
+  const root=new URL('../public/help/20261222/',import.meta.url)
+  const images=[...financeWorkflowSections,...chatNavigationHelpSections]
+    .flatMap(s=>s.images||[]).filter(image=>image.src.startsWith('/help/20261222/'))
+  assert.deepEqual([...new Set(images.map(i=>i.src.split('/').pop()))].sort(),readdirSync(root).sort())
+  for(const image of images){
+    assert.ok(image.alt && image.caption)
+    assert.equal(readFileSync(new URL('../public'+image.src,import.meta.url)).subarray(0,8).toString('hex'),'89504e470d0a1a0a')
+  }
+})

@@ -52,9 +52,150 @@ def test_no_project_and_unmatched_are_distinct_and_preserved(clients):
     _, row, receipt, image = receive(db, actor, root.client_name)
     assert row['match_details'][0] == '客户名：已匹配'
     assert row['reason'] == incoming.NO_PROJECTS and '项目' in row['match_details'][2]
+    assert row['amount_comparison']['receivables'] == row['amount_comparison']['registrations'] == 0
     removed = incoming.review(db, actor, receipt, image, 2, None, '', action='exclude')
     assert removed['history'][-1]['match_details'] == row['match_details']
     assert removed['match_details'][0] == '客户名：未重新核对'
+
+
+def test_retry_adds_missing_report(clients):
+    db, actor, root, *_ = clients
+    _, row, receipt, image = receive(db, actor, root.client_name)
+    original = row.pop('amount_comparison')
+    result = incoming.review(db, actor, receipt, image, 2, None, '', action='retry')
+    assert result['amount_comparison'] == original and not result.get('target')
+
+
+def test_single_retry_masked_alipay_refreshes_saved_report_only_for_selected_line(ledger, monkeypatch):
+    from uuid import UUID
+    import incoming_assignments as assignments
+    from tests.test_mobile_receipt_matching import table, upload
+    db, actor, clients, _ = ledger
+    clients[0].client_name = '测试春'
+    db.commit()
+    monkeypatch.setattr(screens, 'can_manage_hr', lambda *_: True)
+    monkeypatch.setattr(assignments, 'can_manage_hr', lambda *_: True)
+    monkeypatch.setattr(assignments, 'broadcast_to_users', lambda *_: None)
+    monkeypatch.setattr(assignments, 'dispatch_personal_message', lambda *_: None)
+    source = table(['收钱码收款-来自**春','+300.00'], ['2026-12-09 12:04:45'],
+                   ['收钱码收款-来自其他客户','+120.00'], ['2026-12-09 11:11:11'])
+    _, rows = upload(db, actor, 'alipay', source)
+    owner = db.query(screens.Receipt).filter_by(account='alipay').one()
+    old, other = deepcopy(rows)
+    assert old['mask_priority']
+    old.pop('amount_comparison')
+    owner.results = {**owner.results, incoming.KEY:[old,other]}
+    db.commit()
+    result = screens.review_payment(owner.id, UUID(old['image']), old['line'],
+        screens.Review(action='retry',retry_fingerprint=old['fingerprint']),db,actor,key='alipay')
+    db.expire_all()
+    shown = next(r for r in screens.incoming(db,actor,saved_only=True) if r['line']==old['line'])
+    assert shown['amount_comparison'] == result['amount_comparison']
+    assert shown['amount_comparison']['amount'] == '300.00'
+    assert shown['amount_comparison']['dates']['cutoff'] == '2026-12-10'
+    assert shown['mask_priority'] and not shown.get('target')
+    assert 'amount_comparison' not in shown['history'][-1]
+    assert owner.results[incoming.KEY][1] == other
+    assert shown['amount_comparison']['payer_count']==1
+    assert shown['amount_comparison']['combined']==0
+    assert '_comparison_details' not in screens.public_results(owner.results)
+    monkeypatch.setattr(incoming,'candidates',lambda *a,**kw:pytest.fail('查看已存明细不能重跑核对'))
+    snapshot = assignments.comparison(owner.id,UUID(old['image']),old['line'],shown['comparison_ref'],db=db,user=actor)
+    assert snapshot['saved'] and snapshot['projects'][0]['names']==['测试春']
+    assert snapshot['near'][0]['gap']=='200.00'
+
+
+def test_comparison_distinguishes_basis_owner_and_registration():
+    from incoming_receivable_hints import compare_amount
+    from incoming_comparisons import read_details
+    from types import SimpleNamespace
+    import json
+    row = dict(account='alipay',amount='300.00',payer='*春',image='img',line=1,
+               at='2026-12-09T12:04:45+08:00')
+    base = dict(client='a',clientName='青春',key='one',amount='300',remaining='300',received='0',date='2026-12-08')
+    other = dict(base,key='two',client='b',clientName='其他客户',remaining='1200',amount='1200',
+                 _pricing=dict(items=[('root','TP-123','',300)]))
+    late = dict(base,key='three',date='2026-12-11')
+    paid = dict(base,key='paid',full=True,remaining='0',received='300')
+    plan = dict(unit=paid,payment_id='test',currency='CNY',amount='300',start_date='2026-12-09',
+                end_date='2026-12-09',is_range=False,signature='private')
+    cache = dict(clients={'青春':['a']},units=[base,other,late,paid],plans=[plan,plan])
+    details = {}
+    report = compare_amount(None,None,row,cache,details=details)
+    assert (report['receivables'],report['net_count'],report['combined'],report['combined_date'])==(3,2,2,1)
+    assert details['exact'][1]['basis']=='TP-123 项目计费金额'
+    assert len(details['projects'])==3 and details['projects'][-1]['full']
+    assert len(details['payments'])==1 and details['payments'][0]['date_status']=='same_day'
+    assert details['payments'][0]['payment_id']=='test' and details['payments'][0]['key']=='paid'
+    assert 'private' not in json.dumps(details)
+    row.update(comparison_ref='x',amount_comparison=report,delivery=dict(client='a'))
+    receipt = SimpleNamespace(results={'_comparison_details':{'img:1':dict(ref='x',details=details)}})
+    from unittest.mock import patch
+    with patch('incoming_payments.client_directory',return_value=cache['clients']):
+        view = read_details(None,None,receipt,row,assigned=True)
+    assert len(view['exact'])==2 and all(i['client']=='a' for i in view['exact'])
+
+
+def test_invalid_date_checks_amount_without_booking(ledger):
+    from uuid import uuid4
+    from tests.test_mobile_receipt_matching import table
+    db, actor, roots, _ = ledger
+    image = uuid4()
+    source = table(['交易时间','对方户名','收入'], ['日期缺失',roots[0].client_name,'500.00'])
+    receipt = screens.Receipt(account='gz_gf',created_by=actor.id,content='test',results={str(image):source})
+    db.add(receipt)
+    db.flush()
+    counts = incoming.process(db,actor,receipt,image,source)
+    row, = receipt.results[incoming.KEY]
+    assert row['amount_comparison']['receivables'] == 1
+    assert 'dates' not in row['amount_comparison']
+    assert not counts['booked'] and not {'amount','fingerprint','target','registered_link'} & row.keys()
+
+
+def test_amount_only_snapshot_all_accounts_without_time_or_customer(monkeypatch):
+    import icbc_matching
+    units = [dict(key=k, amount=v, remaining=v, received='0') for k,v in
+             [('special','300'), ('other','298'), ('plan','720')]]
+    units[0]['special'] = True
+    units[2]['_pricing'] = dict(schedule=dict(items=[dict(label='定金',amount='300',paid=False)]))
+    plans = [dict(payment_id=k,currency='CNY',amount='300') for k in ('full','deposit','mid','final','mid')]
+    plans.append(dict(payment_id='foreign',currency='USD',amount='300'))
+    calls = []
+    monkeypatch.setattr(incoming,'candidates',lambda *a,**kw: calls.append('units') or units)
+    monkeypatch.setattr(icbc_matching,'payment_plans',lambda *a: calls.append('plans') or plans)
+    cache = {}
+    accounts = incoming.COMPANY | incoming.PERSONAL
+    assert len(accounts) == 13
+    for account in accounts:
+        row = dict(account=account, ocr_income='300.00',currency='CNY')
+        incoming.save_amount_check(None,None,row,cache)
+        assert row['amount_comparison'] == dict(currency='CNY',amount='300.00',receivables=2,
+            registrations=4,near=1,closest='298.00',gap='2.00')
+        assert not {'amount','target','fingerprint','registered_link'} & row.keys()
+    assert calls == ['units','plans']
+    for amount in ('0','NaN','-1','1.234',None):
+        row = dict(account='alipay',amount=amount)
+        incoming.save_amount_check(None,None,row,{})
+        assert 'amount_comparison' not in row
+
+
+def test_masked_payer_dates_use_same_amount_and_hong_kong_day():
+    units = [dict(key=str(i), amount='300', received='0', remaining='300', date='2026-12-10', created=created)
+             for i,created in enumerate(['2026-12-10T15:59:59Z','2026-12-10T16:00:00Z'])]
+    plans = [dict(payment_id=str(i),currency='CNY',amount='300',start_date=start,end_date=end or start,
+                  is_range=bool(end)) for i,(start,end) in enumerate([
+        ('2026-12-09',None), ('2026-12-04',None), ('2026-12-15',None),
+        ('2026-12-08','2026-12-09'), ('2026-12-10','2026-12-12'), (None,None)])]
+    cache = dict(units=units,plans=[*plans,plans[0],dict(plans[0],amount='301',payment_id='other')])
+    for account in incoming.COMPANY | incoming.PERSONAL:
+        row = dict(account=account,payer='**春',currency='CNY',amount='300',at='2026-12-08T16:00:00Z')
+        incoming.save_amount_check(None,None,row,cache)
+        assert row['amount_comparison']['dates'] == dict(cutoff='2026-12-10',eligible=1,missing_unit=0,
+            same_day=1,within_five=1,overdue=1,in_range=1,outside_range=1,missing=1)
+        assert 'target' not in row
+    row['at'] = '2026-12-11T12:04:45+08:00'
+    incoming.save_amount_check(None,None,row,cache)
+    assert row['amount_comparison']['dates']['cutoff'] == '2026-12-14'
 
 
 def test_old_bank_warning_uses_raw_payer_and_current_directory_once(monkeypatch):

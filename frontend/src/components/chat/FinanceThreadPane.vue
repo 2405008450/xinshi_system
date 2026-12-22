@@ -1,5 +1,7 @@
 <template>
-  <aside v-if="opened.length" class="finance-thread" aria-label="进账子会话" @keydown.esc.stop="close(selected||opened[0].id)">
+  <el-config-provider :z-index="overlayZ">
+  <aside v-if="opened.length" class="finance-thread" aria-label="进账子会话" @keydown.esc.stop="close(selected||opened[0].id)"
+    @pointerdown.capture="raiseOverlay" @focusin.capture="raiseOverlay">
     <nav ref="tabs" aria-label="已打开的子会话">
       <div v-for="t in opened" :key="t.id" class="thread-tab" :class="{active:selected===t.id}" :data-thread="t.id">
         <button type="button" class="switch" :title="[t.payer,t.bank,t.amount,...t.names].join(' · ')" :aria-expanded="selected===t.id" @click="toggle(t)">
@@ -27,9 +29,19 @@
           </div>
           <span v-else>正在读取截图…</span>
         </el-popover>
+        <div class="thread-review" :key="current.client_id">
+          <b>结算单元 / 核对结果</b>
+          <IncomingResult v-if="review" open :row="review" :status="review.match_status" :kind="review.review_kind"
+            :on-candidate="review.can_match?pickCandidate:undefined"/>
+          <div v-else-if="reviewError">{{reviewError}} <el-button link @click="loadReview">重试</el-button></div>
+          <div v-else>正在读取核对结果…</div>
+        </div>
         <div v-if="current.final"><b>{{current.final.actor}} 已填写</b></div>
         <small v-else>沟通后，由最终负责人在自己的核对列表中填写。</small>
       </header>
+      <component v-if="matcherComponent&&review?.can_match" :is="matcherComponent" ref="matcher"
+        assigned :thread-admin="!review.manager_id" :assigned-rows="[review]" :entries="[]" :keys="[]"
+        :accounts="{[review.account]:{name:review.bank}}" @saved="loadReview" @refresh="loadReview"/>
       <div ref="log" class="messages" :key="current.id">
         <article v-for="m in current.messages" :key="m.id" :data-message="m.id" :class="{highlight:m.id===highlight}">
           <small>{{m.author}} · {{formatBusinessDateTime(m.at)}}</small>
@@ -45,17 +57,24 @@
       </footer>
     </template>
   </aside>
+  </el-config-provider>
 </template>
 <script setup>
-import {ref,reactive,computed,watch,onBeforeUnmount,nextTick} from 'vue'
+import {ref,shallowRef,reactive,computed,watch,onBeforeUnmount,nextTick} from 'vue'
 import {ElMessage} from 'element-plus'
+import {chatOverlayZIndex} from '@/utils/chatOverlay'
 import api from '@/api'
 import ScreenshotText from '@/components/common/ScreenshotText.vue'
+import IncomingResult from '@/components/common/IncomingResult.vue'
 import {createUuid as newClientId} from '@/utils/uuid'
 import {subscribe} from '@/utils/realtimeSocket'
 import {formatBusinessDateTime} from '@/utils/dateTime'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 const props=defineProps({room:String,active:Boolean,target:String,seq:Number,noticeId:String})
+const overlayZ=ref(3000)
+function raiseOverlay(event){
+  overlayZ.value=Math.max(overlayZ.value,chatOverlayZIndex(event.currentTarget))
+}
 const source=ref()
 let sourceRequest=0
 async function loadSource(thread){
@@ -72,6 +91,38 @@ async function loadSource(thread){
 }
 const opened=ref([]),selected=ref(''),highlight=ref(''),log=ref(),tabs=ref()
 const current=computed(()=>opened.value.find(t=>t.id===selected.value))
+const review=ref(null),reviewError=ref('')
+const matcherComponent=shallowRef(null),matcher=ref()
+async function pickCandidate(item){
+  const row=review.value
+  if(!row?.can_match)return
+  try{
+    matcherComponent.value=(await import('@/components/common/IncomingReview.vue')).default
+    await nextTick()
+    if(row===review.value)await matcher.value?.start(row,null,item)
+  }catch(e){ElMessage.error(getLocalizedErrorMessage(e,'无法打开人工匹配'))}
+}
+let reviewRequest
+async function loadReview(){
+  reviewRequest?.abort()
+  const thread=current.value
+  if(!thread||!props.active)return
+  const controller=reviewRequest=new AbortController()
+  reviewError.value=''
+  try{
+    const result=await api.get('/incoming-threads/'+props.room+'/'+thread.client_id+'/review',
+      {params:{uid:thread.receipt},signal:controller.signal})
+    if(!controller.signal.aborted)review.value=result
+  }catch(e){
+    if(controller.signal.aborted)return
+    review.value=null
+    reviewError.value=getLocalizedErrorMessage(e,'读取核对结果失败')
+  }
+}
+watch([()=>current.value?.client_id,()=>props.room,()=>props.active],()=>{
+  review.value=null
+  void loadReview()
+})
 const people=ref([]),recipients=reactive({}),drafts=reactive({}),sending=reactive(new Set())
 const me=localStorage.getItem('user_id')
 const seen=new Set(),pending=new Map()
@@ -166,7 +217,10 @@ watch(()=>[props.active,props.target,props.seq,props.noticeId],([active,target,s
   if(target&&key!==lastTarget){lastTarget=key;enqueue(target,notice)}
   else enqueue()
 },{immediate:true})
-const stopReview=subscribe('incoming_assignments_changed',()=>{if(opened.value.length)enqueue()})
+const stopReview=subscribe('incoming_assignments_changed',()=>{
+  if(opened.value.length)enqueue()
+  if(current.value)void loadReview()
+})
 const stopNotice=subscribe('notification',e=>{
   const n=e?.notification
   if(n?.notification_type==='incoming_thread')enqueue(n.related_entity_id,n.id,true)
@@ -179,6 +233,7 @@ const unsubscribe=subscribe('chat_sessions_changed',e=>{
 })
 timer=setInterval(()=>{if(props.active&&!document.hidden)enqueue()},30000)
 onBeforeUnmount(()=>{
+  reviewRequest?.abort()
   disposed=true;clearTimeout(refreshTimer);clearInterval(timer);request?.abort()
   unsubscribe();stopNotice();stopReview();window.removeEventListener('incoming-thread-open',open)
 })
@@ -217,7 +272,8 @@ nav:only-child{max-height:100%}
 .names{color:#21659e}.active .names,.active .payer,.active .meta{white-space:normal}
 .mention{color:#ab3219;font-weight:700}
 header,footer{padding:8px;line-height:1.5;max-height:30%;overflow:auto}
-header{background:#f2f8ff;max-height:15%}
+header{background:#f2f8ff;max-height:36%}
+.thread-review{margin-block:5px;border-block:1px solid #dae4f1;padding-block:5px}
 small{color:#536b83}.messages{position:relative;flex:1;min-height:60px;overflow:auto;padding:8px}
 article p{white-space:pre-wrap;background:#f1f5f9;border-radius:8px;padding:8px;margin:4px 0 14px}
 .highlight p{background:#fff2d5;box-shadow:inset 3px 0 #df8819}

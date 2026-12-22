@@ -6,6 +6,14 @@ from fastapi import HTTPException
 
 from incoming_candidate_pages import paginate, CandidatePage, similarity
 
+
+def test_comparison_targets_payment_and_legacy_order():
+    items = [dict(key='group',orderNo='TP-001',gap='500',registration=dict(payment_id=str(n))) for n in range(15)]
+    items.append(dict(items[0],key='other',orderNo='TP-002'))
+    for lookup in [dict(unit='group'),dict(order_no='TP-001')]:
+        page = CandidatePage(payment_id='14',**lookup).model_dump()
+        assert paginate(None,ROW,dict(options=items),page)['options']==[items[14]]
+
 ROW = dict(amount='100.00',at='2026-12-18T13:00:00+08:00',payer='ABCDEFGHIJKLMNOP')
 
 

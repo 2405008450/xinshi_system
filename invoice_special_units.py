@@ -32,7 +32,7 @@ def documents(db,user,module,client_id=None,manager_ids=None,only_mine=False,man
     finally:sources.MODULE.reset(token)
 
 
-def units(db,user,module,client_id=None,manager_ids=None,only_mine=False,manager_basis='customer',standard=(),excluded_customers='',*,months=None):
+def units(db,user,module,client_id=None,manager_ids=None,only_mine=False,manager_basis='customer',standard=(),excluded_customers='',*,months=None,invoice_list=False):
     from models import Client,SubClient,TranslationProject,TranslationSubOrder
     from incoming_payments import records, possible_deposit_refund, confirmation
     from payment_deposit_refund import refund_fields, incoming_receipt_total
@@ -41,29 +41,46 @@ def units(db,user,module,client_id=None,manager_ids=None,only_mine=False,manager
     translation_projects={}
     refunds=None
     cached={str(row['id']):row for unit in standard for row in unit.get('audit_projects',unit.get('items',[unit]))}
-    for doc in documents(db,user,module,client_id,manager_ids,only_mine,manager_basis,excluded_customers=excluded_customers,months=months):
+    docs=list(documents(db,user,module,client_id,manager_ids,only_mine,manager_basis,excluded_customers=excluded_customers,months=months))
+    if invoice_list and docs:
+        from sqlalchemy.orm import load_only, lazyload
+        refunds={}
+        clients={row.id:row for row in db.query(Client).options(lazyload('*'),load_only(Client.client_name,Client.client_short_name))
+                 .filter(Client.id.in_({UUID(doc['client_id']) for doc in docs}))}
+        if module=='translation':
+            ids={UUID(uid) for doc in docs for uid in doc['project_ids']}
+            parents=dict(db.query(TranslationSubOrder.id,TranslationSubOrder.parent_project_id)
+                         .filter(TranslationSubOrder.id.in_(ids)).all())
+            projects={row.id:row for row in db.query(TranslationProject).options(lazyload('*'))
+                      .filter(TranslationProject.id.in_(ids | set(parents.values())))}
+            children={row.id:row for row in db.query(SubClient).options(lazyload('*'),load_only(SubClient.client_name,SubClient.client_short_name))
+                      .filter(SubClient.id.in_({p.sub_client_id for p in projects.values() if p.sub_client_id}))}
+    for doc in docs:
         if refunds is None:
             refunds={(row['target'].get('client'),row['target'].get('board')):row for row in records(db)
                      if possible_deposit_refund(row) and row['target'].get('module')==module and row['target'].get('special')}
         linked=refunds.get((str(doc['client_id']),str(doc['board_id'])))
-        client=db.get(Client,UUID(doc['client_id']));members=[]
+        client=clients.get(UUID(doc['client_id'])) if invoice_list else db.get(Client,UUID(doc['client_id']))
+        members=[]
         lines=doc['statement'].get('rows',[])
         roots=[]
         for uid in doc['project_ids']:
             root=uid
-            if module=='translation' and not db.get(TranslationProject,UUID(uid)):
+            if module=='translation' and invoice_list:
+                if UUID(uid) not in projects:root=str(parents.get(UUID(uid),uid))
+            elif module=='translation' and not db.get(TranslationProject,UUID(uid)):
                 child=db.get(TranslationSubOrder,UUID(uid));root=str(child.parent_project_id) if child else uid
             if root in roots:continue
             roots.append(root)
             line=next((line for line in lines if str(line.get('root_id') or line.get('task_id')) in (uid,root)),{})
-            entity=db.get(TranslationProject,UUID(root)) if module=='translation' else None
+            entity=(projects.get(UUID(root)) if invoice_list else db.get(TranslationProject,UUID(root))) if module=='translation' else None
             from finance_audit_presentation import project as project_fields
             member=project_fields(cached[root]) if root in cached else {}
             for key in ('possible_deposit_refund','deposit_amount','prior_received'):
                 member.pop(key,None)
             if entity:
                 translation_projects[root]=entity
-                child=db.get(SubClient,entity.sub_client_id) if entity.sub_client_id else None
+                child=(children.get(entity.sub_client_id) if invoice_list else db.get(SubClient,entity.sub_client_id)) if entity.sub_client_id else None
                 if child:member.update(sub_client_name=child.client_name,sub_client_short_name=child.client_short_name)
                 member.update(order_no=entity.order_no,project_name=entity.project_name,project_status=entity.project_status,
                               sub_client_id=str(entity.sub_client_id) if entity.sub_client_id else None)

@@ -38,6 +38,15 @@ def test_saved_match_without_delivery_cannot_designate(flags):
     assert row['manager_reason'] == '未记录客户主负责人'
 
 
+def test_saved_masked_assignment_resolves_only_saved_id(context,monkeypatch):
+    _,db,clients,_,actor=context
+    row=dict(payer='*春',mask_priority=True,fingerprint='f',account='alipay',
+             delivery=dict(fingerprint='f',client=str(clients[0].id),managers={'a':'经理'}))
+    monkeypatch.setattr(work,'recipients',lambda *args:pytest.fail('打开列表不重新分派'))
+    work.decorate_rows(db,[row],actor,saved_only=True)
+    assert row['assigned_client']==clients[0].client_name and row['payer']=='*春'
+
+
 def test_grouped_delivery_and_delegation(context, monkeypatch):
     _, db, clients, _, boss = context
     boss.username = 'williamzhao'
@@ -76,6 +85,27 @@ def test_grouped_delivery_and_delegation(context, monkeypatch):
     assert len(items) == 2 and len({r['notice_id'] for r in items}) == 1
     assert all(r['manager_id']==str(manager.id) for r in items)
     first = items[0]
+    stored = next(r for r in receipt.results[payments.KEY] if r['line']==first['line'])
+    assert first['match_details']==stored['match_details']
+    assert first['amount_comparison']==stored['amount_comparison']
+    assert first['match_status']=='未匹配结算单元'
+    assert 'delivery' not in first and 'options' not in first
+    args = receipt.id,image,first['line'],first['comparison_ref'],manager.id,db
+    assert work.comparison(*args,manager)['saved']
+    import editor_screenshot_service as screenshots
+    digest = screenshots.store_blob(db,b'original','image/png')
+    db.add(screenshots.Image(id=image,uploaded_by=boss.id,blob_sha256=digest))
+    db.flush()
+    original_args = receipt.id,image,first['line'],manager.id,db
+    for viewer in (manager,boss):
+        response = work.assignment_original(*original_args,viewer)
+        assert response.body==b'original' and response.media_type=='image/png'
+    with pytest.raises(HTTPException) as forbidden:
+        work.assignment_original(*original_args,sales)
+    assert forbidden.value.status_code==403
+    with pytest.raises(HTTPException) as denied:
+        work.comparison(*args,sales)
+    assert denied.value.status_code == 403
     line, fp = first['line'], first['fingerprint']
     work.annotate(receipt.id,image,line,work.Note(text='已核实户名',fingerprint=fp),db,boss)
     assert db.query(AppNotification).count() == 4
