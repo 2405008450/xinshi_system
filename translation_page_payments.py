@@ -114,7 +114,7 @@ def translation_page_payments(endpoint):
     def wrapped(*args, **kwargs):
         params = parameters.bind(*args, **kwargs).arguments
         db = params.get('db')
-        if (db is None or params.get('load_stage') not in ('details', 'subtotals')
+        if (db is None or params.get('load_stage') not in ('details', 'subtotals', 'process')
                 or any(params.get(name) for name in ('ledger_view', 'ledger_audit', 'include_invoice_status'))
                 or 'translation_page_payments' in db.info):
             return endpoint(*args, **kwargs)

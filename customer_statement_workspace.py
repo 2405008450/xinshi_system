@@ -171,14 +171,88 @@ def require_ready(db):
 def empty_payload():return {'boards':[],'tasks':{},'roots':{}}
 
 
-def workspace(db,client_id,lock=False):
+def check_workspace_client(db,client_id,lock=False):
     require_ready(db)
     client=db.query(Client.id).filter(Client.id==client_id)
     if lock:client=client.with_for_update()
     if not client.first():raise HTTPException(404,'客户不存在')
+
+
+def workspace(db,client_id,lock=False):
+    check_workspace_client(db,client_id,lock)
     query=db.query(StatementWorkspace).filter_by(client_id=client_id)
     if lock:query=query.with_for_update().populate_existing()
     return query.first()
+
+
+def workspace_metadata(db,client_id=None):
+    """只读投影，不把裁剪过的对象放进 ORM 的身份映射。"""
+    from sqlalchemy import text
+    from types import SimpleNamespace
+    if db.get_bind().dialect.name!='postgresql':
+        query=db.query(StatementWorkspace)
+        if client_id is not None:query=query.filter_by(client_id=client_id)
+        return [SimpleNamespace(client_id=r.client_id,revision=r.revision,payload=copy.deepcopy(r.payload)) for r in query]
+    sql="""
+        SELECT w.client_id,w.revision,
+          jsonb_build_object('tasks',p.tasks,'roots',p.roots,'boards',COALESCE((
+            SELECT jsonb_agg((b.value #- '{fields,stamp_image}' #- '{fields,logo_image}') ||
+              CASE WHEN b.value ? 'fields' THEN jsonb_build_object('fields',
+                ((b.value->'fields') - 'stamp_image' - 'logo_image') ||
+                COALESCE((SELECT jsonb_object_agg(k,jsonb_build_object('image_ref',
+                    encode(sha256(convert_to(b.value->'fields'->>k,'UTF8')),'hex')))
+                  FROM unnest(ARRAY['logo_image','stamp_image']) k
+                  WHERE length(b.value->'fields'->>k)>0),'{}'::jsonb))
+              ELSE '{}'::jsonb END ORDER BY b.pos)
+            FROM jsonb_array_elements(p.boards) WITH ORDINALITY b(value,pos)
+          ),'[]'::jsonb)) AS payload
+        FROM customer_statement_workspace w
+        CROSS JOIN LATERAL json_to_record(w.payload) p(boards jsonb,tasks jsonb,roots jsonb)
+    """
+    if client_id is not None:sql+=' WHERE w.client_id=:client'
+    return [SimpleNamespace(**r) for r in db.execute(text(sql),{'client':client_id}).mappings()]
+
+
+def month_workspace(db,client_id,months):
+    check_workspace_client(db,client_id)
+    row=next(iter(workspace_metadata(db,client_id)),None)
+    if not row:return None,[]
+    payload=row.payload
+    # 必须先在完整索引上判断有效性，避免同月旧版本被重新激活。
+    document_status.normalize(payload)
+    visible=[b['id'] for b in payload['boards'] if b['status']!='void'
+             and (not months or set(months).intersection(document_status.months(payload,b)))]
+    return row,visible
+
+
+def workspace_images(db,row,data,known):
+    """只提取通过权限和脱敏检查、且当前窗口没有的图片。"""
+    from hashlib import sha256
+    from sqlalchemy import text
+    images=data['images']={}
+    wanted=set()
+    for board in data['documents']+data['payload']['boards']:
+        for fields in (board.get('fields',{}),board.get('statement',{})):
+            for key in ('logo_image','stamp_image'):
+                value=fields.get(key)
+                if isinstance(value,dict) and value.get('image_ref'):
+                    wanted.add(value['image_ref'])
+                elif isinstance(value,str) and value:
+                    digest=sha256(value.encode()).hexdigest()
+                    if digest not in known:images[digest]=value
+                    fields[key]={'image_ref':digest}
+    missing=wanted-known-images.keys()
+    if not missing:return
+    images.update(db.execute(text("""
+        SELECT DISTINCT ON (digest) digest, image FROM (
+          SELECT encode(sha256(convert_to(b->'fields'->>k,'UTF8')),'hex') AS digest,
+                 b->'fields'->>k AS image
+          FROM customer_statement_workspace w CROSS JOIN LATERAL json_array_elements(w.payload->'boards') b
+          CROSS JOIN unnest(ARRAY['logo_image','stamp_image']) k
+          WHERE w.client_id=:client AND w.revision=:revision AND b->>'id'=ANY(:ids)
+        ) material WHERE digest=ANY(:missing)
+    """),dict(client=row.client_id,revision=row.revision,ids=[b['id'] for b in data['payload']['boards']],missing=list(missing))).all())
+    if missing-images.keys():raise HTTPException(409,'对账单已更新，请重新加载')
 
 
 def check_revision(row,revision):
@@ -468,20 +542,32 @@ def serialize_index(row,mode='children',db=None,settlement_scope=None):
     return {'client_id':str(row.client_id) if row else None,'revision':row.revision if row else 0,'documents':documents,'_summary':True}
 
 
-def serialize(row,mode='children',user=None,db=None,settlement_scope=None):
+def serialize(row,mode='children',user=None,db=None,settlement_scope=None,visible_ids=None):
     from statement_presentation import enrich
     payload=copy.deepcopy(row.payload) if row else empty_payload()
     document_status.normalize(payload)
     payload={key:value for key,value in payload.items() if key!='special_payments'}
     payload=scoped_payload(db,payload,settlement_scope)
+    deferred=[]
+    capabilities=access.capabilities(db or object_session(row),user,row.client_id,payload) if row and user else {'edit_content':False,'cross_client':False}
+    periods=pending_periods(db or object_session(row),payload) if row else {}
+    if visible_ids is not None:
+        for board in payload['boards']:
+            if board['id'] not in visible_ids:
+                deferred.append({**{key:board[key] for key in ('id','name','status','sub_client_id','settlement_scope','billing_periods','billing_months') if key in board},
+                    'period_number':document_status.number(board),'period_month':board.get('period_month') or board.get('status_period_month'),
+                    '_summary':True,'statement':{'months':document_status.months(payload,board),'rows':[]}})
+        payload['boards']=[b for b in payload['boards'] if b['id'] in visible_ids]
+        payload['tasks']={k:t for k,t in payload['tasks'].items() if t.get('board_id') in visible_ids or pending_tasks.pending(t)}
+        roots={line['root_id'] for t in payload['tasks'].values() for line in t['rows']}
+        payload['roots']={k:v for k,v in payload['roots'].items() if k in roots}
     statement_notes.refresh(db or (object_session(row) if row else None),payload)
     if row:
         statement_certificates.refresh(db or object_session(row), row.client_id, payload)
     private_settings=source.private_statement_settings_available()
-    periods=pending_periods(db or object_session(row),payload) if row else {}
-    generated_times=board_generated_times(db or (object_session(row) if row else None),row)
+    generated_times=board_generated_times(db or (object_session(row) if row else None),row) if payload['boards'] else {}
     dates={key:value[:10] for key,value in generated_times.items()}
-    numbers=statement_number.numbers(db or object_session(row),row.client_id) if row else {}
+    numbers=statement_number.numbers(db or object_session(row),row.client_id) if row and payload['boards'] else {}
     if not private_settings:payload=without_private_fields(payload)
     from project_billing_periods import fields as period_fields,translation_state
     from types import SimpleNamespace
@@ -493,10 +579,10 @@ def serialize(row,mode='children',user=None,db=None,settlement_scope=None):
             board['fee_summary']=summary(payload,board,display_data(payload,board,group_directions=False))
     return {'client_id':str(row.client_id) if row else None,'revision':row.revision if row else 0,'payload':payload,'project_billing_periods':project_periods,
             'private_settings_available':private_settings,
-            'capabilities':access.capabilities(db or object_session(row),user,row.client_id,payload) if row and user else {'edit_content':False,'cross_client':False},
+            'capabilities':capabilities,
             'pending_tasks':[{**task,'period_number':periods.get(task['id'])} for task in pending_tasks.summaries(payload)],
             'documents':[{**board,'generated_at':board.get('generated_at') or generated_times.get(board['id']),'period_number':board.get('period_number') or board.get('status_period_number'),'period_month':board.get('period_month') or board.get('status_period_month'),'name':board['name'].replace('特殊结算单','对账单'),'statement':{**enrich(db or (object_session(row) if row else None),row.client_id,display_data(payload,board,mode,dates.get(board['id'],''),db=db or (object_session(row) if row else None))),
-                                                'statement_number':numbers.get(board['id'])}} for board in payload['boards']]}
+                                                'statement_number':numbers.get(board['id'])}} for board in payload['boards']]+deferred}
 
 
 def save(db,user,client_id,row,before,payload,action,changes,commit=True,*,generation=None):
@@ -1051,10 +1137,21 @@ def has_special_settlement(db, client_id, row):
 
 
 @router.get('/{client_id}')
-def read_client_workspace(client_id:UUID,mode:Literal['parents','all','children']='children',db=Depends(get_db),user=Depends(read_access),settlement_scope:StatementScope|None=None,summary_only:bool=False):
-    row=workspace(db,client_id)
+def read_client_workspace(client_id:UUID,mode:Literal['parents','all','children']='children',db=Depends(get_db),user=Depends(read_access),settlement_scope:StatementScope|None=None,summary_only:bool=False,view_months:str|None=None,known_images:str=''):
+    visible=None
+    if view_months is not None and not summary_only:
+        months=view_months.split(',') if view_months else []
+        if any(not MONTH.fullmatch(month) for month in months):raise HTTPException(422,'账单月份无效')
+        row,visible=month_workspace(db,client_id,months)
+    elif summary_only:
+        check_workspace_client(db,client_id)
+        row=next(iter(workspace_metadata(db,client_id)),None)
+    else:
+        row=workspace(db,client_id)
     client_name=db.query(Client.client_name).filter(Client.id==client_id).scalar()
-    data=serialize_index(row,mode,db=db,settlement_scope=settlement_scope) if summary_only else serialize(row,mode,user=user,db=db,settlement_scope=settlement_scope)
+    data=serialize_index(row,mode,db=db,settlement_scope=settlement_scope) if summary_only else serialize(row,mode,user=user,db=db,settlement_scope=settlement_scope,visible_ids=visible)
+    if visible is not None:
+        workspace_images(db,row,data,set(known_images.split(',')))
     if summary_only:
         data['has_special_settlement'] = has_special_settlement(db, client_id, row)
     return {**data,'client_id':str(client_id),'client_name':client_name}
@@ -1172,10 +1269,7 @@ def period_options(month: str, db=Depends(get_db), user=Depends(read_access),
     if not MONTH.fullmatch(month):
         raise HTTPException(422,'请选择有效的账单月份')
     require_ready(db)
-    query=db.query(StatementWorkspace.payload)
-    if client_id:
-        query=query.filter(StatementWorkspace.client_id==client_id)
-    numbers={board['period_number'] for (payload,) in query
+    numbers={board['period_number'] for payload in workspace_relations(db,client_id)
              if any(board.get('period_month')==month for board in payload['boards'])
              for board in scoped_payload(db,payload,settlement_scope)['boards']
              if board.get('period_month')==month and board.get('period_number')}
@@ -1192,6 +1286,15 @@ def historical_status_preview(client_id:UUID,data:HistoricalStatusRequest,db=Dep
     return {**{key:value for key,value in result.items() if key!='superseded'},'will_replace_current':bool(result.get('superseded'))}
 
 
+def workspace_relations(db,client_id):
+    if db.get_bind().dialect.name=='postgresql':
+        from translation_statement_status import _postgres_workspace_query
+        for _,boards,tasks,_,_ in db.execute(_postgres_workspace_query(client_id)):
+            yield {'boards':boards or [],'tasks':tasks or {},'roots':{}}
+    else:
+        for row in workspace_metadata(db,client_id):yield row.payload
+
+
 @router.post('/{client_id}/project-coverage')
 def project_coverage(client_id:UUID,data:ProjectCoverageRequest,db=Depends(get_db),user=Depends(read_access),settlement_scope:StatementScope|None=None):
     from sqlalchemy import func
@@ -1201,8 +1304,8 @@ def project_coverage(client_id:UUID,data:ProjectCoverageRequest,db=Depends(get_d
     from translation_document_requirements import attach,matches_statement_scope
     from translation_customer_finance import attach_monthly_payment_peers
     if any(not MONTH.fullmatch(month) for month in data.months):raise HTTPException(422,'请选择有效的账单月份')
-    current=workspace(db,client_id)
-    payload=copy.deepcopy(current.payload) if current else empty_payload()
+    check_workspace_client(db,client_id)
+    payload=next(workspace_relations(db,client_id),empty_payload())
     document_status.normalize(payload)
     payload=scoped_payload(db,payload,settlement_scope)
     boards={board['id']:board for board in payload['boards'] if board.get('status')!='void'}
@@ -1914,7 +2017,7 @@ def generation_records(db, client_id):
 
 @router.post('/{client_id}/generation-status')
 def generation_status(client_id:UUID,data:ImportRequest,db=Depends(get_db),user=Depends(read_access)):
-    workspace(db,client_id)
+    check_workspace_client(db,client_id)
     model=StatementWorkspaceHistory
     generation=model.changes['generation']
     # 状态查询只读轻量元数据，避免每次筛选把历史单据图片和明细全部传回。

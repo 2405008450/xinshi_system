@@ -189,3 +189,102 @@ def test_progress_uses_last_ten_completed_reads_including_repeated_images(monkey
         job.advance('recognizing')
         clock+=3
         assert progress.status('next')['remaining']==32
+
+
+def test_upload_info_and_unique_names(environment):
+    from datetime import timedelta
+    from uuid import UUID
+    db, (actor, *_) = environment
+    now = f.now()
+    for index in range(12):
+        uid = str(uuid4())
+        db.add(f.Receipt(account='lulu', created_by=actor.id, created_at=now-timedelta(minutes=index),
+                         content='test', results={'_upload_names': {uid:f'{index}.png'},
+                         uid:{'elapsed_seconds':index+1}}))
+    db.commit()
+    info = f.upload_info('lulu', db, actor)
+    assert info['samples'] == list(range(1,11)) and len(info['names']) == 12
+    assert f.upload_info('shop', db, actor)['names'] == []
+    uid = uuid4()
+    db.add(f.Blob(sha256='b'*64,content=b'123',byte_size=3,content_type='image/png'))
+    db.add(f.Image(id=uid,blob_sha256='b'*64,uploaded_by=actor.id,retention_kind='business'))
+    db.commit()
+    data = f.Edit(content=f'![截图]({f.screenshots.signed_reference(uid)})', upload_name='11.png')
+    with pytest.raises(HTTPException) as exc:
+        f.save('lulu',data,db,actor)
+    assert exc.value.status_code == 409
+    saved = f.save('shop',data,db,actor)
+    assert f.upload_info('shop',db,actor)['names'] == ['11.png']
+    f.delete_image('shop',UUID(saved['id']),uid,1,db,actor)
+    assert f.upload_info('shop',db,actor)['names'] == []
+
+
+@pytest.mark.parametrize('action',['提取失败','暂停识别','停止识别'])
+def test_failed_named_image_does_not_keep_next_image_in_draft(environment,action):
+    from uuid import UUID
+    db, (actor, *_) = environment
+    first, second = uuid4(), uuid4()
+    db.add(f.Blob(sha256='c'*64,content=b'123',byte_size=3,content_type='image/png'))
+    for uid in (first, second):
+        db.add(f.Image(id=uid,blob_sha256='c'*64,uploaded_by=actor.id,retention_kind='business'))
+    db.commit()
+    text = f'备注![截图]({f.screenshots.signed_reference(first)})'
+    saved = f.save('lulu', f.Edit(content=text,upload_name='A.png'), db, actor)
+    original = db.get(f.Receipt,UUID(saved['id']))
+    f.log_event(original,actor,first,action)
+    db.commit()
+    new = f.save('lulu',f.Edit(id=original.id,revision=1,upload_name='B.png',
+                 content=text+f'![截图]({f.screenshots.signed_reference(second)})'),db,actor)
+    assert original.content == text and original.draft_key is None
+    assert original.results['_events'][0]['action'] == action
+    assert new['id'] != saved['id'] and f.screenshots.references(new['content']) == {second}
+    assert f.upload_info('lulu',db,actor)['names'] == ['A.png','B.png']
+
+
+@pytest.mark.parametrize('action',['pause','stop'])
+def test_interrupt_draft_prevents_stale_ocr(environment,monkeypatch,action,empty_samples):
+    from uuid import UUID
+    from unittest.mock import Mock
+    from io import BytesIO
+    from PIL import Image
+    db,(actor,*_)=environment
+    apply_migration(db.connection())
+    image=uuid4()
+    content=BytesIO()
+    Image.new('RGB',(20,20),'white').save(content,'PNG')
+    db.add(f.Blob(sha256='b'*64,content=content.getvalue(),byte_size=len(content.getvalue()),content_type='image/png'))
+    db.add(f.Image(id=image,blob_sha256='b'*64,uploaded_by=actor.id,retention_kind='business'))
+    db.commit()
+    monkeypatch.setattr(f,'get_user_permission_codes',lambda db,uid:['finance:write'])
+    data=f.Edit(content=f'![截图]({f.screenshots.signed_reference(image)})')
+    saved=f.save('shop',data,db,actor)
+    uid=UUID(saved['id'])
+    worker=Mock()
+    def interrupted(content,advance):
+        progress.bind_worker(worker)
+        advance('recognizing')
+        progress.interrupt((actor.id,'shop',uid,image),0)
+        worker.kill.assert_not_called()
+        result=f.interrupt_upload('shop',uid,image,1,action,db,actor)
+        assert result['revision']==2
+        worker.kill.assert_called_once()
+        return dict(rows=[[{'text':'不能写入'}]])
+    monkeypatch.setattr(f,'recognize',interrupted)
+    with pytest.raises(HTTPException) as exc:
+        f.ocr('shop',uid,image,1,db,actor)
+    assert exc.value.status_code==409
+    assert not progress._samples
+    draft=db.get(f.Receipt,uid)
+    assert str(image) not in draft.results and draft.draft_key and draft.content==data.content
+    with pytest.raises(HTTPException):
+        f.ocr('shop',uid,image,1,db,actor)
+    if action=='pause':
+        monkeypatch.setattr(f,'recognize',lambda *_:dict(rows=[[{'text':'重新读取'}]]))
+        result=f.ocr('shop',uid,image,2,db,actor)
+        assert result[str(image)]['rows'][0][0]['text']=='重新读取'
+        with pytest.raises(HTTPException):
+            f.interrupt_upload('shop',uid,image,2,'stop',db,actor)
+    else:
+        result=f.delete_image('shop',uid,image,2,db,actor)
+        assert not result['content']
+        assert [e['action'] for e in result['results']['_events']]==['停止识别','删除']

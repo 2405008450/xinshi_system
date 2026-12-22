@@ -53,7 +53,7 @@
               </el-form-item>
             </el-col>
           </el-row>
-          <PaymentProofFields :incoming-matched="item.incoming_matched" v-model:proofs="item.proofs" v-model:receipt-proofs="item.receipt_proofs"
+          <PaymentProofFields :module="module" :incoming-matched="item.incoming_matched" v-model:proofs="item.proofs" v-model:receipt-proofs="item.receipt_proofs"
             :path="`paymentDraft.${index}.payment_timing`" :method-path="`paymentDraft.${index}.payment_method`"
             v-model:timing="item.payment_timing" :method="item.payment_method" @update:method="item.payment_method=$event;syncFromDetails()"/>
           <el-row :gutter="12">

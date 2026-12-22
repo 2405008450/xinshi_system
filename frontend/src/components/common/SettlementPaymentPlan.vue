@@ -22,10 +22,13 @@
         <ReadonlyField source="auto" :model-value="balance.target && showMoney(balance.target.total, balance.target.currency)"
           placeholder="待确定应收总额" class="plan-total" />
       </el-form-item>
+      <PaymentPeriodFields v-if="plan.mode === 'once'" allow-pending :disabled="!canEdit"
+        :path="prefix + '.items.0.timing'" :value="plan.items[0].timing ?? {}" @change="changeTiming(0,$event)" />
       <template v-if="plan.mode === 'installments'">
         <div class="plan-stages">
-          <el-form-item v-for="(item, index) in plan.items" :key="item.stage + ':' + index + ':' + plan.items.length"
-            :label="stageLabel(item, index)" :prop="prefix + '.items.' + index + '.amount'" :rules="amountRules(index)">
+          <div v-for="(item, index) in plan.items" :key="item.stage + ':' + index + ':' + plan.items.length"
+            data-dialog-field-search-group :data-dialog-field-search-group-title="stageLabel(item,index)">
+          <el-form-item :label="stageLabel(item, index)" :prop="prefix + '.items.' + index + '.amount'" :rules="amountRules(index)">
             <FinanceNumberInput :model-value="item.amount === '' ? null : Number(item.amount)"
               :module="module" :client-id="clientId" :precision="2" :controls="false"
               :disabled="!canEdit" :aria-label="stageLabel(item, index)"
@@ -33,6 +36,9 @@
             <el-button v-if="item.stage === 'mid'" link type="danger" :disabled="!canEdit"
               :aria-label="'删除中期款' + index" @click="removeMid(index)">删除</el-button>
           </el-form-item>
+          <PaymentPeriodFields allow-pending :disabled="!canEdit" :path="prefix + '.items.' + index + '.timing'"
+            :value="item.timing ?? {}" @change="changeTiming(index,$event)" />
+          </div>
         </div>
         <el-button :disabled="!canEdit || plan.items.length >= MAX_PLAN_ITEMS" @click="addMid">新增中期款</el-button>
         <div class="plan-balance" aria-live="polite">
@@ -55,10 +61,12 @@
 import { computed, ref, watch } from 'vue'
 import FinanceSettingsDisclosure from './FinanceSettingsDisclosure.vue'
 import FinanceNumberInput from './FinanceNumberInput.vue'
+import PaymentPeriodFields from './PaymentPeriodFields.vue'
+import { validPaymentPeriod } from '@/utils/paymentTiming'
 import ReadonlyField from './ReadonlyField.vue'
 import { formatFinanceAmount } from '@/utils/financeAmountDisplay'
 import {
-  MAX_PLAN_ITEMS, createPaymentPlan, paymentPlanAmountError, paymentPlanBalance, paymentPlanError,
+  MAX_PLAN_ITEMS, createPaymentPlan, paymentPlanAmountError, paymentPlanBalance, paymentPlanError, planForSave,
 } from '@/utils/settlementPaymentPlan'
 
 const plan = defineModel({ type: Object, default: null })
@@ -78,7 +86,8 @@ const planError = computed(() => paymentPlanError(plan.value, props.totals, edit
 const canEdit = computed(() => !props.disabled && balance.value.target?.currency === plan.value?.currency)
 const planRules = [{
   validator(_rule, _value, done) {
-    const itemInvalid = plan.value?.items.some(item => paymentPlanAmountError(item.amount))
+    const itemInvalid = plan.value?.items.some(item => paymentPlanAmountError(item.amount) ||
+      (item.timing !== 'pending' && !validPaymentPeriod(item.timing)))
     done(!itemInvalid && planError.value ? new Error(planError.value) : undefined)
   },
 }]
@@ -114,10 +123,13 @@ function changeAmount(index, amount) {
   const next = amount == null ? '' : amount.toFixed(2)
   updateItems(plan.value.items.map((item, i) => i === index ? { ...item, amount: next } : item))
 }
+function changeTiming(index, timing) {
+  updateItems(plan.value.items.map((item, i) => i === index ? { ...item, timing } : item))
+}
 function addMid() {
   const items = [...plan.value.items]
   if (items.length >= MAX_PLAN_ITEMS) return
-  items.splice(-1, 0, { stage: 'mid', amount: '' })
+  items.splice(-1, 0, { stage: 'mid', amount: '', timing: {} })
   updateItems(items)
 }
 function removeMid(index) {
@@ -130,7 +142,7 @@ watch([plan, () => balance.value.target], ([current, target]) => {
   if (!current || !target || props.disabled) return
   if (current.mode === 'once') {
     if (current.currency !== target.currency || current.total !== target.total || current.items[0]?.amount !== target.total)
-      plan.value = createPaymentPlan('once', props.totals)
+      plan.value = planForSave(current, props.totals)
   } else if (edited.value && current.currency === target.currency && current.total !== target.total) {
     updateItems(current.items)
   }
@@ -141,7 +153,7 @@ watch([plan, () => balance.value.target], ([current, target]) => {
 .settlement-payment-plan { margin: 16px 0; padding: 16px; border: 1px solid var(--el-border-color); border-radius: 8px; min-width: 0 }
 .plan-mode :deep(.el-form-item__content), .plan-stages :deep(.el-form-item__content) { column-gap: 12px }
 .plan-total { max-width: 340px }
-.plan-stages { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 0 16px }
+.plan-stages > div { border-top: 1px solid var(--el-border-color-lighter); padding-top: 14px }
 .plan-stages :deep(.el-input-number) { flex: 1; min-width: 0; max-width: 340px }
 .plan-balance { display: flex; flex-wrap: wrap; gap: 4px 20px; margin-top: 12px; font-variant-numeric: tabular-nums }
 .balanced { color: var(--el-color-success) }

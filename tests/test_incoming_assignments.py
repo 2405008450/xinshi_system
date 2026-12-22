@@ -306,3 +306,40 @@ def test_personal_registration_delivery_and_review(context, monkeypatch, mode):
     assert receipt.results[payments.KEY][0]['registered_link']['payment_id'] == plans[int(mode=='adjust')]['payment_id']
     with pytest.raises(HTTPException):
         work.match(*args,Review(action='options'),*auth)
+
+
+def test_retry_only_dispatches_and_rechecks_one_line(context,monkeypatch):
+    from copy import deepcopy
+    import finance_payment_screenshots as screenshots
+    _,db,clients,_,actor=context
+    monkeypatch.setattr(screenshots,'can_manage_hr',lambda *_:True)
+    monkeypatch.setattr(work,'broadcast_to_users',lambda *_:None)
+    monkeypatch.setattr(work,'dispatch_personal_message',lambda *_:None)
+    image=uuid4()
+    table=sample('99.00')
+    table['rows'].append(sample('88.00')['rows'][1])
+    receipt=Receipt(account='gz_gf',content='test',created_by=actor.id,results={str(image):table})
+    db.add(receipt)
+    db.flush()
+    payments.process(db,actor,receipt,image,table)
+    db.commit()
+    first,second=deepcopy(receipt.results[payments.KEY])
+    seen=[]
+    resolve=payments.resolve
+    recipients=work.recipients
+    def tracked(db,user,row,*args):
+        seen.append(('核对',row['line']))
+        return resolve(db,user,row,*args)
+    def routed(db,rows):
+        seen.extend(('通知',r['line']) for r in rows)
+        return recipients(db,rows)
+    monkeypatch.setattr(payments,'resolve',tracked)
+    monkeypatch.setattr(work,'recipients',routed)
+    def retry(fp):
+        return screenshots.review_payment(receipt.id,image,first['line'],Review(action='retry',retry_fingerprint=fp),db,actor)
+    with pytest.raises(HTTPException) as changed:retry('changed')
+    assert changed.value.status_code==409 and not seen
+    retry(first['fingerprint'])
+    assert seen==[('核对',first['line']),('通知',first['line'])]
+    assert receipt.results[payments.KEY][1]==second
+    assert len(receipt.results[payments.KEY][0]['history'])==1

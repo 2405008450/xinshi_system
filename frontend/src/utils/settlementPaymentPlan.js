@@ -1,4 +1,5 @@
 import { quotationMoney } from './quotation.js'
+import { validPaymentPeriod } from './paymentTiming.js'
 
 export const MAX_PLAN_ITEMS = 100
 
@@ -32,7 +33,11 @@ export function normalizePaymentPlan(plan) {
     mode: plan.mode,
     currency: String(plan.currency || '').trim().toUpperCase(),
     total: money(plan.total),
-    items: (plan.items || []).map(({ stage, amount }) => ({ stage, amount: money(amount) })),
+    items: (plan.items || []).map(({ stage, amount, timing }) => ({
+      stage, amount: money(amount),
+      timing: timing === undefined || timing === 'pending' ? 'pending' :
+        Object.fromEntries(['date','time','start','end'].filter(k => timing?.[k]).map(k => [k,timing[k]])),
+    })),
   }
 }
 
@@ -42,11 +47,15 @@ export function createPaymentPlan(mode, totals) {
   const items = mode === 'once'
     ? [{ stage: 'full', amount: target.total }]
     : [{ stage: 'deposit', amount: '' }, { stage: 'final', amount: '' }]
-  return { mode, ...target, items }
+  return { mode, ...target, items: items.map(item => ({ ...item, timing: {} })) }
 }
 
 export function planForSave(plan, totals) {
-  if (plan?.mode === 'once' && paymentPlanTarget(totals)) return createPaymentPlan('once', totals)
+  if (plan?.mode === 'once' && paymentPlanTarget(totals)) {
+    const updated = createPaymentPlan('once', totals)
+    updated.items[0].timing = normalizePaymentPlan(plan).items[0]?.timing ?? {}
+    return updated
+  }
   // 调价后保留已保存的分期和原总额，手动修改任一期时才改用新应收校验。
   return normalizePaymentPlan(plan)
 }
@@ -68,10 +77,12 @@ export function paymentPlanError(plan, totals, edited = false) {
   const draft = planForSave(plan, totals)
   if (!draft) return ''
   const { items, mode, total, currency } = draft
+  const timingError = items.some(item => item.timing !== 'pending' && !validPaymentPeriod(item.timing))
+    ? '请为每笔计划选择付款时间、付款区间或待定' : ''
   if (!/^[A-Z]{3}$/.test(currency) || cents(total) == null) return '请先确定结算单元的应收金额和币种'
   if (mode === 'once') {
     if (totals != null && !paymentPlanTarget(totals)) return '一次性付款需要单一币种且大于 0 的应收金额'
-    return items.length === 1 && items[0].stage === 'full' && items[0].amount === total ? '' : '一次性付款金额应等于应收总额'
+    return items.length === 1 && items[0].stage === 'full' && items[0].amount === total ? timingError : '一次性付款金额应等于应收总额'
   }
   if (mode !== 'installments' || items.length < 2 || items.length > MAX_PLAN_ITEMS ||
       items[0].stage !== 'deposit' || items.at(-1).stage !== 'final' ||
@@ -79,5 +90,5 @@ export function paymentPlanError(plan, totals, edited = false) {
   if (items.some(item => paymentPlanAmountError(item.amount))) return '请填写每期金额，金额必须大于 0 且最多保留两位小数'
   const { sum, stale } = paymentPlanBalance(draft, totals)
   if (edited && stale) return '请按当前应收金额和币种重新设置分期付款'
-  return sum === total ? '' : '分期付款合计必须等于结算单元应收总额'
+  return sum === total ? timingError : '分期付款合计必须等于结算单元应收总额'
 }

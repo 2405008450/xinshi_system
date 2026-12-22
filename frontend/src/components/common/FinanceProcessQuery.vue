@@ -11,6 +11,7 @@
     </AppForm>
     <el-alert v-if="error" type="error" :title="error" :closable="false"/>
     <el-alert v-if="progressError" type="warning" :title="progressError" :closable="false"/>
+    <p v-if="pending">正在加载{{pending}}，下方仅统计已加载项目。</p>
     <p>匹配 {{matched.length}} 个项目。<el-button link @click="filters.workload='missing';apply()">未填{{module==='recruitment'?'人数':'工作量'}} {{processed.filter(row=>!row.completion.workload).length}} 项</el-button><el-button link @click="filters.price='missing';apply()">未填单价 {{processed.filter(row=>!row.completion.price).length}} 项</el-button></p>
     <el-table ref="processTable" v-loading="loading" :data="pageRows" :cell-style="cellBorder" @expand-change="expandRow" @sort-change="changeColumnSort" border row-key="id">
       <el-table-column type="index" label="序号" width="65" align="center" fixed="left" :index="index=>(page-1)*unifiedPageSize+index+1"/>
@@ -93,20 +94,24 @@ function queue(){clearTimeout(timer);if(!filters.keyword.trim())apply();else tim
 function clearAdvanced(){for(const key of advancedKeys)filters[key]='';apply()}
 function reset(){managerOverride.value=null;clearTimeout(columnTimer);for(const key of Object.keys(columnFilters))delete columnFilters[key];for(const key of Object.keys(columnFilterDraft))delete columnFilterDraft[key];columnSort.value={};processTable.value?.clearSort();Object.assign(filters,{keyword:'',workload:'',price:'',statement:'',months:[]});advancedVisible.value=false;clearAdvanced();void load()}
 watch(()=>[filters.workload,filters.price,filters.statement,filters.unitConsistency,filters.statisticsConsistency,filters.direction,filters.quotation,filters.statementRequirement,filters.tax,JSON.stringify(filters.months)],()=>page.value=1)
-async function loadModule(module,params,signal){
+const pending=ref('')
+async function loadModule(module,params,signal,publish){
   const values=[],documents=[]
-  for(let skip=0;!signal.aborted;skip+=100){
-    const query={...params,skip,limit:100}
+  for(let skip=0;!signal.aborted;){
+    const limit=skip?100:Math.min(100,unifiedPageSize.value||20)
+    const query={...params,skip,limit}
     const data=module==='translation'
-      ?await getCustomerFinancePage({...query,ledger_audit:true,group_clients:false,expand_all_orders:true},{signal})
+      ?await getCustomerFinancePage({...query,load_stage:'process',group_clients:false,expand_all_orders:true},{signal})
       :await api.get(module==='interpretation'?'/interpretation-customer-finance/page':'/business-finance/'+module+'/page',{params:query,paramsSerializer:{indexes:null},signal,timeout:60000})
     values.push(...data.items)
-    if(!data.items.length||skip+100>=data.total)break
+    skip+=limit
+    if(!data.items.length||skip>=data.total)break
+    publish({module,values:[...values],known:module==='translation',documents:[]})
   }
   if(module!=='translation'){
     const clients=[...new Set(values.map(row=>row.client_id).filter(Boolean))]
     try{
-      for(let i=0;i<clients.length;i+=100){
+      for(let i=0;i<clients.length&&!signal.aborted;i+=100){
         const data=await api.get('/business-finance/document-workspace/'+module+'/progress',{params:{client_ids:clients.slice(i,i+100)},paramsSerializer:{indexes:null},signal,timeout:60000})
         if(data.warning_client_ids?.length)throw Error('部分历史账单不完整')
         documents.push(...data.documents)
@@ -121,14 +126,25 @@ async function load(){
   loading.value=true
   error.value=progressError.value=''
   rows.value=[]
-  try{
-    const results=await Promise.all(selectedModules(props.module).map(type=>loadModule(type,scopedParams(),request.signal)))
-    if(current!==sequence)return
-    rows.value=results
-    if(results.some(r=>!r.known))progressError.value='部分有效对账单尚未核对，请重新查询'
-    apply()
-  }catch(e){if(current===sequence&&!request.signal.aborted)error.value=getLocalizedErrorMessage(e,'财务流程查询失败')}
-  finally{if(current===sequence)loading.value=false}
+  apply()
+  const types=selectedModules(props.module),waiting=new Set(types),results=new Map()
+  const update=()=>{pending.value=[...waiting].map(t=>ledgerTypes[t]).join('、')}
+  update()
+  function publish(result){
+    if(current!==sequence||request.signal.aborted)return
+    results.set(result.module,result)
+    rows.value=types.filter(type=>results.has(type)).map(type=>results.get(type))
+    if(result.values.length)loading.value=false
+  }
+  const responses=await Promise.allSettled(types.map(async type=>{
+    try{publish(await loadModule(type,scopedParams(),request.signal,publish))}
+    finally{if(current===sequence){waiting.delete(type);update()}}
+  }))
+  if(current!==sequence||request.signal.aborted)return
+  loading.value=false
+  const failed=types.filter((_,i)=>responses[i].status==='rejected')
+  if(failed.length)error.value=failed.map(t=>ledgerTypes[t]).join('、')+'加载失败，统计不完整。'+getLocalizedErrorMessage(responses[types.indexOf(failed[0])].reason,'请重新查询')
+  if(rows.value.some(r=>!r.known))progressError.value='部分有效对账单尚未核对，请重新查询'
 }
 watch(()=>[props.module,JSON.stringify(props.query)],()=>{managerOverride.value=null;void load()},{immediate:true})
 const refreshEvents=['translation-word-count-saved','translation-statements-changed','customer-order-finance-saved','invoice-parties-changed']

@@ -1,6 +1,6 @@
 <template>
   <div v-if="(type==='textarea' || allowScreenshots) && !ownEditor" ref="root" class="app-screenshot-input" :data-screenshot-uploading="uploading" @beforeinput.capture="rememberSelection" @paste.capture="paste" @drop.capture="drop" @dragover.prevent>
-    <component :is="autocomplete ? ElAutocomplete : BaseInput" ref="control" v-bind="$attrs" :type="type" :readonly="readonly || uploading" :maxlength="effectiveMax" :model-value="enabled?editorText:modelValue" @update:model-value="update" @input="inputChanged" @change="value=>$emit('change',outputValue(value))"><template v-for="(_,name) in $slots" #[name]="data"><slot :name="name" v-bind="data" /></template></component>
+    <component :is="autocomplete ? ElAutocomplete : BaseInput" ref="control" v-bind="$attrs" :type="type" :readonly="readonly || uploading || uploadOnly" :maxlength="effectiveMax" :model-value="enabled?editorText:modelValue" @update:model-value="update" @input="inputChanged" @change="value=>$emit('change',outputValue(value))"><template v-for="(_,name) in $slots" #[name]="data"><slot :name="name" v-bind="data" /></template></component>
     <div v-if="enabled && !readonly && showScreenshotTools && !hideScreenshotTools" class="app-screenshot-tools">
       <span v-if="screenshotToolsPrefix">{{screenshotToolsPrefix}}</span>
       <label>
@@ -14,7 +14,7 @@
       </component>
     </div>
     <small v-if="enabled && ids.length && !allowInvoiceFiles" class="app-screenshot-position">▧ 截图／附件占位</small>
-    <ScreenshotText v-if="enabled && ids.length" :text="String(modelValue||'')" :show-text="!allowInvoiceFiles" :removable="!readonly&&!uploading"
+    <ScreenshotText v-if="enabled && ids.length" :text="String(modelValue||'')" :show-text="!allowInvoiceFiles" :removable="!readonly&&!uploading&&!uploadOnly"
       :invoice-drag="allowInvoiceFiles" :invoice-order-no="invoiceOrderNo" @remove="remove" />
     <small v-if="allowInvoiceFiles && ids.length" class="invoice-drag-help">拖动附件到其他订单的发票上传区。{{desktopInvoiceDrag?'点击「准备拖出」后，可拖到桌面、微信或企微。':'可下载附件，再从下载文件夹拖到桌面、微信或企微。'}}</small>
     <span v-if="error" role="alert" class="app-screenshot-error">{{ error }}<button type="button" @click="error=''">×</button></span>
@@ -33,9 +33,9 @@ import { clipboardScreenshotFiles } from '@/utils/screenshotFiles'
 import {isEditorAttachment,editorAttachmentAccept,editorAttachmentHint} from '@/utils/editorAttachmentFiles'
 defineOptions({inheritAttrs:false})
 const ScreenshotText=defineAsyncComponent(()=>import('./ScreenshotText.vue'))
-const props=defineProps({chatEmojis:Boolean,screenshotToolsPrefix:{type:String,default:''},modelValue:[String,Number],type:{type:String,default:'text'},showScreenshotTools:{type:Boolean,default:true},autocomplete:Boolean,allowScreenshots:Boolean,imagesOnly:Boolean,singleUpload:Boolean,hideScreenshotTools:Boolean,collapseScreenshotHint:Boolean,allowInvoiceFiles:Boolean,invoiceRequestId:String,invoiceOrderNo:String,uploadHelp:String,screenshotLimit:{type:Number,default:9}})
+const props=defineProps({chatEmojis:Boolean,screenshotToolsPrefix:{type:String,default:''},modelValue:[String,Number],type:{type:String,default:'text'},showScreenshotTools:{type:Boolean,default:true},autocomplete:Boolean,allowScreenshots:Boolean,imagesOnly:Boolean,singleUpload:Boolean,queueUploads:Boolean,uploadOnly:Boolean,hideScreenshotTools:Boolean,collapseScreenshotHint:Boolean,allowInvoiceFiles:Boolean,invoiceRequestId:String,invoiceOrderNo:String,uploadHelp:String,screenshotLimit:{type:Number,default:9}})
 const desktopInvoiceDrag=Boolean(window.xinshiDesktop?.prepareInvoiceFile && window.xinshiDesktop?.dragStatementFile)
-const emit=defineEmits(['update:modelValue','input','change','uploading-change','attachment-added'])
+const emit=defineEmits(['update:modelValue','input','change','uploading-change','attachment-added','queue-files'])
 const attrs=useAttrs(),control=ref(),root=ref(),enabled=ref(true),chat=ref(false),uploading=ref(false),error=ref('')
 const ownEditor=computed(()=>attrs['data-screenshot-editor']==='own' && !props.allowScreenshots)
 const parentForm=inject(formContextKey,undefined)
@@ -67,6 +67,10 @@ function invoiceFileExtension(file) {
 const reservedReference = 'screenshot://00000000-0000-0000-0000-000000000000#' + '0'.repeat(64)
 async function add(files) {
   if (!files.length || !enabled.value || readonly.value) return
+  if (props.queueUploads) {
+    emit('queue-files', files)
+    return
+  }
   if (props.imagesOnly && files.some(file=>isEditorAttachment(file) || !file.type.startsWith('image/'))) { error.value='请导入截图图片'; return }
   if (props.singleUpload && (files.length !== 1 || uploading.value)) {
     error.value = uploading.value ? '请等待当前截图上传完成' : '每次只能上传一张截图，请分次上传'

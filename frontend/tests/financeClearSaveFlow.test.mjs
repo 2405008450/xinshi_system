@@ -20,7 +20,7 @@ test('仅编辑计划不会重写原有实收，编辑收款信息时仍保存�
   const original=paymentConfirmationForm({revision:4,payment_plan_version:'abc',is_paid:true,payment_option:'full',full_payment_amount:'80.00',payment_plan:null})
   const ctx={paymentConfirmationPayload,paymentDetailsDirty:ref(false),originalPaymentConfirmation:ref(JSON.stringify(original))}
   vm.runInNewContext(paymentWriters,ctx)
-  const plan={mode:'once',currency:'CNY',total:'80.00',items:[{stage:'full',amount:'80.00'}]}
+  const plan={mode:'once',currency:'CNY',total:'80.00',items:[{stage:'full',amount:'80.00',timing:'pending'}]}
   const edited={...original,paymentPlan:plan}
   assert.deepEqual({...ctx.paymentWritePayload(edited)},{revision:4,payment_plan_version:'abc',payment_plan:plan})
   assert.equal(ctx.paymentWritePayload({...edited,proofs:'更新凭证'}).proofs,'更新凭证')

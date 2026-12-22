@@ -71,6 +71,7 @@ class Edit(BaseModel):
     id: UUID | None = None
     revision: int = 0
     content: str = Field(max_length=20000)
+    upload_name: str | None = Field(default=None, min_length=1, max_length=512)
 
 
 def check_account(key):
@@ -105,6 +106,10 @@ def keep_original(row,image):
 def remove_images(row,user,removed):
     for image in removed:
         key=str(image)
+        if key in row.results.get('_upload_names', {}):
+            names = dict(row.results['_upload_names'])
+            del names[key]
+            row.results = {**row.results, '_upload_names': names}
         entries=row.results.get('_incoming',[])
         linked=[r for r in entries if r['image']==key and (r.get('target') or r.get('history'))]
         keep_original(row,image)
@@ -162,6 +167,34 @@ def draft(db,key,uid,revision):
     return row
 
 
+def upload_names(db, key):
+    groups = db.query(Receipt.results['_upload_names']).filter(Receipt.account == key)
+    return {name for names, in groups if names for name in names.values()}
+
+
+@router.get('/{key}/upload-info')
+def upload_info(key: str, db=Depends(get_db), user=Depends(write)):
+    check_account(key)
+    # 每张有效截图只统计一次。旧记录没有核对耗时，用已存的 OCR 耗时。
+    samples = []
+    recent = db.query(Receipt.results).filter(Receipt.account == key).order_by(
+        Receipt.created_at.desc(), Receipt.id.desc()).yield_per(10)
+    for results, in recent:
+        deleted = {e['image'] for e in results.get('_events', []) if e.get('action') == '删除'}
+        for image, table in reversed(list(results.items())):
+            if image.startswith('_') or image in deleted or not isinstance(table, dict):
+                continue
+            seconds = table.get('processing_seconds') or table.get('elapsed_seconds')
+            if isinstance(seconds, (float, int)) and seconds > 0:
+                samples.append(seconds)
+                if len(samples) == 10:
+                    break
+        if len(samples) == 10:
+            break
+    return dict(names=sorted(upload_names(db, key)), samples=samples,
+                initial_seconds=round(sum(progress.estimate(1_000_000).values()), 1))
+
+
 @router.put('/{key}')
 def save(key:str, data:Edit, db=Depends(get_db), user=Depends(write)):
     check_account(key)
@@ -172,6 +205,9 @@ def save(key:str, data:Edit, db=Depends(get_db), user=Depends(write)):
     ids = screenshots.valid_references(data.content)
     if len(ids)>9:
         raise HTTPException(422,'每条记录最多 9 张截图')
+    if data.upload_name and not data.id:
+        from incoming_payments import lock
+        lock(db)
     row = draft(db,key,data.id,data.revision) if data.id else Receipt(
         account=key,draft_key=key,created_by=user.id,revision=0)
     added = ids - screenshots.references(row.content or '')
@@ -180,6 +216,30 @@ def save(key:str, data:Edit, db=Depends(get_db), user=Depends(write)):
             Blob.content_type.like('image/%')).count()!=len(added):
         raise HTTPException(422,'请上传本人导入的有效截图')
     row.results=row.results or {}
+    if data.upload_name:
+        if len(added) != 1:
+            raise HTTPException(422, '每次保存须对应一张新截图')
+        if data.upload_name in upload_names(db, key):
+            raise HTTPException(409, f'本账户已有同名截图「{data.upload_name}」，未重复接收')
+        added_id = next(iter(added))
+        # 已保存但未完成识别的单张截图独立留档，可从历史记录中再次提取。
+        # 只拆分本队列产生的单图草稿，不改变旧版多图草稿或手工备注。
+        previous = screenshots.references(row.content or '')
+        old_id = str(next(iter(previous))) if len(previous) == 1 else None
+        if (old_id and previous.issubset(ids) and old_id in row.results.get('_upload_names', {})
+                and not row.results.get(old_id) and any(
+                    e.get('action') in ('提取失败','暂停识别','停止识别') and e.get('image') == old_id
+                    for e in row.results.get('_events', []))):
+            if data.content.replace(f'![截图]({screenshots.signed_reference(added_id)})', '', 1) == row.content:
+                row.results = {**row.results, '_archived_at': now().isoformat()}
+                row.draft_key = None
+                row.revision += 1
+                db.flush()
+                row = Receipt(account=key, draft_key=key, created_by=user.id, revision=0, results={})
+                data = data.model_copy(update={'content': f'![截图]({screenshots.signed_reference(added_id)})'})
+                ids = added
+        names = {**row.results.get('_upload_names', {}), str(added_id): data.upload_name}
+        row.results = {**row.results, '_upload_names': names}
     remove_images(row,user,screenshots.references(row.content or '')-ids)
     row.content = data.content
     archive_ready(row)
@@ -191,6 +251,23 @@ def save(key:str, data:Edit, db=Depends(get_db), user=Depends(write)):
         db.rollback()
         raise HTTPException(409,'已有在编记录，请重新打开核对') from exc
     return serialize(row)
+
+
+@router.post('/{key}/{uid}/ocr/{image_id}/interrupt')
+def interrupt_upload(key:str,uid:UUID,image_id:UUID,revision:int,action:Literal['pause','stop'],
+                     db=Depends(get_db),user=Depends(write)):
+    """只允许中止当前草稿。即使 OCR 在其他进程，也不能提交旧版本。"""
+    check_account(key)
+    row=db.query(Receipt).filter_by(id=uid,account=key).with_for_update().populate_existing().first()
+    if (not row or row.revision!=revision or not row.draft_key
+            or image_id not in screenshots.references(row.content) or row.results.get(str(image_id))):
+        raise HTTPException(409,'截图已处理或已变化，请核实最新记录')
+    row.revision+=1
+    log_event(row,user,image_id,'暂停识别' if action=='pause' else '停止识别',
+              filename=row.results.get('_upload_names',{}).get(str(image_id)))
+    db.commit()
+    progress.interrupt((user.id,key,uid,image_id),revision)
+    return dict(revision=revision+1)
 
 
 @router.delete('/{key}/{uid}/image/{image_id}')
@@ -207,6 +284,7 @@ def delete_image(key:str,uid:UUID,image_id:UUID,revision:int,db=Depends(get_db),
     row.revision+=1
     archive_ready(row)
     db.commit()
+    progress.interrupt((user.id,key,uid,image_id),revision)
     return serialize(row)
 
 
@@ -217,6 +295,7 @@ def recognize(content, on_phase=None, *, mobile=False):
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                 cwd=Path(__file__).resolve().parent, creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0),
                 env={**os.environ,'WORD_COUNT_OCR_ENGINE':'paddleocr','PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK':'True'}) as worker:
+            progress.bind_worker(worker)
             timeout = Timer(120,worker.kill)
             timeout.start()
             table = None
@@ -288,7 +367,8 @@ def ocr(key:str, uid:UUID, image_id:UUID, revision:int, db=Depends(get_db), user
     def failure(message):
         if writable:
             current=lookup(lock=True)
-            log_event(current,user,image_id,'提取失败',error=message)
+            log_event(current,user,image_id,'提取失败',error=message,
+                      filename=current.results.get('_upload_names', {}).get(str(image_id)))
             db.commit()
 
     row = lookup()
@@ -306,7 +386,7 @@ def ocr(key:str, uid:UUID, image_id:UUID, revision:int, db=Depends(get_db), user
         failure('截图格式无效，请重新上传')
         raise HTTPException(422,'截图格式无效，请重新上传') from exc
     try:
-        with progress.queued(job_key,pixels) as job:
+        with progress.queued(job_key,pixels,revision) as job:
             table = recognize(content,job.advance,mobile=True) if key=='sz_pa_mobile' else recognize(content,job.advance)
             table['elapsed_seconds'] = max(.1,round(monotonic()-job.started,1))
     except HTTPException as exc:
@@ -330,7 +410,9 @@ def ocr(key:str, uid:UUID, image_id:UUID, revision:int, db=Depends(get_db), user
         audit={}
         counts=process(db,user,row,image_id,table,auto=automatic,reextract=force or old is not None,
                        audit=audit,old_table=old)
+        table['processing_seconds'] = max(.1, round(monotonic() - job.started, 1))
         log_event(row,user,image_id,'重新提取' if force else '提取',table=table,counts=counts,
+                  filename=row.results.get('_upload_names', {}).get(str(image_id)),
                   matching=matching_result(row,image_id,automatic,audit),**audit)
         if force:
             row.revision+=1
@@ -917,7 +999,11 @@ def outstanding(db=Depends(get_db),user=Depends(read)):
     return [o for o in candidates(db,user,summary=True) if not o['full']]
 
 
+from incoming_candidate_pages import CandidatePage, SIZE as CANDIDATE_SIZE
+
+
 class UnitSearch(BaseModel):
+    offset: int | None = Field(None, ge=0, multiple_of=CANDIDATE_SIZE)
     keyword: str = Field(min_length=1,max_length=250)
     currency: Literal['CNY','USD','EUR'] = 'CNY'
     amount: str | None = Field(None,max_length=32,pattern=r'^[0-9]{1,12}(?:\.[0-9]{1,2})?$')
@@ -929,11 +1015,16 @@ def search_receipt_units(data:UnitSearch,db=Depends(get_db),user=Depends(write))
     from incoming_search import search_units
     if not can_manage_hr(db,user):
         raise HTTPException(403,'仅行政部人员可查询进账匹配项目')
-    return search_units(db,user,data.keyword.strip(),currency=data.currency,
+    units = search_units(db,user,data.keyword.strip(),currency=data.currency,
                         at=api_time(data.at).isoformat() if data.at else None,amount=data.amount)
+    if data.offset is None:
+        return units
+    return dict(items=units[data.offset:data.offset+CANDIDATE_SIZE], total=len(units))
 
 
 class Review(BaseModel):
+    candidate_page: CandidatePage | None = None
+    retry_fingerprint: str | None = None
     registration_only: bool = False
     include_paid: bool = False
     confirm_amount_only: bool = False
@@ -1003,7 +1094,7 @@ def review_payment(uid:UUID,image:UUID,line:int,data:Review,db=Depends(get_db),u
     result=review(db,user,receipt,image,line,**data.model_dump())
     if writing:
         from incoming_assignments import commit_image
-        commit_image(db,receipt,image,actor=user)
+        commit_image(db,receipt,image,actor=user,only_line=line if data.action=='retry' else None)
     return result
 
 

@@ -49,6 +49,8 @@ def review_kind(row):
         return '户名识别不一致'
     if row.get('sub_client_review'):
         return '二级子客户'
+    if row.get('wechat_near'):
+        return '近似匹配'
     if row.get('progress_review') or reason == payments.PROGRESS_REVIEW:
         return '已有进度款'
     if any(s in reason for s in ('同金额有多个结算单元','结算单元有 ','同金额命中多个','个同额结算单元')):
@@ -255,12 +257,12 @@ def notice_id(image, owner, recipient):
     return uuid5(NAMESPACE_URL, f'incoming-review/{image}/{owner}/{recipient}')
 
 
-def commit_image(db, receipt, image, *, remind_line=None, actor=None):
+def commit_image(db, receipt, image, *, remind_line=None, actor=None, only_line=None):
     db.flush()
     payments.refresh(db)
     rows = [dict(r,account=receipt.account) for r in receipt.results.get(payments.KEY, [])
-            if r['image']==str(image)]
-    if any(r.get('delivery') and (not r.get('fingerprint') or
+            if r['image']==str(image) and (only_line is None or r['line']==only_line)]
+    if only_line is None and any(r.get('delivery') and (not r.get('fingerprint') or
            r.get('reason') in (payments.NO_PROJECTS,payments.NO_AMOUNT_MATCH)) for r in rows):
         rows = [dict(r) for r in display_rows(db)
                 if r['receipt']==str(receipt.id) and r['image']==str(image)]
@@ -270,11 +272,11 @@ def commit_image(db, receipt, image, *, remind_line=None, actor=None):
         return
     payments.show_duplicate_payments(rows, payments.records(db))
     routing = recipients(db, [r for r in rows if pending(r)])
-    pushes = dispatch_image(db, receipt, str(image), rows, routing, remind_line)
+    pushes = dispatch_image(db, receipt, str(image), rows, routing, remind_line, only_line=only_line)
     commit_and_publish(db, pushes, rows)
 
 
-def dispatch_image(db, receipt, image, rows, routing, remind_line=None):
+def dispatch_image(db, receipt, image, rows, routing, remind_line=None, *, only_line=None):
     """在流水锁内合并通知，已有截图再次提取不重复提醒。"""
     entries = list(receipt.results.get(payments.KEY, []))
     selected = {row['line']: row for row in rows}
@@ -282,7 +284,17 @@ def dispatch_image(db, receipt, image, rows, routing, remind_line=None):
     changed = set()
     moment = now()
     for i, entry in enumerate(entries):
-        if entry['image'] != image or entry['line'] not in selected:
+        if entry['image'] != image:
+            continue
+        if only_line is not None and entry['line'] != only_line:
+            # 同图通知按人汇总。其他行只读上次保存的接收人，不重新匹配、分配或提醒。
+            saved = entry.get('delivery') or {}
+            if saved.get('fingerprint') == identity(entry) and pending(dict(entry,account=receipt.account)):
+                for owner in saved.get('managers',{}):
+                    if not saved.get('final') or owner==saved['final']['owner_id']:
+                        groups[owner].append(entry)
+            continue
+        if entry['line'] not in selected:
             continue
         row = selected[entry['line']]
         old = row.get('delivery') or {}
@@ -313,8 +325,8 @@ def dispatch_image(db, receipt, image, rows, routing, remind_line=None):
         boss = db.query(AppUser).filter_by(username='williamzhao', is_active=True, is_deleted=False).first()
         for owner, items in groups.items():
             name = items[0]['delivery']['managers'][owner]
-            counts = [f'{count} 笔{status}' for status in dict.fromkeys(i['delivery']['status'] for i in items)
-                      if (count := sum(item['delivery']['status'] == status for item in items))]
+            counts = [f'{count} 笔{status}' for status in dict.fromkeys(i['delivery'].get('status','待核实') for i in items)
+                      if (count := sum(item['delivery'].get('status','待核实') == status for item in items))]
             detail = '、'.join(counts)
             for recipient in {owner, *([str(boss.id)] if boss else [])}:
                 key = notice_id(image, owner, recipient)
@@ -669,7 +681,7 @@ def match_assigned(db, user, receipt, assignment, image, line, data):
     row = assignment[2]
     if row['delivery'].get('thread_ref') and not row['delivery'].get('final') and not supervisor(user):
         raise HTTPException(409,'请先确认负责并填写核对说明')
-    if data.action == 'options':
+    if data.action == 'options' and not (data.candidate_page and data.candidate_page.offset):
         record_event(receipt, row, user, assignment[1], '进入人工匹配')
     values = data.model_dump()
     directory = payments.client_directory(db)

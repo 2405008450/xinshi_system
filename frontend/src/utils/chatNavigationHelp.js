@@ -1,4 +1,4 @@
-import {departmentHelp} from './dec21OperationsHelp.js'
+import {departmentHelp,projectChatFinanceHelp} from './dec21OperationsHelp.js'
 import {weekendHelp} from './dec20OperationsHelp.js'
 import {chatDec17Help,incomingThreadHelp} from './dec17OperationsHelp.js'
 import {chatDec16Help,projectContextDec16Help} from './dec16OperationsHelp.js'
@@ -19,7 +19,7 @@ import {linkedClockCorrectionHelp} from './dec01HelpContent.js'
 import {chatShiftHelpSection,chatAcknowledgementHelpSection,selectedMentionHelpSection} from './nov30HelpContent.js'
 export const chatNavigationHelpUpdatedAt='2026-12-20'
 export const chatNavigationHelpSections=[
- departmentHelp,
+ departmentHelp,projectChatFinanceHelp,
  weekendHelp,
  incomingThreadHelp,
  chatDec17Help,

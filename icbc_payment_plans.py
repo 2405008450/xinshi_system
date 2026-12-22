@@ -65,10 +65,16 @@ def _entries(unit, source, registration, *, include_incomplete=False):
         if dates or include_incomplete:
             label = {'full': '全款', 'deposit': '定金', 'mid': f'第{mid}次进度款', 'final': '尾款'}[stage]
             detail = payment.get('id') or f'legacy-{index}'
+            extra = {}
+            timing = payment.get('payment_timing') or {}
+            transfer = timing.get('transfer') if isinstance(timing, dict) else None
+            if dates and isinstance(transfer, dict) and isinstance(transfer.get('project'), dict):
+                extra.update(transfer_operator=transfer.get('operator_name') or '',
+                             transfer_order=transfer['project'].get('order_no') or '')
             yield dict(unit=unit, payment_id=f'{source}:{detail}', stage=stage, stage_label=label,
                        method=method, currency=payment.get('currency') or group_currency or 'CNY',
                        amount=format(amount, '.2f'),
-                       **(dates or {}))
+                       **extra, **(dates or {}))
 
 
 def _translation(db, units, *, include_incomplete=False):

@@ -131,6 +131,12 @@ def test_unknown_payer_queries_all_four_modules_without_auto_credit(context, mon
     assert result['amount_only'] is True
     assert {o['module'] for o in result['options']} == {'translation', 'interpretation', 'annotation', 'recruitment'}
     assert len(result['options']) == 4
+    first = incoming.review(db,actor,receipt,image,2,None,'',action='options',include_paid=True,
+                            candidate_page=receipts.CandidatePage().model_dump())
+    assert first['candidate_page']['options']==4
+    assert not {o['key'] for o in first['options']}.intersection(h['key'] for h in first['receivable_hints'])
+    assert {o['module'] for o in result['receivable_hints'] if o['exact']} == {o['module'] for o in result['options']}
+    assert all('signature' not in o for o in result['receivable_hints'])
     assert all(o['amount'] == amount and o['client'] and o['signature'] for o in result['options'])
     retried = incoming.review(db, actor, receipt, image, 2, None, '', action='retry')
     db.commit()
@@ -160,7 +166,7 @@ def test_exclude_other_currencies_late_paid_and_occupied_units(context):
     future = project(db, client, 'FUTURE', '2027-01', fixed=True)
     different.customer_charge_items[0].total_excl_tax = 450
     different.customer_charge_items[0].total_incl_tax = 477
-    later.created_at = datetime(2026, 12, 15, 16, tzinfo=incoming.ZONE)
+    later.created_at = datetime(2026, 12, 17, 16, tzinfo=incoming.ZONE)
     independent(db, actor, valid, full, part, occupied, different, later, usd, future)
     paid(db, actor, full, [], option='full')
     paid(db, actor, part, [{'stage_type': 'deposit', 'actual_amount': 5}])
@@ -177,7 +183,7 @@ def test_exclude_other_currencies_late_paid_and_occupied_units(context):
     assert duplicate.value.status_code == 409
 
 
-def test_date_only_does_not_guess_same_day_order_sequence(context):
+def test_date_only_includes_same_day_order(context):
     _, db, clients, _, actor = context
     before = project(db, clients[0], 'BEFORE', fixed=True)
     same_day = project(db, clients[0], 'SAME', fixed=True)
@@ -186,8 +192,8 @@ def test_date_only_does_not_guess_same_day_order_sequence(context):
     amount = incoming.candidates(db, actor, clients[0].id)[0]['amount']
     receipt, image = import_income(db, actor, amount, at='2026-12-15')
     result = query(db, actor, receipt, image)
-    assert [o['id'] for o in result['options']] == [str(before.id)]
-    assert receipts.paid_notices(db, actor, include_amount=True)['amount_matches'] == {f'{receipt.id}/{image}/2': 1}
+    assert {o['id'] for o in result['options']} == {str(before.id),str(same_day.id)}
+    assert receipts.paid_notices(db, actor, include_amount=True)['amount_matches'] == {f'{receipt.id}/{image}/2': 2}
 
 
 @pytest.mark.parametrize('ambiguous', [False, True], ids=['similar', 'duplicate'])
@@ -297,3 +303,20 @@ def test_repeated_screenshot_retains_manual_payment_and_batch_restore_requires_c
     new_options = receipts.review_payment(receipt.id,copy_image,2,
         receipts.Review(action='options',version=restored['reviewed_at']),db,actor)
     assert new_options['amount_only'] and new_options['options'][0]['key']==option['key']
+
+
+def test_receivable_hints_respect_currency_time_and_real_balance():
+    from incoming_receivable_hints import suggestions
+    row = dict(at='2026-12-17T10:00:00+08:00',amount='1990',currency='CNY')
+    unit = dict(key='one',date='2026-12-15',period='2026-12',client='a',clientName='测试客户',
+                module='translation',label='项目',amount='1800',remaining='1790',received='10',
+                _pricing={'bases':[('折前总价','2000')]})
+    units = [unit,dict(unit,key='usd',currency='USD'),dict(unit,key='paid',remaining='0'),
+             dict(unit,key='later',date='2026-12-17',created='2026-12-19T00:00:00+08:00')]
+    cache = {}
+    hit, = suggestions(row,units,{},cache)
+    assert hit['key']=='one' and hit['exact'] and '折前总价－实收金额' in hit['basis']
+    hit, = suggestions(dict(row,amount='1790'),units,{},cache)
+    assert hit['exact'] and '待收金额' in hit['basis']
+    hit, = suggestions(dict(row,amount='1789.95'),units,{},cache)
+    assert not hit['exact'] and hit['gap']=='0.05'

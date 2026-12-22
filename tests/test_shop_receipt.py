@@ -78,11 +78,11 @@ def test_repeated_fields_foreign_currency_or_refund_record_require_review(extra)
 @pytest.mark.parametrize('payment,actual', [
     ('-￥1230.50', '1230.50'), ('￥1230.50', '￥-1230.50'), ('0', '0'),
     ('$1230.50', '$1230.50'), ('1,230.5001', '1230.50'), ('12,30.50', '1230.50'),
-    ('1230.50', ''), ('', '1230.50'), ('1230.50', '1230.51')])
+    ('1230.50', ''), ('', '1230.50'), ('1230.50', '1231.50')])
 def test_invalid_and_conflicting_amounts(payment, actual):
     row, = parse_shop(receipt(payment=payment, actual=actual))
     assert 'fingerprint' not in row and '金额' in row['reason']
-    if actual == '1230.51':
+    if actual == '1231.50':
         assert row['shop_payment_amount'] == payment and row['shop_actual_amount'] == actual
         assert '不一致' in row['reason']
 

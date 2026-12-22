@@ -9,6 +9,9 @@ from incoming_assignments import recipients,route_key,display_rows
 from notification_ws import broadcast_to_users
 from discussion_chat_models import DiscussionMessage, DiscussionMember, DiscussionMention
 import discussion_chat_service as chat
+import discussion_mentions
+import editor_screenshot_service as screenshots
+from organization_service import department_condition
 from routers.discussion_chat import MessageCreate, actor
 from incoming_assignments import (Receipt, payments, write, pending, can_manage_hr, managers,
     locked_receipt, identity, kind, prepare_amounts, responsibility_states, BANKS)
@@ -36,6 +39,21 @@ def primary_users(db,room_id,user):
     members = {uid for uid, in db.query(DiscussionMember.user_id).filter_by(room_id=room_id)}
     return [dict(id=str(p.id),name=p.full_name or p.username,member=p.id in members)
             for p in managers(db).order_by(AppUser.username) if str(p.id) in ids and p.id!=user.id]
+
+
+def audience(db,room,user):
+    members = {uid for uid, in db.query(DiscussionMember.user_id).filter_by(room_id=room)}
+    admins = db.query(AppUser).filter(AppUser.is_active.is_(True),AppUser.is_deleted.is_(False),
+                                     department_condition(db,['行政部','行政部门']))
+    def people(query):
+        return [dict(id=str(p.id),name=p.full_name or p.username,member=p.id in members)
+                for p in query.order_by(AppUser.username) if p.id!=user.id]
+    return people(managers(db)),people(admins)
+
+
+def source_line(row):
+    number = row.get('source_line') or (row.get('boc_evidence') or {}).get('time_line') or row.get('line')
+    return number if isinstance(number,int) and number>0 else None
 
 
 def current(db,user,uid,image,line,token):
@@ -97,7 +115,8 @@ def options(uid:UUID,image:UUID,line:int,token:str,db=Depends(get_db),user=Depen
             record = states.get(('client',str(payments.client_root(directory,UUID(i)))))
         suggested.update(str(p['id']) for p in (record or {}).get('primaries',[]))
     people = primary_users(db,room,user)
-    return dict(room=str(room),people=people,suggested=[p['id'] for p in people if p['id'] in suggested])
+    staff,admins = audience(db,room,user)
+    return dict(room=str(room),people=people,all_staff=staff,administration=admins,suggested=[p['id'] for p in people if p['id'] in suggested])
 
 
 class Start(BaseModel):
@@ -106,10 +125,16 @@ class Start(BaseModel):
     line: int
     token: str
     room: UUID
-    owners: list[UUID] = Field(min_length=1,max_length=20)
+    owners: list[UUID] = Field(default_factory=list,max_length=20)
+    all_staff: bool = False
     text: str = Field(default='',max_length=1000)
     invite: bool = False
     notify: bool = True
+
+
+class ThreadMessage(MessageCreate):
+    # 仅内部使用，批量名单由服务端按部门生成。
+    mentioned_user_ids: list[UUID]
 
 
 def root_message(db,room,item):
@@ -128,32 +153,64 @@ def start(data:Start,db=Depends(get_db),user=Depends(write)):
         root = root_message(db,room,links[key])
         if root:
             return dict(room=str(room),message=str(root.id))
-    people = {p['id']:p for p in primary_users(db,room,user)}
-    owners = list(dict.fromkeys(map(str,data.owners)))
-    if any(uid not in people for uid in owners):
+    staff,admins = audience(db,room,user)
+    people = {p['id']:p for p in (staff if data.all_staff else primary_users(db,room,user))}
+    owners = list(people) if data.all_staff else list(dict.fromkeys(map(str,data.owners)))
+    if not owners or any(uid not in people for uid in owners):
         raise HTTPException(409,'客户主负责人已变化，请重新选择')
-    if not data.invite and any(not people[uid]['member'] for uid in owners):
-        raise HTTPException(409,'部分负责人尚未入群，请先确认邀请')
+    selected = list(map(UUID,owners))
+    missing = {UUID(p['id']) for p in admins if not p['member']} - set(selected)
+    if not data.invite and (missing or any(not people[uid]['member'] for uid in owners)):
+        raise HTTPException(409,'部分接收人或行政部成员尚未入群，请先确认邀请')
+    if missing:
+        eligible = discussion_mentions.eligible_users(db,chat.require_room(db,user,room),missing)
+        if len(eligible)!=len(missing):
+            raise HTTPException(409,'部分行政部成员没有会话权限，请核实')
+        last = db.query(DiscussionMessage.id).filter_by(room_id=room).order_by(DiscussionMessage.id.desc()).first()
+        discussion_mentions.join_members(db,room,sorted(missing),last[0] if last else 0)
     ref = uuid4()
     names = [people[uid]['name'] for uid in owners]
-    item = dict(client_id=str(ref),sender=str(user.id),room=str(room),owners=owners,names=names,
+    item = dict(client_id=str(ref),sender=str(user.id),room=str(room),owners=owners,names=names,source_line=source_line(row),
                 payer=row.get('payer') or '户名待核实',at=row.get('at'),bank=BANKS[row['account']],
                 amount=row.get('amount') or row.get('possible_income') or row.get('unverified_amount'),
                 currency=row.get('currency') or 'CNY',uncertain=not row.get('fingerprint'),status=kind(row))
     links[key] = item
-    affected=attach_participants(db,receipt,row,data.owners,ref)
+    affected=attach_participants(db,receipt,row,selected,ref)
     payloads = []
     if data.notify:
         from project_chat_crud import _notification_payloads
-        payloads = _notification_payloads(notifications(db,item,data.owners,user))
+        payloads = _notification_payloads(notifications(db,item,selected,user))
     receipt.results = {**receipt.results,KEY:links}
-    content = ' '.join('@'+name for name in names)+' 【进账核对】'+item['status']+' · '+item['payer']+'\n'+(data.text.strip() or '请协助确认这笔进账归属。')+' 请在该子会话窗口沟通。'
-    message = chat.send(db,user,room,MessageCreate(client_message_id=ref,content=content,mentioned_user_ids=data.owners))
+    mention = '@全体（销售部+客户部）' if data.all_staff else ' '.join('@'+name for name in names)
+    position = f"原表第 {item['source_line']} 行" if item['source_line'] else '原表行号待核实'
+    content = mention+' 【进账核对】'+position+' · '+item['status']+' · '+item['payer']+'\n'+(data.text.strip() or '请协助确认这笔进账归属。')+' 请在该子会话窗口沟通。'
+    message = chat.send(db,user,room,ThreadMessage(client_message_id=ref,content=content,mentioned_user_ids=selected))
+    if missing:
+        chat.publish(db,chat.require_room(db,user,room),missing,members_changed=True)
     broadcast_to_users(affected|{user.id},{'type':'incoming_assignments_changed'})
     if payloads:
         from project_chat_crud import _dispatch_notifications
         _dispatch_notifications(payloads)
     return dict(room=str(room),message=message['id'])
+
+
+@router.get('/{room}/{ref}/source')
+def thread_source(room:UUID,ref:UUID,uid:UUID,db=Depends(get_db),user=Depends(actor)):
+    finance_room(db,user,room)
+    receipt = db.get(Receipt,uid)
+    results = (receipt.results or {}) if receipt else {}
+    for key,item in (results.get(KEY) or {}).items():
+        if item['room']!=str(room) or item['client_id']!=str(ref) or not root_message(db,room,item):
+            continue
+        owner,image,token = key.split('/',2)
+        if owner!=str(uid) or UUID(image) not in screenshots.valid_references(receipt.content):
+            break
+        number = item.get('source_line')
+        if not number:
+            number = next((source_line(r) for r in results.get(payments.KEY,[])
+                           if r['image']==image and identity(r)==token),None)
+        return dict(source_line=number,screenshot=f'![截图]({screenshots.signed_reference(image)})')
+    raise HTTPException(404,'该流水截图已删除或关联已失效')
 
 
 @router.get('/{room}')

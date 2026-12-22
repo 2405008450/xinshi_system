@@ -2,6 +2,10 @@ import api from './index'
 import {notifyInvoiceParties} from './invoiceParties'
 import {getCachedOptions, invalidateOptionCache} from '@/utils/optionCache'
 const camel = value => Array.isArray(value) ? value.map(camel) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key,item]) => [key.replace(/_([a-z])/g,(_,letter)=>letter.toUpperCase()),camel(item)])) : value
+export async function getLedgerCustomerPage(params,signal){
+  const data=await api.get('/business-finance/ledger/customers/page',{params,paramsSerializer:{indexes:null},signal,timeout:120000})
+  return {...data,sources:data.sources.map(source=>source.type==='translation'?camel(source):source)}
+}
 export const getCustomerFinancePage=(params,config={})=>api.get('/translation-customer-finance/page',{
   timeout:60000, savedSyncVisibleOnly:!!params?.load_stage, savedSync:params?.load_stage!=='overview',
   ...config, params, paramsSerializer:{indexes:null},

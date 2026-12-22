@@ -20,3 +20,10 @@ test('人工直接关联与系统核对后再人工确认可以区分',()=>{
   assert.ok(reviewStateKeys(row,state).has(childKey(registrationState,state)))
   assert.ok(reviewStateKeys({registration_checked:true},'需人工核对').has(childKey('需人工核对','已有付款登记待核实')))
 })
+
+test('LULU微信近似匹配同时属于人工登记复核，原因只计入近似匹配',()=>{
+  const keys=reviewStateKeys({registration_checked:true},'需人工核对','近似匹配')
+  assert.ok(keys.has(childKey('需人工核对','近似匹配')))
+  assert.ok(keys.has(childKey(registrationState,'需人工核对')))
+  assert.ok(!keys.has(childKey('需人工核对','已有付款登记待核实')))
+})

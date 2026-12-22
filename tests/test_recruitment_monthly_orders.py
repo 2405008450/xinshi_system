@@ -34,9 +34,24 @@ def test_dispatch_orders(environment, monkeypatch, first):
     assert service.dispatch_options(db, parent.id)[1]['months'] == ['2026-12', '2027-01']
     with pytest.raises(HTTPException, match='月份'):
         service.create_dispatch_child(db, parent.id, '2027-03', None, actor.id)
+    candidate = service.RecruitmentCandidate(
+        id=uuid4(), project_id=parent.id, candidate_name='初筛人选', stage='screening',
+        resume_path='demo', contact_info='测试', remarks='待跟进',
+        interviews=[service.RecruitmentCandidateInterview(round_no=1, details='一面反馈')],
+        communications=[service.RecruitmentCandidateCommunication(
+            sequence_no=1, communication_date=service.business_now().date(), details='沟通记录')])
+    db.add(candidate)
+    db.commit()
     created = service.create_dispatch_child(db, parent.id, first, None, actor.id)
     child = db.get(RecruitmentProject, created['id'])
     assert child.order_no == parent.order_no + ('.012' if first == '2026-12' else '.001')
+    copied, = child.candidates
+    assert copied.id != candidate.id and copied.stage == 'screening'
+    assert copied.resume_path == 'demo' and copied.remarks == '待跟进'
+    assert copied.interviews[0].details == '一面反馈' and copied.interviews[0].id != candidate.interviews[0].id
+    assert copied.communications[0].details == '沟通记录'
+    with pytest.raises(HTTPException, match='重复初始化'):
+        service.copy_dispatch_resumes(db, parent, child)
     assert child.project_subtype == '全职外派' and child.project_name == parent.project_name
     assert child.client_manager_id == actor.id and child.consultation_id is None
     with pytest.raises(HTTPException, match='主订单'):
@@ -51,6 +66,7 @@ def test_dispatch_orders(environment, monkeypatch, first):
     page = service.recruitment_project_families(db, limit=1)
     assert page['total'] == 1 and page['items'] == [parent]
     family = RecruitmentProjectListRow.model_validate(page['items'][0])
+    assert [p.candidate_count for p in family.sub_orders] == [1, 1]
     assert [p.dispatch_month for p in family.sub_orders] == [first, following]
     assert service.recruitment_project_families(db, skip=1, limit=1) == dict(items=[], total=1)
     found = service.recruitment_project_families(db, keyword=child.order_no)

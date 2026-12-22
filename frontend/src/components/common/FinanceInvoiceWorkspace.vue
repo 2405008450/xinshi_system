@@ -382,7 +382,8 @@ async function load(){
   loading.value=true;error.value='';selected.value.clear()
   try{
     const items=await loadInvoiceUnits(api,props.module,{
-      params:{...managers.value,client_id:props.statementFilter?.clientId||props.scopeOrder?.clientId||props.query.client_id},
+      params:{...managers.value,client_id:props.statementFilter?.clientId||props.scopeOrder?.clientId||props.query.client_id,
+        months:props.statementFilter?.months,period_number:props.statementFilter?.periodNumber||undefined},
       paramsSerializer:{indexes:null},signal:request.signal,timeout:60000,
     })
     if(seq!==sequence)return

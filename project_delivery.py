@@ -188,6 +188,8 @@ def send(db,actor,module,project_id,request_key,*,emergency=False,mail_id=None,a
     if not status_only and progress_notice is None:
         from project_conversation_context import complete_chat_body
         body=complete_chat_body(db,module,project,body)
+        from project_chat_finance import project_amounts, with_amounts
+        body=with_amounts(body,project_amounts(db,module,project))
     # 团队会话包含非客户/行政部门；生成内容中的客户联系方式不带入会话。
     contact=str(_project_source(module,project).get('manager_contact') or '').strip()
     if contact:

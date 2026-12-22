@@ -32,7 +32,7 @@ def clock(monkeypatch):
 def plan(*amounts, code='CNY'):
     stages = ['full'] if len(amounts) == 1 else ['deposit', *(['mid']*(len(amounts)-2)), 'final']
     return dict(mode='once' if len(amounts)==1 else 'installments', currency=code,
-                total=str(sum(map(Decimal, amounts))), items=[dict(stage=s, amount=str(a)) for s,a in zip(stages, amounts)])
+                total=str(sum(map(Decimal, amounts))), items=[dict(stage=s, amount=str(a), timing='pending') for s,a in zip(stages, amounts)])
 
 
 def save(db, actor, module, order, schedule):
@@ -116,6 +116,7 @@ def test_icbc_amount_alone_can_only_suggest_and_search_a_schedule(context):
     assert not resolve_personal(db,actor,row,[],{}).get('target')
     options = registration_options(db,actor,row,[])
     assert not options['direct'] and '中期款1 同额' in options['unpaid'][0]['label']
+    assert '中期款1' in options['receivable_hints'][0]['basis']
     hit, = search_units(db,actor,order.order_no+' 121.00')
     assert hit['matchedAmounts'][0]['label']=='付款计划 · 中期款1'
 

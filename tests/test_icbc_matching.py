@@ -104,6 +104,9 @@ def test_multiple_installments_require_selection_and_note(environment,setup):
     assert not incoming.index(db) and not incoming.board_entry(db,'board')
     assert not incoming.special_entry(db,'client','2026-11',None)
     assert review(action='options',version=result['reviewed_at'])['options'][1]['occupied'] is False
+    paged = review(action='options', version=result['reviewed_at'], candidate_page={'mode':'gap'}, include_paid=True)
+    assert paged['current_choice']['registration']['payment_id'] == result['registered_link']['payment_id']
+    assert paged['options'] == [one]
     canceled = review(action='cancel', version=result['reviewed_at'])
     assert not canceled.get('registered_link') and canceled['history'][-1]['match_note']=='核对第二期凭证'
     setup.pop()
@@ -142,3 +145,14 @@ def test_unreadable_or_conflicting_amounts_never_auto_link(environment,setup):
     result = incoming.review(db,actor,owner,image,row['line'],option['key'],'','manual',
                              match_note='复核原件后确认金额',signature=option['signature'],**verified)
     assert result['manual_input'] and result['registered_link'] and result['history'][-1]['reason']==row['reason']
+
+
+def test_registration_gap_and_receivable_balance_gap_are_independent(setup):
+    record = registered(amount='700.00')
+    record['unit']['balances'] = [dict(currency='CNY',amount='1000',received='300',remaining='700')]
+    setup.append(record)
+    option, = bank.registration_options(None,None,transaction('700.00'),[])['options']
+    assert option['net_due']=='700.00' and option['net_gap']=='0.00'
+    record['unit']['balances'][0].update(received='299.99',remaining='700.01')
+    option, = bank.registration_options(None,None,transaction('700.00'),[])['options']
+    assert option['gap']=='0.00' and option['net_gap']=='0.01'

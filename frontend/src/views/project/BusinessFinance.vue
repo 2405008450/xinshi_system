@@ -29,7 +29,10 @@
     <FinanceInvoiceWorkspace v-if="invoiceVisible" v-model="invoiceVisible" :module="module" :scope-order="actionRow?{id:invoiceId,clientId:actionRow.client_id}:undefined" :query="query" :can-write="canWrite" @saved="load" />
     <DraggableFormDialog v-model="editVisible" @closed="emit('editor-closed')" help-scope="module" class="business-finance-editor" width="min(1280px, calc(100vw - 32px))" top="5vh" append-to-body :close-on-click-modal="false" :before-close="beforeEditClose">
       <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" :title="label+'价格与付款 · '+(editing?.order_no||'')" copyable-title :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch"><template v-if="editing" #actions><span class="recruitment-finance-meta" @mousedown.stop><span>{{editing.project_name}}</span><span>客户简称：{{editing.client_name||'-'}}</span><FinanceWindowManagers :rows="[editing]"/></span></template></DialogFieldSearchHeader></template>
-      <div ref="editBody"><AppForm v-if="editing&&editVisible" ref="editForm" :model="draft" label-position="top" :disabled="!canWrite||saving" data-auto-draft="off"><section v-if="editing.dispatch_cycle?.is_parent">
+      <div ref="editBody"><AppForm v-if="editing&&editVisible" ref="editForm" :model="draft" label-position="top" :disabled="!canWrite||saving" data-auto-draft="off">
+        <el-button v-if="editing.dispatch_cycle&&!editing.dispatch_cycle.is_parent" link type="primary"
+          :disabled="saving" @click="switchDispatchOrder(editing.dispatch_cycle.parent_id)">查看母订单结算汇总</el-button>
+        <section v-if="editing.dispatch_cycle?.is_parent">
         <h3>子订单结算汇总</h3>
         <p>母订单不参与进账核对。按生成顺序分组，点击结算单元可查看子订单、对账和开票。</p>
         <DispatchCycle :cycle="editing.dispatch_cycle" :summary="editing.dispatch_summary" editable :disabled="!canWrite||saving" :months="draft.dispatch_cycle?.months" @change="draft.dispatch_cycle={months:$event,revision:editing.dispatch_cycle.revision}">
@@ -38,7 +41,12 @@
             <el-button link type="primary" @click="openUnit('invoice',unit)">发票／开票需求</el-button>
           </template>
         </DispatchCycle>
-      </section><BusinessFinanceFields v-else v-model="draft"  :module="module" :project="editing" :source-price="sourcePrice(editing)" :disabled="!canWrite||saving" :document-disabled="!editing.id||saving||JSON.stringify(draft)!==baseline" :aggregating="aggregating" :aggregate-children="aggregateChildren" @payment-state="Object.assign(childPaymentState,$event)" @project="openAuditPrice($event)" @saved="load()" @quotation="quotationVisible=true" @statement="open('statement',editing)" @invoice="open('invoice',editing)" />
+        <div v-for="unit in editing.dispatch_cycle.units" :key="unit.key" class="dispatch-price-links">
+          <strong>第 {{unit.number}} 组</strong>
+          <el-button v-for="item in unit.items" :key="item.id" link type="primary" :disabled="saving"
+            @click="switchDispatchOrder(item.id)">{{item.order_no}} · 价格与付款</el-button>
+        </div>
+      </section><BusinessFinanceFields v-else :key="editing.id" v-model="draft"  :module="module" :project="editing" :source-price="sourcePrice(editing)" :disabled="!canWrite||saving" :document-disabled="!editing.id||saving||JSON.stringify(draft)!==baseline" :aggregating="aggregating" :aggregate-children="aggregateChildren" @payment-state="Object.assign(childPaymentState,$event)" @project="openAuditPrice($event)" @saved="load()" @quotation="quotationVisible=true" @statement="open('statement',editing)" @invoice="open('invoice',editing)" />
       </AppForm></div><template #footer><el-button :disabled="saving" @click="closeEdit">取消</el-button><span v-if="childPaymentState.dirty">请先保存对账单付款</span><el-button v-if="canWrite" type="primary" :disabled="childPaymentState.dirty||childPaymentState.busy" :loading="saving" @click="save">{{ editing?.id ? '保存并记录' : '暂存到项目' }}</el-button></template>
     </DraggableFormDialog>
   </el-card>
@@ -220,9 +228,25 @@ function search(){clearTimeout(timer);page.value=1;void load()}
 function queueSearch(){clearTimeout(timer);controller?.abort();seq++;if(!filters.keyword.trim())search();else timer=setTimeout(search,400)}
 function reset(){managerSelection.value={only_mine:true,manager_ids:[],manager_basis:'customer',client_manager:''};Object.assign(filters,{keyword:'',manager:'self',name:'',month:'',billingPeriod:undefined,selectedClientIds:[],selectedSubClientIds:[]});for(const key of Object.keys(columnFilters))delete columnFilters[key];search()}
 const statementVisible=ref(false),special=ref(false),invoiceVisible=ref(false),invoiceId=ref(''),actionRow=ref(null),documentProjects=computed(()=>actionRow.value?[flattenFinance(rows.value).find(row=>row.id===(actionRow.value.billing_root_id||actionRow.value.id))||actionRow.value]:filteredRows.value)
-async function openAuditPrice(row){try{const current=await api.get(`/business-finance/${module.value}/project/${row.id}`);open('edit',current)}catch(e){ElMessage.error(getLocalizedErrorMessage(e,'价格与付款加载失败'))}}
+async function openAuditPrice(row){return open('edit',row)}
 const settlementMode=row=>row.effective_settlement_mode||row.settlement_mode||row.payload?.settlement?.payment_method
-async function open(action,row=null){if(action==='history'){historyOrder.value=row;historyVisible.value=true;return}if(row){await inlineRates.commit(row);if(inlineRates.stateFor(row).error)return;row=flattenFinance(rows.value).find(item=>item.id===row.id)||row}actionRow.value=row;if(action==='edit')return edit(row);if(action==='invoice'){invoiceId.value=row?.billing_root_id||row?.id||'';invoiceVisible.value=true;return}special.value=action==='special'||row?.auditStatementMode==='special'||(row&&settlementMode(row)==='special');statementVisible.value=true}
+async function open(action,row=null){
+  if(action==='history'){historyOrder.value=row;historyVisible.value=true;return}
+  if(row){
+    // 外部入口可能只提供订单 ID，仅对财务表里实际存在的行提交行内修改。
+    const listed=flattenFinance(rows.value).find(item=>item.id===row.id)
+    if(listed){
+      await inlineRates.commit(listed)
+      if(inlineRates.stateFor(listed).error)return
+      row=flattenFinance(rows.value).find(item=>item.id===row.id)||row
+    }
+  }
+  if(action==='edit')return edit(row)
+  actionRow.value=row
+  if(action==='invoice'){invoiceId.value=row?.billing_root_id||row?.id||'';invoiceVisible.value=true;return}
+  special.value=action==='special'||row?.auditStatementMode==='special'||(row&&settlementMode(row)==='special')
+  statementVisible.value=true
+}
 const salaryGroupVisible=ref(false),salaryGroupProject=ref({}),salaryGroupIds=ref([])
 function openSalaryGroup(row,price){salaryGroupProject.value=row;salaryGroupIds.value=price.salary_candidate_ids||[];salaryGroupVisible.value=true}
 const historyVisible=ref(false),historyOrder=ref(null)
@@ -237,22 +261,24 @@ function cancelEditRequest(){
 }
 onBeforeUnmount(cancelEditRequest)
 watch(module,cancelEditRequest)
+watch(editVisible,visible=>{if(!visible)cancelEditRequest()},{flush:'sync'})
+async function switchDispatchOrder(id){
+  if(!id||!await allowClose())return
+  return open('edit',{id})
+}
 async function edit(row){
   cancelEditRequest()
-  if(row.id&&!row.billed_by_parent&&!Object.hasOwn(row,'payment_plan_statement_totals')
-      &&(row.settlement_mode||row.payload?.settlement?.payment_method||'individual')==='individual'){
-    // 列表行不含当前有效对账单金额，打开时和付款记录一起读取，避免按项目原价填计划。
-    const request=editRequest=new AbortController()
-    try{
-      const current=await api.get(`/business-finance/${module.value}/project/${row.id}`,{signal:request.signal})
-      if(request.signal.aborted)return
-      row={...row,...current}
-    }catch(error){
-      if(!request.signal.aborted)ElMessage.error(getLocalizedErrorMessage(error,'价格与付款加载失败'))
-      return
-    }finally{if(editRequest===request)editRequest=null}
-  }
-  populateEditor(row)
+  if(!row.id)return populateEditor(row)
+  // 财务表、项目编辑、对账单和查账入口都以同一份项目详情为准。
+  const request=editRequest=new AbortController()
+  try{
+    const current=await api.get(`/business-finance/${module.value}/project/${row.id}`,{signal:request.signal})
+    if(request.signal.aborted)return
+    actionRow.value=current
+    populateEditor(current)
+  }catch(error){
+    if(!request.signal.aborted)ElMessage.error(getLocalizedErrorMessage(error,'价格与付款加载失败'))
+  }finally{if(editRequest===request)editRequest=null}
 }
 function populateEditor(row){Object.assign(childPaymentState,{dirty:false,busy:false});editing.value=row;draft.value=JSON.parse(JSON.stringify(row.payload));Object.assign(draft.value,businessPaymentForm(row.payload.payment_registration));for(const price of draft.value.rates){price.taxPrices=taxPriceForm(price.tax_prices);if(price.tax_prices==null&&draft.value.settlement.tax_basis!=='legacy')price.taxPrices[draft.value.settlement.tax_basis==='incl_tax'?'unitPriceInclTax':'unitPriceExclTax']=price.amount==null?undefined:Number(price.amount);price.amount=price.amount==null?undefined:Number(price.amount);price.quantity=price.quantity==null?undefined:Number(price.quantity)}draft.value.salary_basis=draft.value.salary_basis==null?undefined:Number(draft.value.salary_basis);if(module.value==='recruitment'){draft.value.salary_pricing??=['annual_salary_rate','monthly_salary_multiple'].includes(row.service_fee_type);draft.value.salary_period??=row.service_fee_type==='annual_salary_rate'?'annual':'monthly';const multiple=draft.value.salary_multiplier??(row.service_fee_type==='annual_salary_rate'&&row.service_fee_rate!=null?Number(row.service_fee_rate)/100:row.service_fee_multiplier);draft.value.salary_multiplier=multiple==null?undefined:Number(multiple);for(const price of draft.value.rates){price.unit='人';price.quantity??=row.headcount_min??row.headcount_max??undefined}if(row.project_subtype==='全职外派'){
   const model=draft.value
@@ -305,18 +331,18 @@ async function subjectChanged(event){
   const clean=editVisible.value&&!childPaymentState.dirty&&!childPaymentState.busy&&baseline===JSON.stringify(draft.value)
   await load()
   if(!editVisible.value||String(editing.value?.client_id)!==String(event.detail.clientId))return
-  if(clean){const latest=rows.value.find(row=>row.id===editing.value.id);if(latest)edit(latest)}
+  if(clean)await edit(editing.value)
   else ElMessage.warning(event.detail?.kind==='billing-period'?'账单月份与账期已在其他窗口更新，请保留当前修改并重新打开财务表单。':'主体已在其他窗口更新，请保留当前修改并重新打开财务表单。')
 }
 window.addEventListener(invoicePartiesEvent,subjectChanged)
 onBeforeUnmount(()=>window.removeEventListener(invoicePartiesEvent,subjectChanged))
-watch(()=>props.editorRow,row=>{if(props.editorOnly&&row)edit(row)},{immediate:true})
+watch(()=>props.editorRow,row=>{if(props.editorOnly&&row)open('edit',row)},{immediate:true})
 watch(()=>module.value,(_value,previous)=>{if(props.editorOnly)return;advancedVisible.value=false;if(previous)reset();else search()},{immediate:true});onBeforeUnmount(()=>{controller?.abort();clearTimeout(timer)})
 usePrimaryManagerRefresh(search,()=>!props.editorOnly)
 defineExpose({reloadProjects:load})
 </script>
 <style scoped>.business-finance-heading{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}.business-finance-heading>div{display:flex;gap:8px;flex-wrap:wrap}.business-finance-heading .el-button+.el-button{margin-left:0}.business-finance-details{max-height:560px;overflow-y:auto;white-space:pre-wrap;overflow-wrap:anywhere}.business-finance-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:10px;margin:12px 0;padding:10px;border:1px solid var(--el-border-color)}p{font-size:13px;color:var(--el-text-color-secondary)}</style>
-<style>.business-finance-editor{display:flex;flex-direction:column;max-height:90vh;overflow:hidden}.business-finance-editor>.el-dialog__body{min-height:0;overflow-y:auto;flex:1}.business-finance-editor>.el-dialog__header,.business-finance-editor>.el-dialog__footer{flex:none}.business-finance-editor>.el-dialog__footer{border-top:1px solid var(--el-border-color);background:var(--el-fill-color-light)}</style>
+<style>.dispatch-price-links{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px}.business-finance-editor{display:flex;flex-direction:column;max-height:90vh;overflow:hidden}.business-finance-editor>.el-dialog__body{min-height:0;overflow-y:auto;flex:1}.business-finance-editor>.el-dialog__header,.business-finance-editor>.el-dialog__footer{flex:none}.business-finance-editor>.el-dialog__footer{border-top:1px solid var(--el-border-color);background:var(--el-fill-color-light)}</style>
 
 <style scoped>.business-finance-notes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}@media(max-width:640px){.business-finance-notes{grid-template-columns:minmax(0,1fr);gap:0}}</style>
 

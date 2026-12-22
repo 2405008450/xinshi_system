@@ -15,6 +15,33 @@ def query(setup,**params):
     return response.json()
 
 
+def test_customer_batches_preserve_statements_and_process_flags(setup):
+    import business_finance
+    http,db,clients,_,user,*_=setup
+    imported(setup)
+    project(db,clients[1],'026','2026-11')
+    http.app.include_router(business_finance.router)
+    expected=query(setup,ledger_audit=True,audit_customer_groups=True,include_invoice_status=True)
+    units=[]
+    for skip in (0,1):
+        response=http.get('/business-finance/ledger/customers/page',params={'module':'translation','only_mine':False,'skip':skip,'limit':1})
+        assert response.status_code==200,response.text
+        batch=response.json()
+        assert batch['total']==2 and batch['next_skip']==skip+1
+        units.extend(batch['sources'][0]['units'])
+    def totals(rows):
+        return {row['id']:(sorted(row['ledger_root_ids']),row['ledger_amounts']) for row in rows}
+    assert len(units)==len(expected['items'])
+    assert totals(units)==totals(expected['items'])
+    url='/translation-customer-finance/page'
+    original=http.get(url,params={'ledger_audit':True}).json()
+    pages=[http.get(url,params={'load_stage':'process','skip':skip,'limit':1}).json() for skip in range(3)]
+    assert all(p['total']==3 for p in pages)
+    def flags(items):
+        return {r['id']:(r['ledger_word_count_filled'],r['ledger_unit_price_filled'],r['statement_status']) for r in items}
+    assert flags([p['items'][0] for p in pages])==flags(original['items'])
+
+
 def test_audit_missing_manager_and_month_are_empty():
     from finance_audit_presentation import filter_units, project
     units=[{'audit_projects':[project({'billing_month':None,'client_primary_manager_names':None})]}]

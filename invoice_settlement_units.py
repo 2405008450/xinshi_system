@@ -16,19 +16,72 @@ from annotation_progress_time import business_now, business_datetime
 Module=Literal['translation','interpretation','annotation','recruitment']
 
 
-def ledger(db,user,module,manager_ids=None,only_mine=False,manager_basis='customer',client_id=None,excluded_customers='',*,incoming=False):
+def statement_candidates(db,client_id,months,period):
+    """按订单与单据两个入口找候选项目。保留整张跨月单，不截断成员。"""
+    from customer_statement_workspace import workspace_relations
+    from statement_document_status import normalize,months as board_months,number
+    from translation_document_requirements import billing_period_month_expression
+    from models import TranslationProject as P
+    from sqlalchemy import func,or_
+    query=db.query(P.id).filter(P.client_id==client_id,P.annotation_migrated_at.is_(None))
+    if months:
+        # 兼容没有标准订单号、改用计价明细月份的旧单；最终按结算单元二次核实。
+        assigned=func.nullif(billing_period_month_expression(db),'')
+        order=func.upper(func.trim(P.order_no))
+        matches=[order.like(f'TP-{prefix}__-%') for m in months for prefix in
+                 (m[2:4]+m[5:7],m[:4]+m[5:7])]
+        if db.get_bind().dialect.name=='postgresql':
+            matches.append(~order.op('~')('^TP-([0-9]{2}|[0-9]{4})(0[1-9]|1[0-2])[0-9]{2}-'))
+        else:
+            matches.append(~or_(order.like('TP-______-%'),order.like('TP-________-%')))
+        query=query.filter(or_(assigned.in_(months),assigned.is_(None)&or_(*matches)))
+    ids={uid for uid, in query}
+    for payload in workspace_relations(db,client_id):
+        normalize(payload)
+        boards={b['id']:b for b in payload['boards'] if b['status']!='void'}
+        covered=set()
+        selected=set()
+        for task in payload['tasks'].values():
+            board=boards.get(task.get('board_id'))
+            if not board or task.get('pending'):continue
+            roots={UUID(line['root_id']) for line in task['rows']}
+            covered.update(roots)
+            if months and not set(months).intersection(board_months(payload,board)):continue
+            if period and number(board) and number(board)!=period and not board.get('periods_merged'):continue
+            selected.update(roots)
+        ids=(ids-covered)|selected
+    return list(ids)
+
+
+def matches_statement(unit,client_id,months,period):
+    if str(unit.get('client_id'))!=str(client_id):return False
+    if months and not set(months).intersection(unit.get('ledger_months') or [unit.get('billing_month')]):return False
+    if not period:return True
+    board=unit.get('ledger_board_id')
+    status=next((s for p in [unit,*(unit.get('audit_projects') or [])] for s in p.get('statement_status') or []
+                 if board and s.get('board_id')==board),{})
+    value=(status.get('period_number') or (unit.get('special_document') or {}).get('statement',{}).get('period_number')
+           or unit.get('settlement_period_number') or (unit.get('second_billing_period') or {}).get('number')
+           or (unit.get('first_billing_period') or {}).get('number'))
+    return str(value)==str(period)
+
+
+def ledger(db,user,module,manager_ids=None,only_mine=False,manager_basis='customer',client_id=None,excluded_customers='',*,incoming=False,months=None,period=None):
     from invoice_special_units import units as special_units
-    standard=standard_ledger(db,user,module,manager_ids,only_mine,manager_basis,client_id,excluded_customers,
-                             settlement_scope=None if incoming else 'standard')
-    special=special_units(db,user,module,client_id,manager_ids,only_mine,manager_basis,standard,excluded_customers)
+    scoped=client_id and (months or period) and not incoming
+    roots=statement_candidates(db,client_id,months,period) if scoped and module=='translation' else None
+    standard=[] if roots==[] else standard_ledger(db,user,module,manager_ids,only_mine,manager_basis,client_id,excluded_customers,
+                             settlement_scope=None if incoming else 'standard',roots=roots)
+    special=special_units(db,user,module,client_id,manager_ids,only_mine,manager_basis,standard,excluded_customers,months=months)
     if incoming:
         from incoming_special_units import with_special_units
         return with_special_units(standard, special)
     boards={unit['ledger_board_id'] for unit in special}
-    return [unit for unit in standard if unit.get('ledger_board_id') not in boards and unit.get('mode')!='special' and unit.get('payment_method')!='special' and unit.get('settlement_mode')!='special']+special
+    result=[unit for unit in standard if unit.get('ledger_board_id') not in boards and unit.get('mode')!='special' and unit.get('payment_method')!='special' and unit.get('settlement_mode')!='special']+special
+    return [u for u in result if matches_statement(u,client_id,months,period)] if scoped else result
 
 
-def standard_ledger(db,user,module,manager_ids=None,only_mine=False,manager_basis='customer',client_id=None,excluded_customers='',*,settlement_scope='standard'):
+def standard_ledger(db,user,module,manager_ids=None,only_mine=False,manager_basis='customer',client_id=None,excluded_customers='',*,settlement_scope='standard',roots=None):
     if module!='translation':
         from business_finance import ledger as read
         return read(module,client_id=client_id,only_mine=only_mine,manager_ids=manager_ids,manager_basis=manager_basis,excluded_customers=excluded_customers,db=db,user=user)['audit_units']
@@ -38,7 +91,7 @@ def standard_ledger(db,user,module,manager_ids=None,only_mine=False,manager_basi
               for key,value in inspect.signature(page).parameters.items()}
     defaults.update(db=db,user=user,ledger_view=True,include_invoice_status=True,include_payment_status=True,
                     manager_ids=manager_ids,only_mine=only_mine,manager_basis=manager_basis,excluded_customers=excluded_customers,client_id=client_id,
-                    skip=0,limit=100000,settlement_scope=settlement_scope,audit_customer_groups=True)
+                    skip=0,limit=100000,settlement_scope=settlement_scope,audit_customer_groups=True,statement_root_filter=roots)
     return page(**defaults)['items']
 
 
@@ -123,8 +176,13 @@ def install(router):
     @router.get('/settlement-units/{module}')
     def read(module:Module,manager_ids:list[UUID]|None=Query(None),only_mine:bool=False,
              excluded_customers:str='',manager_basis:Literal['customer','project','either']='customer',client_id:UUID|None=None,
+             months:list[str]|None=Query(None,max_length=120),period_number:int|None=Query(None,ge=1),
              db=Depends(get_db),user=Depends(require_any_permission('projects:read','projects:write','finance:read','finance:write'))):
-        units=present(db,module,ledger(db,user,module,manager_ids,only_mine,manager_basis,client_id,excluded_customers))
+        from customer_statement_workspace import MONTH
+        if months and any(not MONTH.fullmatch(m) for m in months):raise HTTPException(422,'账单月份无效')
+        if (months or period_number) and not client_id:raise HTTPException(422,'请指定对账单客户')
+        units=present(db,module,ledger(db,user,module,manager_ids,only_mine,manager_basis,client_id,excluded_customers,
+                                      months=months,period=period_number))
         attach_request_history(db,module,units)
         return {'items':units}
 
@@ -224,6 +282,32 @@ def match_request_history(module,units,requests):
         unit['invoice_request_records']=sorted(records.values(),key=lambda row:row['created_at'],reverse=True)
 
 
+def request_history_query(db,units):
+    from invoice_workflow import InvoiceRequest as R
+    from sqlalchemy import or_,text
+    roots={str(r) for u in units for r in u.get('ledger_root_ids',[])}
+    boards={u['special_document']['board_id'] for u in units if u.get('invoice_scope')=='special'}
+    query=db.query(R.id,R.project_id,R.snapshot,R.recipients,R.created_at)
+    # 合并开票的主项目可能属于另一客户，须同时检查快照中的单元和旧版项目引用。
+    conditions=[R.project_id.in_([UUID(r) for r in roots])]
+    if db.get_bind().dialect.name=='postgresql':
+        conditions.append(text("""
+            EXISTS (SELECT 1 FROM json_array_elements(CASE WHEN json_typeof(snapshot->'projects')='array' THEN snapshot->'projects' ELSE '[]'::json END) p
+                WHERE p->'settlement_unit'->>'unit_id'=ANY(:units)
+                   OR COALESCE(NULLIF(p->>'anchor_id',''),NULLIF(p->>'project_id',''),p->>'id')=ANY(:roots)
+                   OR COALESCE(NULLIF(p->>'board_id',''),p->>'statement_board_id')=ANY(:boards))
+            OR EXISTS (SELECT 1 FROM json_array_elements(CASE WHEN json_typeof(snapshot->'submission'->'statement_refs')='array'
+                       THEN snapshot->'submission'->'statement_refs' ELSE '[]'::json END) ref
+                       WHERE ref->>'board_id'=ANY(:boards))
+        """).bindparams(units=[str(u['id']) for u in units],roots=list(roots),boards=list(boards)))
+    else:
+        conditions.append(R.client_id.in_({UUID(str(u['client_id'])) for u in units if u.get('client_id')}))
+        if db.get_bind().dialect.name=='sqlite':
+            from sqlalchemy import func
+            conditions.extend(func.instr(R.snapshot,key)>0 for key in roots|boards|{str(u['id']) for u in units})
+    return query.filter(or_(*conditions)).order_by(R.created_at.desc(),R.id.desc())
+
+
 def attach_request_history(db,module,units):
     if not units:return
     from sqlalchemy import inspect as db_inspect
@@ -233,7 +317,7 @@ def attach_request_history(db,module,units):
         if db_inspect(db.connection()).has_table(InvoiceRequest.__tablename__):
             requests=[{'id':row.id,'project_id':row.project_id,'snapshot':row.snapshot,'recipients':row.recipients,
                        'created_at':business_datetime(row.created_at).isoformat()}
-                      for row in db.query(InvoiceRequest).order_by(InvoiceRequest.created_at.desc(),InvoiceRequest.id.desc())]
+                      for row in request_history_query(db,units)]
     from interpretation_customer_finance import InterpretationCustomerFinance
     if db_inspect(db.connection()).has_table(InterpretationCustomerFinance.__tablename__):
         # 口译的旧需求可挂在项目上，其他类型或跨类需求可挂在客户上。

@@ -14,6 +14,19 @@
     <template v-if="current">
       <header>
         <small>{{current.bank}} · {{current.status}} {{current.uncertain?'· 金额待核实':''}}</small>
+        <el-popover title="流水截图（只读）" :key="current.client_id" trigger="click" placement="bottom" :width="540" :popper-style="{maxWidth:'calc(100vw - 32px)'}" @show="loadSource(current)">
+          <template #reference>
+            <el-button link type="primary">查看流水截图（只读）{{current.source_line?' · 原表第 '+current.source_line+' 行':''}}</el-button>
+          </template>
+          <div v-if="source?.ref===current.client_id">
+            <div v-if="source.error">{{source.error}}</div>
+            <template v-else>
+              <b>{{source.source_line?'原表第 '+source.source_line+' 行':'原表行号待核实'}}</b>
+              <ScreenshotText :text="source.screenshot"/>
+            </template>
+          </div>
+          <span v-else>正在读取截图…</span>
+        </el-popover>
         <div v-if="current.final"><b>{{current.final.actor}} 已填写</b></div>
         <small v-else>沟通后，由最终负责人在自己的核对列表中填写。</small>
       </header>
@@ -37,11 +50,26 @@
 import {ref,reactive,computed,watch,onBeforeUnmount,nextTick} from 'vue'
 import {ElMessage} from 'element-plus'
 import api from '@/api'
+import ScreenshotText from '@/components/common/ScreenshotText.vue'
 import {createUuid as newClientId} from '@/utils/uuid'
 import {subscribe} from '@/utils/realtimeSocket'
 import {formatBusinessDateTime} from '@/utils/dateTime'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 const props=defineProps({room:String,active:Boolean,target:String,seq:Number,noticeId:String})
+const source=ref()
+let sourceRequest=0
+async function loadSource(thread){
+  if(!thread)return
+  const seq=++sourceRequest
+  const ref=thread.client_id
+  source.value=null
+  try{
+    const result=await api.get('/incoming-threads/'+props.room+'/'+ref+'/source',{params:{uid:thread.receipt}})
+    if(seq===sourceRequest)source.value={ref,...result}
+  }catch(e){
+    if(seq===sourceRequest)source.value={ref,error:getLocalizedErrorMessage(e,'读取流水截图失败')}
+  }
+}
 const opened=ref([]),selected=ref(''),highlight=ref(''),log=ref(),tabs=ref()
 const current=computed(()=>opened.value.find(t=>t.id===selected.value))
 const people=ref([]),recipients=reactive({}),drafts=reactive({}),sending=reactive(new Set())

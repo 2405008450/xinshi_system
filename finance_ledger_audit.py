@@ -2,6 +2,20 @@
 from decimal import Decimal
 
 
+def process_row(row):
+    """流程表只需完成情况及定位原订单的字段，不传付款凭证和完整单据快照。"""
+    fields=('id','root_id','order_no','project_name','client_id','client_name','client_short_name',
+            'sub_client_id','sub_client_name','sub_client_short_name','client_manager','client_manager_name',
+            'billing_month','payment_method','settlement_mode','statement_required','statement_status',
+            'quotation_required','billing_tax_mode','unified_billing_tax_mode','language_pair','directions',
+            'source_language_id','target_language_id','language_directions','pricing_mode','price_aggregate',
+            'fixed_pricing_from','adjusted_total','adjusted_total_incl_tax','amount','metric','prices',
+            'word_count_matrix','ledger_word_count_filled','ledger_unit_price_filled','missing_child_orders',
+            'page_split','page_split_own','billed_by_parent')
+    return {**{key:row[key] for key in fields if key in row},
+            'children':[process_row(child) for child in row.get('children',[])]}
+
+
 def filter_rows(rows,*,word_count_state=None,unit_price_state=None,document_type=None,document_requirement=None,document_presence=None):
     from translation_customer_finance import matches_missing_fields
     def matches(node):

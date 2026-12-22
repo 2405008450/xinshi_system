@@ -44,6 +44,7 @@ def test_payer_hints_never_book_automatically(context,monkeypatch):
     assert hints['reason']==m.SIMILAR_NAME and not hints.get('target')
     assert len(hints['similar'])==2 and hints['similar'][0]['percent']==80
     assert m.options_for(db,actor,row,[])==hints
+    assert '同额 1 个' in hints['match_details'][-1]
     assert m.options_for(db,actor,dict(row,match_name=clients[0].client_name),[])[0]['roots']==[str(order.id)]
     row['payer']='不存在的测试机构'
     assert m.resolve(db,actor,row,[],{})['reason']==m.UNKNOWN_NAME
@@ -117,7 +118,8 @@ def test_match():
     o=dict(amount='100.00',date='2026-11-01',created='',key='a',roots=['1'],paid=False)
     assert not m.match(item,[o],[])['reason']
     assert not m.match(item,[dict(o,paid=True)],[]).get('target')
-    assert not m.match(item,[dict(o,date='2026-12-04')],[]).get('target')
+    assert m.match(item,[dict(o,date='2026-12-04')],[]).get('target')
+    assert not m.match(item,[dict(o,date='2026-12-05')],[]).get('target')
     assert m.match(item,[dict(o,paid=True,key='b',roots=['2']),o],[])['target']==o
 
 def test_business(environment,monkeypatch):

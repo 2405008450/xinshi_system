@@ -1,5 +1,5 @@
 from uuid import UUID
-from typing import Annotated
+from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException,Query
 from sqlalchemy.exc import IntegrityError
 from database import get_db
@@ -16,6 +16,32 @@ def project(db, project_id, lock=False):
     row=(query.with_for_update() if lock else query).first()
     if row is None:raise HTTPException(404,'项目不存在')
     return row
+
+
+@router.get('/transfer/projects')
+def transfer_projects(module: Literal['translation', 'interpretation', 'annotation', 'recruitment'],
+                      keyword: str = Query('', max_length=300), offset: int = Query(0, ge=0),
+                      db=Depends(get_db), actor=Depends(require_any_permission(
+                          'projects:read', 'projects:write', 'finance:read', 'finance:write'))):
+    from sqlalchemy import String, cast
+    from models import Client
+    from incoming_payments import project_models
+    from annotation_progress_time import business_datetime
+    from search_matching import keyword_any
+
+    model = project_models()[module]
+    stamp = model.customer_reception_time if module == 'translation' else model.customer_confirmation_time
+    query = db.query(model.id, model.order_no, Client.client_name, model.project_name, stamp).select_from(
+        model).outerjoin(Client, Client.id == model.client_id)
+    if module == 'translation':
+        query = query.filter(model.annotation_migrated_at.is_(None))
+    fields = (Client.client_name, Client.client_short_name, model.order_no, model.project_name, cast(stamp, String))
+    rows = query.filter(keyword_any(fields, keyword)).order_by(
+        stamp.desc().nullslast(), model.id).offset(offset).limit(21).all()
+    return dict(has_more=len(rows) > 20, items=[
+        dict(module=module, project_id=str(key), order_no=number, client_name=client or '',
+             project_name=name or '', received_at=business_datetime(at).isoformat() if at else None)
+        for key, number, client, name, at in rows[:20]])
 
 
 @router.get('/{project_id}')

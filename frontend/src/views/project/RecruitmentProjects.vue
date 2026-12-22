@@ -34,7 +34,9 @@
       <el-table-column v-if="deleteMode" type="selection" width="48" fixed="left" />
       <el-table-column label="序号" :width="PROJECT_LIST_COLUMN_WIDTHS.indexExpandable" align="center">
         <template #default="{ row }">
-          <span v-if="row.dispatchMonth" class="dispatch-month">{{ row.dispatchMonth }}</span>
+          <span v-if="row.dispatchMonth" class="dispatch-month" :title="row.dispatchMonth + ' 子订单'">
+            <span class="dispatch-branch" aria-hidden="true"></span>{{ row.dispatchMonth }}
+          </span>
           <div v-else class="index-cell">
             <span>{{ projectNumbers.get(row.id) }}</span>
             <TableExpandButton v-if="row.subOrders?.length" :expanded="expandedOrders.has(row.id)"
@@ -51,6 +53,8 @@
         </template>
         <template #default="{ row }">
           <div v-if="column.key === 'orderNo'" class="order-cell">
+            <span v-if="row.dispatchMonth" class="dispatch-tag child-tag">子单</span>
+            <span v-else-if="row.subOrders?.length" class="dispatch-tag parent-tag">母单</span>
             <BusinessDetailPopover
               :row="row"
               title="招聘项目详情"
@@ -563,7 +567,7 @@ const candidateStageLabel = (value) => candidateStageOptions.find((item) => item
 
 // 顺序严格对应业务字段清单；序号、操作是结构列，不参与字段设置。
 const tableColumns = [
-  {key:'orderNo',label:'订单号',width:PROJECT_LIST_COLUMN_WIDTHS.orderNo + 36,tooltip:false,clickHint:'点击订单号查看项目详情'},
+  {key:'orderNo',label:'订单号',width:PROJECT_LIST_COLUMN_WIDTHS.orderNo + 84,tooltip:false,clickHint:'点击订单号查看项目详情'},
   {key:'projectSubtype',label:'项目子类型',width:130},
   {key:'projectName',label:'项目名称',minWidth:PROJECT_LIST_COLUMN_WIDTHS.projectName,tooltip:false,clickHint:'点击项目名称查看项目进度'},
   {key:'jobDescription',label:'职位描述',minWidth:PROJECT_LIST_COLUMN_WIDTHS.longText,tooltip:false,clickHint:'点击职位描述查看完整内容'},
@@ -699,7 +703,10 @@ const saveDetailTextField = async (row, field, value) => {
   return updated
 }
 const loadReferenceData=async()=>{const results=await Promise.allSettled([getUsers({skip:0,limit:500}),getClients({skip:0,limit:500}),getRecruitmentResumeSources(),Promise.resolve([]),getProjectLanguages()]);users.value=results[0].status==='fulfilled'?(results[0].value||[]):[];clients.value=results[1].status==='fulfilled'?(results[1].value||[]):[];resumeSources.value=results[2].status==='fulfilled'?(results[2].value||[]):[];talentOptions.value=results[3].status==='fulfilled'?(results[3].value||[]):[];languages.value=results[4].status==='fulfilled'?(results[4].value||[]):[]}
-const projectRowClass=({row})=>String(row.id)===highlightedProjectId.value?'workbench-target-row':row.dispatchMonth?'dispatch-child-row':''
+const projectRowClass = ({row}) => [
+  row.dispatchMonth ? 'dispatch-child-row' : row.subOrders?.length ? 'dispatch-parent-row' : '',
+  String(row.id) === highlightedProjectId.value ? 'workbench-target-row' : '',
+].filter(Boolean).join(' ')
 const focusRouteProject=async(editorReady=Promise.resolve())=>{const projectId=String(route.query.projectId||'');if(!projectId)return;try{const detail=await getRecruitmentProject(projectId);highlightedProjectId.value=projectId;searchForm.keyword=detail.orderNo||'';pagination.page=1;const listPromise=fetchData();if(route.query.openEditor==='1'){await editorReady;await openEdit(detail,true);const query={...route.query};delete query.openEditor;await router.replace({query})}await Promise.all([listPromise,editorReady])}catch(error){ElMessage.error(error?.detail||'定位招聘项目失败')}}
 const handleTextSearch = (value) => { clearTimeout(searchTimer); if(!value)return handleSearch(); searchTimer=setTimeout(handleSearch,400) }
 const handleSearch = () => { exitDeleteMode(); clearTimeout(searchTimer); pagination.page=1; fetchData() }
@@ -725,8 +732,7 @@ async function openFinance() {
   financeLoading.value = true
   try {
     if (id) {
-      const row = await projectApi.get(`/business-finance/recruitment/project/${id}`)
-      if (editorVisible.value && form.id === id) financeRow.value = { ...row, project_subtype: form.projectSubtype }
+      financeRow.value = { id }
       return
     }
     const reuse = form.financeDraft?.scope === scope
@@ -970,9 +976,19 @@ watch(editorVisible,visible=>{if(visible)chatAudience.value=[]})
 
 <style scoped>
 .index-cell {display:inline-flex;align-items:center;justify-content:center;gap:4px;white-space:nowrap}
-.dispatch-month {font-size:12px;white-space:nowrap;color:var(--el-text-color-secondary)}
-.recruitment-list-table :deep(.dispatch-child-row) {--el-table-tr-bg-color:var(--el-fill-color-lighter)}
-.recruitment-list-table :deep(.dispatch-child-row .order-cell) {padding-left:10px;border-left:2px solid var(--el-color-primary-light-5)}
+.dispatch-month {display:inline-flex;align-items:center;gap:4px;white-space:nowrap;font-size:12px;font-variant-numeric:tabular-nums;color:#326657}
+.dispatch-branch {width:8px;height:9px;border:solid #76a899;border-width:0 0 1.5px 1.5px;border-radius:0 0 0 3px;transform:translateY(-2px)}
+.dispatch-tag {display:inline-flex;align-items:center;flex:none;margin-right:4px;padding:0 5px;border-radius:4px;font-size:12px;font-weight:600;line-height:20px}
+.parent-tag {background:#d6e5f8;color:#254e80}
+.child-tag {background:#d5eee4;color:#225d4d}
+.recruitment-list-table :deep(tr.dispatch-parent-row:not(.workbench-target-row) > td.el-table__cell) {background-color:#edf4fd}
+.recruitment-list-table :deep(tr.dispatch-parent-row .order-no-link) {font-weight:600;color:#254e80}
+.recruitment-list-table :deep(tr.dispatch-child-row:not(.workbench-target-row) > td.el-table__cell) {background-color:#f0f8f5;padding-block:4px;border-bottom-color:#dcebe5}
+.recruitment-list-table :deep(tr.dispatch-child-row > td:first-child) {box-shadow:inset 3px 0 #6ba893}
+.recruitment-list-table :deep(tr.dispatch-child-row .order-cell) {padding-left:12px}
+.recruitment-list-table :deep(tr.dispatch-child-row .order-no-link) {color:#235f51;font-size:13px}
+.recruitment-list-table :deep(tr.dispatch-child-row:hover > td.el-table__cell) {background-color:#e2f2eb}
+.recruitment-list-table :deep(tr.dispatch-parent-row:hover > td.el-table__cell) {background-color:#dfeafa}
 :deep(.workbench-target-row > td.el-table__cell) { background: var(--el-color-primary-light-9) !important; }
 .client-autocomplete-field{width:100%}.client-autocomplete-hint{margin-top:4px;color:var(--el-text-color-secondary);font-size:12px;line-height:1.4}.client-suggestion{display:flex;flex-direction:column;min-width:0;padding:4px 0;line-height:1.45}.client-suggestion__meta{overflow:hidden;color:var(--el-text-color-secondary);font-size:12px;text-overflow:ellipsis;white-space:nowrap}
 :global(.recruitment-advanced-filter-popover){max-width:calc(100vw - 32px)!important;max-height:calc(100vh - 32px);overflow:hidden}:global(.recruitment-advanced-filter-popover .advanced-content){max-height:calc(100vh - 64px);overflow-y:auto}

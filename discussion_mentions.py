@@ -64,22 +64,26 @@ def create(db,user,message,payload,people,members):
     notifications=create_notifications_for_users(db,[person.id for person in people],title='讨论提及提醒',content=f'{message.sender_name} 在讨论中 @了你，点击查看消息',notification_type='discussion_chat_mention',related_project_type='discussion',related_entity_id=message.room_id,commit=False,created_at=now().replace(tzinfo=None),batch=True)
     by_user={notice.recipient_user_id:notice for notice in notifications}
     new_members = sorted({person.id for person in people} - members)
-    if new_members:
-        from sqlalchemy.dialects.postgresql import insert as pg_insert
-        from sqlalchemy.dialects.sqlite import insert as sqlite_insert
-        insert_member = pg_insert if db.get_bind().dialect.name == 'postgresql' else sqlite_insert
-        rows = [dict(room_id=message.room_id, user_id=uid, last_read_id=max(0, message.id - 1),
-                     pinned=False, starred=False) for uid in new_members]
-        db.execute(insert_member(Member).values(rows).on_conflict_do_nothing())
-        from chat_metadata_cache import invalidate, invalidate_after_transaction
-        # 普通通知会在提交前读取成员，避免把尚未提交的入群资格写入进程缓存。
-        invalidate_after_transaction(db, 'members', ('discussion', str(message.room_id)))
-        invalidate('room_specs', db=db)
-        invalidate('discussion_eligible', db=db)
+    join_members(db,message.room_id,new_members,max(0,message.id-1))
     for person in people:
         notice=by_user.get(person.id)
         db.add(Mention(message_id=message.id,user_id=person.id,user_name=person.full_name or person.username,is_all=bool(getattr(payload,'mention_all',False) and person.id in members),notification_id=notice.id if notice else None))
     return notifications
+
+
+def join_members(db,room_id,new_members,last_read_id):
+    if new_members:
+        from sqlalchemy.dialects.postgresql import insert as pg_insert
+        from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+        insert_member = pg_insert if db.get_bind().dialect.name == 'postgresql' else sqlite_insert
+        rows = [dict(room_id=room_id, user_id=uid, last_read_id=last_read_id,
+                     pinned=False, starred=False) for uid in new_members]
+        db.execute(insert_member(Member).values(rows).on_conflict_do_nothing())
+        from chat_metadata_cache import invalidate, invalidate_after_transaction
+        # 普通通知会在提交前读取成员，避免把尚未提交的入群资格写入进程缓存。
+        invalidate_after_transaction(db, 'members', ('discussion', str(room_id)))
+        invalidate('room_specs', db=db)
+        invalidate('discussion_eligible', db=db)
 
 
 def serialize(db,message_id):

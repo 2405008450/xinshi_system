@@ -27,12 +27,16 @@ class CustomerGroupMove(BaseModel):
     settlement_scope:documents.StatementScope|None=None
 
 
-def project_query(db,month,manager_scope=None):
+def project_query(db,month,manager_scope=None,*,group_summary=False):
+    details = (selectinload(TranslationProject.sub_orders).load_only(
+        TranslationSubOrder.id, TranslationSubOrder.sub_order_no),) if group_summary else (
+        selectinload(TranslationProject.customer_charge_items),
+        selectinload(TranslationProject.sub_orders).selectinload(TranslationSubOrder.customer_charge_items),
+    )
     query=db.query(TranslationProject).options(
         joinedload(TranslationProject.client),
         joinedload(TranslationProject.sub_client).joinedload(SubClient.parent_client),
-        selectinload(TranslationProject.customer_charge_items),
-        selectinload(TranslationProject.sub_orders).selectinload(TranslationSubOrder.customer_charge_items),
+        *details,
     ).outerjoin(Client,Client.id==TranslationProject.client_id).outerjoin(SubClient,SubClient.id==TranslationProject.sub_client_id).filter(TranslationProject.annotation_migrated_at.is_(None))
     return crud._apply_translation_project_filters(query,field_filters={**({'finance_billing_month':{'value':month}} if month else {}),**(manager_scope or {})})
 
@@ -96,7 +100,7 @@ def customers(db,month,required,keyword,skip,limit,manager_scope=None,progress=N
     from translation_customer_finance import effective_statement_requirements
     special_view=settlement_scope=='special'
     waiting=pending_clients(db,month,manager_scope,settlement_scope,keyword=keyword) if not special_view or required else {}
-    project_scope_query=project_query(db,month,manager_scope)
+    project_scope_query=project_query(db,month,manager_scope,group_summary=True)
     if keyword and keyword.strip():
         # 先确定匹配的母客户，再保留这些客户的完整项目范围；不能按命中的单个子客户截断计数。
         customer=func.coalesce(TranslationProject.client_id,SubClient.parent_client_id)

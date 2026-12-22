@@ -5,7 +5,7 @@ import {paymentConfirmationForm,paymentConfirmationPayload,clearPaymentSelection
 
 test('四类项目往返保存计划时保持未付款，清除实收不清计划，清除计划不修改实收',()=>{
   const plan={mode:'installments',total:'80.00',currency:'CNY',items:[
-    {stage:'deposit',amount:'10.00'},{stage:'mid',amount:'20.00'},{stage:'final',amount:'50.00'},
+    {stage:'deposit',amount:'10.00',timing:{date:'2026-12-20'}},{stage:'mid',amount:'20.00',timing:{start:'2026-12-21',end:'2026-12-23'}},{stage:'final',amount:'50.00',timing:'pending'},
   ]}
   for(const value of [{paymentPlan:plan,paymentPlanVersion:'v1'},{payment_plan:plan,payment_plan_version:'v1'}]){
     const form=businessPaymentForm({confirmation:value})

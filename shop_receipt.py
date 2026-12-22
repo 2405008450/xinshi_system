@@ -1,5 +1,6 @@
 """店铺公司微信收款详情。以支付金额和交易时间识别一笔收款。"""
 from hashlib import sha256
+from decimal import Decimal, InvalidOperation
 import re
 
 from icbc_receipt import _lines, _right, _time
@@ -19,6 +20,19 @@ def _serial(lines):
     # 打码后 OCR 可能只读到一小段数字。有间隔或遮挡时不能拼成交易单号，也不用商户单号替代。
     text = _single(_right(lines, ('微信支付交易单号', '交易单号'))).removesuffix('复制').strip()
     return text if re.fullmatch(r'[0-9]{20,32}', text) else ''
+
+
+def payment_difference(payment, actual):
+    """缺少实付栏时沿用单金额规则。无法解析的值不能通过容差校验。"""
+    if actual is None:
+        return Decimal(0)
+    try:
+        paid, received = Decimal(str(payment)), Decimal(str(actual))
+        if paid.is_finite() and received.is_finite() and min(paid, received)>0:
+            return abs(paid-received)
+    except InvalidOperation:
+        pass
+    return Decimal('Infinity')
 
 
 def parse_shop(table):
@@ -61,12 +75,14 @@ def parse_shop(table):
         issue = '支付金额下一行未识别到有效人民币收入'
     elif actuals and not actual:
         issue = '用户实付金额未识别为有效人民币收入'
-    elif actuals and payment != actual:
+    elif payment_difference(payment,actual) >= 1:
         issue = '支付金额与用户实付金额不一致'
     elif not at:
         issue = ('交易时间未通过校验，请对照原图核实日期和时分秒'
                  if _single(times) or row.get('ocr_time_text') else '未识别到交易时间，请对照原图补充')
     else:
+        if difference := payment_difference(payment,actual):
+            row['shop_difference'] = format(difference,'.2f')
         row.update(amount=payment, fingerprint=sha256(f'{payer}|{at}|{payment}'.encode()).hexdigest())
         yield row
         return

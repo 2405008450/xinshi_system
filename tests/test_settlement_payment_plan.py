@@ -33,3 +33,26 @@ def test_payment_plan_json_is_decimal_and_stable():
 def test_payment_plan_rejects_invalid_amounts_and_stages(invalid):
     with pytest.raises(ValidationError):
         plan_dict(invalid)
+
+
+@pytest.mark.parametrize('timing',[None,{},'unknown',{'date':'2026-02-30'},{'time':'14:00'},
+                                 {'start':'2026-12-12'},{'start':'2026-12-12','end':'2026-12-11'},
+                                 {'date':'2026-12-01','start':'2026-12-01','end':'2026-12-02'}])
+def test_invalid_plan_timing(timing):
+    value=plan(('full',6000),mode='once')
+    value['items'][0]['timing']=timing
+    with pytest.raises(ValidationError):
+        plan_dict(value)
+
+
+def test_legacy_schedule_is_readable_but_new_schedule_requires_explicit_choice():
+    from fastapi import HTTPException
+    from payment_plan_storage import requested_plan
+    from translation_payment_confirmation import PaymentConfirmationWrite
+    old=plan(('full','6000.00'),mode='once',total='6000.00')
+    request=PaymentConfirmationWrite(payment_plan=old)
+    assert requested_plan(request,{'payment_plan':old})==old
+    assert plan_dict(old)['items'][0]['timing']=='pending'
+    with pytest.raises(HTTPException) as exc:
+        requested_plan(request,{})
+    assert exc.value.status_code==422

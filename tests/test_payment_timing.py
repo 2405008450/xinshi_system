@@ -75,3 +75,67 @@ def test_business_payment_registration_keeps_transfer(option):
     saved = snapshot if option == 'full' else snapshot['payment_details'][0]
     assert saved['payment_timing']['transfer']['name'] == '同事'
     assert saved['payment_timing']['end'] == timing['end']
+
+
+def test_transfer_project_lookup_and_receipt(environment):
+    from datetime import datetime
+    from routers.translation_payments import transfer_projects
+    from icbc_payment_plans import _entries
+    db, (actor, _, _) = environment
+    order = project(db, actor)
+    order.customer_reception_time = datetime(2026, 12, 1, 10, 20)
+    db.commit()
+    result = transfer_projects('translation', '12-01 付款 TP', 0, db, actor)
+    snapshot, = result['items']
+    assert snapshot['received_at'] == '2026-12-01T10:20:00+08:00'
+    assert snapshot['project_id'] == str(order.id)
+    via = dict(date='2026-12-02', method='测试工作微信', channel='微信支付')
+    timing = dict(date='2026-12-03', transfer=via)
+    with pytest.raises(ValidationError):
+        ProjectPayment(payment_timing=timing, payment_method='LULU微信')
+    via.update(project=snapshot, operator_name='测试', payer_account='测试公司微信')
+    payment = dict(payment_method='LULU微信', actual_amount='30', payment_timing=timing)
+    write(order.id, PaymentWrite(version=read(db, order)['version'], payments=[payment]), db, actor)
+    saved = read(db, order)
+    transfer = saved['payments'][0]['payment_timing']['transfer']
+    assert transfer['project'] == snapshot and transfer['method'] == via['method']
+    entry, = _entries({}, 'test', saved)
+    assert entry['transfer_operator'] == '测试' and entry['transfer_order'] == order.order_no
+    assert transfer['payer_account'] == '测试公司微信'
+    assert entry['method'] == 'LULU微信' and entry['start_date'] == '2026-12-03'
+
+
+@pytest.mark.parametrize('module', ['translation', 'interpretation', 'annotation', 'recruitment'])
+def test_transfer_search_modules(environment, module):
+    from routers.translation_payments import transfer_projects
+    db, (actor, _, _) = environment
+    assert transfer_projects(module, '不存在的项目', 0, db, actor) == dict(items=[], has_more=False)
+
+
+@pytest.mark.parametrize('full', [True, False])
+def test_manager_proof_is_separate_and_retained(environment, full):
+    from uuid import UUID
+    from tests.test_editor_screenshots import png
+    from editor_screenshot_service import save_image, signed_reference
+    from editor_screenshot_models import EditorScreenshot
+    db, (actor, _, _) = environment
+    order = project(db, actor)
+    image_id = UUID(save_image(db, actor.id, png(), 'image/png', 'chat')['id'])
+    proof = '经理转款 ' + signed_reference(image_id)
+    via = dict(date='2026-12-02', method='测试工作微信', channel='微信支付', proofs=proof,
+               project=dict(module='translation', project_id=order.id, order_no=order.order_no,
+                            client_name='测试客户', project_name=order.project_name))
+    fields = dict(payment_timing=dict(date='2026-12-03', transfer=via), proofs='客户凭证', receipt_proofs='公司凭证')
+    data = dict(payments=[], version=read(db, order)['version'])
+    if full:
+        data['confirmation'] = dict(**fields, is_paid=True, payment_option='full', payment_account='LULU微信',
+                                    full_payment_amount='100', mismatch_reason='测试')
+    else:
+        data['payments'] = [dict(**fields, payment_method='LULU微信', actual_amount='100')]
+    write(order.id, PaymentWrite(**data), db, actor)
+    db.expire_all()
+    saved = read(db, order)
+    row = saved['confirmation'] if full else saved['payments'][0]
+    assert row['payment_timing']['transfer']['proofs'] == proof
+    assert (row['proofs'], row['receipt_proofs']) == ('客户凭证', '公司凭证')
+    assert db.get(EditorScreenshot, image_id).expires_at is None

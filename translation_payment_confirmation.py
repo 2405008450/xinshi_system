@@ -8,44 +8,41 @@ from sqlalchemy import Boolean,Column,DateTime,ForeignKey,Integer,JSON,Text,Uuid
 from fastapi import HTTPException
 from models import Base,TranslationProject
 from annotation_progress_time import business_now,business_datetime
-from settlement_payment_plan import PaymentPlan
+from settlement_payment_plan import PaymentPeriod, PaymentPlan
 from payment_plan_storage import check_total, only_plan, requested_plan, translation_scope, translation_totals
 
 
-class PaymentPeriod(BaseModel):
+class TransferProject(BaseModel):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
-    date: str | None = None
-    time: str | None = None
-    start: str | None = None
-    end: str | None = None
-
-    @model_validator(mode='after')
-    def validate_dates(self):
-        from datetime import date, time
-        try:
-            if self.date and not self.start and not self.end:
-                self.date = date.fromisoformat(self.date).isoformat()
-                if self.time:
-                    clock = time.fromisoformat(self.time)
-                    if clock.tzinfo is not None:
-                        raise ValueError()
-                    self.time = clock.isoformat()
-            elif self.start and self.end and not self.date and not self.time:
-                self.start = date.fromisoformat(self.start).isoformat()
-                self.end = date.fromisoformat(self.end).isoformat()
-                if self.start > self.end:
-                    raise ValueError()
-            else:
-                raise ValueError()
-        except ValueError:
-            raise ValueError('请选择付款日期或完整的付款区间，结束日期不能早于开始日期') from None
-        return self
+    module: Literal['translation', 'interpretation', 'annotation', 'recruitment']
+    project_id: UUID
+    order_no: str = Field(min_length=1, max_length=50)
+    client_name: str = Field(max_length=255)
+    project_name: str = Field(max_length=500)
+    received_at: str | None = Field(default=None, max_length=40)
 
 
 class TransferPayment(PaymentPeriod):
+    # 内层始终记录客户支付，外层仍为公司到账时间及账户。
+    proofs: str = Field(default='', max_length=20000)
+    payer_account: str = Field(default='', max_length=255)
+    operator_name: str = Field(default='', max_length=255)
+    channel: str | None = Field(default=None, min_length=1, max_length=50)
+    project: TransferProject | None = None
     method: str = Field(min_length=1, max_length=50)
-    recipient: UUID
-    name: str = Field(min_length=1, max_length=200)
+    recipient: UUID | None = None
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+
+    @model_validator(mode='after')
+    def validate_transfer(self):
+        from editor_screenshot_service import references
+        if len(references(self.proofs)) > 9:
+            raise ValueError('客户经理支付截图最多9张')
+        if self.channel is None and self.project is None and self.recipient and self.name:
+            return self  # 兼容原人员中转记录
+        if not self.channel or not self.project or self.recipient or self.name:
+            raise ValueError('请填写客户负责人付款方式并选择关联项目')
+        return self
 
 
 class PaymentTiming(PaymentPeriod):
@@ -410,7 +407,9 @@ def save(db,project_id,payload,actor_id,cleared_payments=None,detail_proofs=None
     issue_settlement_numbers(db,project_id,only_full=not bool(cleared_payments))
     from editor_screenshot_service import references,valid_references,ready as screenshots_ready,api_time,now,promote_business_references
     from editor_screenshot_models import EditorScreenshot
-    proof_text='\n'.join([payload.proofs,payload.receipt_proofs,*next_proofs.values(),*next_receipts.values()])
+    manager_proofs = [((timing or {}).get('transfer') or {}).get('proofs', '')
+                      for timing in (values['payment_timing'], *detail_timing.values())]
+    proof_text='\n'.join([payload.proofs,payload.receipt_proofs,*next_proofs.values(),*next_receipts.values(),*manager_proofs])
     ids=references(proof_text)
     if ids:
         if ids!=valid_references(proof_text):raise HTTPException(422,'支付截图引用无效，请重新上传')

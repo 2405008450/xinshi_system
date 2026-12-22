@@ -709,6 +709,11 @@ def save_invoice(module:Module,uid:UUID,data:InvoiceWrite,db=Depends(get_db),use
 
 @router.get('/{module}/ledger')
 def ledger(module:Literal['interpretation','annotation','recruitment'],client_id:UUID|None=None,only_mine:bool=True,client_manager:str='',excluded_customers:str='',manager_basis:Literal['customer','project','either']='customer',manager_ids:list[UUID]|None=Query(None),db=Depends(get_db),user=Depends(source.access)):
+    query,Model=ledger_projects(db,user,module,client_id,only_mine,client_manager,excluded_customers,manager_basis,manager_ids)
+    return ledger_result(db,module,query.order_by(Model.order_no).all())
+
+
+def ledger_projects(db,user,module,client_id,only_mine,client_manager,excluded_customers,manager_basis,manager_ids):
     import interpretation_customer_finance as oral
     from interpretation_models import InterpretationProject
     from sqlalchemy.orm import joinedload,selectinload
@@ -721,7 +726,11 @@ def ledger(module:Literal['interpretation','annotation','recruitment'],client_id
     if client_id:query=query.filter(func.coalesce(Model.client_id,SubClient.parent_client_id)==client_id)
     from client_primary_managers import financial_query
     query=financial_query(db,query,Model,user,only_mine=only_mine,client_manager=client_manager,manager_ids=manager_ids if isinstance(manager_ids,list) else None,manager_basis=manager_basis,excluded_customers=excluded_customers)
-    projects=query.order_by(Model.order_no).all()
+    return query,Model
+
+
+def ledger_result(db,module,projects):
+    import interpretation_customer_finance as oral
     if module=='interpretation':
         from interpretation_settlement_settings import preload_settings,preload_groups
         from business_reference_prices import client_id as project_client
@@ -744,6 +753,16 @@ def ledger(module:Literal['interpretation','annotation','recruitment'],client_id
     from invoice_settlement_units import present
     present(db,module,audit_units)
     return {'items':result,'units':units,'covered_project_ids':covered,'audit_units':audit_units}
+
+@router.get('/ledger/customers/page')
+def ledger_page(module:Literal['all','translation','interpretation','annotation','recruitment']='all',
+                skip:int=Query(0,ge=0),limit:int=Query(20,ge=1,le=100),
+                only_mine:bool=True,client_manager:str='',excluded_customers:str='',
+                manager_basis:Literal['customer','project','either']='customer',manager_ids:list[UUID]|None=Query(None),
+                db=Depends(get_db),user=Depends(source.access)):
+    from finance_ledger_batches import customer_batch
+    return customer_batch(db,user,module,skip,limit,only_mine,client_manager,excluded_customers,manager_basis,manager_ids)
+
 
 from business_document_workspace import router as document_workspace_router
 router.include_router(document_workspace_router)

@@ -23,13 +23,15 @@ from tests.test_translation_direction_children import case
 
 
 def once(total):
-    return dict(mode='once',currency='CNY',total=str(total),items=[dict(stage='full',amount=str(total))])
+    return dict(mode='once',currency='CNY',total=str(total),items=[dict(stage='full',amount=str(total),timing={'date':'2026-12-22'})])
 
 
 def split():
     return dict(mode='installments',currency='CNY',total='100.00',items=[
-        dict(stage=stage,amount=amount) for stage,amount in
-        [('deposit','20.00'),('mid','20.00'),('mid','30.00'),('final','30.00')]])
+        dict(stage='deposit',amount='20.00',timing={'date':'2026-12-20'}),
+        dict(stage='mid',amount='20.00',timing={'date':'2026-12-21','time':'12:30:00'}),
+        dict(stage='mid',amount='30.00',timing={'start':'2026-12-22','end':'2026-12-25'}),
+        dict(stage='final',amount='30.00',timing='pending')])
 
 
 def test_translation_unpaid_plan_clear_actual_and_explicit_clear(context):
@@ -112,7 +114,7 @@ def test_translation_monthly_plan_must_cover_all_projects(context):
         confirmation.save(db,second.id,confirmation.PaymentConfirmationWrite(
             payment_plan=None,payment_plan_version=prior['payment_plan_version']),actor.id)
     changed=dict(mode='installments',currency='CNY',total='1000.00',items=[
-        dict(stage='deposit',amount='300.00'),dict(stage='final',amount='700.00')])
+        dict(stage='deposit',amount='300.00',timing='pending'),dict(stage='final',amount='700.00',timing='pending')])
     confirmation.save(db,second.id,confirmation.PaymentConfirmationWrite(
         payment_plan=changed,payment_plan_version=shared['payment_plan_version']),actor.id)
     db.commit()
