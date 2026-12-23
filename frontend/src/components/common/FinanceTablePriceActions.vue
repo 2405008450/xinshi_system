@@ -26,7 +26,7 @@
 
 <script setup>
 import {formatFinanceUnitPrice} from '@/utils/financeAmountDisplay'
-import {computed,ref} from 'vue'
+import {computed,nextTick,ref} from 'vue'
 import {ElMessage} from 'element-plus'
 import {getCustomerFinanceProject,saveCustomerFinanceProject} from '@/api/translationCustomerFinance'
 import {referenceDraft,ratePayload} from '@/utils/customerTranslationRates'
@@ -66,9 +66,24 @@ async function persist(current,prices,clientOnly){
   visible.value=false
   ElMessage.success(`已将${clientRates}同步至${order}`)
 }
-async function adopt(clientOnly){
+defineExpose({adopt})
+async function adopt(clientOnly,target,indexHint){
   if(busy.value)return;busy.value=true;error.value=''
-  try{await readCurrent();visible.value=false;const choice=await pickerRef.value.confirm({clientOnly});if(!choice)return;const current=await readCurrent();const prices=expectedOrderPrices(current.node.prices,current.node.languagePair,current.node.wordCountMatrix).map(price=>({...price}));const index=replaceMatchedReference(prices,choice.price,current.node.wordCountMatrix);prices[index]={...referenceDraft(choice.price),id:prices[index].id,metric:prices[index].metric};await persist(current,prices,clientOnly)}
+  try{
+    const initial=await readCurrent()
+    visible.value=false
+    await nextTick()
+    const choice=await pickerRef.value.confirm({clientOnly,prices:target?[target]:undefined})
+    if(!choice)return
+    const current=await readCurrent()
+    if(initial.data.version!==current.data.version)throw new Error('订单已变化，请重新比较后选择')
+    const prices=expectedOrderPrices(current.node.prices,current.node.languagePair,current.node.wordCountMatrix).map(price=>({...price}))
+    const index=target?.id?prices.findIndex(price=>price.id===target.id):indexHint??replaceMatchedReference(prices,choice.price,current.node.wordCountMatrix)
+    if(!prices[index])throw new Error('单价已变化，请刷新后重新选择')
+    replaceMatchedReference([prices[index]],choice.price,current.node.wordCountMatrix)
+    prices[index]={...referenceDraft(choice.price),id:prices[index].id,metric:prices[index].metric}
+    await persist(current,prices,clientOnly)
+  }
   catch(e){error.value=getLocalizedErrorMessage(e,e.message||'采用参考价失败');visible.value=true}
   finally{busy.value=false}
 }

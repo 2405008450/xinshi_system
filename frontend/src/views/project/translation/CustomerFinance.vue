@@ -70,7 +70,7 @@
       <CollapsibleHint><p class="finance-help">点击“确定”应用筛选，取消或关闭保留原条件。</p></CollapsibleHint>
       <template #footer><el-button @click="cancelManagerPicker">取消</el-button><el-button type="primary" :disabled="!managerDraftValid" @click="applyManager">确定</el-button></template>
     </DraggableFormDialog>
-    <p v-if="!statementClientView" class="finance-help">按语种方向维护多条单价，默认优先采用客户统计的数量和单位，客户未填时采用我司统计；也可手动选择我司统计，两者均未填时提示补录。单价保存后自动同步对应客户或子客户资料及匹配订单，以最近一次保存为准；工作量时父级汇总下级金额，各币种单独小计；固定收费直接采用登记的一口价。</p>
+    <p v-if="!statementClientView" class="finance-help">默认优先采用客户统计，客户未填时采用我司统计。单价保存后自动更新客户管理中对应的参考价。同步其他订单需另选范围并确认。清空单价不触发订单同步。工作量计价时父级汇总下级金额，固定收费采用登记的一口价。</p>
     <el-alert v-if="error" :title="error" type="error" :closable="false">
       <el-button link type="primary" :disabled="loading" @click="load()">重试</el-button>
     </el-alert>
@@ -428,7 +428,17 @@
                 </div>
               </el-form-item>
             </template>
-            <el-form-item label="客户参考价" class="finance-reference-item"><div class="finance-reference-content"><el-button :disabled="!editor.clientId" :type="row?.referenceId?'success':undefined" :plain="!!row?.referenceId" @click="adoptReference(row)">{{hasCustomerRateConflict(row,referencePrices,editor.wordCountMatrix)?'比较并选择参考价':editor.subClientId?'选择子客户参考价':row?.referenceId?'重新选择客户参考价':'选择客户参考价'}}</el-button><el-button v-if="editor.subClientId" @click="adoptReference(row, true)">选择客户参考价</el-button><small v-if="editor.subClientId">默认采用子客户匹配单价。</small><el-button v-if="row?.referenceId" link @click="stopUsingReference(row)">改用人工单价</el-button><span v-if="hasCustomerRateConflict(row,referencePrices,editor.wordCountMatrix)" class="finance-reference-conflict">当前保留项目单价。可比较后选择采用客户参考价。</span></div></el-form-item></template><template #price-actions="{row}">
+            <el-form-item label="客户参考价" class="finance-reference-item">
+              <div class="finance-reference-content">
+                <CustomerRateStatus v-for="candidate in row?[row]:expectedOrderPrices([],editor.languagePair)" :key="candidate.languagePair"
+                  :price="candidate" :matrix="editor.wordCountMatrix" :references="referencePrices"
+                  :disabled="!editor.clientId||saving" @choose="adoptReference(candidate,$event)" />
+                <el-button :disabled="!editor.clientId" :type="row?.referenceId?'success':undefined" :plain="!!row?.referenceId" @click="adoptReference(row)">{{hasCustomerRateConflict(row,referencePrices,editor.wordCountMatrix)?'比较并选择参考价':editor.subClientId?'选择子客户参考价':row?.referenceId?'重新选择客户参考价':'选择客户参考价'}}</el-button>
+                <el-button v-if="editor.subClientId" @click="adoptReference(row, true)">选择客户参考价</el-button>
+                <small v-if="editor.subClientId">默认采用子客户匹配单价。</small>
+                <el-button v-if="row?.referenceId" link @click="stopUsingReference(row)">改用人工单价</el-button>
+              </div>
+            </el-form-item></template><template #price-actions="{row}">
           <div v-if="editor.pricingMode!=='fixed' && !certificateQuote(editor,row)" class="finance-sync-actions">
             <el-form-item label="同步单价">
               <div class="finance-order-sync-controls">
@@ -625,6 +635,7 @@
     <CustomerReferencePriceDialog v-if="editorVisible" ref="referencePickerRef" :client-id="editor.clientId" :sub-client-id="editor.subClientId" :client-name="editor.clientShortName" :prices="editor.prices" :matrix="editor.wordCountMatrix" :language-pair="editor.languagePair" :refresh-project="rebaseEditorAfterLibrary" />
     <SubOrderStructureDialog v-model="structureVisible" :project-id="structureProjectId" :selected-order-no="structureOrderNo" />
     <DraggableFormDialog v-model="historyVisible" append-to-body class="customer-finance-dialog" width="min(1000px, calc(100vw - 32px))" top="5vh" :title="`财务修改记录 · ${historyOrder?.orderNo||''}`"><TranslationFinanceHistory :client-id="historyOrder?.clientId||clientId" v-if="historyVisible&&historyOrder" :project-id="historyOrder.rootId" :order-id="historyOrder.id" /><template #footer><el-button @click="historyVisible=false">关闭</el-button></template></DraggableFormDialog>
+    <SavedPriceSync ref="savedPriceSync" @synced="onSameMonthSynced" />
   </el-card>
 </template>
 
@@ -727,6 +738,7 @@ import { customerFinanceSort, getCustomerTranslationRates, getCustomerFinancePro
 import { getProjectStatusLabel, getProjectStatusOptions } from '@/utils/projectStatus'
 import { hasPermission } from '@/utils/permission'
 import { getLocalizedErrorMessage } from '@/utils/errorMessages'
+import { financeSaveError } from '@/utils/financeSaveError'
 import { useTableColumns } from '@/composables/useTableColumns'
 import OrderedTableColumns from '@/components/common/OrderedTableColumns.vue'
 import ListFilterSelect from '@/components/common/ListFilterSelect.vue'
@@ -750,9 +762,11 @@ import CustomerAggregatePrices from '@/components/common/CustomerAggregatePrices
 import CustomerStatementRequiredToggle from '@/components/common/CustomerStatementRequiredToggle.vue'
 import ProjectStatementStatus from '@/components/common/ProjectStatementStatus.vue'
 import CustomerReferencePriceDialog from '@/components/common/CustomerReferencePriceDialog.vue'
+import CustomerRateStatus from '@/components/common/CustomerRateStatus.vue'
 import OrderBillingPeriodDialog from '@/components/common/OrderBillingPeriodDialog.vue'
 import {expectedOrderPrices,replaceMatchedReference,fillCustomerReferencePrice,customerPricesForDirections,hasCustomerRateConflict,preferredCustomerRates} from '@/utils/customerRateMatching'
 import SyncSameMonthPrices from '@/components/common/SyncSameMonthPrices.vue'
+import SavedPriceSync from '@/components/common/SavedPriceSync.vue'
 import {basisLabel,calculateOrderPriceTree,resolveRateQuantity} from '@/utils/translationQuantityBasis'
 import { certificateDirection, isCertificateClient } from '@/utils/translationCertificate'
 import { applyOrderCertificate, onOrderCertificateSaved, readCertificateRows } from '@/utils/orderCertificateSync'
@@ -1309,6 +1323,8 @@ async function loadRows(options={}){
       const result=await getCustomerFinancePage(props.progressive?{...query,load_stage:'details'}:query,{signal})
       for (const root of result.items || []) {
         if (signal.aborted || current !== sequence) break
+        const references=result.priceReferencesByScope?.[root.subClientId||root.clientId]
+        if(references)for(const order of certificateOrders(root))order.priceReferences=references
         if (!isCertificateClient(root)) continue
         const rates = result.certificateRatesByClient?.[root.clientId]
         if (rates) for (const row of certificateOrders(root)) row.certificateRates = rates
@@ -1348,22 +1364,23 @@ function canPreviewParents(params){
     })
 }
 function search(){if(props.statementClientView){statementTableRef.value?.clearSelection();projectPreview.value=null}clearTimeout(timer);page.value=1;subtotalPage.value=1;clientOrderPages.value={};void load()}
-async function toggleChildOrders(){
-  if(!await tableEditing.flush())return
-  childOrdersExpanded.value=!childOrdersExpanded.value
-  orderExpansionOverrides.value.clear()
-  clearTimeout(timer)
-  page.value=1
-  clientOrderPages.value={}
-  if(props.progressive&&filters.clientOrderCount==='multiple'&&loadedSelectionQuery&&
-     JSON.stringify(loadedSelectionQuery)===JSON.stringify(financeParams())&&rows.value.length&&total.value<=listPageSize.value)return
-  await load({switchOrders:true})
-}
-async function toggleOrderExpansion(id){
+function toggleChildOrders(){return switchChildOrders()}
+function toggleOrderExpansion(id){return switchChildOrders(id)}
+async function switchChildOrders(id){
   if(loading.value||editorLoading.value||!await tableEditing.flush())return
+  clearTimeout(timer)
+  const all=id==null
   const overrides=orderExpansionOverrides.value
-  if(!overrides.delete(id))overrides.add(id)
-  if(filters.clientOrderCount!=='multiple')await load({skipFlush:true,switchOrders:true})
+  if(all){
+    childOrdersExpanded.value=!childOrdersExpanded.value
+    overrides.clear()
+    page.value=1
+    clientOrderPages.value={}
+  }else if(!overrides.delete(id))overrides.add(id)
+  if(filters.clientOrderCount==='multiple'&&loadedSelectionQuery&&
+     JSON.stringify(loadedSelectionQuery)===JSON.stringify(financeParams())&&rows.value.length&&
+     (!all||props.progressive&&total.value<=listPageSize.value))return
+  await load({switchOrders:true})
 }
 function sortFinanceRows(change){
   financeSort.value=customerFinanceSort(change)
@@ -1625,6 +1642,11 @@ function applyDocumentDraft(persisted){
 }
 const originalPaymentConfirmation=ref(''),originalPaymentDetails=ref('[]')
 const editorVisible=ref(false),editorLoading=ref(false),saving=ref(false),saveError=ref(''),editor=ref({}),formRef=ref(),editorBody=ref()
+watch(editorLoading,(busy,_,cleanup)=>{
+  if(!busy||editorVisible.value)return
+  const message=ElMessage.info({message:'正在加载价格与付款，请稍候…',duration:0})
+  cleanup(()=>message.close())
+})
 const billingPeriodVisible=ref(false)
 const tableBillingPeriod=ref(null),tableBillingPeriodLoading=ref('')
 async function openTableBillingPeriod(row){
@@ -2103,10 +2125,17 @@ function syncMergedFinanceForm(item,fields=[]){
     target.effectiveBillingTaxMode=order.effectiveBillingTaxMode
   }
 }
+const savedPriceSync=ref(null)
+function offerPriceSync(result){
+  if(!result?.priceChange)return
+  const order=findFinanceOrder(result.item,result.priceChange.orderId)?.order
+  savedPriceSync.value?.show(result,order && {...order,clientId:order.clientId||result.item.clientId})
+}
 async function onTablePriceSaved(result){
   const item=result?.item
   if(item){
     syncSavedFinanceRows(item)
+    offerPriceSync(result)
     notifyCustomerFinanceHistory(item.clientId)
     if(editorVisible.value&&!saving.value&&!localTarget.value&&editor.value.rootId===item.id){
       try{await rebaseEditorAfterLibrary(result)}
@@ -2118,6 +2147,14 @@ async function onTablePriceSaved(result){
     }))
   }
   emit('saved')
+  if(props.progressive && result?.priceChange?.cleared && !result.priceChange.priceIds?.length){
+    orderViews.reset()
+    const query=subtotalQuery
+    resetSubtotals()
+    subtotalQuery=query
+    if(subtotalOpen.value)void loadSubtotals()
+    return
+  }
   await load({fromTable:true})
 }
 function onSameMonthSynced(){emit('saved')}
@@ -2207,12 +2244,15 @@ async function navigateOrder(direction){
 }
 
 async function openEditor(row, direction = 0, reviewInvoice = false){
-  if(!canWrite||editorLoading.value||saving.value)return
+  if(!canWrite)return ElMessage.warning('当前账号没有价格与付款编辑权限')
+  if(saving.value)return ElMessage.warning('正在保存价格与付款，请稍候')
+  if(editorLoading.value)return
   if(!await tableEditing.flush())return ElMessage.warning('有单元格尚未保存，请先处理提示')
   if(direction){
     const title = direction === 'parent' ? '返回上一级订单' : '切换同级子订单'
     if(!await confirmEditorDiscard(title))return
   }else if(editorVisible.value&&!await guardEditor())return
+  if(disposed||editorLoading.value||saving.value)return
   const current=++editorSequence
   clearTimeout(timer);controller?.abort();sequence++;loading.value=false
   editorLoading.value=true
@@ -2331,10 +2371,7 @@ async function openMissingChild(row,orderNo){
   try{const target=find(row)||find((await getCustomerFinanceProject(rootId)).item);if(target)await openAggregateOrder(rootId,target.id)}catch(e){ElMessage.error(getLocalizedErrorMessage(e,'子订单加载失败'))}
 }
 async function openAggregateOrder(rootId,id){
-  const find=node=>node.id===id?node:(node.children||[]).map(find).find(Boolean)
-  let target=rows.value.map(find).find(Boolean)
-  if(!target){const data=await getCustomerFinanceProject(rootId);target=find(data.item)}
-  return target ? openEditor(target) : false
+  return openEditor({rootId,id})
 }
 async function openMotherSettlement(){
   const rootId=editor.value.rootId
@@ -2362,7 +2399,7 @@ async function closeEditor(done){
 }
 async function clearAllFinance(){
   const payments=hasIncomingPayment(editor.value)?'。本单已关联进账核对，保留付款信息':'及付款信息'
-  try{await ElMessageBox.confirm('将清空当前窗口可填写的单价、金额、内部说明、客户说明、单据需求'+payments+'。订单号、关联项目、工作量统计和下级汇总信息保留。保存后生效，原数据保留在修改记录中。是否继续？','清空价格与付款',{type:'warning',confirmButtonText:'确认清空',cancelButtonText:'取消',closeOnClickModal:false})}catch{return}
+  try{await ElMessageBox.confirm('将清空当前窗口可填写的单价、金额、内部说明、客户说明、单据需求'+payments+'。保存时也会清除客户管理中对应的参考价。订单号、关联项目、工作量统计和下级汇总信息保留。原数据保留在修改记录中。是否继续？','清空价格与付款',{type:'warning',confirmButtonText:'确认清空',cancelButtonText:'取消',closeOnClickModal:false})}catch{return}
   editor.value=clearFinanceForm(editor.value,newCustomerRate)
   saveError.value='';formRef.value?.clearValidate()
 }
@@ -2410,7 +2447,9 @@ async function save(){
   }
   if(!modeOnly&&!paymentOnly&&!editor.value.priceAggregate&&editor.value.pricingMode!=='fixed'&&!editor.value.prices.length&&!isClearedFinanceForm(editor.value))return ElMessage.warning('请至少填写一条语种单价')
   if(!modeOnly&&!paymentOnly&&!editor.value.fixedPricingFrom&&!editor.value.priceAggregate&&editor.value.pricingMode==='fixed'&&editor.value.adjustedTotal==null&&editor.value.adjustedTotalInclTax==null&&editor.value.totalAdjustmentExcl==null&&editor.value.totalAdjustmentIncl==null&&!isClearedFinanceForm(editor.value))return ElMessage.warning('请填写固定收费金额')
+  if(saving.value||!editorVisible.value||activeForm!==formRef.value)return
   if(localTarget.value){saving.value=true;try{await saveLocalFinance()}catch(e){saveError.value=getLocalizedErrorMessage(e,'付款保存失败，当前输入已保留')}finally{saving.value=false}return}
+  let committed=false
   saving.value=true;saveError.value=''
   try{
     const mode=draft.pricingMode||'metric'
@@ -2441,6 +2480,7 @@ async function save(){
         adjusted_total:draft.adjustedTotal??null,adjusted_total_incl_tax:draft.adjustedTotalInclTax??null,
         explanation:draft.explanation||'',customer_explanation:draft.customerExplanation||'',billing_month:draft.billingMonth||null,
       })
+    committed=true
     syncSavedFinanceRows(savedFinance.item)
     if(paymentPayload.payment_method||draft.statementRequiredDirty||taxChange){
       const savedOrder=findFinanceOrder(savedFinance.item,draft.id)?.order||savedFinance.item
@@ -2457,7 +2497,7 @@ async function save(){
     if(paymentOnly && !paymentChanged){
       applyDocumentDraft(true)
     }else{
-      await updateProjectFormFinance(savedFinance.item.paymentConfirmation)
+      await updateProjectFormFinance(savedFinance.item.paymentConfirmation,savedFinance.savedChargeItems)
     }
     if(!paymentOnly)applyDocumentDraft(true)
     draft.paymentConfirmation=paymentConfirmationForm(savedFinance.item.paymentConfirmation)
@@ -2468,6 +2508,7 @@ async function save(){
     originalPaymentDetails.value=paymentDetailsSignature(draft.paymentDraft)
     pricingModeOnlySignature.value=null
     editorVisible.value=false
+    offerPriceSync(savedFinance)
     ElMessage.success('价格与付款已保存')
     notifyCustomerFinanceHistory(draft.clientId)
     if(usesSubClientDocumentSettings(draft) && (taxChange||documents.quotation_required!==undefined||documents.invoice_required!==undefined))notifyInvoiceParties({kind:'sub-client-finance',clientId:draft.clientId,subClientId:draft.subClientId})
@@ -2485,16 +2526,25 @@ async function save(){
     }
     notifyPaymentChanged(draft.rootId,editor.value.paymentConfirmation,financePaymentSource)
     emit('saved')
-    await load({fromTable:true})
-    await showSettlementModeNotice(savedFinance)
+    if(!props.editorOnly)void load({fromTable:true})
+    if(savedFinance.settlementModeNotice)await showSettlementModeNotice(savedFinance)
   }
   catch(e){
     const review=e.rawDetail||e.response?.data?.detail
+    if(committed||review?.code==='finance_saved_refresh_failed'){
+      editorVisible.value=false
+      ElMessage.warning('价格与付款已保存，但页面同步失败。请重新打开项目核实，勿重复提交。')
+      if(!props.editorOnly)void load({fromTable:true})
+      return
+    }
     if(review?.code==='document_consistency_review'){
       serverDocumentReview.value=review
       reviewReasonError.value=review.message
       await locateReviewReason()
-    }else saveError.value=getLocalizedErrorMessage(e,'保存失败，请检查收费明细；如项目已被其他人修改，请重新打开后编辑')
+    }else{
+      saveError.value=financeSaveError(e,getLocalizedErrorMessage(e,'保存失败，请检查收费明细；如项目已被其他人修改，请重新打开后编辑'))
+      ElMessage.error(saveError.value)
+    }
   }
   finally{saving.value=false}
 }
@@ -2532,13 +2582,18 @@ async function changePricingMode(next){
     }
   }finally{pricingModeSwitching.value=false}
 }
-async function updateProjectFormFinance(paymentConfirmation){
+async function updateProjectFormFinance(paymentConfirmation,savedChargeItems){
   const target=projectFormTarget.value?.id===editor.value.id?projectFormTarget.value:null
   if(!target){
     if(documentParent.value)documentParent.value.paymentConfirmation=copySavedValue(paymentConfirmation)
     return
   }
-  const project=await getProject(editor.value.rootId)
+  if(Array.isArray(savedChargeItems)){
+    target.customerChargeItems=copySavedValue(savedChargeItems)
+    if(documentParent.value)documentParent.value.paymentConfirmation=copySavedValue(paymentConfirmation)
+    return
+  }
+  const project=await getProject(editor.value.rootId,{timeout:60000})
   const owner=target.id===project.id?project:(project.subOrders||[]).find(row=>row.id===target.id)
   if(!owner)throw new Error('已保存价格，但项目表单关联订单已变化，请重新打开项目')
   target.customerChargeItems=copySavedValue(owner.customerChargeItems||[])

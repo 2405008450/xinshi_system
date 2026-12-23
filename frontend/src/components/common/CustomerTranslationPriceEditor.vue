@@ -90,13 +90,13 @@ function changeBasis(row){
   clearReference(row)
   if(!fillCertificatePrice(props.certificateOrder,row) && props.referencePrices)fillCustomerReferencePrice(row,props.referencePrices,props.matrix)
 }
-function amountRules(row){return props.readonly?[]:[{validator:(_rule,_value,callback)=>callback(row.taxPrices?.unitPriceExclTax!=null||row.taxPrices?.unitPriceInclTax!=null||(!row.taxPrices&&row.amount!=null)?undefined:new Error('请至少填写不含税或含税单价')),trigger:'change'}]}
+function amountRules(row){return props.readonly||(!props.referenceMode && props.compactActions && (row.id||row.referenceId))?[]:[{validator:(_rule,_value,callback)=>callback(row.taxPrices?.unitPriceExclTax!=null||row.taxPrices?.unitPriceInclTax!=null||(!row.taxPrices&&row.amount!=null)?undefined:new Error('请至少填写不含税或含税单价')),trigger:'change'}]}
 function setTax(row,key,value){
   if((row.taxPrices?.[key]??null)===(value??null))return
   row.certificateAuto=false
   row.taxPrices={...taxPriceForm(row.taxPrices),[key]:value}
   row.amount=taxUnitAmount(row.taxPrices,undefined)
-  clearReference(row)
+  if(row.amount!=null || row.id || !props.compactActions)clearReference(row)
   if(props.referencePrices)row.manualReference=true
   editedPrices.add(row)
 }

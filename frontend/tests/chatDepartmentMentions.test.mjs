@@ -61,3 +61,27 @@ test('部门初始折叠，展开可选，搜索直接显示，清空或重新�
   query.value = ''
   assert.equal(menu.visible.value.length, 2)
 })
+
+test('同一次 @ 多选、取消勾选、确认和关闭，不把其他候选带入本次提醒', async () => {
+  const { ref } = await import('vue')
+  const { useDepartmentPicker } = await import('../src/composables/useDepartmentMentions.js')
+  const open = ref(true), inserted = []
+  const picker = useDepartmentPicker(open, rows => inserted.push(mentionSelection(rows)))
+  const a = departmentMention('客户部'), b = departmentMention('IT部')
+  picker.select(a)
+  picker.select(b)
+  picker.select({...a})
+  assert.equal(picker.pending.size, 1)
+  picker.select(a)
+  assert.equal(inserted.length, 0)
+  picker.confirm({id:'__all__',all:true})
+  assert.deepEqual(inserted[0].mentionDepartments, ['IT部','客户部'])
+  assert.equal(inserted[0].mentionAll, false)
+  open.value = false
+  open.value = true
+  assert.equal(picker.pending.size, 0)
+  picker.select(a)
+  picker.select({id:'individual'})
+  assert.deepEqual(inserted[1].mentionDepartments, ['客户部'])
+  assert.deepEqual(inserted[1].mentionedUserIds, ['individual'])
+})

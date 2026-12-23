@@ -43,3 +43,12 @@ export function rankedComparisonGroups(data){
     projects:data.projects
   }
 }
+
+// 仅登记候选由第一笔付款复制而来，多笔时不能用其 ID 替用户做选择。
+export function comparisonMatchTarget(item){
+  const payment=!!(item.registration_only || item.date_status || item.payment_id)
+  const paymentId=item.registration_only && item.registrations?.length
+    ? (item.registrations.length===1 ? item.registrations[0].payment_id : '')
+    : item.payment_id
+  return {payment,paymentId:paymentId||''}
+}

@@ -86,6 +86,25 @@ def write(db,owner,root,order,amount,**kwargs):
     return finance.save(db,owner,root.id,finance.PriceWrite(version=data['version'],order_id=order.id,amount=amount,**kwargs))
 
 
+def test_editor_commit_and_refresh_failure(environment, monkeypatch):
+    db,(owner,_,_)=environment
+    root,_,child=setup(db,owner)
+    def submit(amount):
+        payload=finance.PriceWrite(version=finance.read(db,root.id)['version'],order_id=child.id,amount=amount)
+        return finance.update(root.id,payload,db,owner)
+    result=submit('0.5')
+    assert Decimal(result['saved_charge_items'][0]['unit_price_excl_tax']) == Decimal('0.5')
+    def fail(*args):
+        raise RuntimeError('refresh failed')
+    monkeypatch.setattr(finance,'finance_order_response',fail)
+    with pytest.raises(HTTPException) as captured:
+        submit('0.6')
+    assert captured.value.detail['code']=='finance_saved_refresh_failed'
+    db.rollback()
+    saved=finance.read(db,root.id,saved_order_id=child.id)
+    assert Decimal(saved['saved_charge_items'][0]['unit_price_excl_tax']) == Decimal('0.6')
+
+
 def test_document_requirements_and_quotation_save_with_customer_prices(environment):
     db,(owner,_,_)=environment;root,child,third=setup(db,owner)
     quote={'title':'测试报价单','client_name':'测试客户','items':[{'description':'翻译','quantity':10,'unit':'字','unit_price':'0.5','currency':'CNY'}],'notes':'随价格保存'}

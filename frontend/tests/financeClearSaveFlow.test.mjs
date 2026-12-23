@@ -1,4 +1,7 @@
 import {usesSubClientDocumentSettings} from '../src/utils/documentRequirements.js'
+import {preferredCustomerRates} from '../src/utils/customerRateMatching.js'
+import {copySavedValue} from '../src/utils/savedDataMerge.js'
+import {financeSaveError} from '../src/utils/financeSaveError.js'
 import {isSplitSource} from '../src/utils/financePageSplit.js'
 import {totalAdjustmentDraft,totalAdjustmentPatchKeys} from '../src/utils/financeTableDraft.js'
 import {paymentDetailsForm,paymentDetailsPayload,paymentDetailsSignature} from '../src/utils/paymentDetails.js'
@@ -38,7 +41,7 @@ test('固定收费清空后，打开关联付款但不操作，返回可保存�
     updateLibrary:ref(false),saveError:ref(''),updateProjectFormFinance:async()=>{},applyDocumentDraft:()=>{},syncSavedFinanceRows:()=>{},
     reviewApplicable:ref(false),savedDocumentReview:ref(null),selectedCustomerDocuments:ref([]),
     changedPaymentMethod:()=>undefined,documentRequirementsChanged:ref(false),documentParent:ref(null),props:{},
-    showSettlementModeNotice:async()=>{},notifyCustomerFinanceHistory:()=>{},notifyStatementCustomerSync:()=>{},window:{dispatchEvent:()=>{}},CustomEvent:class{},
+    offerPriceSync:()=>{},showSettlementModeNotice:async()=>{},notifyCustomerFinanceHistory:()=>{},notifyStatementCustomerSync:()=>{},window:{dispatchEvent:()=>{}},CustomEvent:class{},
     saveCustomerFinanceProject:async(id,payload)=>{calls.push(payload);return {item:{paymentConfirmation:{revision:6,isPaid:false}}}},
     editorSignature:()=>'',original:ref(''),pricingModeOnlySignature:ref(null),originalPaymentConfirmation:ref(''),notifyPaymentChanged:()=>{},financePaymentSource:'test',editorVisible:ref(true),
     ElMessage:{warning:value=>errors.push(value),success:()=>{}},emit:()=>{},load:async()=>{},getLocalizedErrorMessage:e=>e.message}
@@ -50,11 +53,39 @@ test('固定收费清空后，打开关联付款但不操作，返回可保存�
   ctx.syncPreviewPending=ref(false)
   vm.runInContext(source.slice(source.indexOf('async function save(){'),source.indexOf('watch(()=>[editor.value.pricingMode')),ctx)
   await ctx.openLinkedPayment();ctx.linkedPaymentVisible.value=false
-  await ctx.save()
+  let refreshing=false
+  ctx.load=()=>{refreshing=true;return new Promise(()=>{})}
+  await Promise.all([ctx.save(),ctx.save()])
+  assert.ok(refreshing)
+  assert.equal(ctx.saving.value,false)
   assert.deepEqual(errors,[]);assert.equal(ctx.saveError.value,'')
   assert.equal(calls.length,1);assert.equal(calls[0].clear_finance,true)
   assert.equal(calls[0].pricing_mode,'fixed');assert.equal(calls[0].prices,null)
   assert.equal(calls[0].adjusted_total,null);assert.equal(calls[0].payment_confirmation.is_paid,false)
+  // 上一单后台刷新仍未返回，下一单只点一次。
+  let reads=0
+  Object.assign(ctx,{preferredCustomerRates,copySavedValue,tableEditing:{flush:async()=>true},
+    editorSequence:0,sequence:0,disposed:false,clearTimeout,timer:null,controller:null,
+    nextTick:async()=>{},clearFieldSearch:()=>{},loadDocumentReview:()=>{},documentDraft:()=>({}),
+    orderStatementMonth:()=>null,getCustomerFinanceProject:async id=>{
+      reads++
+      return {version:'v2',item:{id,rootId:id,prices:[],children:[],paymentConfirmation:{}}}
+    }})
+  for(const name of ['editorLoading','loading','financeModule','paymentContextId','localPaymentParent',
+    'linkedQuotationVisible','projectFormTarget','originalPrices','referencePrices','orderNavigation','invoiceReview'])ctx[name]=ref(false)
+  vm.runInContext(source.slice(source.indexOf('function updateOrderNavigation('),source.indexOf('async function navigateOrder('))+
+    source.slice(source.indexOf('async function openEditor(row,'),source.indexOf('async function rebaseEditorAfterLibrary('))+
+    source.slice(source.indexOf('async function openAggregateOrder('),source.indexOf('async function openMotherSettlement(')),ctx)
+  assert.equal(await ctx.openAggregateOrder('next','next'),true)
+  assert.equal(ctx.editor.value.id,'next')
+  assert.equal(reads,1)
+})
+
+test('保存超时、已提交回读失败和业务校验失败分别提示',()=>{
+  assert.match(financeSaveError({code:'ECONNABORTED'}),/无法确认保存结果/)
+  assert.match(financeSaveError({response:{status:504}}),/避免重复提交/)
+  assert.equal(financeSaveError({rawDetail:{code:'finance_saved_refresh_failed',message:'已保存'}}),'已保存')
+  assert.equal(financeSaveError({response:{status:422}},'价格无效'),'价格无效')
 })
 
 test('正常固定收费仍须金额；清空后重新填写零金额恢复正常保存路径',()=>{

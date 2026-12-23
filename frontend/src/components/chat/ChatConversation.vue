@@ -39,7 +39,7 @@
 </template>
 
 <script setup>
-import { useDepartmentMentions } from '@/composables/useDepartmentMentions'
+import { useDepartmentMentions, useDepartmentPicker } from '@/composables/useDepartmentMentions'
 import { cachedChatImage } from '@/utils/chatLocal'
 import ChatLocalPreview from '@/components/chat/ChatLocalPreview.vue'
 import { useChatLocal, useNetworkReplay } from '@/composables/useChatLocal'
@@ -140,6 +140,7 @@ const mentionCandidates = computed(() => projectMentionOrder([
 })], props.projectType === 'annotation' ? mentionProject.value : null))
 let mentionTrigger = -1
 const { visible: visibleMentions, expanded: departmentsExpanded, toggleIndex: departmentIndex, toggle: toggleDepartments } = useDepartmentMentions(mentionCandidates, mentionOpen, mentionQuery, mentionIndex)
+const departmentPicker = useDepartmentPicker(mentionOpen, insertMentions)
 const projectManagers = computed(() => projectManagerRecipients(group.eligibleUsers, mentionProject.value, currentUserId))
 const selected = ref([]), selectionMessage = ref(null), inviteIds = ref([]), mentionIds = ref([])
 const files = ref([]), sending = ref(false), retryPayload = ref(null), sendError = ref(''), composing = ref(false)
@@ -589,7 +590,7 @@ function onKeydown(event) {
       nextTick(() => mentionMenu.value?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' }))
       return
     }
-    if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); if (visibleMentions.value.length) selectMention(visibleMentions.value[mentionIndex.value]); return }
+    if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); departmentPicker.confirm(visibleMentions.value[mentionIndex.value]); return }
     if (event.key === 'Tab') closeMention()
   }
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && !composing.value && event.keyCode !== 229) { event.preventDefault(); send() }
@@ -623,18 +624,19 @@ function positionMention() {
 }
 function selectMention(user) {
   if (!user || String(user.id) === String(currentUserId)) return
-  return insertMentions([user])
+  return departmentPicker.select(user)
 }
 function selectProjectManagers() {
   const pending = projectManagers.value.filter(user =>
     !mentionIds.value.includes(user.id) || !hasSelectedMention(content.value, user.name))
   if (!pending.length) return ElMessage.info('已提及本会话的全部项目经理')
-  return insertMentions(pending)
+  return insertMentions([...departmentPicker.pending.values(), ...pending])
 }
 async function insertMentions(users) {
   if (mentionTrigger < 0) return
   const ids = [...new Set([...mentionIds.value, ...users.map(user => user.id)])]
   if (ids.filter(isIndividualMention).length > 20) { ElMessage.warning('每条消息最多提及20人'); return }
+  if (ids.filter(id=>departmentFromId(id)).length > 100) return ElMessage.warning('每条消息最多提及100个部门')
   const cursor = input.value.textarea.selectionStart
   const text = users.map(user => '@' + user.name + ' ').join('')
   const end = mentionTrigger + text.length
@@ -919,7 +921,7 @@ onBeforeUnmount(() => {
 })
 function openSearch() { searchOpen.value = !searchOpen.value }
 function onSearchLocate(messageId) { return locate(messageId) }
-provide('chatController', { selectedMentionPeople, recallDrafts, reeditMessage, editingMessageId, editingSaving, editingError, startEdit, cancelEdit, saveEdit, contentTooLong, pendingImages, imageQueue, draft, props, interactions, messages, unreadBoundary, list, hasEarlier, loadingEarlier, loadEarlier, loading, currentUserId, selected, selectionMessage, highlighted, observeMessage, onScroll, formatDateTime, locate, imageUrls, imageErrors, sizeLabel, loadImage, fileBlob, download, copy, replyTo, quoteMessage, cancelQuote, favorite, acknowledge, recall, toProgress, mentionsMe, mentionParts, composer, sending, retryPayload, files, chooseFile, uploadFile, removeFile, input, content, contentJson, mentionOpen, mentionListId, mentionQuery, mentionCandidates: visibleMentions, departmentIndex, departmentsExpanded, toggleDepartments, projectManagers, selectProjectManagers, showExternalMentions, mentionExternalAvailable, mentionIndex, onInput, closeMention, onKeydown, composing, finishComposition, paste, mentionMenu, mentionStyle, selectMention, cancelRetry, retryOptimisticMessage, removeOptimisticMessage, canSend, send, sendError, isDirect })
+provide('chatController', { selectedMentionPeople, recallDrafts, reeditMessage, editingMessageId, editingSaving, editingError, startEdit, cancelEdit, saveEdit, contentTooLong, pendingImages, imageQueue, draft, props, interactions, messages, unreadBoundary, list, hasEarlier, loadingEarlier, loadEarlier, loading, currentUserId, selected, selectionMessage, highlighted, observeMessage, onScroll, formatDateTime, locate, imageUrls, imageErrors, sizeLabel, loadImage, fileBlob, download, copy, replyTo, quoteMessage, cancelQuote, favorite, acknowledge, recall, toProgress, mentionsMe, mentionParts, composer, sending, retryPayload, files, chooseFile, uploadFile, removeFile, input, content, contentJson, mentionOpen, mentionListId, mentionQuery, mentionCandidates: visibleMentions, departmentPicker, departmentIndex, departmentsExpanded, toggleDepartments, projectManagers, selectProjectManagers, showExternalMentions, mentionExternalAvailable, mentionIndex, onInput, closeMention, onKeydown, composing, finishComposition, paste, mentionMenu, mentionStyle, selectMention, cancelRetry, retryOptimisticMessage, removeOptimisticMessage, canSend, send, sendError, isDirect })
 defineExpose({ openSearch, locate, cancelLocate, toggleFilters: openSearch, addFiles:files=>{if(props.active)addFiles(files)} })
 const resumeQueue = useNetworkReplay(props, outboxScope, deliverOptimisticMessage,
   () => !disposed && !loading.value && timelineReady.value)

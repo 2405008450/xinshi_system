@@ -132,6 +132,10 @@ def test_matching_customer_rate_updates_linked_and_manually_entered_price(enviro
     library = rates.write_library(db, owner, client.id, [item(metric='customer_auto:foreign_words')],
                                   rates.library(db, client.id)['version'])
     db.commit()
+    page=finance.page(skip=0,limit=10,keyword=None,project_status=None,billing_month=None,
+                      client=None,client_manager=None,db=db)
+    refs=page['price_references_by_scope'][str(client.id)]
+    assert [(r['id'],r['reference_scope']) for r in refs]==[(library['items'][0]['id'],'client')]
 
     def set_price(metric, amount=None):
         current = finance.read(db, root.id)
@@ -189,7 +193,9 @@ def test_multirates_inheritance_and_metrics(environment):
     result=write(db,owner,root,third,[item(amount='.5')])
     assert result['item']['totals']=={'CNY':'5.00'}
     result=write(db,owner,root,root,[item(amount='.3'),item('简中→英语','.4')])
-    assert result['item']['children'][0]['children'][0]['prices'][0]['amount']=='0.3'
+    # 保存上级价格后，已有的下级单价须等用户选范围并确认才修改。
+    assert result['item']['children'][0]['children'][0]['prices'][0]['amount']=='0.5'
+    assert len(result['price_change']['price_ids'])==2
 
 
 def test_automatic_customer_sync_and_confirmed_project_sync(environment,monkeypatch):
@@ -237,8 +243,8 @@ def test_reference_adoption_matches_physical_unit_and_sync_preserves_company_mod
     monkeypatch.setattr(finance,'user_has_permission',lambda *a:True)
     write(db,owner,root,leaf,[item(metric='company_words',amount='.4')],update_library=True,sync_confirmed=True,library_version=rates.library(db,client.id)['version'])
     lib=rates.library(db,client.id)
-    assert len(lib['items'])==1 and lib['items'][0]['metric']=='customer_auto:words'
+    assert {r['metric']:Decimal(r['amount']) for r in lib['items']}=={'customer_auto:words':Decimal('.3'),'company_words':Decimal('.4')}
     rates.write_library(db,owner,client.id,[item(metric='customer_auto:words',amount='.5')],lib['version']);db.commit()
     loaded=finance.read(db,root.id)['item']['children'][0]['children'][0]
     assert loaded['prices'][0]['metric']=='company_words'
-    assert Decimal(loaded['prices'][0]['amount'])==Decimal('.5')
+    assert Decimal(loaded['prices'][0]['amount'])==Decimal('.4')

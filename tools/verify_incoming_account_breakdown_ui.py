@@ -266,7 +266,7 @@ def verify_assignment(page, responses):
     responses['/api/incoming-assignments/transfer-options']=staff
     responses['/api/incoming-threads/options']=dict(people=staff,all_staff=staff,suggested=[],administration=[],room='demo')
     responses['/api/incoming-assignments/demo/image/8/comparison'] = dict(
-        saved=True,restricted=False,report=report,exact=[dict(names=[],label='笔译 · 多单合并 202610-01 · TP-001',clientName='演示甲',
+        saved=True,restricted=False,report=report,exact=[dict(names=[],label='笔译 · 多单合并 202610-01 · TP-001',clientName='演示甲',primary_names=['张三','李四'],
         module='translation',client='a',key='translation:merged:test',orderNo='TP-001',orders=['TP-001','TP-002'],projectName='演示订单',
         reference='300.00',remaining='300.00',basis='TP-002 项目计费金额',eligible=True,net_exact=True,gap='0.00')],
         projects=[dict(names=['演示春'],clientName='演示春',label='已结清订单',full=True,
@@ -318,6 +318,7 @@ def verify_assignment(page, responses):
     expect(panel.locator('nav button').nth(1)).to_have_text('客户名＋金额 0')
     expect(panel.locator('nav button').nth(2)).to_have_text('金额＋项目日期符合 1')
     expect(panel.locator('.group-number')).to_have_text('多单合并 202610-01')
+    expect(panel).to_contain_text('演示甲（主负责人：张三、李四）')
     expect(panel.locator('.orders')).to_have_count(0)
     basis=panel.get_by_text('比对依据 TP-002 项目计费金额 · CNY 300.00 · 相差 0.00',exact=True)
     expect(basis).to_be_visible()
@@ -335,18 +336,18 @@ def verify_assignment(page, responses):
         expect(panel.locator('.explanation p').first).to_be_visible()
     panel.locator('nav button').filter(has_text='近似金额').click()
     expect(panel.locator('article')).to_have_count(10)
-    expect(panel.locator('article .unit-title').first).to_have_text('1. 演示甲 · 笔译 · TP-1')
+    expect(panel.locator('article .unit-title').first).to_have_text('1. 演示甲（主负责人：未确定） · 笔译 · TP-1')
     panel.locator('.btn-next').click()
-    expect(panel.locator('article .unit-title').first).to_have_text('11. 演示甲 · 笔译 · TP-11')
+    expect(panel.locator('article .unit-title').first).to_have_text('11. 演示甲（主负责人：未确定） · 笔译 · TP-11')
     for size in (20,50,10):
         panel.locator('.el-pagination .el-select').click()
         page.locator('.el-select-dropdown__item:visible').filter(has_text=str(size)).click()
         expect(panel.locator('article')).to_have_count(size)
-        expect(panel.locator('article .unit-title').first).to_have_text('1. 演示甲 · 笔译 · TP-1')
+        expect(panel.locator('article .unit-title').first).to_have_text('1. 演示甲（主负责人：未确定） · 笔译 · TP-1')
         if size == 50:
             panel.locator('.btn-next').click()
             expect(panel.locator('article')).to_have_count(1)
-            expect(panel.locator('article .unit-title')).to_have_text('51. 演示甲 · 笔译 · TP-51')
+            expect(panel.locator('article .unit-title')).to_have_text('51. 演示甲（主负责人：未确定） · 笔译 · TP-51')
     panel.locator('.btn-next').click()
     panel.get_by_role('button',name='客户名候选项目',exact=False).click()
     expect(panel).to_contain_text('已结清订单')
@@ -361,6 +362,7 @@ def verify_assignment(page, responses):
     heading.click()
     expect(cell.locator('.breakdown')).not_to_be_visible()
     message = dict(id='100',author='演示人员',text='请核实',at=entry['at'],mentioned=True)
+    responses['/api/chat/discussions/demo/group'] = dict(id='demo',name='内部财务群',members=[])
     responses['/api/incoming-threads/demo'] = [dict(id='100',client_id='ref',receipt='demo',payer='*春',
         bank=entry['bank'],names=['演示经理'],status='需人工核对',messages=[message],amount='300',currency='CNY')]
     responses['/api/incoming-threads/demo/ref/review'] = dict(entry,can_match=True,
@@ -377,7 +379,10 @@ def verify_assignment(page, responses):
              stage_label='定金',distance=0,date_hint='付款登记相差 0 个自然日')])
     page.goto(BASE + PAGE + '?thread=1')
     pane=page.locator('.finance-thread')
-    expect(pane.locator('.incoming-result[open]')).to_have_count(1)
+    expect(pane.locator('.thread-review[open]')).to_have_count(0)
+    expect(pane.locator('.incoming-result')).not_to_be_visible()
+    pane.locator('.thread-review > summary').click()
+    expect(pane.locator('.incoming-result[open]')).to_be_visible()
     expect(pane.locator('details.check[open]')).to_have_count(0)
     pane.locator('details.check > summary').first.click()
     for name,tab in [('同额人工付款登记','同额'),('近似金额','近似金额')]:

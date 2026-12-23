@@ -68,8 +68,8 @@ def test_translation_order_versions_and_latest_customer_rate(environment,allowed
     write(db,user,root,leaf,[item(amount='.9')],adjusted_total='15',explanation='independent total')
     write(db,user,root,child,[item(amount='.7')])
     assert Decimal(rates.library(db,client.id)['items'][0]['amount'])==Decimal('.7')
-    assert Decimal(rates.order_rates(db,leaf)[0]['amount'])==Decimal('.7')
-    assert sync.differences('translation',client.id,page=1,db=db,user=user)['total']==0
+    assert Decimal(rates.order_rates(db,leaf)[0]['amount'])==Decimal('.9')
+    assert sync.differences('translation',client.id,page=1,db=db,user=user)['total']>0
     entries=rates.history(client.id,page=1,db=db)['items']
     assert any(event.get('action')=='automatic_project_sync' for event in entries)
     latest=rates.library(db,client.id)

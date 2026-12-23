@@ -251,7 +251,8 @@ def record_library_history(db, user, client_id, sub_client_id, before, after, ac
 
 
 def write_library(db,user,client_id,items,expected,origin='client',merge=False,*,sub_client_id=None,
-                  project_id=None,order_id=None,order_no=None,certificate_amounts=None,certificate_only=False):
+                  project_id=None,order_id=None,order_no=None,certificate_amounts=None,certificate_only=False,
+                  clear_ids=()):
     if not ready(db) or sub_client_id and not sub_rates_ready(db):raise HTTPException(503,'客户语种单价存储尚未初始化')
     if not db.query(Client).filter_by(id=client_id).with_for_update().first():raise HTTPException(404,'客户不存在')
     before=library(db,client_id,sub_client_id)
@@ -278,6 +279,15 @@ def write_library(db,user,client_id,items,expected,origin='client',merge=False,*
     if sub_client_id:
         keys = ['sub:' + hashlib.sha256(f'{sub_client_id}:{key}'.encode()).hexdigest()[:60] for key in keys]
     existing={row.rate_key:row for row in scoped_rates(db,client_id,sub_client_id).all()}
+    if clear_ids:
+        if origin!='automatic_project' or not merge:
+            raise HTTPException(422,'仅允许从订单清除对应参考价')
+        for key,row in existing.items():
+            if str(row.id) in clear_ids and key not in keys and row.active:
+                row.active=False
+                row.revision+=1
+                row.updated_by=user.id
+                row.updated_at=business_now()
     if merge and len({key for key,row in existing.items() if row.active}|set(keys))>100:raise HTTPException(422,'每个客户最多维护100条有效参考价，请先整理客户参考价')
     new_scopes = []
     for data,key in zip(values,keys):
@@ -299,8 +309,9 @@ def write_library(db,user,client_id,items,expected,origin='client',merge=False,*
     record_library_history(db,user,client_id,sub_client_id,before['items'],after['items'],
                            'automatic_project_sync' if origin=='automatic_project' else 'manual_project_sync' if origin=='project' else 'manual_entry',
                            project_id=project_id,order_id=order_id,order_no=order_no)
-    from customer_finance_sync import auto_translation
-    auto_translation(db,user,client_id,before['items'],after['items'],changed_only=True,sub_client_id=sub_client_id,overwrite=True)
+    if origin=='client':
+        from customer_finance_sync import auto_translation
+        auto_translation(db,user,client_id,before['items'],after['items'],changed_only=True,sub_client_id=sub_client_id,overwrite=True)
     return after
 
 

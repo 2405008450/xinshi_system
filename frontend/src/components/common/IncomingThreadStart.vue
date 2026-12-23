@@ -22,7 +22,7 @@
         <div v-if="allStaff">将 @ 销售部和客户部共 {{options.all_staff.length}} 人</div>
         <el-button link type="primary" :disabled="!!text" @click="fillDefault">填入默认说明</el-button>
         <el-input ref="editor" v-model="text" type="textarea" maxlength="1000" :rows="3" :placeholder="defaultText"/>
-        <div>请在该子会话中沟通。行政与财务部全体默认入群，不单独 @。群成员可查看讨论、核对结果和完整流水截图（含其他行），截图仅供查看。</div>
+        <div>请在该子会话中沟通。行政与财务部全体默认加入群和本子会话，不单独 @。群成员可查看讨论、核对结果和完整流水截图（含其他行），截图仅供查看。</div>
         <el-checkbox v-model="notify">同时给所选人员发送铃铛通知</el-checkbox>
         <el-alert v-if="invites.length" type="warning" :closable="false" :title="invites.join('、')+' 尚未入群。邀请后可查看群内历史消息。'"/>
         <el-button type="primary" :loading="saving" :disabled="!owners.length" @click="start">{{invites.length?'邀请入群并':''}}{{row.thread_ref?'在原子会话中发送 @':'发送 @ 并创建子会话'}}</el-button>

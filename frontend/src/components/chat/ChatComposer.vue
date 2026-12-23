@@ -27,17 +27,18 @@
       </div>
       <BaseInput ref="input" class="group-compose-input" v-model="plainContent" @beforeinput.capture="rememberSelection" type="textarea" :rows="3" :input-style="inputStyle" resize="none" :maxlength="maxLength" :disabled="sending || !!retryPayload" placeholder="输入消息…" :aria-expanded="mentionOpen" aria-autocomplete="list" :aria-controls="mentionOpen ? mentionListId : undefined" :aria-activedescendant="mentionOpen && mentionCandidates.length ? `${mentionListId}-${mentionIndex}` : undefined" @input="onInput" @click="onInput" @keyup.left="onInput" @keyup.right="onInput" @scroll.capture="closeMention" @blur="onMentionBlur" @keydown="onKeydown" @compositionstart="composing=true; closeMention()" @compositionend="finishComposition" />
       <SelectedMentionStatus :people="selectedPeople" :active="props.active" />
-      <div v-if="mentionOpen" :id="mentionListId" ref="mentionMenu" class="group-mention-menu" :style="mentionStyle" role="listbox" aria-label="选择提及用户" @mousedown="keepMentionFocus">
+      <div v-if="mentionOpen" :id="mentionListId" ref="mentionMenu" class="group-mention-menu" :style="mentionStyle" role="listbox" aria-multiselectable="true" aria-label="选择提及用户" @mousedown="keepMentionFocus">
         <div class="group-mention-heading">提及用户<span>↑↓ 选择 · Enter 确认</span></div>
         <el-input v-model="mentionQuery" class="group-mention-search" clearable placeholder="搜索人员或部门" aria-label="搜索要提及的人员" @input="mentionIndex = 0" @blur="onMentionBlur" @keydown="onKeydown" />
         <el-button v-if="mentionExternalAvailable && !mentionQuery.trim()" link size="small" @click="showExternalMentions = !showExternalMentions; mentionIndex = 0">{{ showExternalMentions ? '仅显示本群成员' : '显示群外人员' }}</el-button>
+        <DepartmentMentionSelection :pending="departmentPicker.pending" @confirm="departmentPicker.confirm()" />
         <div class="group-mention-options">
           <template v-for="(user, index) in mentionCandidates" :key="user.id">
             <DepartmentMentionToggle v-if="index === departmentIndex" :expanded="departmentsExpanded" @toggle="toggleDepartments" />
             <div v-if="index !== departmentIndex && (!index || (user.mentionSection || user.outside) !== (mentionCandidates[index - 1].mentionSection || mentionCandidates[index - 1].outside))" class="group-mention-section" :class="{ 'is-outside': user.outside }"><button v-if="user.mentionSection === '项目经理' && projectManagers.length" type="button" class="mention-all-pm" @click="selectProjectManagers">项目经理 <span>@全部项目经理（{{ projectManagers.length }}人）</span></button>
               <template v-else>{{ user.mentionSection || (user.outside ? '群外人员 · 发送后邀请入群' : '本群成员') }}</template>
             </div>
-            <button :id="`${mentionListId}-${index}`" type="button" role="option" :aria-selected="index === mentionIndex" :class="{ 'is-active': index === mentionIndex, 'is-outside': user.outside }" @mouseenter="mentionIndex=index" @click="selectMention(user)"><span class="group-mention-avatar">{{ user.name.slice(0, 1) }}</span><span class="group-mention-person"><span>{{ user.name }}</span><small v-if="user.departmentGroup">本会话 {{user.count}} 人</small><small v-if="user.outside">发送后邀请入群</small><ChatDesktopPresence v-if="!user.all && !user.managerGroup && !user.departmentGroup" :online="desktopPresence[user.id]" :work-status="workStatuses[user.id]" :loading="desktopPresenceLoading" /></span></button>
+            <button :id="`${mentionListId}-${index}`" type="button" role="option" :aria-selected="user.departmentGroup ? departmentPicker.pending.has(user.id) : index === mentionIndex" :class="{ 'is-active': index === mentionIndex, 'is-outside': user.outside }" @mouseenter="mentionIndex=index" @click="selectMention(user)"><span v-if="user.departmentGroup" aria-hidden="true">{{departmentPicker.pending.has(user.id) ? '☑' : '☐'}}</span><span v-else class="group-mention-avatar">{{ user.name.slice(0, 1) }}</span><span class="group-mention-person"><span>{{ user.name }}</span><small v-if="user.departmentGroup">本会话 {{user.count}} 人</small><small v-if="user.outside">发送后邀请入群</small><ChatDesktopPresence v-if="!user.all && !user.managerGroup && !user.departmentGroup" :online="desktopPresence[user.id]" :work-status="workStatuses[user.id]" :loading="desktopPresenceLoading" /></span></button>
           </template>
           <div v-if="!mentionCandidates.length" class="group-mention-empty">没有匹配的用户</div>
         </div>
@@ -49,6 +50,7 @@
     </div>
 </template>
 <script setup>
+import DepartmentMentionSelection from './DepartmentMentionSelection.vue'
 import DepartmentMentionToggle from '@/components/chat/DepartmentMentionToggle.vue'
 import { chatFileAccept, chatFileHint } from '@/utils/chatFileTypes'
 import { hasSelectedMention } from '@/utils/chatMentionInput'
@@ -65,7 +67,7 @@ import { useDesktopPresence } from '@/composables/useDesktopPresence'
 import { Close, Paperclip, Picture } from '@element-plus/icons-vue'
 import { useChatComposerHeight } from '@/composables/useChatComposerHeight'
 const { composerStyle, inputStyle, start, resizeByKeyboard } = useChatComposerHeight()
-const { selectedMentionPeople, contentTooLong, pendingImages, imageQueue, draft, props, composer, replyTo, cancelQuote, sending, retryPayload, files, chooseFile, uploadFile, removeFile, input, content, contentJson, mentionOpen, mentionListId, mentionQuery, mentionCandidates, departmentIndex, departmentsExpanded, toggleDepartments, projectManagers, selectProjectManagers, showExternalMentions, mentionExternalAvailable, mentionIndex, onInput, closeMention, onKeydown, composing, finishComposition, paste, mentionMenu, mentionStyle, selectMention, cancelRetry, canSend, send, sendError } = inject('chatController')
+const { selectedMentionPeople, contentTooLong, pendingImages, imageQueue, draft, props, composer, replyTo, cancelQuote, sending, retryPayload, files, chooseFile, uploadFile, removeFile, input, content, contentJson, mentionOpen, mentionListId, mentionQuery, mentionCandidates, departmentPicker, departmentIndex, departmentsExpanded, toggleDepartments, projectManagers, selectProjectManagers, showExternalMentions, mentionExternalAvailable, mentionIndex, onInput, closeMention, onKeydown, composing, finishComposition, paste, mentionMenu, mentionStyle, selectMention, cancelRetry, canSend, send, sendError } = inject('chatController')
 // 仅在发送时组合截图引用，文本框始终只编辑可见文字，兼容历史草稿。
 const legacyImageIds = computed(() => screenshotIds(content.value))
 const rawContent = computed(() => screenshotText(content.value))

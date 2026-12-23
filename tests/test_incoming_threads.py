@@ -81,6 +81,17 @@ def test_incoming_routing(context,chat_env,monkeypatch,scenario):
         assert bells()==({one.id,two.id} if scenario=='short' else {one.id,two.id,boss.id})
         assert {m.user_id for m in db.query(DiscussionMention)}=={one.id,two.id}
         assert db.get(t.DiscussionMember,(room,admin.id))
+        assert str(admin.id) in t.threads(room,db,one)[0]['participants']
+        thread,=t.threads(room,db,one)
+        if scenario=='short':
+            reference=t.screenshots.signed_reference(image)
+            text=f'@部门【{admin.department}】 ![截图]({reference}) 请核实'
+            t.reply(room,UUID(thread['client_id']),t.Reply(receipt=receipt.id,client_id=uuid4(),
+                    text=text,inline_mentions=True,mention_departments=[admin.department],
+                    reply_to=thread['id']),db,one)
+            last=t.threads(room,db,admin)[0]['messages'][-1]
+            assert last['text']==text and last['mentioned'] and last['reply_to']==thread['id']
+            assert not t.threads(room,db,two)[0]['messages'][-1]['mentioned']
         assert db.query(DiscussionMessage).count()==1
         return
     opts=t.options(receipt.id,image,1,'token',db,one,assigned=True)
@@ -88,6 +99,7 @@ def test_incoming_routing(context,chat_env,monkeypatch,scenario):
     data=t.Start(room=room,uid=receipt.id,image=image,line=1,token='token',assigned=True,all_staff=True,invite=True)
     opened=t.start(data,db,one)
     assert t.start(data,db,one)==opened
+    assert {str(admin.id),str(boss.id)} <= set(t.threads(room,db,one)[0]['participants'])
     assert db.query(DiscussionMessage).filter_by(reply_to_id=None).count()==1
     assert {m.user_id for m in db.query(DiscussionMention)}=={two.id}
     move=work.Transfer(fingerprint='token',recipient=two.id,note='核实订单')
@@ -185,10 +197,27 @@ def test_group_thread_mentions_replies_and_permissions(context,chat_env,monkeypa
     assert thread['messages'][-1]['notice_id']==str(notice.id)
     assert 'notice_ids' not in thread['messages'][-1]
     assert t.threads(room,db,one)[0]['messages'][-1]['notice_id'] is None
-    second=t.Reply(client_id=uuid4(),receipt=receipt.id,text='补充说明',owners=[boss.id])
+    ack=t.ThreadAcknowledgement(receipt=receipt.id,enabled=True)
+    with pytest.raises(HTTPException):
+        t.acknowledge_reply(room,ref,reply.client_id,ack,db,one)
+    for _ in range(2):
+        t.acknowledge_reply(room,ref,reply.client_id,ack,db,boss)
+    received=t.threads(room,db,one)[0]['messages'][-1]
+    assert not received['is_acknowledged'] and len(received['acknowledgements'])==1
+    assert received['acknowledgements'][0]['acknowledgedAt'].endswith('+08:00')
+    assert db.get(AppNotification,notice.id).is_read
+    assert t.threads(room,db,boss)[0]['messages'][-1]['is_acknowledged']
+    ack.enabled=False
+    t.acknowledge_reply(room,ref,reply.client_id,ack,db,boss)
+    assert not t.threads(room,db,one)[0]['messages'][-1]['acknowledgements']
+    with pytest.raises(HTTPException):
+        t.reply(room,ref,t.Reply(client_id=uuid4(),receipt=receipt.id,text='引用',reply_to=str(uuid4())),db,one)
+    second=t.Reply(client_id=uuid4(),receipt=receipt.id,text='@行政 补充说明',owners=[boss.id],
+                   inline_mentions=True,reply_to=str(reply.client_id))
     t.reply(room,ref,second,db,one)
     messages=t.threads(room,db,boss)[0]['messages']
     assert messages[-1]['notice_id']!=messages[-2]['notice_id']
+    assert messages[-1]['text']==second.text and messages[-1]['reply_to']==str(reply.client_id)
     assert [m['id'] for m in messages if m.get('notice_id')==str(notice.id)]==[str(reply.client_id)]
     assert db.query(DiscussionMessage).count()==1
     assert t.locate(ref,db,boss)==opened

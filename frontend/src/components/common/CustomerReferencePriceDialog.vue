@@ -5,11 +5,13 @@
       <CustomerTranslationRates :key="activeSubClientId || clientId" :client-id="clientId" :sub-client-id="activeSubClientId" :can-write="canWrite" button-label="查看／编辑客户笔译报价" @saved="librarySaved" />
       <el-alert v-if="error" :title="error" type="error" :closable="false" />
       <el-alert v-else-if="!rows.some(row=>row.match.matched)" title="暂无完整匹配的报价，可查看并编辑客户报价，或先明确项目计量单位。" type="warning" :closable="false" />
+      <el-alert v-else-if="matchingCount>1" :title="`匹配到 ${matchingCount} 条客户参考价，请人工选择`" type="warning" :closable="false" />
       <el-table :data="rows" border max-height="400" row-key="id">
         <el-table-column label="选择" width="65"><template #default="{row}"><el-radio v-model="selected" :value="row.id" :disabled="!row.match.matched" :aria-label="`选用报价 ${row.languagePair} ${unitLabel(row)}`"><span /></el-radio></template></el-table-column>
         <el-table-column prop="projectSubtype" label="项目子类型" min-width="120"/>
         <el-table-column prop="languagePair" label="语种方向" min-width="140" />
         <el-table-column label="计量单位" min-width="110"><template #default="{row}">{{unitLabel(row)}}</template></el-table-column>
+        <el-table-column label="统计口径" min-width="105"><template #default="{row}">{{row.metric==='customer_auto'?'自动选择':row.metric?.startsWith('company_')?'我司统计':'客户统计'}}</template></el-table-column>
         <el-table-column prop="currency" label="币种" width="70" /><el-table-column label="单价对应数量" width="115"><template #default="{row}">{{ Number(row.unitSize) }}</template></el-table-column>
         <el-table-column label="当前项目单价" min-width="160"><template #default="{row}">{{row.projectPrice ? priceText(row.projectPrice) : '—'}}</template></el-table-column>
         <el-table-column label="客户参考价" min-width="190"><template #default="{row}">{{priceText(row)}}</template></el-table-column>
@@ -33,6 +35,7 @@ const props=defineProps({clientId:String,subClientId:String,clientName:String,pr
 const emit=defineEmits(['library-saved'])
 const visible=ref(false),loading=ref(false),library=ref(null),error=ref(''),selected=ref('')
 const expectedPrices=ref(null),activeSubClientId=ref()
+const matchingCount=computed(()=>rows.value.filter(row=>row.match.matched).length)
 const canWrite=hasPermission('clients:write')
 let resolver,sequence=0
 const unitLabel=row=>{const unit=pricingUnit(row.metric,null,true);return unit?metricName(unit):'未明确单位'}

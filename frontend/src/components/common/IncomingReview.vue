@@ -197,7 +197,6 @@
       <el-checkbox :model-value="checked.size===eligible.length" :indeterminate="checked.size>0&&checked.size<eligible.length"
         @change="toggleChecked(eligible,$event)">全选筛选结果（{{eligible.length}} 笔可匹配）</el-checkbox>
       <el-button type="primary" plain size="small" :disabled="busy||!checked.size" @click="batchMatch">批量人工匹配（{{checked.size}}）</el-button>
-      <small>（暂停使用）</small>
       <span>仅查询候选，入账需逐笔确认</span>
     </div>
     <el-table :data="pageRows" :empty-text="loadingDay?'正在查询…':dayError?'查询失败，请刷新':'暂无进账记录'" :max-height="expanded?'max(340px, calc(100vh - 260px))':420">
@@ -370,7 +369,6 @@
         <template v-if="!row.excluded">
         <el-button v-if="!row.duplicate_payment" link :type="amountCount(row)?'danger':'primary'" :disabled="busy||!!matchQueue.get(row)?.pending"
           @click="requestMatch(row)">{{row.target?'查看与调整':amountCount(row)?'仅金额匹配':'人工匹配'}}</el-button>
-        <small v-if="!row.target&&!row.duplicate_payment">（暂停使用）</small>
         <el-button v-if="row.target&&row.reason" link :disabled="busy" type="primary" @click="save(row,'review')">确认核对</el-button>
         <el-button v-if="canRetry(row)" link
           :loading="retrying===url(row)" :disabled="busy||batchRunning" @click="save(row,'retry')">{{retrying===url(row)?'正在核对…':'仅再次核对本笔'}}</el-button>
@@ -608,6 +606,7 @@
   </Teleport>
 </template>
 <script setup>
+import {comparisonMatchTarget} from '@/utils/incomingComparisonGroups.js'
 import IncomingResult from './IncomingResult.vue'
 import IncomingPayerCandidate from './IncomingPayerCandidate.vue'
 import {financeClientId,financeSummaryModule} from '@/utils/financeAmountDisplay'
@@ -1234,7 +1233,7 @@ async function start(r,cached=null,candidate=null){
  else if(r.fingerprint&&(props.assigned||r.target||amountCount(r)))void lookup(false)
 }
 async function pickCandidate(row,item){
- const payment=!!item.date_status
+ const {payment,paymentId}=comparisonMatchTarget(item)
  if(row.registered_link&&!payment){
    error.value='本笔已关联付款，请在“同额”选项卡中点击“匹配此登记”。'
    return
@@ -1246,7 +1245,7 @@ async function pickCandidate(row,item){
  draft.value.match_name=payment?'':item.clientName
  await nextTick()
  if(active.value!==row)return
- const query={unit:item.key||'',order_no:item.key?'':item.orderNo||'',payment_id:item.payment_id||''}
+ const query={unit:item.key||'',order_no:item.key?'':item.orderNo||'',payment_id:paymentId}
  if(!query.unit&&!query.order_no){
    error.value='旧明细缺少订单编号，请按客户查询后选择。'
    return
@@ -1255,9 +1254,9 @@ async function pickCandidate(row,item){
  if(!loaded||active.value!==row||!options.value)return
  const matches=options.value.filter(o=>(item.key?o.key===item.key:o.orderNo===item.orderNo&&o.module===item.module)
    &&(!item.client||String(o.client)===String(item.client))
-   &&(payment?o.registration&&(!item.payment_id||o.registration.payment_id===item.payment_id):!o.registration))
+   &&(payment?o.registration&&(!paymentId||o.registration.payment_id===paymentId):!o.registration))
  if(!matches.length)error.value='此项目当前不可匹配，请核实客户、付款状态、币种和交易日期。'
- else if(matches.length>1||pageInfo.value?.total>1||payment&&!item.payment_id)
+ else if(matches.length>1||pageInfo.value?.total>1||payment&&!paymentId)
    error.value='请核实下方候选，手动选择具体记录。'
  else if(matches[0].occupied)error.value='该付款已关联其他流水。'
  else choose(matches[0])

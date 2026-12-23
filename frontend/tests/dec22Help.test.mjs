@@ -8,14 +8,21 @@ import {chatNavigationHelpSections} from '../src/utils/chatNavigationHelp.js'
 test('分组、项目经理提醒、发票预览与进账详情均可在对应帮助中查阅',()=>{
   for(const [sections,...labels] of [
     [chatNavigationHelpSections,'@全部项目经理','红色数字','进账核对详情','邀请并通知'],
-    [financeWorkflowSections,'项目预览（合并结算前）','实际待收同额','匹配说明','确认转交','项目款所属年月','暂停使用','客户名＋同额＋日期'],
+    [financeWorkflowSections,'项目预览（合并结算前）','实际待收同额','匹配说明','确认转交','项目款所属年月','选择具体登记','客户名＋同额＋日期'],
     [buildModuleHelp('/annotation-details','标注项目'),'按部门','@全部项目经理'],
     [buildModuleHelp('/finance-management/translation','笔译财务'),'同额付款登记','查看流水截图']
   ]) for(const label of labels) assert.ok(JSON.stringify(sections).includes(label), label)
 
-  const root=new URL('../public/help/20261222/',import.meta.url)
+  for(const [sections,...labels] of [
+    [chatNavigationHelpSections,'确认 @','添加成员','默认宽','引用'],
+    [buildModuleHelp('/finance-management/translation','笔译财务'),'添加年份','预览同步范围','不同步其他订单','采用所选参考价']
+  ]) for(const label of labels) assert.ok(JSON.stringify(sections).includes(label),label)
+})
+
+for(const day of ['20261222','20261223']) test(day+' 图文帮助与截图目录一致',()=>{
+  const root=new URL('../public/help/'+day+'/',import.meta.url)
   const images=[...financeWorkflowSections,...chatNavigationHelpSections]
-    .flatMap(s=>s.images||[]).filter(image=>image.src.startsWith('/help/20261222/'))
+    .flatMap(s=>s.images||[]).filter(image=>image.src.startsWith('/help/'+day+'/'))
   assert.deepEqual([...new Set(images.map(i=>i.src.split('/').pop()))].sort(),readdirSync(root).sort())
   for(const image of images){
     assert.ok(image.alt && image.caption)

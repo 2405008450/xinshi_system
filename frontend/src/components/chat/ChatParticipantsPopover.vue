@@ -1,14 +1,17 @@
 <template>
-  <el-popover ref="participantsPopover" :append-to="participantsPopoverTarget" title="会话成员" :z-index="zIndex" @show="show" trigger="click" placement="bottom-end" :width="420" :popper-options="{ modifiers: [{ name: 'preventOverflow', options: { altAxis: true, tether: false, padding: 16 } }] }" popper-class="annotation-members-popover annotation-participants-popover">
+  <el-popover ref="participantsPopover" :append-to="participantsPopoverTarget" title="会话成员" @hide="emit('hide')" :z-index="zIndex" @show="show" trigger="click" placement="bottom-end" :width="420" :popper-options="{ modifiers: [{ name: 'preventOverflow', options: { altAxis: true, tether: false, padding: 16 } }] }" popper-class="annotation-members-popover annotation-participants-popover">
     <template #reference><slot name="reference" /></template>
     <div v-loading="loading" class="participants-content">
       <div class="participants-section__heading"><SectionToggleTitle v-if="members.length > 6" :expanded="membersExpanded" @toggle="membersExpanded=!membersExpanded">已加入 · {{ members.length }} 人</SectionToggleTitle><span v-else>已加入 · {{ members.length }} 人</span></div>
-      <div class="participants-members">
-        <el-button v-for="member in visibleMembers" :key="member.id" text size="small" :disabled="String(member.id) === String(currentUserId)" :title="member.name" @click="$emit('member-click', member)">{{ member.name }}<small v-if="String(member.id) === String(currentUserId)">我</small></el-button>
-      </div>
+      <slot name="members" :people="visibleMembers">
+        <div class="participants-members">
+          <el-button v-for="member in visibleMembers" :key="member.id" text size="small" :disabled="String(member.id) === String(currentUserId)" :title="member.name" @click="$emit('member-click', member)">{{ member.name }}<small v-if="String(member.id) === String(currentUserId)">我</small></el-button>
+        </div>
+      </slot>
       <el-alert v-if="error" :title="error" type="error" :closable="false" />
       <section class="participants-invite">
         <div class="participants-section__heading"><span>添加成员</span><span class="participants-hint">勾选部门可整组添加</span></div>
+        <slot name="invite-hint" />
         <el-input v-model="keyword" clearable placeholder="搜索姓名、账号或部门" aria-label="搜索可邀请成员" :disabled="inviting" />
         <div v-if="directoryError" class="participants-directory-error" role="alert">部门加载失败，仍可按姓名选人。<el-button link size="small" @click="loadDirectory">重试</el-button></div>
         <div v-loading="directoryLoading" class="participants-groups" aria-label="按部门选择成员">
@@ -26,7 +29,7 @@
       </section>
       <div class="participants-footer">
         <div class="participants-submit"><span>已选 {{ modelValue.length }} 人<el-button v-if="modelValue.length" link size="small" :disabled="inviting" @click="$emit('update:modelValue', [])">清空</el-button></span><el-button type="primary" size="small" :loading="inviting" :disabled="loading || !modelValue.length" @click="$emit('invite')">{{ modelValue.length ? `邀请 ${modelValue.length} 人` : '邀请加入' }}</el-button></div>
-        <div class="participants-management"><span class="participants-hint" :title="showFollowNote ? '仅成员可查看和发言；取消关注只停止提醒，不会退出会话。' : '仅会话成员可查看和发言。'">仅成员可查看和发言</span><div><slot name="management" /></div></div>
+        <div v-if="$slots.management" class="participants-management"><span class="participants-hint" :title="showFollowNote ? '仅成员可查看和发言；取消关注只停止提醒，不会退出会话。' : '仅会话成员可查看和发言。'">仅成员可查看和发言</span><div><slot name="management" /></div></div>
       </div>
     </div>
   </el-popover>
@@ -44,7 +47,7 @@ const props = defineProps({
   currentUserId: [String, Number],
   loading: Boolean, inviting: Boolean, error: String, showFollowNote: Boolean,
 })
-const emit = defineEmits(['update:modelValue', 'show', 'invite', 'member-click'])
+const emit = defineEmits(['update:modelValue', 'show', 'hide', 'invite', 'member-click'])
 const participantsPopover = ref(null), participantsPopoverTarget = ref('body')
 const directory = ref({}), directoryLoading = ref(false), directoryError = ref(false)
 const keyword = ref(''), expanded = ref(new Set()), membersExpanded = ref(false)
@@ -82,7 +85,7 @@ async function loadDirectory() {
 }
 async function show() {
   // 挂到更多菜单根节点，选人时不会被外层菜单判定为外部点击；兼容工具栏 Teleport。
-  participantsPopoverTarget.value = participantsPopover.value?.popperRef?.triggerRef?.closest('.chat-header-more-popper') || 'body'
+  participantsPopoverTarget.value = participantsPopover.value?.popperRef?.triggerRef?.closest('.chat-header-more-popper, .thread-more-popper') || 'body'
   keyword.value = ''; expanded.value = new Set(); membersExpanded.value = false
   emit('show')
   loadDirectory()
@@ -92,6 +95,7 @@ async function show() {
 onBeforeUnmount(() => controller?.abort())
 </script>
 <style>
+.thread-more-popper .participants-content{max-height:calc(100vh - 112px);overflow-y:auto;overscroll-behavior:contain}
 .el-popover.annotation-participants-popover{max-width:calc(100vw - 32px)!important;max-height:calc(100vh - 32px);padding:14px 16px;border-radius:10px;box-shadow:var(--shadow-dropdown)}
 .annotation-participants-popover .app-window-popover__header{min-height:32px;padding-bottom:6px}
 .annotation-participants-popover .app-window-popover__title{font-size:15px;font-weight:600}

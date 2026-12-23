@@ -32,7 +32,7 @@ test('工作台、会议、财务和聊天的入口提供可读取的操作图',
   for(const [sections,id,button] of [
     [financeWorkflowSections,'incoming-query-dec19','查询最新匹配情况'],
     [financeWorkflowSections,'incoming-assignment-dec19','确认负责并填写'],
-    [chatNavigationHelpSections,'incoming-thread-dec19','@多人并发通知'],
+    [chatNavigationHelpSections,'incoming-thread-dec19','Shift+Enter 换行'],
     [meetingWorkbenchHelpSections,'meeting-receipts','不能参加'],
     [meetingWorkbenchHelpSections,'received-toolbar-dec19','并排查看'],
     [workReportHelpSections,'report-regions-dec19','填写休息时间'],

@@ -1,53 +1,73 @@
 <template>
   <el-config-provider :z-index="overlayZ">
-  <aside v-if="opened.length" class="finance-thread" aria-label="进账子会话" @keydown.esc.stop="close(selected||opened[0].id)"
+  <aside v-if="opened.length" class="finance-thread" :style="{flexBasis:width + '%'}" aria-label="进账子会话" @keydown.esc.stop="close(selected||opened[0].id)"
     @pointerdown.capture="raiseOverlay" @focusin.capture="raiseOverlay">
+    <div class="thread-resizer" role="separator" aria-orientation="vertical" tabindex="0" aria-label="调整子会话宽度"
+      :aria-valuenow="Math.round(width)" aria-valuemin="15" aria-valuemax="85" title="拖动调整宽度，双击恢复默认宽度"
+      @pointerdown.prevent.stop="beginResize" @pointermove="resize" @dblclick="resetWidth"
+      @keydown.left.prevent="setWidth(width+2)" @keydown.right.prevent="setWidth(width-2)" @keydown.home.prevent="resetWidth" />
+    <div class="thread-tools"><b>进账子会话</b><el-button link size="small" @click="resetWidth">默认宽</el-button></div>
     <nav ref="tabs" aria-label="已打开的子会话">
       <div v-for="t in opened" :key="t.id" class="thread-tab" :class="{active:selected===t.id}" :data-thread="t.id">
-        <button type="button" class="switch" :title="[t.payer,t.bank,t.amount,...t.names].join(' · ')" :aria-expanded="selected===t.id" @click="toggle(t)">
+        <button type="button" class="switch" :title="[t.payer,t.bank,t.amount].join(' · ')" :aria-expanded="selected===t.id" @click="toggle(t)">
           <span class="payer">{{selected===t.id?'▾':'▸'}} {{t.payer}}</span>
           <span v-if="t.messages.some(m=>m.mentioned)" class="mention">@我</span>
           <span class="meta">{{t.at?.slice(0,10)||'日期待核实'}} · {{t.currency}} {{t.amount||'金额待核实'}}</span>
-          <span class="names">{{t.names.map(name=>'@'+name).join(' ')}}</span>
         </button>
+        <el-popover trigger="click" placement="bottom-end" :width="190" popper-class="thread-more-popper"
+          :persistent="false" @hide="hideParticipants(t)">
+          <template #reference><button type="button" class="more" :aria-label="t.payer+' 更多操作'" title="更多操作">•••</button></template>
+          <ChatParticipantsPopover :model-value="inviteIds" :members="participants(t)" :invitable-users="invitees"
+            :current-user-id="me" :z-index="overlayZ+2" :loading="loadingInvitees" :inviting="inviting"
+            @update:model-value="selectInvitees" @show="showParticipants(t)" @hide="hideParticipants(t)" @invite="invite(t)">
+            <template #reference>
+              <el-button link :icon="User" @click="raiseOverlay">参与人（{{t.participants?.length ?? participants(t).length}}）</el-button>
+            </template>
+            <template #members="{people:visible}">
+              <div class="thread-people">
+                <div v-for="person in visible" :key="person.id">
+                  <b>{{person.name}} {{person.id===t.sender?'（发起人）':''}}</b>
+                  <ChatDesktopPresence :online="statuses[person.id]" :work-status="workStatuses[person.id]" :loading="loading"/>
+                </div>
+              </div>
+            </template>
+            <template #invite-hint>
+              <p>限客户部、销售部和行政与财务部在职人员。邀请并通知，不转交核对责任。未入群人员将加入内部财务群，可查看群历史消息和完整流水截图。</p>
+            </template>
+          </ChatParticipantsPopover>
+        </el-popover>
         <button type="button" class="close" :aria-label="'关闭子会话 '+t.payer" @click="close(t.id)">×</button>
       </div>
     </nav>
     <template v-if="current">
       <header>
-        <small>{{current.bank}} · {{current.status}} {{current.uncertain?'· 金额待核实':''}}</small>
-        <el-popover :key="'invite-'+current.id" ref="inviteBox" title="邀请加入子会话" trigger="click" placement="left" :width="340" @show="loadInvitees">
-          <template #reference><el-button link type="primary">邀请成员</el-button></template>
-          <p>限客户部、销售部和行政与财务部在职人员。邀请只用于讨论，不转交核对责任。</p>
-          <el-select v-model="inviteIds" multiple filterable collapse-tags :teleported="false" :multiple-limit="20" placeholder="选择同事（可多选）">
-            <el-option v-for="p in invitees" :key="p.id" :value="p.id" :label="p.name+(p.member?'':'（未入群）')"/>
-          </el-select>
-          <p>未入群人员将同时加入内部财务群，可查看群历史消息和完整流水截图。</p>
-          <el-button type="primary" :disabled="!inviteIds.length" :loading="inviting" @click="invite">邀请并通知</el-button>
-        </el-popover>
-        <div v-if="current.candidate_names?.length">候选客户（待核实） · {{current.candidate_names.join('、')}}</div>
-        <el-popover title="流水截图（只读）" :key="current.client_id" trigger="click" placement="bottom" :width="540" :popper-style="{maxWidth:'calc(100vw - 32px)'}" @show="loadSource(current)">
-          <template #reference>
-            <el-button link type="primary">查看流水截图（只读）{{current.source_line?' · 原表第 '+current.source_line+' 行':''}}</el-button>
-          </template>
-          <div v-if="source?.ref===current.client_id">
-            <div v-if="source.error">{{source.error}}</div>
-            <template v-else>
-              <b>{{source.source_line?'原表第 '+source.source_line+' 行':'原表行号待核实'}}</b>
-              <ScreenshotText :text="source.screenshot"/>
+        <small>{{current.bank}} {{current.uncertain?'· 金额待核实':''}}</small>
+        <div class="thread-source">
+          <span v-if="current.candidate_names?.length" class="thread-candidates" :title="'候选客户（待核实） · '+current.candidate_names.join('、')"><span class="source-label">候选客户（待核实） · </span><span class="source-short">待核实 · </span>{{current.candidate_names.join('、')}}</span>
+          <el-popover title="流水截图（只读）" :key="current.client_id" trigger="click" placement="bottom" :width="540" :popper-style="{maxWidth:'calc(100vw - 32px)'}" @show="loadSource(current)">
+            <template #reference>
+              <el-button link type="primary" title="查看流水截图（只读）"><span class="source-label">查看流水截图（只读）</span><span class="source-short">流水截图</span>{{current.source_line?' · 原表第 '+current.source_line+' 行':''}}</el-button>
             </template>
-          </div>
-          <span v-else>正在读取截图…</span>
-        </el-popover>
-        <div class="thread-review" :key="current.client_id">
-          <b>结算单元 / 核对结果</b>
+            <div v-if="source?.ref===current.client_id">
+              <div v-if="source.error">{{source.error}}</div>
+              <template v-else>
+                <b>{{source.source_line?'原表第 '+source.source_line+' 行':'原表行号待核实'}}</b>
+                <ScreenshotText :text="source.screenshot"/>
+              </template>
+            </div>
+            <span v-else>正在读取截图…</span>
+          </el-popover>
+        </div>
+        <details class="thread-review" :key="current.client_id">
+          <summary>结算单元 / 核对结果</summary>
+          <div>{{current.status}}</div>
           <IncomingResult v-if="review" open :row="review" :status="review.match_status" :kind="review.review_kind"
             :on-candidate="review.can_match?pickCandidate:undefined"/>
           <div v-else-if="reviewError">{{reviewError}} <el-button link @click="loadReview">重试</el-button></div>
           <div v-else>正在读取核对结果…</div>
-        </div>
-        <div v-if="current.final"><b>{{current.final.actor}} 已填写</b></div>
-        <small v-else>沟通后，由最终负责人在自己的核对列表中填写。</small>
+          <div v-if="current.final"><b>{{current.final.actor}} 已填写</b></div>
+          <small v-else>沟通后，由最终负责人在自己的核对列表中填写。</small>
+        </details>
       </header>
       <component v-if="matcherComponent&&review?.can_match" :is="matcherComponent" ref="matcher"
         assigned :thread-admin="!review.manager_id" :assigned-rows="[review]" :entries="[]" :keys="[]"
@@ -55,15 +75,26 @@
       <div ref="log" class="messages" :key="current.id">
         <article v-for="m in current.messages" :key="m.id" :data-message="m.id" :class="{highlight:m.id===highlight}">
           <small>{{m.author}} · {{formatBusinessDateTime(m.at)}}</small>
-          <p><b v-if="m.mentioned" class="mention">@我 </b>{{m.text}}</p>
+          <blockquote v-if="m.reply_to" @click="focus(current,m.reply_to)">{{quoteLabel(m.reply_to)}}</blockquote>
+          <div class="bubble"><b v-if="m.mentioned" class="mention">@我 </b>
+            <ChatFormattedText v-if="m.discussion" :message="m" :user-id="me" kind="discussion" />
+            <!-- 子会话回复属于流水业务记录，使用接口返回的截图授权，不能把回复 UUID 当成项目消息 ID。 -->
+            <ScreenshotText v-else :text="m.text" chat-stickers />
+          </div>
+          <ChatMessageActions :message="m" :current-user-id="me" :acknowledging="ackPending.has(m.id)"
+            @reply="quote" @acknowledge="acknowledge" @references="id=>focus(current,id)" />
         </article>
       </div>
       <footer :key="current.id">
-        <el-select v-model="recipients[current.id]" popper-class="finance-thread-mentions" multiple collapse-tags collapse-tags-tooltip filterable :multiple-limit="20" placeholder="@多人并发通知" @visible-change="loadMembers">
-          <el-option v-for="p in people" :key="p.id" :label="p.name" :value="p.id"/>
-        </el-select>
-        <el-input v-model="drafts[current.id]" type="textarea" :rows="3" maxlength="2000" placeholder="在该子会话窗口沟通" :disabled="sending.has(current.id)" @keydown.ctrl.enter.prevent="send"/>
-        <el-button size="small" type="primary" :disabled="!drafts[current.id]?.trim()" :loading="sending.has(current.id)" @click="send">{{recipients[current.id]?.length?'回复并通知 '+recipients[current.id].length+' 人':'发送回复'}}</el-button>
+        <div v-if="draft.replyTo" class="quote-preview"><span>{{quoteLabel(draft.replyTo)}}</span>
+          <button type="button" aria-label="取消引用" :disabled="sending.has(current.id)" @click="cancelQuote">×</button>
+        </div>
+        <DiscussionMentionInput ref="editor" finance-thread :room-id="room" v-model="draft.text"
+          :users="participants(current)" :selected-users="draft.users" :disabled="sending.has(current.id)"
+          @mention-open="loadMembers" @selection="draft.users=$event.selectedUsers" @uploading-change="draft.uploading=$event" @send="send"/>
+        <div class="thread-send"><small>Enter 发送 · Shift+Enter 换行</small>
+          <el-button size="small" type="primary" :disabled="!draft.text.trim() || draft.uploading" :loading="sending.has(current.id)" @click="send">发送</el-button>
+        </div>
       </footer>
     </template>
   </aside>
@@ -72,6 +103,17 @@
 <script setup>
 import {ref,shallowRef,reactive,computed,watch,onBeforeUnmount,nextTick} from 'vue'
 import {ElMessage} from 'element-plus'
+import {User} from '@element-plus/icons-vue'
+import {chatRequest} from '@/api/projectChat'
+import {useDesktopPresence} from '@/composables/useDesktopPresence'
+import {screenshotPreview} from '@/utils/screenshotReferences'
+import {mentionSelection,hasSelectedMention} from '@/utils/chatMentionInput'
+import {quoteSpeakerMention,clearAutomaticQuoteMention} from '@/utils/quoteSpeakerMention'
+import DiscussionMentionInput from './DiscussionMentionInput.vue'
+import ChatMessageActions from './ChatMessageActions.vue'
+import ChatParticipantsPopover from './ChatParticipantsPopover.vue'
+import ChatDesktopPresence from './ChatDesktopPresence.vue'
+import ChatFormattedText from './ChatFormattedText.vue'
 import {chatOverlayZIndex} from '@/utils/chatOverlay'
 import api from '@/api'
 import ScreenshotText from '@/components/common/ScreenshotText.vue'
@@ -133,7 +175,20 @@ watch([()=>current.value?.client_id,()=>props.room,()=>props.active],()=>{
   review.value=null
   void loadReview()
 })
-const people=ref([]),recipients=reactive({}),drafts=reactive({}),sending=reactive(new Set())
+const people=ref([]), drafts=reactive({}), sending=reactive(new Set()), ackPending=reactive(new Set())
+const emptyDraft=()=>({text:'',users:[],replyTo:'',automatic:null,uploading:false})
+const draft=computed(()=>drafts[current.value?.id])
+const editor=ref(), width=ref(100/3)
+function setWidth(value){ width.value=Math.max(15,Math.min(85,value)) }
+function resetWidth(){ width.value=100/3 }
+function beginResize(event){
+  if(event.button===0)event.currentTarget.setPointerCapture(event.pointerId)
+}
+function resize(event){
+  if(!event.currentTarget.hasPointerCapture(event.pointerId))return
+  const bounds=event.currentTarget.parentElement.parentElement.getBoundingClientRect()
+  if(bounds.width)setWidth((bounds.right-event.clientX)*100/bounds.width)
+}
 const me=localStorage.getItem('user_id')
 const seen=new Set(),pending=new Map()
 let request,lastTarget='',timer,refreshTimer,disposed=false
@@ -177,13 +232,19 @@ async function load(){
   try{
     const rows=await api.get('/incoming-threads/'+props.room,{signal:q.signal})
     if(q.signal.aborted)return
+    for(const thread of rows){
+      thread.messages=thread.messages.map(m=>({...m,content:m.text,senderUserId:m.author_id,
+        senderName:m.author,isAcknowledged:m.is_acknowledged,discussion:/^\d+$/.test(m.id),
+        reply:m.reply_to ? {id:m.reply_to} : null}))
+    }
     const byId=new Map(rows.map(t=>[t.id,t]))
     const previous=current.value?.messages.at(-1)?.id
+    const atBottom=!log.value || log.value.scrollHeight-log.value.scrollTop-log.value.clientHeight<48
     const keep=opened.value.map(t=>byId.get(t.id)).filter(Boolean)
     const ids=new Set(keep.map(t=>t.id))
     function add(t){
       if(!ids.has(t.id)){ids.add(t.id);keep.push(t)}
-      recipients[t.id]??=[]
+      drafts[t.id]??=emptyDraft()
     }
     let clicked,arrival
     for(const t of rows){
@@ -209,7 +270,7 @@ async function load(){
     if(clicked)await focus(clicked.t,clicked.message)
     else if(!current.value&&arrival)await focus(arrival.t,arrival.message)
     else if(selected.value&&!current.value)await focus(keep[0])
-    else if(current.value&&previous!==current.value.messages.at(-1)?.id){
+    else if(current.value&&previous!==current.value.messages.at(-1)?.id && (atBottom || current.value.messages.at(-1)?.author_id===me)){
       await nextTick()
       if(log.value)log.value.scrollTop=log.value.scrollHeight
     }
@@ -237,6 +298,7 @@ const stopNotice=subscribe('notification',e=>{
 })
 const unsubscribe=subscribe('chat_sessions_changed',e=>{
   if(e.projectType!=='discussion'||String(e.projectId)!==props.room)return
+  if(e.membersChanged && opened.value.length)void loadMembers()
   if(e.kind==='message'&&e.messageId&&(!e.message||e.message.mentions?.some(m=>String(m.mentioned_user_id??m.mentionedUserId)===me))){
     enqueue(e.messageId,'',true)
   }else if(opened.value.length||e.kind==='incoming_thread')enqueue()
@@ -247,71 +309,191 @@ onBeforeUnmount(()=>{
   disposed=true;clearTimeout(refreshTimer);clearInterval(timer);request?.abort()
   unsubscribe();stopNotice();stopReview();window.removeEventListener('incoming-thread-open',open)
 })
-const inviteBox=ref(),invitees=ref([]),inviteIds=ref([]),inviting=ref(false)
-async function loadInvitees(){
-  const t=current.value
+const loadingInvitees=ref(false),invitees=ref([]),inviteIds=ref([]),inviting=ref(false)
+let inviteVersion=0
+function selectInvitees(ids){
+  if(ids.length>20)return ElMessage.warning('每次最多邀请20人')
+  inviteIds.value=ids
+}
+async function loadInvitees(t){
+  const version=++inviteVersion
+  loadingInvitees.value=true
   inviteIds.value=[]
   invitees.value=[]
   try{
     const list=await api.get('/incoming-threads/'+props.room+'/invite-options')
-    if(current.value?.id===t.id)invitees.value=list.filter(p=>![...t.owners,...(t.invited||[]),t.sender].includes(p.id))
-  }catch(e){ElMessage.error(getLocalizedErrorMessage(e,'邀请名单读取失败'))}
+    if(version!==inviteVersion || peopleThread.value!==t.id)return
+    const existing=participantIds(t)
+    invitees.value=list.filter(p=>!p.member || !existing.has(p.id))
+      .map(p=>p.member ? p : {...p,name:p.name+'（未入群）'})
+  }catch(e){if(version===inviteVersion)ElMessage.error(getLocalizedErrorMessage(e,'邀请名单读取失败'))}
+  finally{if(version===inviteVersion)loadingInvitees.value=false}
 }
-async function invite(){
-  const t=current.value
-  if(!t||inviting.value||!inviteIds.value.length)return
+async function invite(t){
+  if(!t||peopleThread.value!==t.id||loadingInvitees.value||inviting.value||!inviteIds.value.length)return
+  const ids=[...inviteIds.value]
   inviting.value=true
   try{
     await api.post('/incoming-threads/'+props.room+'/'+t.client_id+'/reply',{
-      receipt:t.receipt,text:'请加入该子会话，协助核实这笔流水。',invite:true,owners:inviteIds.value,client_id:newClientId()
+      receipt:t.receipt,text:'请加入该子会话，协助核实这笔流水。',invite:true,owners:ids,client_id:newClientId()
     },{retry:false})
-    inviteBox.value?.hide()
+    if(peopleThread.value===t.id){
+      invitees.value=invitees.value.filter(p=>!ids.includes(p.id))
+      inviteIds.value=[]
+      void loadMembers()
+    }
     ElMessage.success('已邀请并通知')
     enqueue()
   }catch(e){ElMessage.error(getLocalizedErrorMessage(e,'邀请失败'))}
   finally{inviting.value=false}
 }
-async function loadMembers(visible){
-  if(!visible)return
-  try{people.value=(await api.get('/chat/discussions/'+props.room+'/group')).members.filter(p=>p.id!==me)}
-  catch(e){ElMessage.error(getLocalizedErrorMessage(e,'读取群成员失败'))}
+const peopleThread=ref('')
+function participantIds(thread){
+  return new Set(thread.participants || [thread.sender,...(thread.owners||[]),...(thread.invited||[])])
+}
+function participants(thread){
+  if(!thread)return []
+  const ids=participantIds(thread)
+  return people.value.filter(p=>ids.has(p.id))
+}
+const displayedPeople=computed(()=>participants(opened.value.find(t=>t.id===peopleThread.value)))
+const {statuses,workStatuses,loading}=useDesktopPresence(computed(()=>displayedPeople.value.map(p=>p.id)),
+  computed(()=>props.active && !!peopleThread.value))
+function showParticipants(t){
+  peopleThread.value=t.id
+  void loadInvitees(t)
+  void loadMembers()
+}
+function hideParticipants(t){
+  if(peopleThread.value===t.id){peopleThread.value='';inviteVersion++}
+}
+let memberRequest
+async function loadMembers(){
+  if(memberRequest)return memberRequest
+  memberRequest=chatRequest('discussions/'+props.room+'/group')
+    .then(group=>{if(!disposed)people.value=group.members||[]})
+    .catch(e=>{if(!disposed)ElMessage.error(getLocalizedErrorMessage(e,'读取群成员失败'))})
+    .finally(()=>{memberRequest=null})
+  return memberRequest
+}
+watch(()=>current.value?.id,(id,previous)=>{
+  if(previous && drafts[previous])drafts[previous].uploading=false
+  if(id)void loadMembers()
+})
+const messageMap=computed(()=>new Map(current.value?.messages.map(m=>[m.id,m])))
+function quoteLabel(id){
+  const message=messageMap.value.get(id)
+  return message ? message.author+'：'+screenshotPreview(message.text).slice(0,160) : '原消息已不可用'
+}
+function setQuote(result,id){
+  Object.assign(draft.value,{text:result.content,users:result.selectedUsers,automatic:result.automatic,replyTo:id})
+  if(result.warning)ElMessage.warning(result.warning)
+  nextTick(()=>editor.value?.focus())
+}
+function quote(message){
+  if(sending.has(current.value.id))return
+  const d=draft.value
+  const result=quoteSpeakerMention({content:d.text,selectedUsers:[...d.users],automatic:d.automatic,
+    message,currentUserId:me,users:people.value})
+  if(result.content.length>2000)return ElMessage.warning('引用后消息超过2000字，请缩短内容')
+  setQuote(result,message.id)
+}
+function cancelQuote(){
+  const d=draft.value
+  setQuote(clearAutomaticQuoteMention(d.text,d.users,d.automatic),'')
+}
+async function acknowledge(message){
+  const t=current.value
+  if(!t || ackPending.has(message.id))return
+  ackPending.add(message.id)
+  try{
+    if(message.discussion){
+      await chatRequest('discussions/'+props.room+'/message-actions/'+message.id+'/acknowledgement',
+        {method:message.isAcknowledged?'delete':'put'})
+    }else{
+      await api.put('/incoming-threads/'+props.room+'/'+t.client_id+'/replies/'+message.id+'/acknowledgement',
+        {receipt:t.receipt,enabled:!message.isAcknowledged})
+    }
+    enqueue()
+  }catch(e){ElMessage.error(getLocalizedErrorMessage(e,'更新收到状态失败'))}
+  finally{ackPending.delete(message.id)}
 }
 async function send(){
-  const t=current.value,text=drafts[t.id]?.trim()
-  if(!text||sending.has(t.id))return
+  const t=current.value,d=draft.value,text=d?.text.trim()
+  if(!t||!text||d.uploading||sending.has(t.id))return
+  if(text.length>2000)return ElMessage.warning('子会话消息最多2000字')
+  if(d.replyTo&&!messageMap.value.has(d.replyTo))return ElMessage.warning('原消息已不可用，请取消引用')
+  const selected=mentionSelection(d.users.filter(person=>hasSelectedMention(text,person.name)))
+  const payload={receipt:t.receipt,text,owners:selected.mentionedUserIds,inline_mentions:true,auto_quote:!!d.automatic,
+    mention_all:selected.mentionAll,mention_managers:selected.mentionManagers,
+    mention_departments:selected.mentionDepartments||[],reply_to:d.replyTo||null}
+  const signature=JSON.stringify(payload)
+  if(d.signature!==signature)Object.assign(d,{signature,clientId:newClientId()})
   sending.add(t.id)
   try{
-    await api.post('/incoming-threads/'+props.room+'/'+t.client_id+'/reply',{receipt:t.receipt,text,owners:recipients[t.id],client_id:newClientId()},{retry:false})
-    delete drafts[t.id]
-    recipients[t.id]=[]
+    await api.post('/incoming-threads/'+props.room+'/'+t.client_id+'/reply',{...payload,client_id:d.clientId},{retry:false})
+    drafts[t.id]=emptyDraft()
     enqueue()
+    await nextTick()
+    if(current.value?.id===t.id)editor.value?.focus()
   }catch(e){ElMessage.error(getLocalizedErrorMessage(e,'回复失败'))}
   finally{sending.delete(t.id)}
 }
 </script>
 <style scoped>
-:global(.finance-thread-mentions){z-index:100030!important}
-.finance-thread{display:flex;flex-direction:column;flex:0 0 33.333333%;box-sizing:border-box;min-width:0;min-height:0;overflow-wrap:anywhere;border-left:1px solid #cad7e6;background:white;font-size:13px;color:#203652;container-type:inline-size}
-nav{position:relative;overflow:auto;flex-shrink:0;max-height:36%;border-bottom:1px solid #dbe6ef}
-nav:only-child{max-height:100%}
+.thread-tools,.thread-send,.quote-preview{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px}
+.thread-tools{padding:4px 8px;background:#f2f8ff;flex:none}
+.thread-resizer{position:absolute;inset:0 auto 0 -4px;width:9px;cursor:col-resize;touch-action:none;z-index:18;user-select:none}
+.thread-resizer::before{content:"";position:absolute;inset:0 3px;background:#cad7e6}
+.thread-resizer:hover::before,.thread-resizer:focus-visible::before,.thread-resizer:active::before{background:#4386d5}
+.thread-source{display:flex;align-items:center;gap:8px;min-width:0;white-space:nowrap;overflow-x:auto;scrollbar-width:thin}
+.thread-candidates{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.thread-source .el-button{flex:none;font-size:inherit}
+.thread-people{overflow:auto;max-height:min(175px,24vh)}
+.thread-people>div{display:grid;padding:6px 0;border-top:1px solid #edf2f7}
+.quote-preview{flex-wrap:nowrap;background:#f1f5f9;padding:4px}
+.quote-preview span,blockquote{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.quote-preview button{border:0;background:transparent;cursor:pointer}
+blockquote{margin:4px 0;padding-left:6px;border-left:2px solid #94a3b8;cursor:pointer;color:#64748b}
+.finance-thread{position:relative;display:flex;flex-direction:column;flex:0 0 33.333333%;box-sizing:border-box;min-width:min(190px,45%);min-height:0;overflow-wrap:anywhere;border-left:1px solid #cad7e6;background:white;font-size:13px;color:#203652;container-type:size}
+nav{position:relative;overflow:auto;flex-shrink:0;max-height:24%;border-bottom:1px solid #dbe6ef}
+nav:last-child{max-height:100%}
 .thread-tab{display:flex;align-items:flex-start;border-top:1px solid #e1eaf4;background:#f7fafc}
 .thread-tab.active{background:#e5f2ff;box-shadow:inset 3px 0 #2977be}
 .thread-tab button{border:0;cursor:pointer;text-align:left;background:transparent;color:inherit;font:inherit;padding:7px}
+.thread-tab .more{flex:none;letter-spacing:1px}
 .thread-tab .close{flex:none;min-width:24px;min-height:28px;margin-right:9px;text-align:center;font-size:17px}
 .thread-tab button:hover{background:#d7e9fb}
 .switch{display:grid;flex:1;min-width:0;grid-template-columns:minmax(0,1fr) auto;gap:2px 4px}
-.payer,.names,.meta{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.payer,.meta{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .payer{font-weight:600}
-.meta,.names{grid-column:1/-1;font-size:12px;color:#4f657a}
-.names{color:#21659e}.active .names,.active .payer,.active .meta{white-space:normal}
+.meta{grid-column:1/-1;font-size:12px;color:#4f657a}
+.active .payer,.active .meta{white-space:normal}
 .mention{color:#ab3219;font-weight:700}
-header,footer{padding:8px;line-height:1.5;max-height:30%;overflow:auto}
-header{background:#f2f8ff;max-height:36%}
+header,footer{padding:8px;line-height:1.5;min-height:0}
+header{background:#f2f8ff;max-height:30%;overflow:auto}
+.source-short{display:none}
+@container(max-width:390px){.source-label{display:none}.source-short{display:inline}}
+.thread-review>summary{cursor:pointer;font-weight:600}
 .thread-review{margin-block:5px;border-block:1px solid #dae4f1;padding-block:5px}
 small{color:#536b83}.messages{position:relative;flex:1;min-height:60px;overflow:auto;padding:8px}
-article p{white-space:pre-wrap;background:#f1f5f9;border-radius:8px;padding:8px;margin:4px 0 14px}
-.highlight p{background:#fff2d5;box-shadow:inset 3px 0 #df8819}
-footer{border-top:1px solid #e2e8f0;display:grid;grid-template-columns:minmax(0,1fr);gap:6px}
-footer button{justify-self:end;max-width:100%;height:auto;white-space:normal}
-@container(max-width:245px){.switch{grid-template-columns:minmax(0,1fr)}.meta,.active .payer{white-space:normal}.thread-tab button{padding:4px}.names{font-size:11px}}
+article{margin-bottom:12px}.bubble{white-space:pre-wrap;background:#f1f5f9;border-radius:8px;padding:8px;margin:4px 0}
+.highlight .bubble{background:#fff2d5;box-shadow:inset 3px 0 #df8819}
+footer{flex:none;min-width:0;position:relative;border-top:1px solid #e2e8f0;display:grid;grid-template-columns:minmax(0,1fr);gap:6px}
+footer :deep(.discussion-mention-input){min-width:0}
+footer :deep(.discussion-mention-menu){max-height:min(270px,45cqh)}
+footer :deep(.selected-mention-status){max-height:54px;overflow:auto}
+footer :deep(.app-screenshot-tools){flex-wrap:wrap}
+footer :deep(.app-screenshot-tools small){display:none}
+footer :deep(.screenshot-text--with-images){max-height:75px;overflow:auto}
+.bubble :deep(.el-image){max-width:100%}
+@container(max-height:520px){
+  nav{max-height:16%}
+  header{max-height:17%}
+  footer :deep(.el-textarea__inner){max-height:54px}
+  footer :deep(.selected-mention-status){max-height:28px}
+}
+.thread-send small{font-size:11px}
+@container(max-width:255px){.thread-send small{display:none}.thread-send{justify-content:flex-end}}
+@container(max-width:245px){.switch{grid-template-columns:minmax(0,1fr)}.meta,.active .payer{white-space:normal}.thread-tab button{padding:4px}}
 </style>
