@@ -134,7 +134,9 @@
               <div v-for="group in progressGroups(project)" :key="group.key" class="progress-group">
                 <div class="progress-group__title">
                   <el-tag :type="statusType(group.status)" size="small">{{ statusLabel(group.status) }}</el-tag>
-                  <span>{{ formatDateTime(group.effectiveOn) }}</span>
+                  <span v-if="group.fromStatus">由“{{ statusLabel(group.fromStatus) }}”变更</span>
+                  <span>生效时间 {{ formatDateTime(group.effectiveOn) }}</span>
+                  <span v-if="!group.synthetic && group.changedAt">操作时间 {{ formatDateTime(group.changedAt) }}</span>
                   <el-tag v-if="group.isCurrent" type="success" size="small" effect="plain">当前状态</el-tag>
                   <el-button v-if="canWrite" type="primary" link size="small" :disabled="progressSavingIds.has(project.id)" @click="startNewProgress(project, group)">补充进度</el-button>
                 </div>
@@ -235,7 +237,7 @@ import * as annotationApi from '@/api/annotationProjects'
 import * as annotationOpsApi from '@/api/annotationOps'
 import { groupAnnotationProgressRows } from '@/utils/annotationProgress'
 import { getLocalizedErrorMessage } from '@/utils/errorMessages'
-import { formatDateTimeMinute as formatDateTime } from '@/utils/dateTime'
+import { formatBusinessDateTimeMinute as formatDateTime } from '@/utils/dateTime'
 import AppForm from '@/components/common/AppForm.vue'
 import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'
 import ReadonlyField from '@/components/common/ReadonlyField.vue'

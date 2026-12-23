@@ -24,7 +24,10 @@ export const groupProjectProgressRows = (rows = [], currentStatus = '') => {
     const candidates = groups
       .filter((group) => group.status === row.toStatus && String(group.effectiveOn || '') <= String(row.effectiveOn || ''))
       .sort((left, right) => progressTimestamp(right).localeCompare(progressTimestamp(left)))
-    let parent = candidates[0]
+    // 回填到同一生效时间时，旧进度仍属于其录入时已存在的节点。
+    const latest = candidates[0]
+    let parent = candidates.find(group => group.effectiveOn === latest.effectiveOn
+      && group.changedAt && row.changedAt && group.changedAt <= row.changedAt) || latest
     if (!parent) {
       parent = syntheticByStatus.get(row.toStatus)
       if (!parent) {

@@ -1,5 +1,5 @@
 """客户进度写入、集合摘要与双线检索。"""
-from search_matching import keyword_ilike
+from annotation_progress_filter import progress_record_filter
 
 from datetime import datetime, time, timedelta
 
@@ -218,11 +218,9 @@ def search_progress_records(db, *, track, skip=0, limit=10, keyword=None, date_f
         changed_user, changed_user.id == records.c.changed_by,
     ).outerjoin(
         client_user, client_user.id == AnnotationProject.client_manager_id,
-    ).where(records.c.change_note.isnot(None), func.btrim(records.c.change_note) != "")
+    ).where(progress_record_filter(records.c, keyword))
     if keyword is not None:
-        escaped = keyword.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         query = query.where(
-            keyword_ilike(records.c.change_note, f"%{escaped}%", escape="\\"),
             records.c.effective_on >= datetime.combine(date_from, time.min, BUSINESS_TIMEZONE),
             records.c.effective_on < datetime.combine(date_to + timedelta(days=1), time.min, BUSINESS_TIMEZONE),
         )

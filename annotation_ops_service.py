@@ -1,6 +1,7 @@
 """标注平台账号、试标、计价和状态履历服务。"""
 
 from __future__ import annotations
+from annotation_progress_filter import progress_record_filter
 from search_matching import keyword_ilike, keyword_or, matches_keywords
 
 import logging
@@ -2220,8 +2221,7 @@ def _status_history_search_items(rows,db):
 
 def list_recent_status_history(db: Session, skip: int = 0, limit: int = 10):
     query = _status_history_search_query(db).filter(
-        AnnotationProjectStatusHistory.change_note.isnot(None),
-        func.btrim(AnnotationProjectStatusHistory.change_note) != "",
+        progress_record_filter(AnnotationProjectStatusHistory),
     )
     rows = (
         query
@@ -2251,13 +2251,10 @@ def search_status_history(
 ):
     start_at = datetime.combine(date_from, datetime.min.time())
     end_at = datetime.combine(date_to + timedelta(days=1), datetime.min.time())
-    pattern = f"%{_escape_like_keyword(keyword)}%"
     query = _status_history_search_query(db).filter(
         AnnotationProjectStatusHistory.effective_on >= start_at,
         AnnotationProjectStatusHistory.effective_on < end_at,
-        AnnotationProjectStatusHistory.change_note.isnot(None),
-        func.btrim(AnnotationProjectStatusHistory.change_note) != "",
-        keyword_ilike(AnnotationProjectStatusHistory.change_note, pattern, escape="\\"),
+        progress_record_filter(AnnotationProjectStatusHistory, keyword),
     )
     rows = (
         query.order_by(

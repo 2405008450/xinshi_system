@@ -1226,12 +1226,15 @@ def update_annotation_project_status(
     progress_only: bool = False,
     chat_delivery=None,
     chat_sources=None,
+    expected_updated_at: Optional[datetime] = None,
 ) -> Optional[AnnotationProject]:
     _lock_annotation_order_numbers(db)
     db.query(AnnotationProject).filter_by(id=project_id).with_for_update().populate_existing().first()
     project = get_annotation_project(db, project_id)
     if not project:
         return None
+    if not progress_only:
+        assert_fresh(project, expected_updated_at)
     if progress_only and project_status != project.project_status:
         reached_status = (
             db.query(AnnotationProjectStatusHistory.id)

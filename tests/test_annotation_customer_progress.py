@@ -2,7 +2,7 @@
 
 import os
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
@@ -206,3 +206,34 @@ def test_missing_migration_keeps_existing_summary_and_reports_unavailable(enviro
     response = client.get(f'/annotation-ops/projects/{parent.id}/customer-progress')
     assert response.status_code == 503 and '数据库迁移' in response.json()['detail']
     assert client.get('/annotation-ops/status-history/recent', params={'track':'all'}).status_code == 200
+
+
+def test_annotation_status_without_note_and_stale_change(environment):
+    from annotation_ops_service import list_recent_status_history, search_status_history
+    from annotation_service import update_annotation_project_status
+
+    db, users, parent, _, _engine = environment
+    parent.project_status = 'project_in_progress'
+    parent.status_effective_on = datetime(2026, 12, 9, 15, 31, 32)
+    db.commit()
+    node = datetime(2026, 12, 21, 15, 46, 45)
+    with pytest.raises(StaleUpdateError):
+        update_annotation_project_status(db, parent.id, 'trial_partially_passed', node,
+                                         expected_updated_at=datetime(2026, 1, 1))
+    db.rollback()
+    update_annotation_project_status(db, parent.id, 'trial_partially_passed', node,
+                                     changed_by=users[0].id, expected_updated_at=parent.updated_at)
+    for keyword in ('项目进行中', '部分试标', '项目进行中 部分试标', None):
+        params = dict(keyword=keyword, date_from=node.date(), date_to=node.date())
+        results = [
+            search_status_history(db, **params) if keyword else list_recent_status_history(db),
+            search_progress_records(db, track='all', **params),
+        ]
+        for result in results:
+            assert result['total'] == 1
+            item = result['items'][0]
+            assert item['from_status'] == 'project_in_progress'
+            assert item['to_status'] == 'trial_partially_passed'
+            assert item['change_note'] is None
+            assert item['record_type'] == 'status_change'
+    assert search_progress_records(db, track='customer')['total'] == 0

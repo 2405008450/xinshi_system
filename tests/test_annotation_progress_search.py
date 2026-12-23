@@ -17,6 +17,11 @@ from annotation_ops_service import (
 from routers.annotation_ops import project_router, recent_status_history, status_history_search
 
 
+@pytest.fixture(autouse=True)
+def no_chat_sources(monkeypatch):
+    monkeypatch.setattr("chat_saved_sources.source_map", lambda db, kind, ids: {})
+
+
 def _sql(expression):
     return str(expression.compile(
         dialect=postgresql.dialect(),

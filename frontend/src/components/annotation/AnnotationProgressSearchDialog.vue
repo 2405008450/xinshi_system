@@ -13,7 +13,7 @@
           v-model="filters.keyword"
           clearable
           maxlength="100"
-          placeholder="检索项目进度、客户进度或状态变更说明"
+          placeholder="检索项目进度、客户进度或状态名称"
           @input="handleKeywordInput"
           @keyup.enter="search(true, false)"
         />
@@ -67,10 +67,10 @@
             <el-button type="primary" link @click="emit('open-context', row)">查看上下文</el-button>
           </div>
           <div class="progress-search-item__content">
-            <template v-for="(segment, index) in highlight(row.changeNote)" :key="`${row.id}:${index}`">
+            <template v-for="(segment, index) in highlight(recordText(row))" :key="`${row.id}:${index}`">
               <mark v-if="segment.matched">{{ segment.text }}</mark><span v-else>{{ segment.text }}</span>
             </template>
-            <ScreenshotText :text="row.changeNote" :show-text="false" />
+            <ScreenshotText v-if="row.changeNote" :text="row.changeNote" :show-text="false" />
           </div>
           <div class="progress-search-item__meta">
             <el-tag size="small" effect="plain">{{ row.track === 'customer' ? '客户进度' : '项目进度' }}</el-tag>
@@ -168,6 +168,11 @@ let allLoadObserver
 const canSearch = computed(() => Boolean(filters.keyword.trim()) && isProgressSearchRangeValid(filters.dateRange))
 const allLoaded = computed(() => rows.value.length >= pagination.total)
 const statusLabel = (value) => STATUS_LABELS[value] || value || '-'
+const recordText = (row) => {
+  const transition = row.recordType === 'status_change' && row.fromStatus && row.fromStatus !== row.toStatus
+    ? `${statusLabel(row.fromStatus)} → ${statusLabel(row.toStatus)}` : ''
+  return [transition, row.changeNote].filter(Boolean).join(' · ')
+}
 const statusType = (value) => ({
   initial_consultation: 'info', consultation_no_result: 'info', resource_sourcing: 'primary',
   resource_sourcing_cancelled: 'danger', trial_preparation: 'warning', trial_in_progress: 'warning', trial_submitted: 'primary',

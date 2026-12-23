@@ -542,9 +542,11 @@ def unified_tax_mode(db, project, node, stored, fallback):
             if pending:
                 crud._attach_word_count_matrices(db, projects=pending)
                 attach_customer_price_defaults(db, pending)
+            # 写入后的 flush 会清理计价附表缓存。按结算组补齐缺失项，避免遍历时逐单读取。
+            load_charge_metadata(db, others)
             common = choices or {'incl_tax', 'excl_tax'}
             for peer in others:
-                peer_node = tree(peer, summary_only=True, include_billing_tax_mode=False,
+                peer_node = tree(peer, summary_only=True, amounts_only=True, include_billing_tax_mode=False,
                                  include_version=False)['item']
                 peer_choices = billing_tax.available(peer_node)
                 if peer_choices:
@@ -1923,9 +1925,7 @@ def save(db, user, project_id, payload, *, allow_incomplete=False):
         db.rollback()
         _clear_finance_session_cache(db)
         raise
-    rates.invalidate_metadata(db)
-    quantity_basis.invalidate(db)
-    return read(db,project_id)
+    return _read_saved_finance(db, project_id)
 
 
 def inherit_new_order(db, child):
@@ -2874,6 +2874,13 @@ def _clear_finance_session_cache(db):
     quantity_basis.invalidate(db)
 
 
+def _read_saved_finance(db, project_id):
+    # commit 后 ORM 实例已过期，沿用旧同月项目列表会按项目逐条重查母单、子单和收费行。
+    # 与事务重试共用失效边界，保留版本校验并按新事务批量重读。
+    _clear_finance_session_cache(db)
+    return read(db, project_id)
+
+
 def _run_with_lock_retry(db, action, *, attempts=3):
     """仅重试数据库已中止的锁超时/死锁事务，避免短暂并发占用直接打断保存。"""
     from time import sleep
@@ -2918,9 +2925,7 @@ def update(project_id:UUID,payload:PriceWrite,db:Session=Depends(get_db),user=De
             save_document_consistency_review(db, user, project_id, payload.document_consistency_review)
         db.commit()
     _run_with_lock_retry(db, commit_once)
-    rates.invalidate_metadata(db)
-    quantity_basis.invalidate(db)
-    result=read(db,project_id)
+    result = _read_saved_finance(db, project_id)
     if mode_notice:result['settlement_mode_notice']=mode_notice
     return finance_order_response(db, result)
 
@@ -2956,7 +2961,8 @@ def save_table_cell(db,user,project_id,payload):
     changes=payload.model_dump(exclude_unset=True,exclude={'version','order_id','document_consistency_review','record_initial_finance'})
     review = {'document_consistency_review': payload.document_consistency_review} if payload.document_consistency_review is not None else {}
     if not changes:raise HTTPException(422,'没有需要保存的字段')
-    guard=crud.get_translation_project(db,project_id)
+    editing_prices=bool(changes.get('prices')) and 'pricing_mode' not in changes
+    guard=crud.get_translation_project(db,project_id,refresh=editing_prices)
     order_key=str(payload.order_id)
     has_children=bool(guard and aggregates_children(guard, order_key))
     direct=bool(guard and order_pricing_modes(db,guard).get(order_key)=='fixed')
@@ -2985,7 +2991,15 @@ def save_table_cell(db,user,project_id,payload):
     if any(key in changes and changes[key] is None for key in ('pricing_mode','currency','prices')):
         raise HTTPException(422,'计价模式、货币和单价明细不能为 null')
     if changes.get('prices') or 'pricing_mode' in changes:
-        current=read(db,project_id)
+        if editing_prices:
+            # 单价明细由请求提供，只需补齐本单计价字段。保存时仍校验版本并计算同月税价。
+            if not guard:raise HTTPException(404,'笔译项目不存在')
+            attach_monthly_payment_peers(db,[guard])
+            attach_customer_price_defaults(db,[guard])
+            current=tree(guard,include_version=False,include_billing_tax_mode=False,
+                         include_payment_details=False,amounts_only=True)
+        else:
+            current=read(db,project_id)
         def find(node):
             if node['id']==str(payload.order_id):return node
             return next((found for child in node['children'] if (found:=find(child))),None)
@@ -3036,10 +3050,16 @@ def save_table_cell(db,user,project_id,payload):
     elif 'currency' in changes and order_key in getattr(project,'order_total_adjustments',{}):
         save_order_total_adjustment(db,project,order_key,{},changes['currency'],user.id)
     if not changes:
-        db.flush();audit.append(db,user,project,before);db.commit();return read(db,project_id)
+        db.flush()
+        audit.append(db, user, project, before)
+        db.commit()
+        return _read_saved_finance(db, project_id)
     if set(changes)<={'explanation','customer_explanation'}:
         finance_notes.apply(db,user,project,owner,internal=changes.get('explanation'),customer=changes.get('customer_explanation'))
-        db.flush();audit.append(db,user,project,before);db.commit();return read(db,project_id)
+        db.flush()
+        audit.append(db, user, project, before)
+        db.commit()
+        return _read_saved_finance(db, project_id)
     if 'customer_explanation' in changes:finance_notes.apply(db,user,project,owner,customer=changes.pop('customer_explanation'))
     row=primary(owner)
     moment=business_now().replace(tzinfo=None)
@@ -3049,13 +3069,17 @@ def save_table_cell(db,user,project_id,payload):
         record_order_rates(db,user,project,owner,hierarchy(project)[1][str(owner.id)],
                            rates.order_rates(db,owner,owner.language_pair or project.language_pair),[])
         retained={key:getattr(row,key) if row is not None else None for key in ('currency','billing_month','remarks','total_excl_tax','total_incl_tax','amount_override')}
-        for old in list(owner.customer_charge_items):
-            if quantity_basis.ready(db):
-                basis=db.get(quantity_basis.TranslationChargeQuantityBasis,old.id)
-                if basis:db.delete(basis)
-            meta=db.get(rates.TranslationChargeDirection,old.id)
-            if meta:db.delete(meta)
-            owner.customer_charge_items.remove(old);db.delete(old)
+        charges = list(owner.customer_charge_items)
+        ids = [charge.id for charge in charges]
+        if ids and quantity_basis.ready(db):
+            model = quantity_basis.TranslationChargeQuantityBasis
+            for basis in db.query(model).filter(model.charge_id.in_(ids)):
+                db.delete(basis)
+        for meta in rates.metadata(db, ids).values():
+            db.delete(meta)
+        for old in charges:
+            owner.customer_charge_items.remove(old)
+            db.delete(old)
         row=TranslationSubOrderChargeItem(id=uuid4(),translation_project_id=project.id if owner is project else None,sub_order_id=None if owner is project else owner.id,sequence_no=1,item_name='财务信息',pricing_mode='metric',metric_type='words',unit_size=1,created_at=moment,**{**retained,'currency':retained['currency'] or 'CNY'})
         owner.customer_charge_items.append(row)
         rates.invalidate_metadata(db);quantity_basis.invalidate(db)
@@ -3075,7 +3099,7 @@ def save_table_cell(db,user,project_id,payload):
             merged=TablePriceWrite(version=payload.version,order_id=payload.order_id,**values)
             save_prices(db,user,project,{str(item.id):item for item in owners},parents,str(owner.id),merged)
             db.flush();confirmations.recheck_after_fee_change(db,project.id,user.id);finish_settlement_tax(db,user,affected_tax_peers);audit.append(db,user,project,before);db.commit()
-            return read(db,project_id)
+            return _read_saved_finance(db, project_id)
         row=TranslationSubOrderChargeItem(id=uuid4(),translation_project_id=project.id if owner is project else None,sub_order_id=None if owner is project else owner.id,sequence_no=1,item_name='财务信息',pricing_mode='metric',currency='CNY',metric_type='words',unit_size=1,created_at=moment)
         owner.customer_charge_items.append(row)
     if 'adjusted_total' in changes and changes['adjusted_total'] is not None and len({item.currency for item in owner.customer_charge_items})>1:
@@ -3087,7 +3111,7 @@ def save_table_cell(db,user,project_id,payload):
         if key=='adjusted_total':row.amount_override=value
     row.updated_at=owner.updated_at=project.updated_at=moment
     db.flush();confirmations.recheck_after_fee_change(db,project.id,user.id);finish_settlement_tax(db,user,affected_tax_peers);audit.append(db,user,project,before);db.commit()
-    return read(db,project_id)
+    return _read_saved_finance(db, project_id)
 
 
 @router.patch('/project/{project_id}/table',dependencies=[Depends(require_permission('projects:write'))])

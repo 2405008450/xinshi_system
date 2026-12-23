@@ -454,7 +454,9 @@ class AnnotationProjectStatusUpdate(BaseModel):
     change_note: str = Field(min_length=1, max_length=10000)
     progress_only: bool = False
 
-    @field_validator("effective_on")
+    expected_updated_at: Optional[datetime] = None
+
+    @field_validator("effective_on", "expected_updated_at")
     @classmethod
     def normalize_progress_time(cls, value):
         return project_progress_datetime(value)
