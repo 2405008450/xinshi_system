@@ -28,7 +28,7 @@
       <section v-for="bank in group.banks" :key="bank.key">
         <h4>{{bank.name}} · {{bank.rows.length}} 笔</h4>
         <el-table :data="bank.rows" max-height="410" border size="small" :row-class-name="highlight">
-          <el-table-column label="截图 / 行号" width="140"><template #default="{row}">
+          <el-table-column label="截图 / 笔次" width="140"><template #default="{row}">
 
             <IncomingOriginal :key="rowKey(row)" :row="row" compact/>
             <div v-if="row.notice_id===noticeId">本次通知</div>
@@ -102,9 +102,9 @@
             <span v-if="row.readonly">仅查看</span>
             <template v-else>
             <span v-if="row.refund_review">请核实是否需要退回定金</span>
-            <span v-else-if="row.thread_ref&&!row.final&&!boss">待确认负责人</span>
+            <span v-else-if="row.thread_ref&&!row.final&&!boss">可在交叉匹配明细中确认关联，或先确认负责</span>
             <span v-else-if="row.dispatch_reason==='户名识别不一致'">请先对照原图核实户名</span>
-            <span v-else-if="(row.thread_ref||row.dispatch_reason)&&!row.assigned_client&&!row.registered_link">待行政与财务部指定客户</span>
+            <span v-else-if="(row.thread_ref||row.dispatch_reason)&&!row.assigned_client&&!row.registered_link">可在交叉匹配明细中确认关联，或由行政与财务部指定客户</span>
             <template v-else-if="row.registered_link">
               <div><el-button link type="primary" @click="confirmLink(row)">确认关联</el-button></div>
               <el-button link type="primary" @click="matcher.start(row)">人工匹配和调整</el-button>
@@ -130,7 +130,7 @@
   </section>
 </template>
 <script setup>
-import {computed,defineAsyncComponent,onBeforeUnmount,onMounted,reactive,ref} from 'vue'
+import {h,computed,defineAsyncComponent,onBeforeUnmount,onMounted,reactive,ref} from 'vue'
 import DraggableFormDialog from './DraggableFormDialog.vue'
 import api from '@/api'
 import {ElMessage,ElMessageBox} from 'element-plus'
@@ -178,7 +178,7 @@ const groups=computed(()=>{
 const drafts=reactive({}),sending=reactive(new Set())
 const rowKey=row=>[row.receipt,row.image,row.line,row.manager_id,row.assignment_token||row.fingerprint].join('/')
 const endpoint=row=>['/incoming-assignments',row.receipt,row.image,row.line].join('/')
-const canPick=row=>!row.readonly&&!row.refund_review&&(!row.thread_ref||((row.final||boss.value)&&(row.assigned_client||row.registered_link)))
+const canPick=row=>!row.readonly&&!row.refund_review&&row.dispatch_reason!=='户名识别不一致'
 const handoff=ref({})
 async function prepareTransfer(row){
   const key=rowKey(row)
@@ -243,11 +243,21 @@ function registrationText(link){
 }
 async function confirmLink(row){
   try{
-    const {value}=await ElMessageBox.prompt([row.current_label,registrationText(row.registered_link),'确认后保留原付款，不重复入账。'].join(' · '),'确认现有关联',{
+    const info=row.binding_preview
+    let bind=!!info?.alias&&!info.warning
+    const message=h('div',[
+      h('p',[row.current_label,registrationText(row.registered_link),'确认后保留原付款，不重复入账。'].join(' · ')),
+      info?.warning?h('p',{role:'alert'},info.warning):bind?h('label',[
+        h('input',{type:'checkbox',checked:true,onChange:e=>{bind=e.target.checked}}),
+        '绑定支付账户名 '+info.alias+' → '+info.name+'，同一收款账户后续可自动核对'
+      ]):null
+    ])
+    const {value}=await ElMessageBox.prompt(message,'确认现有关联',{
       confirmButtonText:'确认关联',cancelButtonText:'取消',inputType:'textarea',inputValue:drafts[rowKey(row)]||row.final?.text||'',inputPlaceholder:'请填写确认原付款登记的依据',
       inputValidator:v=>!v?.trim()?'请填写人工匹配说明':v.length<=1000||'匹配说明不能超过1000字'
     })
-    await api.post(endpoint(row)+'/confirm',{version:reviewVersion(row),match_note:value.trim()},{params:{fingerprint:row.assignment_token,manager_id:row.manager_id},retry:false})
+    const result=await api.post(endpoint(row)+'/confirm',{version:reviewVersion(row),match_note:value.trim(),bind_payer:bind},{params:{fingerprint:row.assignment_token,manager_id:row.manager_id},retry:false})
+    if(result.binding_warning)ElMessage.warning(result.binding_warning)
     delete drafts[rowKey(row)]
     saved()
   }catch(e){if(e!=='cancel'&&e!=='close')ElMessage.error(getLocalizedErrorMessage(e,'确认失败，请刷新核实'))}

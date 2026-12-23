@@ -63,7 +63,8 @@ def chat_timeline(service, project_id: UUID, before: int | None = None, after: i
     return result
 
 
-from chat_file_types import FILE_TYPES, MEDIA_TYPES, MEDIA_MAX_BYTES, FILE_HINT, validate_media
+from chat_file_types import (FILE_TYPES, MEDIA_TYPES, MEDIA_MAX_BYTES, FILE_HINT, BINARY_TYPE,
+                             validate_media, validate_chat_filename, validate_chat_content)
 
 
 async def upload_chat_file(service, scope, project_id: UUID, request: Request, file: UploadFile = File(...), db: Session = Depends(get_db), user: AppUser = Depends(get_current_user)):
@@ -71,16 +72,16 @@ async def upload_chat_file(service, scope, project_id: UUID, request: Request, f
     await run_in_threadpool(service.require_project, db, project_id, user)
     if os.getenv('CHAT_UPLOADS_PAUSED', 'false').strip().lower() == 'true':
         raise HTTPException(503, '附件上传维护中，请稍后重试')
-    suffix = Path(file.filename or '').suffix.lower()
+    validate_chat_filename(file.filename)
+    suffix = Path(file.filename).suffix.lower()
     image_types = {v: k for k, v in IMAGE_EXTENSIONS.items()} | {'.jpeg': 'image/jpeg'}
-    content_type = image_types.get(suffix) or FILE_TYPES.get(suffix)
-    if not content_type:
-        raise HTTPException(415, FILE_HINT)
+    content_type = image_types.get(suffix) or FILE_TYPES.get(suffix, BINARY_TYPE)
     is_image = content_type in IMAGE_SIGNATURES
     max_bytes = MEDIA_MAX_BYTES if suffix in MEDIA_TYPES else 20 * 1024 * 1024
     content = await file.read(max_bytes + 1)
     if not content or len(content) > max_bytes:
         raise HTTPException(413, '文件不能为空；' + FILE_HINT)
+    validate_chat_content(content)
     validate_media(suffix, content)
     if is_image and not IMAGE_SIGNATURES[content_type](content):
         raise HTTPException(415, '图片格式与内容不匹配')
@@ -90,7 +91,7 @@ async def upload_chat_file(service, scope, project_id: UUID, request: Request, f
         raise HTTPException(415, '文件格式无效')
     if suffix in {'.doc', '.xls', '.ppt'} and not content.startswith(b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1'):
         raise HTTPException(415, 'Office文件格式无效')
-    if suffix in {'.txt', '.csv'} and (b'\x00' in content[:4096] or content.startswith(b'MZ')):
+    if suffix in {'.txt', '.csv'} and b'\x00' in content[:4096] and not content.startswith((b'\xff\xfe', b'\xfe\xff', b'\x00\x00\xfe\xff')):
         raise HTTPException(415, '文本文件格式无效')
     if is_image:
         import editor_screenshot_service
@@ -133,7 +134,8 @@ async def upload_chat_file(service, scope, project_id: UUID, request: Request, f
             return result
         return await run_in_threadpool(verify_forwarded)
     def persist():
-        name = (f'discussion_{project_id.hex}_' if scope == 'discussion' else '') + uuid.uuid4().hex + suffix
+        storage_suffix = '.bin' if content_type == BINARY_TYPE else suffix
+        name = (f'discussion_{project_id.hex}_' if scope == 'discussion' else '') + uuid.uuid4().hex + storage_suffix
         destination = get_chat_upload_dir() / name
         destination.write_bytes(content)
         binding = {('direct_conversation_id' if scope == 'direct' else 'annotation_project_id'): project_id} if scope in {'direct', 'annotation'} else {}

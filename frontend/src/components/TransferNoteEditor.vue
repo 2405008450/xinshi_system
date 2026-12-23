@@ -6,7 +6,7 @@
       @update:model-value="patch({ contentJson: $event })"
       @update:plain-text="patch({ content: $event })"
     />
-    <ScreenshotPasteArea :busy="uploading" :disabled="attachments.length>=9" :accept="chatFileAccept" button-text="上传截图或附件" label="交接截图与附件粘贴框" :hint="chatFileHint" @files="addImages" />
+    <ScreenshotPasteArea :busy="uploading" :disabled="attachments.length>=9" :accept="businessFileAccept" button-text="上传截图或附件" label="交接截图与附件粘贴框" :hint="businessFileHint" @files="addImages" />
     <div v-if="attachments.length" class="attachment-tags">
       <el-tag
         v-for="attachment in attachments"
@@ -27,7 +27,7 @@ import RichTextComposer from '@/components/RichTextComposer.vue'
 import { uploadProjectChatAttachment } from '@/api/projectChat'
 import { getLocalizedErrorMessage } from '@/utils/errorMessages'
 import ScreenshotPasteArea from '@/components/common/ScreenshotPasteArea.vue'
-import {chatFileAccept,chatFileHint,chatFileSupported,chatFileMaxBytes} from '@/utils/chatFileTypes'
+import {businessFileAccept,businessFileHint,businessFileSupported,chatFileMaxBytes} from '@/utils/chatFileTypes'
 
 const props = defineProps({
   modelValue: {
@@ -45,7 +45,7 @@ const patch = (value) => {
 }
 
 const handleUpload = async ({ file }) => {
-  const error=!chatFileSupported(file.name)?'不支持此附件格式':!file.size||file.size>chatFileMaxBytes(file.name)?'文件为空或超过附件大小限制':''
+  const error=!businessFileSupported(file.name)?'不支持此附件格式':!file.size||file.size>chatFileMaxBytes(file.name)?'文件为空或超过附件大小限制':''
   if(error){ElMessage.warning(error);return}
   if (attachments.value.length >= 9) {
     ElMessage.warning('每次交接最多添加9个附件')

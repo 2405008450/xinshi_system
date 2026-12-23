@@ -1,5 +1,17 @@
 <template>
-  <section class="client-consolidation">
+  <section class="client-consolidation" :class="{ 'with-profiles': clients.length }" aria-label="客户合并">
+    <header class="merge-heading">
+      <h3>客户合并</h3>
+      <details class="instructions">
+        <summary>使用说明</summary>
+        <ol>
+          <li>同一客户有多份档案时，先加入要保留的目标客户，再逐个加入来源客户。点击「设为目标」可切换目标，切换后需重新选择资料。</li>
+          <li>勾选资料或将其拖到目标客户。全称、地址等单项以最后选择的来源为准。联系人可多选，同名时补充缺项，资料冲突时需先核实。备注和合作信息会追加。</li>
+          <li>只转移项目时，选择「全部项目」。项目涉及的子客户按原层级和名称匹配，缺少时新建。仅加入对比、未选中任何内容的客户不受影响。</li>
+          <li>在「预览合并」中核对资料、订单号和新旧归属，确认无误后再提交。来源档案保留，双方均可在「调整/修改记录」中查看变更。</li>
+        </ol>
+      </details>
+    </header>
     <div class="toolbar">
       <ClientConsolidationSearch :key="searchRevision" :included="ids" :busy="locked" @add="add" />
       <el-button :disabled="!clients.length || locked" :loading="loading" @click="compare(ids)">刷新资料</el-button>
@@ -10,11 +22,8 @@
         <el-button type="primary" :disabled="!selected.length || locked" :loading="reviewing" @click="review">预览合并</el-button>
       </div>
     </div>
-    <div class="instructions">
-      <span v-if="canWrite">首个客户为目标，可切换。勾选资料或拖到目标，单值只能选一个来源，联系人、备注可多选。</span>
-      <span v-else>您可对比客户资料、查看调整记录。合并需客户管理写入权限。</span>
-      <strong>确认合并后，已勾选客户的全部项目将转给目标客户，即使资料重复也会转移。也可只选「全部项目」。来源档案与原归属记录保留，未勾选的客户不受影响。</strong>
-    </div>
+    <p v-if="canWrite" class="merge-notice">选中来源客户的任一项资料，确认合并后，该客户的<strong>全部项目</strong>都会转给目标客户，即使资料重复也会转移。</p>
+    <p v-else class="merge-notice">您可对比客户资料、查看调整记录。合并需客户管理写入权限。</p>
     <el-alert v-if="error" :title="error" type="error" @close="error = ''" />
     <div v-if="!clients.length" class="empty">
       <strong>搜索并加入需要对比的客户</strong>
@@ -74,6 +83,8 @@
     </div>
   </section>
 
+  <ClientSplit :can-write="canWrite" @saved="onSplitSaved" @history="history = $event" />
+
   <ClientConsolidationHistory v-if="history" :client="history" @close="history = null" />
   <DraggableFormDialog v-if="preview" :model-value="true" title="合并预览" class="client-consolidation-dialog consolidation-preview"
     width="min(960px, calc(100vw - 32px))" top="6vh" append-to-body help-scope="local"
@@ -108,6 +119,7 @@ import { getLocalizedErrorMessage } from '@/utils/errorMessages'
 import ClientConsolidationChanges from './ClientConsolidationChanges.vue'
 import ClientConsolidationHistory from './ClientConsolidationHistory.vue'
 import ClientConsolidationSearch from './ClientConsolidationSearch.vue'
+import ClientSplit from './ClientSplit.vue'
 import DraggableFormDialog from './DraggableFormDialog.vue'
 
 const props = defineProps({ canWrite: Boolean })
@@ -172,6 +184,11 @@ const columns = computed(() => {
     return { ...client, target: isTarget, projects, transferring: selectedSources.value.has(client.id), groups: [...groups.values()] }
   })
 })
+
+function onSplitSaved(updatedIds) {
+  emit('saved', updatedIds)
+  if (ids.value.some(id => updatedIds.includes(id))) compare(ids.value)
+}
 
 async function compare(clientIds) {
   if (locked.value || !clientIds.length) return
@@ -330,16 +347,23 @@ async function apply() {
 </script>
 
 <style scoped>
-.client-consolidation { flex: 1; min-height: 490px; display: flex; flex-direction: column; gap: 12px; container-type: inline-size; color: var(--el-text-color-primary); font-size: 14px }
+.client-consolidation { flex: none; min-width: 0; padding: 14px; border: 1px solid var(--el-border-color); border-radius: 8px; color: var(--el-text-color-primary); font-size: 14px }
+.client-consolidation { display: flex; flex-direction: column; gap: 12px; container-type: inline-size }
+.client-consolidation.with-profiles { flex: 1 0 auto }
+.merge-heading { display: flex; align-items: baseline; gap: 14px }
+.merge-heading h3 { flex: none; margin: 0; font-size: 16px; line-height: 24px }
+.instructions { min-width: 0; padding: 0; color: var(--el-text-color-regular); line-height: 1.7 }
+.instructions summary { width: fit-content; padding: 0; color: var(--el-color-primary); font-weight: 400 }
+.instructions ol { margin: 6px 0 0; padding-left: 1.6em }
+.merge-notice { margin: 0; line-height: 1.6; color: #8c4a05 }
 .toolbar, .review-actions, .profile-title, .profile-code, .acknowledge { display: flex; align-items: center; gap: 10px }
 .toolbar, .profile-title, .profile-code { flex-wrap: wrap }
 .toolbar :deep(.el-button + .el-button) { margin-left: 0 }
 .review-actions { margin-left: auto }
-.instructions { display: grid; gap: 3px; line-height: 1.6; color: var(--el-text-color-regular) }
-.instructions strong { color: #8c4a05; font-weight: 500 }
+.client-consolidation > .empty { min-height: 130px; box-sizing: border-box }
 .empty { flex: 1; display: grid; gap: 8px; place-content: center; color: var(--el-text-color-secondary); text-align: center; line-height: 1.6; padding: 20px; border: 1px dashed var(--el-border-color); border-radius: 8px }
 .empty strong { color: var(--el-text-color-primary); font-size: 16px }
-.board { flex: 1; display: flex; min-height: 0; gap: 14px; overflow-x: auto; padding-bottom: 6px }
+.board { flex: 1 0 320px; display: flex; min-height: 0; gap: 14px; overflow-x: auto; padding-bottom: 6px }
 .profile { flex: 1 0 max(300px, 30%); min-width: 0; box-sizing: border-box; background: white; border: 1px solid var(--el-border-color); border-radius: 8px; display: flex; flex-direction: column; overflow: hidden; overflow-wrap: anywhere }
 .target { position: sticky; left: 0; z-index: 1; border-color: var(--el-color-primary-light-5); box-shadow: 4px 0 10px rgb(15 23 42 / 6%) }
 .profile header { padding: 14px 16px 12px; border-bottom: 1px solid var(--el-border-color-light) }

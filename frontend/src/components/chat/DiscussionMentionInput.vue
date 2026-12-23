@@ -40,6 +40,8 @@ import api from '@/api'
 import ChatFormattingToolbar from './ChatFormattingToolbar.vue'
 import ChatEmojiPicker from './ChatEmojiPicker.vue'
 import DiscussionFileReferences from './DiscussionFileReferences.vue'
+import {chatFileSupported} from '@/utils/chatFileTypes'
+import {isEditorImage} from '@/utils/editorAttachmentFiles'
 import {ElMessage} from 'element-plus'
 import SelectedMentionStatus from './SelectedMentionStatus.vue'
 import ChatDesktopPresence from './ChatDesktopPresence.vue'
@@ -56,7 +58,7 @@ const fileCount=computed(()=>props.modelValue.match(filePattern)?.length || 0)
 const textValue=computed(()=>props.financeThread ? props.modelValue : props.modelValue.replace(/(?:\n)?\[附件\]\(discussion-file:\/\/[0-9a-f-]{36}\)/gi,''))
 function updateText(value){if(props.financeThread)return emit('update:modelValue',value);const files=props.modelValue.match(filePattern)||[];emit('update:modelValue',[value,...files].filter(Boolean).join('\n'))}
 let uploadChain=Promise.resolve(), pendingUploads=0
-function chooseFile(item,files){files.splice(0);if(props.disabled)return;const file=item.raw;if(file.type.startsWith('image/'))return field.value?.addScreenshots([file]);const room=props.roomId;pendingUploads++;uploading.value=true;emit('uploading-change',true);uploadChain=uploadChain.then(async()=>{
+function chooseFile(item,files){files.splice(0);if(props.disabled)return;const file=item.raw;if(!chatFileSupported(file.name))return ElMessage.warning('附件名称无效或为高风险文件，无法发送');if(isEditorImage(file))return field.value?.addScreenshots([file]);const room=props.roomId;pendingUploads++;uploading.value=true;emit('uploading-change',true);uploadChain=uploadChain.then(async()=>{
   if(room!==props.roomId)return
   if(!file.size || file.size>20*1024*1024)throw new Error('文件不能为空，图片最多20MB，其他文件最多20MB')
   const {screenshotIds}=await import('@/utils/screenshotReferences')

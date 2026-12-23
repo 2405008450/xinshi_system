@@ -1,19 +1,18 @@
 <template>
   <el-button link type="primary" title="只读查看整张流水截图" :loading="loading" @click.stop="preview">
-    {{compact?row.image.slice(0,8):'查看流水截图'}}{{line>0?' · 第 '+line+' 行':''}}
+    {{compact?row.image.slice(0,8):'查看流水截图'}}{{row.transaction_no?' · 第'+row.transaction_no+'笔':''}}
   </el-button>
   <ElImageViewer v-if="original" teleported :url-list="[original]" :infinite="false" @close="close"/>
 </template>
 
 <script setup>
-import {computed,onBeforeUnmount,ref,watch} from 'vue'
+import {onBeforeUnmount,ref,watch} from 'vue'
 import {ElImageViewer,ElMessage} from 'element-plus'
 import api from '@/api'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 
 const props=defineProps({row:{type:Object,required:true},compact:Boolean})
 const emit=defineEmits(['viewing'])
-const line=computed(()=>props.row.boc_evidence?.time_line||props.row.source_line||props.row.line)
 const original=ref(''),loading=ref(false)
 let request
 function close(){

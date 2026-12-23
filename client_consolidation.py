@@ -298,6 +298,9 @@ def apply(data: Apply, db=Depends(get_db), user=Depends(get_current_user)):
 def history(client_id: UUID, page: int = Query(1, ge=1), page_size: int = Query(10, ge=1, le=100),
             db=Depends(get_db), user=Depends(get_current_user)):
     data = history_page(db, client_id, page, page_size)
+    if not auth.user_has_permission(db, user.id, 'consultations:read'):
+        for item in data['items']:
+            item['changes'] = [c for c in item['changes'] if c['section'] != '新咨询']
     if not auth.user_has_permission(db, user.id, 'projects:read'):
         for item in data['items']:
             changes = item['changes']

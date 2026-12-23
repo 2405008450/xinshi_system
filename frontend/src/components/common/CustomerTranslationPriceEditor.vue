@@ -72,7 +72,7 @@ import LanguagePairSelect from '@/components/LanguagePairSelect.vue'
 import ReadonlyField from './ReadonlyField.vue'
 import CustomerQuantityBasisSelect from './CustomerQuantityBasisSelect.vue'
 import {settlementCurrencyOptions as currencies} from '@/utils/talentSettlement'
-import {newOrderRate,missingRateFields,hasCustomerRateContent} from '@/utils/customerTranslationRates'
+import {changeOrderRateDirection,newOrderRate,missingRateFields,hasCustomerRateContent} from '@/utils/customerTranslationRates'
 import {calculateCustomerPrice} from '@/utils/translationCustomerFinance'
 import {resolveRateQuantity,metricName,projectQuantityChoices,validQuantityBasis,basisLabel} from '@/utils/translationQuantityBasis'
 import {TRANSLATION_SERVICE_CONTENT_OPTIONS} from '@/utils/translationServiceContent'
@@ -103,7 +103,12 @@ function addPrice(){
   if(price.languagePair&&!fillCertificatePrice(props.certificateOrder,price) && props.referencePrices)fillCustomerReferencePrice(price,props.referencePrices,props.matrix)
   emit('update:modelValue',[...props.modelValue,price])
 }
-function setDirection(row,value){row.languagePair=value;changeBasis(row)}
+async function setDirection(row,value){
+  if(props.referenceMode){row.languagePair=value;changeBasis(row);return}
+  const affected=await changeOrderRateDirection({languagePair:props.languagePair,orderNo:props.certificateOrder?.orderNo},props.modelValue,row,value,
+    message=>ElMessageBox.confirm(message,'确认同步翻译方向',{type:'warning',confirmButtonText:'确认同步',cancelButtonText:'取消',closeOnClickModal:false}))
+  for(const price of affected)changeBasis(price)
+}
 function changeBasis(row){
   if(props.referenceMode)return clearReference(row)
   if(fillCertificatePrice(props.certificateOrder,row)){row.needsPriceReview=false;return}

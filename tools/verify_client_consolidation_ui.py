@@ -134,6 +134,19 @@ def run():
         try:
             page.goto(ENTRY)
             page.get_by_role('tab', name='客户梳理').click()
+            expect(panel.get_by_role('heading', name='客户合并')).to_be_visible()
+            split = page.get_by_role('region', name='客户拆分')
+            expect(split).to_be_in_viewport()
+            expect(split.locator('.consolidation-search')).to_be_visible()
+            instructions = panel.locator('.instructions')
+            expect(instructions.locator('ol')).to_be_hidden()
+            expect(panel.locator('.merge-notice')).to_contain_text('全部项目')
+            instructions.locator('summary').click()
+            expect(instructions.locator('ol')).to_be_visible()
+            expect(instructions).to_contain_text('预览合并')
+            instructions.locator('summary').click()
+            expect(instructions.locator('ol')).to_be_hidden()
+            assert not previews and not writes
             search.fill('星')
             search.fill('星海')
             expect(results.get_by_role('button')).to_have_count(4)
@@ -175,6 +188,7 @@ def run():
             expect(cards.nth(1).get_by_role('checkbox', name='全部项目')).to_be_checked()
             expect(cards.nth(1).get_by_role('checkbox', name='全部项目')).to_be_disabled()
             expect(page.locator('.el-message')).to_have_count(0)
+            panel.locator('.profile-body').evaluate_all('panes => panes.forEach(pane => { pane.scrollTop = 0 })')
             page.locator('.clients-page').screenshot(path=str(SHOTS / 'client-consolidation-compare.png'))
             button(panel, '预览合并').click()
             expect(preview).to_contain_text('全称或简称相同，请核对编号。CL-DEMO-002、CL-DEMO-003')
@@ -232,6 +246,10 @@ def run():
             button(history, '关闭').click()
             button(panel, '清空对比').click()
             expect(cards).to_have_count(0)
+            instructions.locator('summary').click()
+            expect(instructions.locator('ol')).to_be_visible()
+            expect(split).to_be_visible()
+            assert panel.evaluate('section => section.scrollWidth <= section.clientWidth + 1')
             assert not errors, errors
             print('OK: search, compare, target switch, drag, overwrite, deduplication, preview, conflict, apply, refresh, history')
         except Exception:

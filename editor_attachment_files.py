@@ -3,7 +3,8 @@ import json
 import re
 from pathlib import PurePosixPath
 
-from chat_file_types import FILE_TYPES, MEDIA_TYPES, validate_media
+from chat_file_types import (FILE_TYPES, MEDIA_TYPES, validate_media, BINARY_TYPE,
+                             validate_chat_filename, validate_chat_content)
 
 EXTRA_FILE_TYPES = {'.rar': 'application/vnd.rar', '.7z': 'application/x-7z-compressed',
     '.rtf': 'application/rtf', '.md': 'text/markdown', '.json': 'application/json',
@@ -17,16 +18,19 @@ STORAGE_TYPE = 'application/x-xinshi-attachment'
 MAGIC = b'XINSHI-ATTACHMENT-1\n'
 
 
-def pack_attachment(content, filename, *, image_original=False):
+def pack_attachment(content, filename, *, image_original=False, chat_attachment=False):
+    if chat_attachment:
+        validate_chat_filename(filename)
+        validate_chat_content(content)
     name = PurePosixPath(str(filename or '').replace('\\', '/')).name
     name = re.sub(r'[\x00-\x1f\x7f]', '', name).strip()
     if image_original and len(name) > 240:
         raise ValueError('合同文件名不能超过 240 个字符')
-    name = name[:240]
+    name = filename if chat_attachment else name[:240]
     suffix = PurePosixPath(name).suffix.lower()
     if not content or len(content) > MAX_ATTACHMENT_BYTES:
         raise ValueError('附件须为20MB以内、非空的文件')
-    mime = ATTACHMENT_TYPES.get(suffix)
+    mime = ATTACHMENT_TYPES.get(suffix, BINARY_TYPE if chat_attachment else None)
     if image_original and suffix in ORIGINAL_IMAGE_TYPES:
         from chat_image_policy import normalize_chat_image
         mime = ORIGINAL_IMAGE_TYPES[suffix]

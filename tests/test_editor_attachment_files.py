@@ -34,8 +34,9 @@ def test_authenticated_upload_download_retains_names_and_permissions(environment
     app.dependency_overrides[get_db] = lambda: db
     app.dependency_overrides[get_current_user] = lambda: owner
     client = TestClient(app)
-    for name in ['客户合同.docx', '项目报价.xlsx', '资料.pdf', '归档.zip']:
-        response = client.post('/editor-screenshots/file', files={'file': (name, b'original bytes', 'application/octet-stream')})
+    for options, name in [({}, '客户合同.docx'), ({}, '项目报价.xlsx'), ({}, '资料.pdf'), ({}, '归档.zip'),
+                          ({'retention': 'chat'}, '记忆库.tmx'), ({'chat_attachment': 'true'}, '词库.tbx')]:
+        response = client.post('/editor-screenshots/file', data=options, files={'file': (name, b'original bytes', 'application/octet-stream')})
         assert response.status_code == 201, response.text
         saved = response.json()
         uid = UUID(saved['id'])

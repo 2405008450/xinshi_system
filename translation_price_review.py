@@ -127,6 +127,40 @@ def rematch(db, project_id, before, actor_id):
         audit.append(db, user, project, captured)
 
 
+def sync_order_direction(db, project, target, changes, prices, user):
+    from fastapi import HTTPException
+    from translation_direction_service import stored_directions, validate_direction_level
+    from translation_order_inheritance import prepare, synchronize, update_state
+    original = target.language_pair or project.language_pair or ''
+    directions = stored_directions(original)
+    retained = {p['language_pair'] for p in prices}
+    for source, new in changes:
+        if new in directions and source not in directions:
+            continue
+        old = source if source in directions else directions[0] if len(directions)==1 and source else None
+        if old and old not in retained:
+            directions[directions.index(old)] = new
+        elif new not in directions:
+            directions.append(new)
+    result = '；'.join(dict.fromkeys(directions))
+    if result == original:
+        return
+    try:
+        inherited = {key:data for key,data in snapshot(db,project.id).items() if key[0]!=target.id} if project.sub_orders else {}
+        validate_direction_level(getattr(target,'sub_order_no',None) or project.order_no,result)
+        context = prepare(db, project.id) if target is not project or project.sub_orders else None
+        if target is not project:
+            update_state(context, target, {'language_pair':result})
+        target.language_pair = result
+        if context:
+            synchronize(db, context)
+            if inherited:
+                rematch(db,project.id,inherited,user.id)
+    except ValueError as exc:
+        raise HTTPException(422,str(exc)) from exc
+    mark(db,project.id)
+
+
 def mark(db, project_id):
     if ready(db):
         write(db, 'translation_price_change', project_id, {'changed_at':business_now().isoformat()})

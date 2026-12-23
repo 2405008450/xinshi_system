@@ -40,7 +40,7 @@
           <el-popover v-model:visible="price._config" :title="`单价 ${index+1} 设置`" trigger="click" placement="left-start" :width="420" :persistent="false" popper-class="finance-price-settings-popper">
             <template #reference><button type="button" class="sheet-config-toggle" :aria-label="`单价设置 ${index+1}`">{{`${price.currency}/${Number(price.unitSize||1)} · 设置`}}</button></template>
             <div v-if="price._config" class="sheet-price-config">
-              <label class="sheet-settings-field"><span>语种方向</span><LanguagePairSelect :certificate-client="isCertificateClient(row)" v-model="price.languagePair" single :show-hint="false" :dropdown-width="360" placeholder="搜索并选择语种方向" @update:model-value="priceChanged(price)" /></label>
+              <label class="sheet-settings-field"><span>语种方向</span><LanguagePairSelect :certificate-client="isCertificateClient(row)" :model-value="price.languagePair" single :show-hint="false" :dropdown-width="360" placeholder="搜索并选择语种方向" @update:model-value="setDirection(price,$event)" /></label>
               <label class="sheet-settings-field"><span>单价对应数量</span><el-input-number v-model="price.unitSize" :min="0.0001" :controls="false" @change="priceChanged(price)" /></label>
               <label class="sheet-settings-field"><span>货币</span><el-select v-model="price.currency" aria-label="单价货币" @change="priceChanged(price)"><el-option v-for="currency in currencies" :key="currency" :value="currency" /></el-select></label>
               <label class="sheet-settings-field"><span>统计口径</span><CustomerQuantityBasisSelect v-model="price.metric" :matrix="row.wordCountMatrix" @update:model-value="priceChanged(price)" /></label>
@@ -132,7 +132,7 @@ import AdditionalFeesPopover from './AdditionalFeesPopover.vue'
 import FinanceTablePriceActions from './FinanceTablePriceActions.vue'
 import CustomerAggregatePrices from './CustomerAggregatePrices.vue'
 import {sameFinanceField} from '@/utils/financeTableDraft'
-import {newOrderRate} from '@/utils/customerTranslationRates'
+import {newOrderRate,changeOrderRateDirection} from '@/utils/customerTranslationRates'
 import {taxUnitAmount} from '@/utils/taxPrices'
 import {calculateTaxOrderPriceTree,projectQuantityChoices} from '@/utils/translationQuantityBasis'
 const {formatFinanceAmount,formatFinanceUnitPrice}=financeFormatter(()=>props.row)
@@ -238,10 +238,19 @@ function useManualPrice(price,event){
   price.referenceRevision=null
   commit('prices')
 }
+async function setDirection(price,value){
+  const affected=await changeOrderRateDirection(props.row,draft.value.prices,price,value,
+    message=>ElMessageBox.confirm(message,'确认同步翻译方向',{type:'warning',confirmButtonText:'确认同步',cancelButtonText:'取消',closeOnClickModal:false}))
+  for(const item of affected)rematchPrice(item)
+  if(affected.length)commit('prices')
+}
 function priceChanged(price){
+  rematchPrice(price)
+  commit('prices')
+}
+function rematchPrice(price){
   if(fillCertificatePrice(props.row, price))price.needsPriceReview=false
   else rematchOrderRate(price,props.row.priceReferences,props.row.wordCountMatrix,props.row.projectSubtypes)
-  commit('prices')
 }
 function addPrice(){
   editingUnits.value=true

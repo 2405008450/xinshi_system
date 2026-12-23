@@ -434,6 +434,8 @@ app.include_router(user_roles.router)
 app.include_router(project_files.router)
 from client_consolidation import router as client_consolidation_router
 app.include_router(client_consolidation_router)
+from client_split import router as client_split_router
+app.include_router(client_split_router)
 app.include_router(clients.router)
 from routers.client_management_window import router as client_management_window_router
 app.include_router(client_management_window_router)

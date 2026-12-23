@@ -2,14 +2,14 @@
   <DraggableFormDialog :model-value="true" title="调整/修改记录" help-scope="local"
     class="client-consolidation-dialog consolidation-history" append-to-body
     width="min(940px, calc(100vw - 32px))" top="6vh" @update:model-value="emit('close')">
-    <template #usage>这里列出此客户作为目标或来源参与的资料合并。点击记录即可核对合并前后的内容。</template>
+    <template #usage>这里列出此客户参与的合并和拆分。展开记录可核对每条资料的原归属和保存后的归属。</template>
     <h3>{{ client.client_name || client.client_short_name }} · {{ client.client_code }}</h3>
     <p v-if="loading">正在读取记录…</p>
     <p v-else-if="error" role="alert">{{ error }} <el-button link @click="load(page)">重试</el-button></p>
     <p v-else-if="!items.length">暂无调整记录</p>
     <details v-for="record in items" v-else :key="record.id">
       <summary>
-        <strong>{{ formatBusinessDateTime(record.occurred_at) }}　{{ record.actor_name }}</strong>
+        <strong>{{ record.changes[0]?.section === '客户拆分' ? '客户拆分' : '客户合并' }}　{{ formatBusinessDateTime(record.occurred_at) }}　{{ record.actor_name }}</strong>
         <span>来源　{{ record.sources.map(s => s.client_name + '（' + s.client_code + '）').join('、') }}</span>
         <span>目标　{{ record.target_name }}（{{ record.target_code }}）</span>
       </summary>

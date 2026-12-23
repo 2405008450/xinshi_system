@@ -24,7 +24,7 @@
 <script setup>
 import {formatBusinessDateTime} from '@/utils/dateTime'
 defineProps({row:{type:Object,required:true}})
-const fields=[['line','原表行号'],['payer','对方户名'],['amount','交易金额'],['currency','币种'],['at','交易时间'],['counterparty','对方账号'],['serial','银行流水号'],['transaction_remark','交易备注'],['extracted_at','提取时间']]
+const fields=[['transaction_no','截图笔次'],['payer','对方户名'],['amount','交易金额'],['currency','币种'],['at','交易时间'],['counterparty','对方账号'],['serial','银行流水号'],['transaction_remark','交易备注'],['extracted_at','提取时间']]
 function value(row,key){
   const v=row[key]
   if(key==='currency')return v||'CNY'

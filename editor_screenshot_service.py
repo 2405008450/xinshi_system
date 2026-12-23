@@ -21,12 +21,13 @@ CHAT_EXPIRED_MESSAGE = '聊天截图已过期，文字记录仍保留'
 SCREENSHOT_KINDS = ('business', 'chat')
 
 
-def save_file(db, user_id, content, filename, retention='business'):
+def save_file(db, user_id, content, filename, retention='business', *, chat_attachment=False):
     from editor_attachment_files import pack_attachment, STORAGE_TYPE
     require_ready(db)
     if retention not in {'business', 'chat'}:
         raise ValueError('附件保留类型无效')
-    return _save_attachment(db, user_id, pack_attachment(content, filename), STORAGE_TYPE, retention)
+    packed = pack_attachment(content, filename, chat_attachment=chat_attachment or retention == 'chat')
+    return _save_attachment(db, user_id, packed, STORAGE_TYPE, retention)
 
 
 def save_design_file(db, user_id, content, filename, retention='business'):

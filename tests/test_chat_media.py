@@ -4,8 +4,9 @@ from uuid import uuid4
 import httpx
 import pytest
 from fastapi import HTTPException
-from chat_file_types import MEDIA_TYPES, MEDIA_MAX_BYTES, validate_media
+from chat_file_types import BINARY_TYPE, FILE_TYPES, MEDIA_TYPES, MEDIA_MAX_BYTES, validate_media
 from test_chat_phase_one import environment
+from test_chat_participant_access import environment as sqlite_environment
 
 SAMPLES = {
     '.mp4': b'\x00\x00\x00\x18ftypisom\x00\x00\x00\x00isommp42',
@@ -23,7 +24,7 @@ def test_media_signature(suffix):
             validate_media(suffix, content)
         assert exc.value.status_code == 415
 
-@pytest.mark.parametrize('content_type', MEDIA_TYPES.values())
+@pytest.mark.parametrize('content_type', [*MEDIA_TYPES.values(), BINARY_TYPE])
 def test_remote_media_read(monkeypatch, content_type):
     import chat_attachment_storage as storage
     class Stream(httpx.AsyncByteStream):
@@ -69,11 +70,11 @@ def test_media_upload_send_download_and_permissions(environment, monkeypatch, tm
     main.app.dependency_overrides[get_current_user] = lambda: actor[0]
     client = TestClient(main.app)
     ids = []
-    upload_samples={**SAMPLES,'.ai':b'%!PS-Adobe-3.0\n%%Creator: Adobe Illustrator\n%%EOF'}
+    upload_samples={**SAMPLES, '.sdlxliff': b'<xliff/>', '.custom': b'\x00data', '.ai':b'%!PS-Adobe-3.0\n%%Creator: Adobe Illustrator\n%%EOF'}
     for suffix, content in upload_samples.items():
         result = client.post(base + '/files', files={'file': ('中文素材' + suffix.upper(), content, 'application/octet-stream')})
         assert result.status_code == 201, result.text
-        assert result.json()['content_type'] == MEDIA_TYPES.get(suffix,'application/postscript')
+        assert result.json()['content_type'] == FILE_TYPES.get(suffix, BINARY_TYPE)
         fid = result.json()['id']; ids.append(fid)
         assert client.get(base + '/files/' + fid).content == content
         assert client.get(other + '/files/' + fid).status_code == 404
@@ -128,3 +129,59 @@ def test_media_remote_upload_routes(monkeypatch, scope):
         UploadFile(BytesIO(SAMPLES['.mp4']), filename='素材.mp4'), db, user))
     assert result.id == aid
     assert getattr(attachment, 'direct_conversation_id' if scope == 'direct' else 'annotation_project_id') == pid
+
+
+def test_chat_general_attachment_upload(monkeypatch, tmp_path, sqlite_environment):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from sqlalchemy import event
+    from urllib.parse import unquote
+    from database import get_db
+    from routers import discussion_chat
+    from models import ChatProjectAttachment
+    from chat_time import now
+
+    monkeypatch.setenv('CHAT_STORAGE_MODE', 'local')
+    monkeypatch.setenv('CHAT_UPLOAD_DIR', str(tmp_path))
+    monkeypatch.setenv('CHAT_UPLOADS_PAUSED', 'false')
+    monkeypatch.setattr(discussion_chat.service, 'require_room', lambda *_: None)
+    db, users = sqlite_environment
+
+    # 内存 SQLite 测试表没有 PostgreSQL 的默认值。
+    @event.listens_for(db, 'before_flush')
+    def defaults(session, *_):
+        for row in session.new:
+            if isinstance(row, ChatProjectAttachment):
+                row.id, row.created_at = uuid4(), now()
+
+    app = FastAPI()
+    app.include_router(discussion_chat.router)
+    app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[discussion_chat.actor] = lambda: users[0]
+    client = TestClient(app)
+    path = f'/chat/discussions/{uuid4()}/files'
+    for name in ('译文.xlf', '记忆库.tmx', 'README', '海报.svg', '自定义.abc123'):
+        response = client.post(path, files={'file': (name, b'\x00hello', 'text/html')})
+        assert response.status_code == 201, response.text
+        result = response.json()
+        assert result['original_name'] == name
+        assert result['content_type'] == BINARY_TYPE
+        download = client.get(path + '/' + result['id'])
+        assert download.content == b'\x00hello'
+        assert name in unquote(download.headers['content-disposition'])
+        assert download.headers['x-content-type-options'] == 'nosniff'
+        assert client.get(f'/chat/discussions/{uuid4()}/files/' + result['id']).status_code == 404
+    for name, content in [('文件.EXE', b'x'), ('x.abc', b'MZ\x00'), ('x.tmx', b'\x7fELF'), ('x', b'#!/bin/sh')]:
+        assert client.post(path, files={'file': (name, content)}).status_code == 415
+    assert all(p.suffix == '.bin' for p in tmp_path.iterdir())
+    assert len(list(tmp_path.iterdir())) == 5
+
+
+def test_editor_chat_attachment_only():
+    from editor_attachment_files import pack_attachment, unpack_attachment
+    assert unpack_attachment(pack_attachment(b'text', '词库.tbx', chat_attachment=True)) == (b'text', BINARY_TYPE, '词库.tbx')
+    with pytest.raises(ValueError):
+        pack_attachment(b'text', '词库.tbx')
+    for name in ('x．ｃｍｄ', 'x.LNK', 'x.ps1', 'x.js', 'x.bat.', 'x.docm', 'x\u202efdp.scr', '../a.txt'):
+        with pytest.raises(HTTPException):
+            pack_attachment(b'text', name, chat_attachment=True)

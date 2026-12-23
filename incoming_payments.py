@@ -295,6 +295,32 @@ def prime_translation_payments(db, ids):
     page.incoming_rows = rows
 
 
+def numbered_entries(entries, replaced=None):
+    # 每张图独立编号。老数据把已被其他截图接管的交易也计入，避免后续交易前移。
+    rows = [dict(entry) for entry in entries or ()]
+    groups = defaultdict(set)
+    for image, removed in (replaced or {}).items():
+        if isinstance(removed, dict):
+            groups[image, None].update(int(n) for n in removed if str(n).isdigit() and int(n)>0)
+    def position(row):
+        group = (row.get('image'),row.get('source_event'))
+        # 只保留待核提示的空行和未解析的辅助文字不占交易笔次。
+        if row.get('reason') in ('招行未识别到人民币进账明细，需人工核实','待人工录入流水') or row.get('recognition_issue'):
+            if not any(row.get(k) for k in ('at','ocr_time_text','amount','ocr_income','possible_income','counterparty','fingerprint')):
+                return group, 0
+        return group, row.get('source_line') or row.get('line') or 0
+    for row in rows:
+        group, line = position(row)
+        if line > 0:
+            groups[group].add(line)
+    numbers = {key:{n:i for i,n in enumerate(sorted(lines),1)} for key,lines in groups.items()}
+    for row in rows:
+        group, line = position(row)
+        if line > 0 and not row.get('transaction_no'):
+            row['transaction_no'] = numbers[group][line]
+    return rows
+
+
 def records(db):
     from finance_payment_screenshots import Receipt
     page = db.info.get('translation_page_payments')
@@ -304,8 +330,8 @@ def records(db):
         return db.info['incoming_rows']
     rows = []
     if inspect(db.connection()).has_table(Receipt.__tablename__):
-        for uid, key, entries in db.query(Receipt.id, Receipt.account, Receipt.results[KEY]):
-            rows.extend(dict(entry, receipt=str(uid), account=key) for entry in entries or [])
+        for uid, key, entries, replaced in db.query(Receipt.id, Receipt.account, Receipt.results[KEY], Receipt.results['_replaced']):
+            rows.extend(dict(entry, receipt=str(uid), account=key) for entry in numbered_entries(entries,replaced))
     _refresh_deposit_amounts(rows)
     _refresh_automatic_tails(rows)
     db.info.update(incoming_tx=db.get_transaction(),incoming_rows=rows)
@@ -1424,7 +1450,7 @@ def show_duplicate_payments(rows, previous):
 
 
 def payment_notice(row,target):
-    return dict(line=row.get('line'),payer=row.get('payer'),amount=row.get('amount'),at=row.get('at'),
+    return dict(line=row.get('line'),transaction_no=row.get('transaction_no'),payer=row.get('payer'),amount=row.get('amount'),at=row.get('at'),
                 currency=row.get('currency') or 'CNY',
                 date_only=row.get('date_only',False),period=target.get('period'),
                 label=target.get('label') or target.get('orderNo'))
@@ -1516,6 +1542,31 @@ def save_amount_check(db, user, row, cache, receipt=None):
 
 
 def resolve(db,user,row,previous,cache,choice=None):
+    from incoming_bindings import index, lookup
+    if 'payer_bindings' not in cache:
+        cache['payer_bindings'] = index(previous)
+    bound, warning = lookup(row,cache['payer_bindings'])
+    if bound:
+        directory = cache.get('clients') or cache.get(None)
+        if directory is None:
+            directory = client_directory(db)
+        name = directory.full_names.get(bound['client'])
+        ids = payer_ids(directory,name) if name else []
+        if (len(ids)!=1 or str(ids[0])!=bound['client'] or str(client_root(directory,ids[0]))!=bound['root']
+                or any(str(i)!=bound['client'] for i in directory.get(client_key(row.get('payer')),[]))):
+            warning = '绑定客户已变化或存在同名客户，请人工核实'
+    if warning:
+        return dict(reason=warning,options=[],match_details=['客户名：'+warning])
+    if not bound:
+        return _resolve(db,user,row,previous,cache,choice)
+    # 仅在核对期间使用当前全称，原始户名、指纹和交易信息不变。
+    result = _resolve(db,user,dict(row,payer=name,_bound_client=bound['client']),previous,cache,choice)
+    return dict(result, bound_client=bound['client'], matched_client=True,
+                match_details=['客户名：已匹配，绑定支付户名 '+bound['alias']+' → '+name,
+                               *result.get('match_details',[])])
+
+
+def _resolve(db,user,row,previous,cache,choice=None):
     from models import Client
     if row.get('account') in PERSONAL:
         if already_booked(row, previous):
@@ -1599,7 +1650,7 @@ def replacement_sources(db,receipt,image,table,parsed):
     hits=defaultdict(list)
     for rank,(_,owner,key,old) in enumerate(sorted(sources,key=lambda x:x[0],reverse=True)):
         identical=signature is not None and signature==table_key(old)
-        prior={r['line']:r for r in owner.results.get(KEY,[]) if r['image']==key and r['line']>0}
+        prior={r['line']:r for r in numbered_entries([x for x in owner.results.get(KEY,[]) if x['image']==key],owner.results.get('_replaced')) if r['line']>0}
         if rank>=3 and not identical:
             # 普通查重比对最近三次，已经入账的相同流水始终只保留一笔有效付款。
             prior={line:r for line,r in prior.items() if r.get('target')}
@@ -1641,7 +1692,7 @@ def conflict_candidates(item, originals, account):
 
 
 def conflict_snapshot(old):
-    fields = ('payer','at','amount','currency','date_only','counterparty','serial','extracted_at',
+    fields = ('transaction_no','payer','at','amount','currency','date_only','counterparty','serial','extracted_at',
               'reviewer','reviewed_at','resolution','match_note','transaction_remark')
     return dict({k:old.get(k) for k in fields}, line=old.get('source_line',old['line']),
                 label=(old.get('target') or {}).get('label'))
@@ -1713,7 +1764,7 @@ def process(db,user,receipt,image,table,auto=True,*,reextract=False,match_only=F
     if audit is None:
         audit={}
     audit.update(overwrites=[],duplicate_payments=[],possible_duplicates=[])
-    prior=[r for r in entries if r['image']==str(image)] if reextract else []
+    prior=numbered_entries([r for r in entries if r['image']==str(image)],receipt.results.get('_replaced')) if reextract else []
     keep=[r for r in prior if keep_operation(r) or r.get('history') or r.get('reviewed_at')]
     entries=[r for r in entries if r['image']!=str(image)]
     markers=dict(receipt.results.get('_replaced',{}))
@@ -1730,7 +1781,7 @@ def process(db,user,receipt,image,table,auto=True,*,reextract=False,match_only=F
     parser = mobile_parser(receipt.account) or parse
     parsed = parser(table) if auto else (dict(line=i,reason='待人工录入流水') for i,cells in enumerate(table['rows'],1)
               if any(clean(c.get('text')) for c in cells))
-    parsed = list(parsed)
+    parsed = numbered_entries(parsed)
     attach_remarks(table, parsed, auto=auto, account=receipt.account)
     attach_accounts(table, parsed, auto=auto, account=receipt.account)
     sources=replacement_sources(db,receipt,image,table,parsed)
@@ -1790,6 +1841,9 @@ def process(db,user,receipt,image,table,auto=True,*,reextract=False,match_only=F
     for old in prior:
         if old.get('delivery') and old.get('fingerprint'):
             deliveries[old['fingerprint']].append(old['delivery'])
+    numbers = {r['line']:r.get('transaction_no') for r in parsed}
+    for record in audit['overwrites']:
+        record['transaction_no'] = numbers.get(record.get('line'))
     positions = {item['line']:i for i,item in enumerate(parsed)}
     for item in sorted(parsed,key=lambda r:r.get('at') or ''):
         item.update(extracted_at=extracted_at,image=str(image),account=receipt.account,operator=str(user.id),processed_at=now().isoformat())
@@ -1797,7 +1851,7 @@ def process(db,user,receipt,image,table,auto=True,*,reextract=False,match_only=F
             item['delivery'] = deliveries[item['fingerprint']].popleft()
         existing = retained.get(item['line'])
         if existing and carry_forward(existing,item,match_only):
-            current={**existing,'image':str(image),'line':item['line'],
+            current={**existing,'image':str(image),'line':item['line'],'transaction_no':item.get('transaction_no'),
                      'extracted_at':extracted_at or existing.get('extracted_at')}
             if not existing.get('manual_edit'):
                 for field in ('transaction_remark','transaction_accounts','transaction_fields','transaction_remark_items'):
@@ -2151,6 +2205,12 @@ def review(db,user,receipt,image,line,choice,version,action='review',stage='full
         if not target:
             raise HTTPException(409,'结算单元或付款金额已变化，请重新匹配')
         amount=Decimal(row['amount'])
+        if data.get('candidate_client'):
+            # 截图快照之后可能又录入了实收，提交时在锁内读取所选单元的最新付款。
+            from icbc_matching import payment_plans
+            if any(p.get('currency')==(row.get('currency') or 'CNY') and Decimal(p['amount'])==amount
+                   for p in payment_plans(db,[target])):
+                raise HTTPException(409,'该单元已有同额付款登记，请刷新明细并关联原付款')
         remaining=Decimal(target['amount'])-Decimal(target['received'])
         if stage not in STAGES or stage in ('deposit','full') and target['paid'] and not (
                 stage=='full' and target.get('possible_deposit_refund')):
@@ -2209,6 +2269,9 @@ def review(db,user,receipt,image,line,choice,version,action='review',stage='full
         result.update(reason='',resolution='人工核对')
     else:
         raise HTTPException(422,'请选择核对操作及结算单元')
+    row.pop('bound_client',None)
+    if result.get('bound_client'):
+        row['bound_client'] = result['bound_client']
     if manual or action=='retry':
         save_amount_check(db,user,row,comparison_cache,receipt)
     row.pop('batch_removed',None)
@@ -2231,8 +2294,14 @@ def review(db,user,receipt,image,line,choice,version,action='review',stage='full
     history = row.get('history',[])+[{k:v for k,v in before.items() if k not in ('history','options')}]
     if not result.get('target') or result['target'].get('key')!=(before.get('target') or {}).get('key'):
         row.pop('duplicate_detected_at',None)
+    row.pop('payer_binding',None)
+    row.pop('binding_warning',None)
     entries[i] = {**row,**result,'history':history,'reviewer':None if action=='retry' else user.full_name or user.username,
                   'reviewer_id':str(user.id),'reviewed_at':now().isoformat()}
+    if manual and data.get('bind_payer') and result.get('target') and not result.get('reason'):
+        from incoming_bindings import attach
+        if warning := attach(db,receipt,entries[i],previous):
+            entries[i]['binding_warning'] = warning
     receipt.results={**receipt.results,KEY:entries}
     refresh(db)
     return entries[i]

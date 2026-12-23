@@ -267,7 +267,7 @@ def _plans(db, user, row, previous, cache, *, manual=False, other_currencies=Non
     if not manual and (masked or len(owners)>1 or any(client_level(cache['clients'],uid)==2 for uid in owners)):
         return
     preferred = masked or {uid:name for uid,name in owners.items() if client_level(cache['clients'],uid)}
-    if not masked and (row['account'] in COMPANY or family_payer(cache.get('clients'), row.get('payer'))):
+    if not masked and (row.get('_bound_client') or row['account'] in COMPANY or family_payer(cache.get('clients'), row.get('payer'))):
         # 付款登记回退也只能自动关联该母客户，不能因合并同名项扩大到其他客户。
         preferred = owners
     if 'plans' not in cache:

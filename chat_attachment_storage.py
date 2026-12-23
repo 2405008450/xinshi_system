@@ -113,8 +113,9 @@ async def read_remote_attachment(url, attachment_id: UUID, authorization, forwar
         content_type = response.headers.get('content-type', '').split(';')[0].lower()
         allowed = {'image/png', 'image/jpeg', 'image/gif', 'image/webp'}
         if allow_files:
-            from chat_file_types import FILE_TYPES
+            from chat_file_types import FILE_TYPES, BINARY_TYPE
             allowed.update(FILE_TYPES.values())
+            allowed.add(BINARY_TYPE)
         if content_type not in allowed:
             raise HTTPException(503, SERVICE_ERROR)
     except BaseException as exc:

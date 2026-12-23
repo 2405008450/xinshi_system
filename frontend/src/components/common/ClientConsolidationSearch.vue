@@ -1,6 +1,6 @@
 <template>
   <div v-click-outside="close" class="consolidation-search" @keydown.esc="close">
-    <el-input v-model="keyword" clearable placeholder="搜索客户编号、简称或全称" aria-label="查找要梳理的客户"
+    <el-input v-model="keyword" clearable placeholder="搜索客户编号、简称或全称" :aria-label="split ? '查找要拆分的客户' : '查找要合并的客户'"
       @input="schedule" @keydown.enter.prevent="query" @focus="!visible && schedule(keyword)" />
     <el-button @click="query">查询</el-button>
     <div v-if="visible" class="search-results">
@@ -16,7 +16,8 @@
             <span v-if="row.client_name && row.client_name !== row.client_short_name">{{ row.client_name }}</span>
             <small>{{ row.client_code }}</small>
           </span>
-          <span>{{ included.includes(row.id) ? '已加入' : '加入' }}</span>
+          <span v-if="split">{{ included.includes(row.id) ? '已选择' : '选择' }}</span>
+          <span v-else>{{ included.includes(row.id) ? '已加入' : '加入' }}</span>
         </button>
       </template>
     </div>
@@ -29,7 +30,7 @@ import vClickOutside from 'element-plus/es/directives/click-outside/index.mjs'
 import { getClientOptions } from '@/api/clients'
 import { getLocalizedErrorMessage } from '@/utils/errorMessages'
 
-defineProps({ included: { type: Array, required: true }, busy: Boolean })
+defineProps({ included: { type: Array, required: true }, busy: Boolean, split: Boolean })
 const emit = defineEmits(['add'])
 const keyword = ref('')
 const visible = ref(false)

@@ -3,7 +3,7 @@ import {accountsWithoutPayerName} from './incomingAccounts.js'
 
 export function matchesComparison(item,orders,keyword){
   if(!keyword)return true
-  const fields=[item.clientName,item.projectName,item.label,...(item.names||[])]
+  const fields=[item.clientName,item.candidate_name,item.projectName,item.label,...(item.names||[])]
   const addDate=value=>{
     if(!value)return
     const date=String(value).slice(0,10)

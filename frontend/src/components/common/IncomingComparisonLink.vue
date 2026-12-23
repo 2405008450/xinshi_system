@@ -5,15 +5,15 @@
     :popper-style="{maxWidth:'calc(100vw - 32px)',height:'min(600px, calc(100vh - 32px))'}"
     title="人工进账核对" @show="load()">
     <template #reference><button type="button" :class="shortcut?'manual-check':'detail-link'" @click.stop>{{item.text}}</button></template>
-    <div v-if="loading" role="status">{{data?.missing?'正在查询当前台账…':'正在读取进账核对明细…'}}</div>
+    <div v-if="loading" role="status">{{data?'正在查询当前台账…':'正在读取进账核对明细…'}}</div>
     <div v-else-if="stale" role="alert">这笔流水的核对结果已更新，请刷新列表后再打开明细。无需再次核对。</div>
-    <div v-else-if="error">{{error}} <el-button link type="primary" @click="load(data?.missing?'current':'saved')">重试</el-button></div>
+    <div v-else-if="error">{{error}} <el-button link type="primary" @click="load(data?'current':'saved')">重试</el-button></div>
     <div v-else-if="data?.missing">
       未找到本次核对保存的明细。已保留原统计，尚未查询当前台账。
       <el-button type="primary" link @click.stop="load('current')">按当前台账查询（只读）</el-button>
     </div>
     <IncomingComparison v-else-if="data" :data="data" :row="row" :kind="item.detail"
-      :load-orders="loadOrders"
+      :load-orders="loadOrders" @current="load('current')"
       @price="order=>openPrice(item,order)"
       @viewing="viewing=$event?item:null"
       :on-candidate="onCandidate?candidate=>{popovers.get(item)?.hide();onCandidate(candidate)}:undefined"/>

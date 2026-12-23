@@ -10,7 +10,7 @@
       </el-button>
     </template>
     <div class="party-details">
-      <div v-if="loading" role="status">正在读取原表第 {{ line }} 行…</div>
+      <div v-if="loading" role="status">正在读取原表{{row.transaction_no?'第'+row.transaction_no+'笔':''}}…</div>
       <div v-else-if="message" class="source-message" role="status">
         {{ message }}
         <el-button v-if="retry" link type="primary" @click="loadSource">重试</el-button>
@@ -40,7 +40,7 @@ const source = ref([]), loading = ref(false), message = ref(''), retry = ref(fal
 const groups = computed(() => {
   const row = props.row
   const result = []
-  if (source.value.length) result.push({ title:'原表 · 第 ' + line.value + ' 行', fields:source.value })
+  if (source.value.length) result.push({ title:row.transaction_no?'原表 · 第'+row.transaction_no+'笔':'原表', fields:source.value })
   const details = fields.value.filter(f => !source.value.some(s => s.label === f.label && s.value === f.value))
   if (props.original && (!source.value.length || row.manual_edit || row.manual_input) && !loading.value) {
     const current = [

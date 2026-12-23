@@ -59,12 +59,12 @@
           <span v-if="current.candidate_names?.length" class="thread-candidates" :title="'候选客户（待核实） · '+current.candidate_names.join('、')"><span class="source-label">候选客户（待核实） · </span><span class="source-short">待核实 · </span>{{current.candidate_names.join('、')}}</span>
           <el-popover title="流水截图（只读）" :key="current.client_id" trigger="click" placement="bottom" :width="540" :popper-style="{maxWidth:'calc(100vw - 32px)'}" @show="loadSource(current)">
             <template #reference>
-              <el-button link type="primary" title="查看流水截图（只读）"><span class="source-label">查看流水截图（只读）</span><span class="source-short">流水截图</span>{{current.source_line?' · 原表第 '+current.source_line+' 行':''}}</el-button>
+              <el-button link type="primary" title="查看流水截图（只读）"><span class="source-label">查看流水截图（只读）</span><span class="source-short">流水截图</span>{{current.transaction_no?' · 第'+current.transaction_no+'笔':''}}</el-button>
             </template>
             <div v-if="source?.ref===current.client_id">
               <div v-if="source.error">{{source.error}}</div>
               <template v-else>
-                <b>{{source.source_line?'原表第 '+source.source_line+' 行':'原表行号待核实'}}</b>
+                <b>{{source.transaction_no?'第'+source.transaction_no+'笔':'笔次待核实'}}</b>
                 <ScreenshotText :text="source.screenshot"/>
               </template>
             </div>
