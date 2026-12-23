@@ -23,14 +23,14 @@
           同步同{{ label }}{{ group.title }}同语种订单（{{ group.months.length }} 个月）
         </el-button>
       </section>
-      <small>上月按本订单账单月份计算。今年和往年按香港时间计算。确认同步后保留目标订单原账期。</small>
+      <small><template v-if="!customerMode">上月按本订单账单月份计算。</template>今年和往年按香港时间计算。确认同步后保留目标订单原账期。</small>
     </div>
     <span v-else>请先确认本订单的账单月份。</span>
   </component>
 </template>
 <script setup>
 import { computed, ref } from 'vue'
-const props=defineProps({month:String,label:String,disabled:Boolean,choice:String})
+const props=defineProps({month:String,label:String,disabled:Boolean,choice:String,customerMode:Boolean})
 const emit=defineEmits(['preview'])
 // 父组件按来源订单和账单月份重新创建选择器。
 const [sourceYear,month]=(props.month||'').split('-').map(Number)

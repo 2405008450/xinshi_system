@@ -1,3 +1,4 @@
+import {shot23,pictureDec23} from './dec23OperationsHelp.js'
 import {chatDec22,reviewDec22} from './dec22OperationsHelp.js'
 import {departmentHelp,projectChatFinanceHelp} from './dec21OperationsHelp.js'
 import {weekendHelp} from './dec20OperationsHelp.js'
@@ -20,7 +21,7 @@ import {linkedClockCorrectionHelp} from './dec01HelpContent.js'
 import {chatShiftHelpSection,chatAcknowledgementHelpSection,selectedMentionHelpSection} from './nov30HelpContent.js'
 export const chatNavigationHelpUpdatedAt='2026-12-20'
 export const chatNavigationHelpSections=[
- chatDec22,reviewDec22,departmentHelp,projectChatFinanceHelp,
+ chatDec22,pictureDec23,reviewDec22,departmentHelp,projectChatFinanceHelp,
  weekendHelp,
  incomingThreadHelp,
  chatDec17Help,
@@ -123,7 +124,12 @@ export const chatNavigationHelpSections=[
 chatNavigationHelpSections.push(
  {id:'chat-message-tags',group:'收藏与窗口',title:'消息收藏标签：新增、多选、取消与双回车',steps:['消息右键→消息收藏，会弹出标签小窗；已有收藏可从收藏夹中的“标签”再次编辑。标签名称及颜色共享，收藏消息与标签关联只属于当前账号。','输入新标签后第一次 Enter 将名称选入，第二次 Enter 保存；已有标签可用下箭头选择，第一次 Enter 选定，第二次 Enter 保存。支持多选，也可点击保存。','点击标签旁×只移除当前消息的该标签，不删除共享标签。点击取消收藏会移出个人消息收藏；标签弹窗取消仅放弃本次标签编辑。','在收藏夹→消息收藏，按关键词搜索消息、项目或客户名，也可用色块+名称的标签下拉筛选；点击“打开会话并定位此消息”回到原记录。'],tip:'截图中的待回复、待处理等为演示标签，可按实际需要自定义。'},
  {id:'chat-personal-folders',group:'入口与目录',title:'自定义：个人五级文件夹及拖入群聊/单聊',steps:['在会话分组找到“自定义”，点击右侧＋创建个人文件夹；子文件夹可继续创建，最多五级。','从近期列表或全部群聊拖入会话；单聊可从单聊列表拖入。点击个人文件夹，可在列表中同时查看其中的群聊和单聊。','拖动个人文件夹或其中会话可调整顺序和归档位置；自定义根目录也可通过左侧拖动手柄在公共目录间移动。','个人目录、名称及归档按账号保存，其他账号无法查看；移除归档或文件夹不删除原会话、消息，也不会扩大会话访问权限。'],paragraphs:['点击“全部分组（折叠/展开）”整块区域可统一收起或展开。各文件夹上次的展开/折叠状态会保留。']},
- {id:'chat-development-notes',group:'通知与协作',title:'开发笔记、截图、文件与保存历史',paragraphs:['已授权账号可从会话导航进入开发笔记。支持文字格式、截图和文件，点击保存笔记保存正文，保存历史用于核对每次保存的内容。','入口和编辑权限按账号授权，未授权账号不会因为打开帮助而取得笔记访问权限。未保存提示及本机草稿不代表已经保存到正式记录。']})
+ {id:'chat-development-notes',group:'通知与协作',title:'开发笔记、截图、文件与保存历史',images:[
+   shot23('split','点笔记标题展开，拖动分隔线调节两栏宽度'),shot23('note','在本人笔记中保存、查看历史或删除笔记'),shot23('delete','确认删除前核对笔记标题和删除范围')
+ ],paragraphs:[
+   '笔记默认折叠，点标题展开。拖动中间分隔线调整两栏宽度，点“默认宽”复位。点“收起”专看另一栏，点“恢复双栏”返回。',
+   '本人区域可点“增加编辑框”。点“删除笔记”后先核对标题，点“取消”保留。点“确认删除”会同时删除正文、草稿、历史版本和附件，无法恢复。其他人的笔记只读。',
+   '已授权账号可从会话导航进入开发笔记。支持文字格式、截图和文件，点击保存笔记保存正文，保存历史用于核对每次保存的内容。','入口和编辑权限按账号授权，未授权账号不会因为打开帮助而取得笔记访问权限。未保存提示及本机草稿不代表已经保存到正式记录。']})
 
 chatNavigationHelpSections.push({id:'chat-work-report-entry',group:'通知与协作',title:'会话工作报告按钮与带入确认',paragraphs:['群聊、项目沟通、单聊的顶部工具栏提供工作报告按钮。点击后先选择自动带入或空白填写。项目会话带入真实关联项目的订单号、项目名称和客户名称。','没有关联项目或开发任务的群聊按「沟通与协作 → 系统群聊沟通」填写，单聊按「沟通与协作」填写。系统把会话名称填入具体任务，请核对内容并填写工作量、单位和耗时。','合并会话、小窗和平铺窗口的置顶、收藏、已读工具各显示一组。工作报告弹窗停止编辑400毫秒后本机保存草稿、约3秒同步云端；正式确认前仍需核对实际内容。']})
 

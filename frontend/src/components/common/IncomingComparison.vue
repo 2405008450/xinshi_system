@@ -5,7 +5,7 @@
       <IncomingOriginal v-if="row?.image" :row="row" @viewing="$emit('viewing',$event)"/>
     </div>
     <p v-if="!data.saved">查询结果仅在当前窗口内复用，可能与原核对数量不同。未改写流水或付款记录。</p>
-    <p v-if="data.restricted">上方统计覆盖全部客户，下方明细仅列本次分派客户有权查看的项目。</p>
+    <p v-if="data.restricted">仅显示当前权限范围内的项目和数量。</p>
     <nav>
       <button v-for="key in tabs" :key="key" type="button" :aria-pressed="active===key"
         :disabled="disabledTab(key)" :title="disabledTab(key)?'此账户未提供客户名':undefined"
@@ -46,8 +46,8 @@
       <p v-else>实际待收同额只保留其中剩余待收金额与进账相同的单元。例如，合并单中一张订单计费 300 元，整组仍待收 800 元，进账 300 元时只计入同额单元。</p>
     </details>
     <p v-else>同额按应收、待收、项目计费、付款计划等依据统计。同一单元只计一次。交叉匹配要求同一个结算单元同时符合所选条件。</p>
-    <p v-if="rankedComparison&&data.saved&&!data.report.rank_counts">列表保留原核对统计，本窗口按新日期规则分组，数量可能不同。</p>
-    <div v-if="active==='projects'">候选客户名 {{Object.values(data.names).join('、')||'无'}} · 含已结清项目</div>
+    <p v-if="rankedComparison&&data.saved&&!data.report.rank_counts">已按当前日期规则对保存的明细重新分组。</p>
+    <div v-if="active==='projects'">候选客户名 {{Object.values(data.names||{}).join('、')||'无'}} · 含已结清项目</div>
     <div v-if="!groups[active].length" class="empty">{{applied?'没有符合搜索条件的记录':data.restricted?'当前权限范围内没有相应明细':'没有符合条件的记录'}}</div>
     <article v-for="(item,index) in entries" :key="[active,item.key,item.payment_id,offset+index].join('-')">
       <div class="unit-title">
@@ -88,12 +88,11 @@
         <div v-if="!item.registrations.length">未找到同额付款登记，支付方式待核实</div>
         <div v-for="p in item.registrations" :key="p.payment_id">
           <span :class="p.method_same?'ok':'warn'">{{p.method_hint}}</span> · {{p.stage_label}} · {{p.distance!=null?'A · ':''}}{{p.date_hint}}
-          <el-button v-if="onCandidate" link @click.stop="onCandidate(p)">匹配此登记</el-button>
         </div>
         <div v-for="hint in item.plan_hints" :key="hint">{{hint}}</div>
       </template>
       <div v-if="onCandidate" class="match-action">
-        <el-button type="primary" size="small" @click.stop="onCandidate(item)">匹配</el-button>
+        <el-button type="primary" size="small" @click.stop="confirmCandidate(item)">确认关联</el-button>
       </div>
     </article>
     <el-pagination v-if="total" v-model:current-page="page" v-model:page-size="pageSize"
@@ -107,13 +106,13 @@ import {ElMessage} from 'element-plus'
 import IncomingOrderNumber from './IncomingOrderNumber.vue'
 import {formatBusinessDateTime} from '@/utils/dateTime'
 import IncomingOriginal from './IncomingOriginal.vue'
-import {matchesComparison,rankedComparisonGroups,rankedComparisonTabs} from '@/utils/incomingComparisonGroups.js'
+import {matchesComparison,rankedComparisonGroups,rankedComparisonTabs,comparisonTitles,disabledComparisonTab} from '@/utils/incomingComparisonGroups.js'
 import {accountsWithoutPayerName} from '@/utils/incomingAccounts'
 const emit=defineEmits(['viewing','price'])
 const props=defineProps({data:{type:Object,required:true},row:Object,kind:{type:String,required:true},onCandidate:Function,loadOrders:Function})
 const rankedComparison=computed(()=>Array.isArray(props.data.ranked))
 const withoutPayerName=computed(()=>accountsWithoutPayerName.includes(props.row?.account))
-const disabledTab=key=>withoutPayerName.value&&['combined_date','combined','projects'].includes(key)
+const disabledTab=key=>disabledComparisonTab(props.row?.account,key)
 const active=ref(props.kind),filterKind=ref('')
 watch([()=>props.kind,rankedComparison,withoutPayerName],([kind,enabled])=>{
   if(disabledTab(kind))kind='eligible'
@@ -121,8 +120,7 @@ watch([()=>props.kind,rankedComparison,withoutPayerName],([kind,enabled])=>{
   active.value=filterKind.value?'exact':kind
 },{immediate:true})
 function tabTitle(key){
-  return (rankedComparison.value&&({combined_date:'客户名＋同额＋日期',combined:'客户名＋同额',
-    eligible:'同额＋日期',exact:'同额'})[key])||titles[key]
+  return (rankedComparison.value&&comparisonTitles[key])||titles[key]
 }
 const titles={exact:'同额单元',net:'实际待收同额',payments:'同额付款登记',near:'近似金额',projects:'客户名候选项目',project_dates:'来单及建单日期符合',
   combined:'客户名＋金额',combined_date:'客户名＋金额＋日期',eligible:'金额＋项目日期符合',late:'项目日期过晚',missing_unit:'项目日期待核实',
@@ -223,6 +221,10 @@ async function openPrice(item,number){
   const order=await resolveOrder(item,number,true)
   if(!order?.id)return ElMessage.warning('未找到该订单的价格资料，请刷新后重试')
   emit('price',{id:order.id,module:item.module,order_no:number})
+}
+function confirmCandidate(item){
+  props.onCandidate({...item,orderFor:number=>orderFor(item,number),
+    resolveOrder:number=>resolveOrder(item,number),openPrice:number=>openPrice(item,number)})
 }
 function describe(item){
   // 历史明细的标题由项目类型、结算名称和代表订单号拼成。

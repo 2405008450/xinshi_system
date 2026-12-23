@@ -160,6 +160,24 @@ def test_group_thread_mentions_replies_and_permissions(context,chat_env,monkeypa
         assert db.query(AppNotification).filter_by(notification_type='incoming_review').count()==2
         ref=receipt.results[t.payments.KEY][0]['delivery']['thread_ref']
         assert t.threads(room,db,one)[0]['client_id']==t.threads(room,db,two)[0]['client_id']==ref
+        assert t.threads(room,db,one,receipt.id,UUID(ref))[0]['client_id']==ref
+        assert not t.threads(room,db,one,uuid4(),UUID(ref))
+        assert not t.threads(room,db,one,receipt.id,uuid4())
+        before={n.id:(n.created_at,n.is_read) for n in db.query(AppNotification)}
+        operator=one if proxy=='upload' else boss
+        settled=dict(receipt.results[t.payments.KEY][0],target=dict(key='test',label='TP-01'),
+                     reason='',reviewer=operator.full_name or operator.username,resolution='人工核对')
+        receipt.results={**receipt.results,t.payments.KEY:[settled]}
+        work.commit_confirmation(db,receipt,image,1,operator)
+        assert before=={n.id:(n.created_at,n.is_read) for n in db.query(AppNotification)}
+        assert all('人工已核对' in n.content for n in db.query(AppNotification).filter_by(notification_type='incoming_review'))
+        for viewer in (one,two):
+            thread,=t.threads(room,db,viewer)
+            assert thread['status']=='人工已核对'
+            reply=thread['messages'][-1]
+            assert reply['mentioned']==(viewer!=operator)
+            assert reply['notice_id'] is None and 'TP-01' in reply['text']
+            assert t.thread_review(room,UUID(ref),receipt.id,db,viewer)['match_status']=='人工已核对'
         return
     data.invite=True
     opened=t.start(data,db,boss)

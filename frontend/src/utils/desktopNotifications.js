@@ -1,5 +1,6 @@
 import { isDesktopAttentionNotification } from './notificationChannels.js'
 import { notificationAcknowledgements } from './notificationAcknowledgements.js'
+import { screenshotPreview } from './screenshotReferences.js'
 
 const PREFERENCE_PREFIX = 'desktop_notifications_enabled'
 const GUIDE_PREFIX = 'desktop_notifications_guide_seen'
@@ -96,7 +97,7 @@ const showWorkerNotification = (notification, onClick, actor, { onShow, onError 
     if (disposed || actor !== getCurrentUserKey() || notificationAcknowledgements.has(id)) { cleanup(); return }
     if (!registration) throw new Error('浏览器推送尚未就绪')
     await registration.showNotification(notification.title || '新通知', {
-      body: notification.content || '', icon: '/favicon.svg', tag,
+      body: screenshotPreview(notification.content), icon: '/favicon.svg', tag,
       data: { notificationId: id, userId: actor, url: '/workbench' },
     })
     if (disposed || actor !== getCurrentUserKey() || notificationAcknowledgements.has(id)) { cleanup(); close(); return }
@@ -112,7 +113,7 @@ export const showDesktopNotification = (notification, onClick, { onShow, onError
 
   try {
     const desktopNotification = new window.Notification(notification.title || '新通知', {
-      body: notification.content || '',
+      body: screenshotPreview(notification.content),
       icon: '/favicon.svg',
       tag: notification.id ? `xinshi-notification-${notification.id}` : undefined,
     })

@@ -3020,6 +3020,9 @@ def update_translation_project(db: Session, project_id: UUID, project_update: Tr
     update_data.pop('mother_split_reviewed', None)
     db.query(TranslationProject).filter(TranslationProject.id == project_id).with_for_update().populate_existing().one()
     assert_fresh(db_project, project_update.expected_updated_at)
+    import translation_price_review as review_rates
+    prior_rates = review_rates.snapshot(db, project_id) if (charge_updates is not None or matrix_update is not None or
+        any(k in update_data and update_data[k] != getattr(db_project,k,None) for k in ('service_content','language_pair'))) else {}
     from translation_page_split import guard_identity
     guard_identity(db, db_project, update_data)
     if update_data.get('network_file_path') and update_data['network_file_path'] != db_project.network_file_path:
@@ -3170,6 +3173,7 @@ def update_translation_project(db: Session, project_id: UUID, project_update: Tr
         review(db,db_project,actor_user_id)
     
     _append_selected_source_files(db, db_project, project_update.selected_source_files, actor_user_id)
+    review_rates.rematch(db, project_id, prior_rates, actor_user_id)
     db.commit()
     db.refresh(db_project)
     
@@ -4648,6 +4652,9 @@ def update_sub_order(db: Session, sub_order_id: UUID, sub_order_update: Translat
     completion_updates = sub_order_update.assigned_translator_completions
     charge_updates = sub_order_update.customer_charge_items
     matrix_update = sub_order_update.word_count_matrix
+    import translation_price_review as review_rates
+    prior_rates = review_rates.snapshot(db, db_sub.parent_project_id) if (charge_updates is not None or matrix_update is not None or
+        {'service_content','language_pair','inherit_fields'} & sub_order_update.model_fields_set) else {}
     if charge_updates is not None or matrix_update is not None:
         from translation_entry_deadlines import project_status
         project_status(db, db_sub.parent_project_id)
@@ -4718,6 +4725,7 @@ def update_sub_order(db: Session, sub_order_id: UUID, sub_order_update: Translat
             actor_user_id or db.info.get('number_actor')))
     from annotation_progress_time import business_now
     db_sub.updated_at = business_now()
+    review_rates.rematch(db, db_sub.parent_project_id, prior_rates, actor_user_id)
     if commit:
         db.commit()
     else:

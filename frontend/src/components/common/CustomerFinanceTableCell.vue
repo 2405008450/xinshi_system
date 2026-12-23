@@ -20,11 +20,15 @@
         <small v-if="row.previousPriceDirections?.length" class="direction-warning">
           原方向 {{ row.previousPriceDirections.join('、') }} 的单价未沿用，请核对新方向和金额。
         </small>
-        <div v-for="(price,index) in draft.prices" :key="index" class="sheet-price">
+        <div v-for="(price,index) in draft.prices" :key="index" class="sheet-price" :style="price.needsPriceReview?{outline:'1px solid var(--el-color-danger)'}:null">
+          <small v-if="price.languagePair && row.languagePair && !row.languagePair.split('；').includes(price.languagePair)" style="color:var(--el-color-danger)">单价方向与订单不一致</small>
           <div class="sheet-price-heading"><small>{{certificateDirection(price.languagePair,isCertificateClient(row))||'请选择方向'}}</small><button type="button" :aria-label="`减少单价 ${index+1}`" title="移除此单价" @click="removePrice(index)">－</button></div>
           <small v-if="price.certificateAuto">{{price.amount == null ? '请选择流水版本' : '自动匹配 · 含税 '+formatFinanceUnitPrice(price.amount)+' 元/'+certificateUnit(price)}}</small>
           <small v-if="showCertificateField(row) && price.amount != null && missingCertificateQuantity(row,price)" class="missing-certificate-quantity">{{ missingCertificateQuantity(row,price) }}，暂不计算总价</small>
-          <CustomerRateStatus :price="price" :references="row.priceReferences" :matrix="row.wordCountMatrix"
+          <div v-if="price.needsPriceReview" role="alert" style="color:var(--el-color-danger)">未找到唯一参考价，请核实或改价
+            <button type="button" v-if="!readonly && price.amount!=null" @click="confirmOrderRate(price);commit('prices')">核实并沿用原价</button>
+          </div>
+          <CustomerRateStatus v-else :price="price" :references="row.priceReferences" :matrix="row.wordCountMatrix"
             :disabled="readonly||state.saving" @choose="priceActions?.adopt($event,price,index)" />
           <small v-if="price.referenceId"><button type="button" @click="useManualPrice(price,$event)">改用人工单价</button></small>
           <label class="sheet-settings-field"><span>项目子类型</span><DeferredFinanceSelect v-model="price.projectSubtype" :defer-editor="deferEditor" :display-label="price.projectSubtype" clearable :disabled="readonly" aria-label="单价项目子类型" @change="priceChanged(price)"><el-option v-for="kind in (row.projectSubtypes?.length?row.projectSubtypes:TRANSLATION_SERVICE_CONTENT_OPTIONS)" :key="kind" :label="kind" :value="kind"/></DeferredFinanceSelect></label>
@@ -35,7 +39,8 @@
           <el-popover v-model:visible="price._config" :title="`单价 ${index+1} 设置`" trigger="click" placement="left-start" :width="420" :persistent="false" popper-class="finance-price-settings-popper">
             <template #reference><button type="button" class="sheet-config-toggle" :aria-label="`单价设置 ${index+1}`">{{`${price.currency}/${Number(price.unitSize||1)} · 设置`}}</button></template>
             <div v-if="price._config" class="sheet-price-config">
-              <label class="sheet-settings-field"><span>语种方向</span><LanguagePairSelect :certificate-client="isCertificateClient(row)" v-model="price.languagePair" single :show-hint="false" :dropdown-width="360" placeholder="搜索并选择语种方向" @update:model-value="priceChanged(price,true)" /></label>
+              <label class="sheet-settings-field"><span>语种方向</span><LanguagePairSelect :certificate-client="isCertificateClient(row)" v-model="price.languagePair" single :show-hint="false" :dropdown-width="360" placeholder="搜索并选择语种方向" @update:model-value="priceChanged(price)" /></label>
+              <label class="sheet-settings-field"><span>单价对应数量</span><el-input-number v-model="price.unitSize" :min="0.0001" :controls="false" @change="priceChanged(price)" /></label>
               <label class="sheet-settings-field"><span>货币</span><el-select v-model="price.currency" aria-label="单价货币" @change="priceChanged(price)"><el-option v-for="currency in currencies" :key="currency" :value="currency" /></el-select></label>
               <label class="sheet-settings-field"><span>统计口径</span><CustomerQuantityBasisSelect v-model="price.metric" :matrix="row.wordCountMatrix" @update:model-value="priceChanged(price)" /></label>
               <CollapsibleHint><small class="sheet-settings-help">选择后自动保存，与编辑收费窗口同步。</small></CollapsibleHint>
@@ -97,6 +102,7 @@
 </template>
 
 <script setup>
+import {rematchOrderRate,confirmOrderRate,fillCustomerReferencePrice} from '../../utils/customerRateMatching.js'
 import {orderDiscountPreview} from '@/utils/discountPreview'
 import ProjectBillingPeriods from './ProjectBillingPeriods.vue'
 import {financeFormatter} from '@/utils/financeAmountDisplay'
@@ -125,7 +131,7 @@ import AdditionalFeesPopover from './AdditionalFeesPopover.vue'
 import FinanceTablePriceActions from './FinanceTablePriceActions.vue'
 import CustomerAggregatePrices from './CustomerAggregatePrices.vue'
 import {sameFinanceField} from '@/utils/financeTableDraft'
-import {newCustomerRate,nextCustomerRateDirection} from '@/utils/customerTranslationRates'
+import {newOrderRate} from '@/utils/customerTranslationRates'
 import {taxUnitAmount} from '@/utils/taxPrices'
 import {calculateTaxOrderPriceTree,projectQuantityChoices} from '@/utils/translationQuantityBasis'
 const {formatFinanceAmount,formatFinanceUnitPrice}=financeFormatter(()=>props.row)
@@ -191,7 +197,7 @@ const aggregateAdjustment = computed(() => {
 const effectiveText=computed(()=>formatAmounts(effectiveTotals.value))
 const pricingModeSwitching=ref(false)
 async function changeTablePricingMode(event){const next=event.target.value;event.target.value=draft.value.pricingMode;if(pricingModeSwitching.value||props.state.saving)return;pricingModeSwitching.value=true;try{if(await requestPricingModeSwitch(draft.value,next,{apply:false,hasChildren:hasChildren.value,confirm:message=>ElMessageBox.confirm(message,'切换计价方式',{type:'warning',confirmButtonText:'继续并清除',cancelButtonText:'取消',closeOnClickModal:false})})){draft.value.pricingMode=next;commit('pricingMode')}}finally{pricingModeSwitching.value=false}}
-function commit(field){emit('commit',field)}
+function commit(field){if(field==='prices'&&draft.value.prices.some(p=>p.needsPriceReview))return;emit('commit',field)}
 const notesUploading = new Set()
 function setNotesUploading(field, value) {
   notesBusy.value=value
@@ -216,6 +222,7 @@ function commitNumber(event,field){
   commit(field)
 }
 function setPrice(price,key,value){
+  confirmOrderRate(price)
   price.certificateAuto=false
   price.manualReference=true
   price.taxPrices={...price.taxPrices,[key]:value===''?null:Number(value)}
@@ -228,20 +235,16 @@ function useManualPrice(price,event){
   price.referenceRevision=null
   commit('prices')
 }
-function priceChanged(price,directionChanged=false){
-  if(directionChanged||price.referenceId){
-    price.amount=null
-    price.taxPrices={}
-  }
-  price.referenceId=null
-  price.referenceRevision=null
-  fillCertificatePrice(props.row, price)
+function priceChanged(price){
+  if(fillCertificatePrice(props.row, price))price.needsPriceReview=false
+  else rematchOrderRate(price,props.row.priceReferences,props.row.wordCountMatrix,props.row.projectSubtypes)
   commit('prices')
 }
 function addPrice(){
-  const direction=nextCustomerRateDirection(props.row.languagePair,draft.value.prices)
-  const price={...newCustomerRate(direction),_config:!direction}
-  fillCertificatePrice(props.row, price)
+  const price=newOrderRate(props.row,draft.value.prices)
+  const direction=price.languagePair
+  price._config=!direction
+  if(direction&&!fillCertificatePrice(props.row, price))fillCustomerReferencePrice(price,props.row.priceReferences||[],props.row.wordCountMatrix)
   draft.value.prices.push(price)
   if(direction)commit('prices')
 }

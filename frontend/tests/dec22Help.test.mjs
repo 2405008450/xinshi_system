@@ -7,15 +7,15 @@ import {chatNavigationHelpSections} from '../src/utils/chatNavigationHelp.js'
 
 test('分组、项目经理提醒、发票预览与进账详情均可在对应帮助中查阅',()=>{
   for(const [sections,...labels] of [
-    [chatNavigationHelpSections,'@全部项目经理','红色数字','进账核对详情','邀请并通知'],
+    [chatNavigationHelpSections,'@全部项目经理','红色数字','人工进账核对','邀请并通知'],
     [financeWorkflowSections,'项目预览（合并结算前）','实际待收同额','匹配说明','确认转交','项目款所属年月','选择具体登记','客户名＋同额＋日期'],
     [buildModuleHelp('/annotation-details','标注项目'),'按部门','@全部项目经理'],
     [buildModuleHelp('/finance-management/translation','笔译财务'),'同额付款登记','查看流水截图']
   ]) for(const label of labels) assert.ok(JSON.stringify(sections).includes(label), label)
 
   for(const [sections,...labels] of [
-    [chatNavigationHelpSections,'确认 @','添加成员','默认宽','引用'],
-    [buildModuleHelp('/finance-management/translation','笔译财务'),'添加年份','预览同步范围','不同步其他订单','采用所选参考价']
+    [chatNavigationHelpSections,'确认 @','添加成员','默认宽','引用','删除笔记','恢复双栏','复制图片','打开内部财务群'],
+    [buildModuleHelp('/finance-management/translation','笔译财务'),'添加年份','预览同步范围','不同步其他订单','采用所选参考价','核实并沿用原价','重选范围','再次自动核对','确认关联']
   ]) for(const label of labels) assert.ok(JSON.stringify(sections).includes(label),label)
 })
 

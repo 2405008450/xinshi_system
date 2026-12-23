@@ -1,4 +1,5 @@
-import { icbc, shop, accountsWithoutPayerName } from './incomingAccounts.js'
+import {comparisonTabCounts,comparisonTitles,rankedComparisonTabs,disabledComparisonTab} from './incomingComparisonGroups.js'
+import { icbc, shop, automaticAccounts, accountsWithoutPayerName } from './incomingAccounts.js'
 import { recognitionIssue } from './incomingHistory.js'
 
 const hasPayerLabel = text => /^客户名[：:]/.test(text)
@@ -73,7 +74,7 @@ function dateSummary(report, add) {
 }
 
 // 只归类实际核对过程，不能用当前规则倒推旧流水已经执行了哪些检查。
-export function incomingBreakdown(row, transactionTime = '') {
+export function incomingBreakdown(row, transactionTime = '', data = null) {
   const names = incomingPayerSummary(row).replace(/^客户名[：:]/,'')
   const groups = new Map([['金额',[]],['客户名',[{text:names}]],['日期',[]]])
   const add = (label,text,warning=false,detail) => {
@@ -82,8 +83,38 @@ export function incomingBreakdown(row, transactionTime = '') {
     if (!items.some(i=>i.text===text)) items.push(detail?{text,warning,detail}:{text,warning})
   }
   const warnings = incomingMatchWarnings(row)
-  const report = row.amount_comparison
-  if (report) {
+  const report = data?.report || row.amount_comparison
+  const ranked = Array.isArray(data?.ranked) || (!!report && (report.rank_counts || automaticAccounts.includes(row.account)))
+  if (ranked) {
+    const restricted=row.comparison_restricted&&!Array.isArray(data?.ranked)
+    const counts=restricted?{}:comparisonTabCounts(report,data)
+    const noName=accountsWithoutPayerName.includes(row.account)
+    const link=(label,key)=>{
+      const disabled=disabledComparisonTab(row.account,key)
+      const count=disabled?0:counts[key]
+      const text=comparisonTitles[key]+(count==null?' · 查看明细':' '+count)
+      if(!groups.has(label))groups.set(label,[])
+      groups.get(label).push({text,detail:key,disabled,matched:key!=='near'&&count>0,near:key==='near'&&count>0})
+    }
+    add('金额',(report.currency||row.currency||'CNY')+' '+(report.amount||row.amount)+(row.amount?'':'（原图识别值，待核实）'))
+    link('金额','exact')
+    link('金额','near')
+    add('金额','同额应收和付款登记按结算单元合并去重，已排除“同额＋日期”中的单元。')
+    if(!restricted && !data && !report.rank_counts){
+      // 旧记录尚未打开明细时，原始条数不能用作去重后的页签数量。
+      const {receivables,registrations,near,closest,currency,gap}=report
+      if(receivables||registrations){
+        if(receivables)groups.get('金额').push({text:'历史原始统计 · 未结清同额应收 '+receivables+' 个',matched:true})
+        if(registrations)groups.get('金额').push({text:'历史原始统计 · 同额付款登记 '+registrations+' 条',matched:true})
+      }else add('金额','已核对，未找到同额应收或付款登记')
+      if(near&&closest)groups.get('金额').push({text:`最近 ${currency} ${closest}，相差 ${gap}`,near:true})
+      if(report.dates)dateSummary(report,(label,text,warning)=>add(label,'历史日期统计 · '+text,warning))
+    }
+    if(!noName)link('客户名','projects')
+    if(!noName)link('日期','combined_date')
+    link('日期','eligible')
+    for(const key of rankedComparisonTabs)link('交叉匹配',key)
+  } else if (report) {
     if (report.dates) dateSummary(report,add)
     const { currency, amount, receivables, registrations, near, closest, gap } = report
     const items = groups.get('金额')
@@ -96,23 +127,12 @@ export function incomingBreakdown(row, transactionTime = '') {
     } else add('金额','已核对，未找到同额应收或付款登记')
     if (near) items.push({text:`近似金额取最近 ${near} 个结算单元，最近 ${currency} ${closest}，相差 ${gap}`, near:true,detail:'near'})
     else add('金额','没有其他可比较的未结清单元')
-  }
-  if (report && accountsWithoutPayerName.includes(row.account)) {
-    const counts=report.rank_counts
-    add('交叉匹配',counts?`同额和日期符合 ${counts.eligible} 个`:'查看同额和日期符合的结算单元',false,'eligible')
-    add('交叉匹配',counts?`同额结算单元（含付款登记，已去重）${counts.exact} 个`:'查看同额结算单元（含付款登记）',false,'exact')
-  } else if (report?.rank_counts) {
-    const counts=report.rank_counts
-    add('交叉匹配',`客户名符合 ${report.payer_count} 个客户`,false,'projects')
-    add('交叉匹配',`客户名、金额和日期同时符合 ${counts.combined_date} 个`,!counts.combined_date,'combined_date')
-    add('交叉匹配',`客户名和金额符合，日期未符合或待核实 ${counts.combined} 个`,!counts.combined,'combined')
-    add('交叉匹配',`金额和日期符合，客户名未符合 ${counts.eligible} 个`,!counts.eligible,'eligible')
-    add('交叉匹配',`同额结算单元（含付款登记，已去重）${counts.exact} 个`,false,'exact')
-  } else if (report?.payer_count!=null) {
-    add('交叉匹配',`客户名符合 ${report.payer_count} 个客户`,false,'projects')
-    add('交叉匹配',`金额符合 ${report.receivables} 个结算单元`,false,'exact')
-    add('交叉匹配',`客户名和金额同时符合 ${report.combined} 个`,!report.combined,'combined')
-    if(report.combined_date!=null) add('交叉匹配',`客户名、金额和日期同时符合 ${report.combined_date} 个`,!report.combined_date,'combined_date')
+    if(report.payer_count!=null){
+      add('交叉匹配',`客户名符合 ${report.payer_count} 个客户`,false,'projects')
+      add('交叉匹配',`金额符合 ${report.receivables} 个结算单元`,false,'exact')
+      add('交叉匹配',`客户名和金额同时符合 ${report.combined} 个`,!report.combined,'combined')
+      if(report.combined_date!=null) add('交叉匹配',`客户名、金额和日期同时符合 ${report.combined_date} 个`,!report.combined_date,'combined_date')
+    }
   }
   const lines = [...incomingMatchSteps(row),...warnings]
   const evidence = [names,...lines].join('\n')
@@ -160,7 +180,7 @@ export function incomingBreakdown(row, transactionTime = '') {
     : skipped ? '本次未继续比对' : /同额 0 条|没有同金额的付款登记/.test(evidence)
       ? '无同额付款登记可比对日期' : '已识别交易日期，这条记录未保存日期比对明细')
   if (transactionTime) groups.get('日期').unshift({text:transactionTime})
-  if (report && !accountsWithoutPayerName.includes(row.account) && (row.mask_priority || row.masked_payer || row.payer?.includes('*'))) {
+  if (!ranked && report && !accountsWithoutPayerName.includes(row.account) && (row.mask_priority || row.masked_payer || row.payer?.includes('*'))) {
     const group=groups.get('客户名')
     const item=group.find(i=>i.text.includes('可见字符'))||group[0]
     item.detail='projects'

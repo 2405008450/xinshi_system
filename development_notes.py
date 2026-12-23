@@ -209,6 +209,18 @@ def update(block_id: UUID, payload: SaveBlock, db=Depends(get_db), user=Depends(
     return save_block(db,user,block_id,payload)
 
 
+@router.delete('/blocks/{block_id}', status_code=204)
+def delete_block(block_id: UUID, revision: int=Query(...,ge=0), db=Depends(get_db), user=Depends(get_current_user)):
+    row = block_for(db,user,block_id,write=True)
+    if row.revision != revision:
+        raise HTTPException(409, '笔记已在其他窗口更新，请重新打开核对后再删除')
+    db.query(DevelopmentNoteRevision).filter_by(block_id=row.id).delete(synchronize_session=False)
+    db.query(DevelopmentNoteFile).filter_by(block_id=row.id).delete(synchronize_session=False)
+    db.delete(row)
+    db.commit()
+    return Response(status_code=204)
+
+
 @router.get('/blocks/{block_id}/history')
 def history(block_id: UUID, skip: int=Query(0,ge=0), limit: int=Query(20,ge=1,le=50), db=Depends(get_db),user=Depends(get_current_user)):
     row=block_for(db,user,block_id)

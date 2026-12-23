@@ -46,6 +46,12 @@ def run():
             return route.fulfill(content_type=files[path.rsplit('/',1)[-1]]['content_type'],body=png)
         elif path.endswith('/history'):
             uid=path.split('/')[-2];rows=histories.get(uid,[]);data={'items':deepcopy(rows),'total':len(rows)}
+        elif path.startswith('/api/development-notes/blocks/') and method=='DELETE':
+            uid=path.rsplit('/',1)[-1]
+            row=next(row for row in owners[0]['blocks'] if row['id']==uid)
+            assert urlparse(route.request.url).query=='revision='+str(row['revision'])
+            owners[0]['blocks'].remove(row)
+            return route.fulfill(status=204)
         elif path.startswith('/api/development-notes/blocks/') and method=='PUT':
             uid=path.rsplit('/',1)[-1];payload=route.request.post_data_json;writes.append(payload)
             row=next(row for row in owners[0]['blocks'] if row['id']==uid)
@@ -70,14 +76,18 @@ def run():
         mine=dialog.get_by_role('region',name='赵震锋的开发笔记')
         # section具有aria-label时映射为region。
         theirs=dialog.get_by_role('region',name='黄运坚的开发笔记')
+        expect(theirs.locator('.note-toggle')).to_have_attribute('aria-expanded','false')
+        expect(theirs.get_by_text('删除笔记')).to_have_count(0)
+        theirs.locator('.note-toggle').click()
         expect(theirs).to_contain_text('另一人的只读区域');expect(theirs.get_by_role('button',name='增加编辑框')).to_have_count(0)
         mine.get_by_role('button',name='增加编辑框').click()
         note=mine.locator('.development-note-editor').first
+        note.locator('.note-toggle').click()
         note.get_by_label('开发笔记标题').fill('本次开发事项')
         editor=note.locator('.tiptap');editor.fill('截图一对应说明');editor.press('Control+a')
         for label in ['加粗','红字','黄色高亮','黑色下划线']:note.get_by_role('button',name=label,exact=True).click()
         editor.press('End');editor.press('Enter')
-        note.locator('input[accept]').set_input_files({'name':'shot.png','mimeType':'image/png','buffer':png})
+        note.get_by_label('插入截图',exact=True).set_input_files({'name':'shot.png','mimeType':'image/png','buffer':png})
         expect(note.locator('.rich-text-image img')).to_have_count(1)
         expect(note.locator('.rich-text-image img')).to_have_attribute('src',re.compile('^blob:'))
         editor.press('Control+End');editor.press('Enter');editor.press('ArrowDown');editor.type('截图二对应说明')
@@ -97,9 +107,23 @@ def run():
         expect(history).to_contain_text('第1版');expect(history).to_contain_text('第2版');expect(history).to_contain_text('2026')
         history.get_by_role('button',name='关闭',exact=True).click()
         mine.get_by_role('button',name='增加编辑框').click();expect(mine.locator('.development-note-editor')).to_have_count(2)
-        last=mine.locator('.development-note-editor').last;last.locator('.tiptap').fill('关闭后应恢复的草稿')
+        last=mine.locator('.development-note-editor').last
+        last.locator('.note-toggle').click()
+        last.locator('.tiptap').fill('关闭后应恢复的草稿')
+        mine.get_by_role('button',name='收起赵震锋的区域').click()
+        expect(mine).not_to_be_visible()
+        theirs.get_by_role('button',name='恢复双栏').click()
+        expect(last.locator('.tiptap')).to_contain_text('关闭后应恢复的草稿')
         dialog.get_by_role('button',name='关闭',exact=True).click();expect(dialog).not_to_be_visible();entry.click()
-        expect(dialog.get_by_role('region',name='赵震锋的开发笔记').locator('.development-note-editor').last.locator('.tiptap')).to_contain_text('关闭后应恢复的草稿')
+        expect(last.locator('.note-toggle')).to_have_attribute('aria-expanded','false')
+        last.locator('.note-toggle').click()
+        expect(last.locator('.tiptap')).to_contain_text('关闭后应恢复的草稿')
+        last.get_by_text('删除笔记').click()
+        page.locator('.el-message-box').get_by_text('取消').click()
+        expect(mine.locator('.development-note-editor')).to_have_count(2)
+        last.get_by_text('删除笔记').click()
+        page.locator('.el-message-box').get_by_text('确认删除').click()
+        expect(mine.locator('.development-note-editor')).to_have_count(1)
         page.set_viewport_size({'width':390,'height':844})
         bounds=dialog.bounding_box();assert bounds['x']>=0 and bounds['x']+bounds['width']<=391
         assert not errors,errors

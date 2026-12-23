@@ -97,7 +97,8 @@ def translation_defaults(owner, project, rows):
             for row in references_for_new_prices(rows, owner.language_pair or project.language_pair, owner.word_count_matrix, project_subtypes(getattr(owner,"service_content",None) or getattr(project,"service_content",None)))]
 
 
-def auto_translation(db, user, client_id, before, after, project_id=None, *, changed_only=False, sub_client_id=None, overwrite=False):
+def auto_translation(db, user, client_id, before, after, project_id=None, *, changed_only=False, sub_client_id=None, overwrite=False,
+                     selection=None,months=(),preview=False,targets=None):
     import customer_translation_rates as rates
     import translation_customer_finance as finance
     import translation_finance_audit as audit
@@ -125,6 +126,8 @@ def auto_translation(db, user, client_id, before, after, project_id=None, *, cha
         query = query.filter(TranslationProject.sub_client_id == sub_client_id)
     if project_id:
         query = query.filter(TranslationProject.id == project_id)
+    if not preview:
+        query=query.with_for_update(of=TranslationProject)
     from sqlalchemy.orm import selectinload
     from models import TranslationSubOrder
     from translation_document_requirements import load_order_pricing_modes
@@ -133,7 +136,7 @@ def auto_translation(db, user, client_id, before, after, project_id=None, *, cha
         selectinload(TranslationProject.sub_client),
         selectinload(TranslationProject.customer_charge_items),
         selectinload(TranslationProject.sub_orders).selectinload(TranslationSubOrder.customer_charge_items),
-    ).order_by(TranslationProject.id).with_for_update(of=TranslationProject).all()
+    ).order_by(TranslationProject.id).all()
     if not projects:
         return
     # 只批量读取计价和财务审计所需字段，不逐个加载稿件、文件和人员。
@@ -157,21 +160,33 @@ def auto_translation(db, user, client_id, before, after, project_id=None, *, cha
         owners, numbers, parents = finance.hierarchy(project)
         modes = finance.order_pricing_modes(db, project)
         for owner in owners:
+            if selection is not None:
+                month=finance.effective_billing_month(project,owner)
+                if months and month not in months:continue
             if modes.get(str(owner.id))=='aggregate' or finance.inherits_fixed_pricing(project,parents,str(owner.id)):
                 continue
             if str(owner.id) in getattr(project,'cleared_price_orders',()):continue
             if any(charge.pricing_mode=='fixed' for charge in owner.customer_charge_items):continue
             rows = rates.order_rates(db, owner, owner.language_pair or project.language_pair)
             candidates = rows or translation_defaults(owner, project, defaults)
+            if selection is not None:
+                from translation_month_price_sync import scoped_price
+                directions={s.strip() for s in (owner.language_pair or project.language_pair or '').split('；')}
+                candidates=rows or [dict(language_pair=d,metric='customer_auto',currency='CNY',unit_size=1)
+                                    for d in sorted(directions) if d]
             by_id = {str(row.id): row for row in owner.customer_charge_items}
             changed = False
             for data in candidates:
+                if selection is not None:
+                    if data['language_pair'] not in directions:continue
+                    data=scoped_price(data,project,owner)
+                    if data is None:continue
                 if certificate_client and certificates.scoped(data) and not data.get('reference_id'):
                     continue
                 reference_id = data.get('reference_id')
                 if overwrite:
                     ref = automatic_reference(defaults,data,owner.word_count_matrix)
-                    if not ref:
+                    if not ref and selection is None:
                         linked = current_ids.get(reference_id)
                         if linked and matches(linked,data,right_matrix=owner.word_count_matrix,left_reference=True):
                             ref = linked
@@ -198,6 +213,15 @@ def auto_translation(db, user, client_id, before, after, project_id=None, *, cha
                     continue
                 if not ref or (changed_only and ref['id'] not in changed_ids):
                     continue
+                if selection is not None:
+                    if ref['id'] not in selection:continue
+                    if number(data.get('amount'))==number(ref['amount']) and tax_signature(data)==tax_signature(ref):continue
+                    targets.append(dict(order_id=str(owner.id),order_no=numbers[str(owner.id)],month=month,
+                        rate_id=ref['id'],charge_id=str(data.get('id') or ''),language_pair=ref['language_pair'],
+                        project_subtype=ref.get('project_subtype'),metric=ref['metric'],unit_size=ref['unit_size'],
+                        currency=ref['currency'],before=data.get('amount'),after=ref['amount'],
+                        before_tax=data.get('tax_prices'),after_tax=ref.get('tax_prices')))
+                    if preview:continue
                 charge = by_id.get(data.get('id'))
                 if (charge is not None and reference_id == ref['id']
                         and number(data['amount']) == number(ref['amount'])
@@ -245,14 +269,16 @@ def auto_translation(db, user, client_id, before, after, project_id=None, *, cha
         quantity_basis.invalidate(db)
         finance.load_charge_metadata(db, [entry[0] for entry in affected])
         for project, numbers, changed_orders, captured in affected:
-            if sub_client_id:
+            if sub_client_id or selection is not None:
                 for owner, before_rates in changed_orders:
                     rates.record_library_history(
                         db, user, client_id, sub_client_id, before_rates,
                         rates.order_rates(db, owner, owner.language_pair or project.language_pair),
-                        'automatic_order_sync', project_id=project.id, order_id=owner.id,
+                        'manual_order_sync' if selection is not None else 'automatic_order_sync', project_id=project.id, order_id=owner.id,
                         order_no=numbers[str(owner.id)],
                     )
+            from translation_price_review import mark
+            mark(db,project.id)
             finance.confirmations.recheck_after_fee_change(db,project.id,user.id)
             audit.append(db, user, project, captured)
 

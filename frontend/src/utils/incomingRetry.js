@@ -1,13 +1,15 @@
 import {automaticAccounts, reviewVersion} from './incomingAccounts.js'
-import {canQueryMatch, incomingUrl} from './incomingMatchQueue.js'
+import {incomingUrl} from './incomingMatchQueue.js'
 
 export function canRetry(row) {
-  return canQueryMatch(row) && !row.recheck_conflict && !row.manual_input &&
-    automaticAccounts.includes(row.account)
+  if(row.archived_override || !automaticAccounts.includes(row.account))return false
+  const manual=row.match_origin==='manual'||row.reviewer||row.resolution?.includes('人工核对')
+  return !row.target || Boolean(row.reason || manual || row.target.possible_deposit_refund ||
+    row.excluded || row.legacy_project)
 }
 
 export const retryPayload = row => ({
-  action:'retry', version:reviewVersion(row), retry_fingerprint:row.fingerprint
+  action:'retry', version:reviewVersion(row), retry_fingerprint:row.fingerprint||''
 })
 
 // 固定确认时的范围。列表刷新、排序、勾选、翻页均不能把其他流水加入本次操作。
@@ -27,7 +29,8 @@ export async function runRetries(jobs,post,progress,stopped,describe){
     if(stopped())break
     try{
       const result=await post(job.path,job.payload,{timeout:120000,retry:false})
-      progress(result.target&&!result.reason?'matched':'pending',job)
+      if(result.retry_only)progress('compared',job,result.retry_summary)
+      else progress(result.target&&!result.reason?'matched':'pending',job)
     }catch(error){
       const status=error.response?.status
       progress('failed',job,describe(error))

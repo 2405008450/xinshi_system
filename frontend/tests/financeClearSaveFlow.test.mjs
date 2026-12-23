@@ -65,7 +65,7 @@ test('固定收费清空后，打开关联付款但不操作，返回可保存�
   // 上一单后台刷新仍未返回，下一单只点一次。
   let reads=0
   Object.assign(ctx,{preferredCustomerRates,copySavedValue,tableEditing:{flush:async()=>true},
-    editorSequence:0,sequence:0,disposed:false,clearTimeout,timer:null,controller:null,
+    editorSequence:0,sequence:0,disposed:false,clearTimeout,setTimeout,AbortController,timer:null,controller:null,
     nextTick:async()=>{},clearFieldSearch:()=>{},loadDocumentReview:()=>{},documentDraft:()=>({}),
     orderStatementMonth:()=>null,getCustomerFinanceProject:async id=>{
       reads++

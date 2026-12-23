@@ -523,6 +523,8 @@ def publish_discussions(db,actor,tasks):
 
 
 def commit_image(db, receipt, image, *, remind_line=None, actor=None, only_line=None, auto_threads=False):
+    from incoming_threads import refresh_thread_statuses
+    refresh_thread_statuses(receipt,image,only_line)
     db.flush()
     payments.refresh(db)
     rows = [dict(r,account=receipt.account) for r in receipt.results.get(payments.KEY, [])
@@ -595,6 +597,7 @@ def dispatch_image(db, receipt, image, rows, routing, remind_line=None, *, only_
     pushes = []
     notices = {n.id:n for n in db.query(AppNotification).filter_by(
         notification_type='incoming_review', related_entity_id=UUID(image)).with_for_update()}
+    completed = confirmation_counts(entries,image)
     active = set()
     if groups:
         boss = db.query(AppUser).filter_by(username='williamzhao', is_active=True, is_deleted=False).first()
@@ -635,6 +638,8 @@ def dispatch_image(db, receipt, image, rows, routing, remind_line=None, *, only_
                     notice.content+='请在该笔流水的子会话中沟通。'
                 if remind_line is not None:
                     notice.content += '行政与财务部已补充说明。'
+                if completed.get(owner):
+                    notice.content += f'人工已核对 {completed[owner]} 笔。'
                 if owner in changed or not notice.created_at:
                     notice.created_at = moment.replace(tzinfo=None)
                     notice.is_read = False
@@ -642,14 +647,79 @@ def dispatch_image(db, receipt, image, rows, routing, remind_line=None, *, only_
                     pushes.append((UUID(recipient), NotificationResponse.model_validate(notice).model_dump(mode='json')))
     for key, notice in notices.items():
         if key not in active:
-            notice.content = f'截图 {image[:8]} · 当前已无待核流水。'
+            done = next((n for uid,n in completed.items() if notice_id(image,uid,notice.recipient_user_id)==key),0)
+            detail = f'人工已核对 {done} 笔。' if done else ''
+            notice.content = f'截图 {image[:8]} · {detail}当前已无待核流水。'
     return pushes
 
 
-def commit_and_publish(db, pushes, rows):
+def confirmed_managers(row):
+    delivery = row.get('delivery') or {}
+    if (row.get('target') and not row.get('reason') and row.get('reviewer')
+            and delivery.get('fingerprint') == identity(row)):
+        return delivery.get('confirmed_managers', {})
+    return {}
+
+
+def confirmation_counts(entries,image):
+    counts=defaultdict(int)
+    for entry in entries:
+        if entry['image']==str(image) and not entry.get('excluded'):
+            for owner in confirmed_managers(entry):
+                counts[owner]+=1
+    return counts
+
+
+def commit_confirmation(db, receipt, image, line, user):
+    """只完成本笔。原铃铛按截图、接收人更新，不重新分派同图其他行。"""
+    entries = list(receipt.results[payments.KEY])
+    index = next(i for i,r in enumerate(entries) if r['image']==str(image) and r['line']==line)
+    row = entries[index]
+    delivery = dict(row.get('delivery') or {})
+    if not row.get('target') or row.get('reason'):
+        return commit_image(db,receipt,image,only_line=line)
+    people = dict(delivery.get('managers',{}))
+    for move in delivery.get('transfers',[]):
+        people[move['from_id']] = move['from_name']
+        people[move['to_id']] = move['to_name']
+    if delivery:
+        delivery.update(confirmed_managers=people, fingerprint=identity(row))
+        entries[index] = row = dict(row,delivery=delivery)
+        receipt.results={**receipt.results,payments.KEY:entries}
+    from incoming_threads import announce_confirmation
+    affected = announce_confirmation(db,receipt,row,user,people)
+    if people:
+        pending_counts = defaultdict(int)
+        done_counts = confirmation_counts(entries,image)
+        for entry in entries:
+            if entry['image']!=str(image):
+                continue
+            saved=entry.get('delivery') or {}
+            if saved.get('fingerprint')!=identity(entry):
+                continue
+            if pending(dict(entry,account=receipt.account)):
+                for owner in saved.get('managers',{}):
+                    if not saved.get('final') or saved['final']['owner_id']==owner:
+                        pending_counts[owner]+=1
+        notices=db.query(AppNotification).filter_by(notification_type='incoming_review',
+            related_entity_id=UUID(str(image))).with_for_update().all()
+        for notice in notices:
+            owner=next((uid for uid in people if notice_id(image,uid,notice.recipient_user_id)==notice.id),None)
+            if not owner:
+                continue
+            remaining=pending_counts[owner]
+            tail=f'另有 {remaining} 笔待核流水。' if remaining else '当前已无待核流水。'
+            notice.content=f'截图 {str(image)[:8]} · 人工已核对 {done_counts[owner]} 笔。{tail}'
+            affected.add(notice.recipient_user_id)
+    payments.refresh(db)
+    commit_and_publish(db,[],[row],extra_recipients=affected)
+
+
+def commit_and_publish(db, pushes, rows, *, extra_recipients=()):
     # 只通知相关会话重新查询。流水、匹配结果和说明仍由接口逐笔鉴权。
     recipients = {UUID(uid) for row in rows for uid in (row.get('delivery') or {}).get('managers', {})}
     recipients.update(uid for uid, _ in pushes)
+    recipients.update(extra_recipients)
     if rows or pushes:
         recipients.update(uid for uid, in db.query(AppUser.id).filter(
             AppUser.is_active.is_(True), AppUser.is_deleted.is_(False),
@@ -668,9 +738,9 @@ def commit_and_publish(db, pushes, rows):
             logging.getLogger(__name__).exception('进账核对通知已保存，实时推送失败')
 
 
-def authorized_rows(db, user, rows, *, include_matched=False, observe=False):
+def authorized_rows(db, user, rows, *, include_matched=False, observe=False, inbox_results=False):
     boss, observer = _assignment_access(db, user, observe)
-    yield from _visible_rows(db, user, rows, boss, observer, include_matched)
+    yield from _visible_rows(db, user, rows, boss, observer, include_matched, inbox_results=inbox_results)
 
 
 def _assignment_access(db, user, observe):
@@ -681,12 +751,18 @@ def _assignment_access(db, user, observe):
     return boss, observe and hr
 
 
-def _visible_rows(db, user, rows, boss, observer, include_matched, directory=None):
+def _visible_rows(db, user, rows, boss, observer, include_matched, directory=None, *, inbox_results=False):
     rows = [r for r in rows if (pending(r) or (include_matched and (r.get('target') or r.get('legacy_project')) and not r.get('excluded')))
             and r.get('delivery') and
-            (boss or observer or str(user.id) in r['delivery']['managers'])]
-    routing = recipients(db, rows, directory=directory)
+            (boss or observer or str(user.id) in r['delivery']['managers'] or (inbox_results and str(user.id) in confirmed_managers(r)))]
+    routing = recipients(db, [r for r in rows if not inbox_results or not confirmed_managers(r)], directory=directory)
     for r in rows:
+        # 已完成的记录仅供原接收人查看；待办和写操作仍校验实时分派。
+        if inbox_results and include_matched and (confirmed := confirmed_managers(r)):
+            for owner,name in confirmed.items():
+                if boss or observer or owner==str(user.id):
+                    yield owner,name,r
+            continue
         delivery = r['delivery']
         uid, people = routing.get(route_key(r), (None, {}))
         if uid != delivery['client'] or delivery['fingerprint'] != identity(r):
@@ -804,7 +880,7 @@ def inbox(db=Depends(get_db), user=Depends(read)):
     # Duplicate detection needs payments outside the current user's assignments.
     payments.show_duplicate_payments(rows, previous)
     items, matched = [], []
-    for owner, name, row in _visible_rows(db, user, rows, boss, observer, True, directory):
+    for owner, name, row in _visible_rows(db, user, rows, boss, observer, True, directory, inbox_results=True):
         item = {k: row.get(k) for k in ('account','receipt','image','line','payer','amount','currency','at',
                                         'fingerprint','reviewed_at','edited_at','reason')}
         item.update(status=kind(row), registration_review=registration_review(row), assignment_token=identity(row), assigned_client=row.get('assigned_client'),
@@ -828,11 +904,12 @@ def inbox(db=Depends(get_db), user=Depends(read)):
             matched.append(dict(item,reviewer=final['actor'],label=REFUND_HINT,match_note=final['text'],matched_at=final['at']))
             continue
         if row.get('target') and not pending(row):
-            matched.append(dict(item, reviewer=row.get('reviewer') or '系统',
+            matched.append(dict(item, match_status=_summary_status(row), reviewer=row.get('reviewer') or '系统',
                                 label=row['target'].get('label'), stage=row.get('stage'),
                                 match_note=row.get('match_note'), matched_at=row.get('reviewed_at') or row.get('processed_at')))
             continue
         item.update(_result_fields(row),match_status=_summary_status(row),review_kind=kind(row),refund_review=refund_review(row),
+                    comparison_restricted=not observer and not supervisor(user),
                     comparison_ref=row.get('comparison_ref'),history=[_result_fields(h) for h in row.get('history',[])])
         if row.get('target'):
             item['current_label'] = row['target'].get('label')
@@ -1004,7 +1081,7 @@ def confirm_link(uid: UUID, image: UUID, line: int, data: Review, fingerprint: s
     result = payments.review(db,user,receipt,image,line,row['target']['key'],data.version,action='review',
                              match_note=data.match_note)
     record_event(receipt,row,user,manager,'确认关联',result['target']['label'],manager_id=manager_id)
-    commit_image(db,receipt,image)
+    commit_confirmation(db,receipt,image,line,user)
     return dict(saved=True)
 
 
@@ -1143,5 +1220,5 @@ def match_assigned(db, user, receipt, assignment, image, line, data):
         entries[i] = dict(result,delivery=dict(row['delivery'],fingerprint=identity(result)))
         receipt.results = {**receipt.results,payments.KEY:entries}
     record_event(receipt, row, user, assignment[1], '匹配成功', result['target']['label'], manager_id=assignment[0])
-    commit_image(db, receipt, image)
+    commit_confirmation(db,receipt,image,line,user)
     return dict(target=result['target'])

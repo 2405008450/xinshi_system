@@ -6,6 +6,7 @@ import { fileURLToPath, URL } from 'node:url'
 import { transcriptionReportPlugin } from './tools/transcription-report-package.mjs'
 import localhostAlias from './plugins/localhostAlias.js'
 import lazyDisclosures from './plugins/lazyDisclosures.js'
+import screenshotValues from './plugins/screenshotValues.js'
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
@@ -19,8 +20,10 @@ export default defineConfig(({ mode }) => {
       transcriptionReportPlugin(),
       localhostAlias(),
       lazyDisclosures(),
+      screenshotValues(),
       vue(),
       Components({ resolvers: [
+        name => name==='ScreenshotValue' ? {name:'default',from:fileURLToPath(new URL('./src/components/common/ScreenshotValue.js',import.meta.url)).replaceAll('\\','/')} : undefined,
         name => ({ElCollapseItem:'LazyCollapseItem',LazyDisclosureBody:'LazyDisclosureBody'}[name]?{name:'default',from:fileURLToPath(new URL(`./src/components/common/${name==='ElCollapseItem'?'LazyCollapseItem':'LazyDisclosureBody'}.js`,import.meta.url)).replaceAll('\\','/')}:undefined),
         name => name === 'ElFormItem' ? { name: 'default', from: fileURLToPath(new URL('./src/components/common/ClientLinkFormItem.js', import.meta.url)).replaceAll('\\', '/'), sideEffects: 'element-plus/es/components/form/style/css' } : undefined,
         name => name === 'ElCheckboxGroup' ? { name: 'SelectionCheckboxGroup', from: fileURLToPath(new URL('./src/components/common/selectionCheckboxGroup.js', import.meta.url)).replaceAll('\\', '/'), sideEffects: 'element-plus/es/components/checkbox-group/style/css' } : undefined,

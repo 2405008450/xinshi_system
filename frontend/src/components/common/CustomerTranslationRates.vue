@@ -3,7 +3,7 @@
     <el-button :disabled="!clientId" @click="open">{{buttonLabel}}</el-button><small v-if="!clientId">请先保存客户，再维护参考价</small>
     <DraggableFormDialog v-model="visible" append-to-body class="customer-reference-dialog" width="min(960px, calc(100vw - 32px))" top="5vh" :close-on-click-modal="false" :before-close="close">
       <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" :title="subClientId ? '子客户语种参考价' : '客户语种参考价'" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch" /></template>
-      <div ref="body" v-loading="loading||saving"><CollapsibleHint><p class="rate-sync-help">参考价保存后自动更新匹配的订单。操作时间、来源和变更前后的单价可在下方查看。</p></CollapsibleHint>
+      <div ref="body" v-loading="loading||saving"><CollapsibleHint><p class="rate-sync-help">保存参考价后可选择月份并预览，确认后才更新匹配订单。操作时间、来源和变更前后的单价可在下方查看。</p></CollapsibleHint>
         <el-alert v-if="loadError" :title="loadError" type="error" :closable="false">
           <el-button link type="primary" :disabled="loading" @click="loadRates">重新加载</el-button>
         </el-alert>
@@ -69,9 +69,12 @@
       </div>
       <template #footer><el-button :disabled="saving" @click="close()">关闭</el-button><el-button v-if="canWrite" type="primary" :disabled="!ready||loading" :loading="saving" @click="save">保存参考价</el-button></template>
     </DraggableFormDialog>
+    <CustomerOrderSync v-if="syncData&&visible" :data="syncData" :client-id="String(client)" :sub-id="subClientId"
+      @closed="syncData=null" @synced="ordersSynced"/>
   </div>
 </template>
 <script setup>
+import CustomerOrderSync from './CustomerOrderSync.vue'
 import FinanceNumberInput from './FinanceNumberInput.vue'
 import {formatFinanceUnitPrice} from '@/utils/financeAmountDisplay'
 import ReadonlyField from './ReadonlyField.vue'
@@ -184,7 +187,33 @@ function savePayload(){
   const only=JSON.stringify(items)===JSON.stringify(JSON.parse(original)[0])
   return {version,items:only?[]:items,certificate_only:only,certificate_amounts:certificateAmounts()}
 }
-async function save(){if(!props.canWrite||!ready.value||saving.value||!await form.value?.validate().catch(()=>false))return;const target=client,current=sequence;saving.value=true;saveError.value='';try{const data=await saveCustomerTranslationRates(target,savePayload(),{params:{sub_client_id:props.subClientId||undefined}});if(current!==sequence)return;apply(data);historyPage.value=1;historyTotal.value=null;window.dispatchEvent(new CustomEvent('translation-finance-changed',{detail:{clientId:String(target),fromCustomer:true}}));notifyInvoiceParties({kind:'translation-finance',clientId:String(target),subClientId:props.subClientId});emit('saved');ElMessage.success(draft.value.catalog?'客户单价已保存':'已保存客户参考价，并同步至匹配的订单');void loadHistory()}catch(e){if(current===sequence)saveError.value=getLocalizedErrorMessage(e,'保存参考价失败')}finally{saving.value=false}}
+const syncData=ref(null)
+function ordersSynced(){
+  window.dispatchEvent(new CustomEvent('translation-finance-changed',{detail:{clientId:String(client),fromCustomer:true}}))
+  historyTotal.value=null
+  void loadHistory()
+  emit('saved')
+}
+async function save(){
+  if(!props.canWrite||!ready.value||saving.value||!await form.value?.validate().catch(()=>false)||saving.value)return
+  const target=client,current=sequence
+  saving.value=true
+  saveError.value=''
+  try{
+    const data=await saveCustomerTranslationRates(target,savePayload(),{params:{sub_client_id:props.subClientId||undefined}})
+    if(current!==sequence)return
+    apply(data)
+    historyPage.value=1
+    historyTotal.value=null
+    if(data.changedRateIds?.length)syncData.value=data
+    else ElMessage.success('客户单价已保存')
+    notifyInvoiceParties({kind:'translation-finance',clientId:String(target),subClientId:props.subClientId})
+    emit('saved')
+    void loadHistory()
+  }catch(e){
+    if(current===sequence)saveError.value=getLocalizedErrorMessage(e,'保存参考价失败')
+  }finally{saving.value=false}
+}
 function resetDialog() {
   sequence++
   rateRequest?.abort()
@@ -201,7 +230,7 @@ function resetDialog() {
   historyPage.value = 1
   expandedSections.value = []
 }
-watch(visible, value => { if (!value) resetDialog() }, { flush: 'sync' })
+watch(visible, value => { if (!value) {syncData.value=null;resetDialog()} }, { flush: 'sync' })
 watch(()=>[props.clientId,props.subClientId],()=>{visible.value=false})
 watch(expandedSections, sections => {
   if (sections.includes('history')) void loadHistory()

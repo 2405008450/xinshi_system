@@ -137,6 +137,7 @@ def test_comparison_distinguishes_basis_owner_and_registration(account):
     report = compare_amount(None,None,row,cache,details=details)
     assert (report['receivables'],report['net_count'],report['combined'],report['combined_date'])==(3,2,2,1)
     assert report['rank_counts']==dict(exact=4,combined_date=2,combined=1,eligible=0)
+    assert report['project_count']==3
     assert details['exact'][1]['basis']=='TP-123 项目计费金额'
     assert len(details['projects'])==3 and details['projects'][-1]['full']
     assert len(details['payments'])==1 and details['payments'][0]['date_status']=='same_day'
@@ -251,3 +252,38 @@ def test_old_bank_warning_uses_raw_payer_and_current_directory_once(monkeypatch)
     for row in shown:
         assert screens._summary_status(row) == '需人工核对'
         assert '金额未匹配' in row['match_details'][-1] and 'target' not in row
+
+
+def test_retry_incomplete_wallet_and_protected_rows(ledger):
+    db,actor,roots,order=ledger
+    row=dict(next(incoming.parse(web(roots[0].client_name))),account='alipay',
+             payer='',fingerprint='',amount='150.00',ocr_payer_text='**曦')
+    result=incoming.retry_comparison(db,actor,row,[],'户名待核实')
+    assert result['retry_only'] and result['amount_comparison']['amount']=='150.00'
+    assert '未新增入账' in result['retry_summary']
+
+
+def test_retry_keeps_protected_records_and_refuses_success(clients):
+    db,actor,root,*_=clients
+    _,row,receipt,image=receive(db,actor,root.client_name)
+    for flags in [dict(excluded=True),dict(duplicate_payment=True),dict(legacy_project=True),
+                  dict(recheck_conflict=True),dict(target={'key':'manual'},reason='',reviewer='人工')]:
+        protected=dict(row,**flags)
+        receipt.results={**receipt.results,incoming.KEY:[protected]}
+        original=deepcopy(receipt.results)
+        result=incoming.review(db,actor,receipt,image,2,None,'',action='retry')
+        assert result['retry_only'] and original==receipt.results
+    receipt.results={**receipt.results,incoming.KEY:[dict(row,target={'key':'auto'},reason='',reviewer=None)]}
+    from fastapi import HTTPException
+    with pytest.raises(HTTPException) as error:
+        incoming.review(db,actor,receipt,image,2,None,'',action='retry')
+    assert error.value.status_code==409
+
+
+def test_retry_manual_input_uses_current_fields(clients):
+    db,actor,root,*_=clients
+    _,row,receipt,image=receive(db,actor,root.client_name)
+    receipt.results={**receipt.results,incoming.KEY:[dict(row,manual_input=True,manual_edit=True)]}
+    result=incoming.review(db,actor,receipt,image,2,None,'',action='retry')
+    assert result['processed_at'] and result['manual_edit'] and result['history'][-1]['manual_input']
+    assert not result.get('retry_only')

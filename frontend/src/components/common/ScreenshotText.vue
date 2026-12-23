@@ -40,7 +40,7 @@ import { buildScreenshotCacheKey, screenshotCache } from '@/utils/screenshotCach
 import { screenshotLoadError } from '@/utils/screenshotLoadError'
 const props = defineProps({ text: { type: String, default: '' }, showText: { type: Boolean, default: true }, removable: Boolean, chatStickers: Boolean, messageContext: Object, chatMessageId: [String, Number], chatKind: String, invoiceDrag: Boolean, invoiceOrderNo: String })
 defineEmits(['remove'])
-const parts = computed(() => screenshotParts(props.text))
+const parts = computed(() => screenshotParts(props.text, true))
 const ids = computed(() => screenshotIds(props.text)), files = ref({}), previewUrls = ref({}), errors = ref({})
 const useThumbnail = computed(() => Boolean(props.chatMessageId) && !props.invoiceDrag)
 const imageUrls = computed(() => ids.value.filter(id => files.value[id] && !files.value[id].extension).map(id => previewUrls.value[id] || files.value[id].url))

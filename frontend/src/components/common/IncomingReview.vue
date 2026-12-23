@@ -16,21 +16,29 @@
   <Teleport :to="fullHost || 'body'" :disabled="!expanded || !fullHost">
   <div class="bank" :class="{'summary-bank':summary}">
     <template v-if="!assigned">
-    <IncomingAssignmentHint v-if="!expanded"/>
+    <IncomingAssignmentHint v-if="!expanded" v-show="!summary||summaryOpen"/>
     <div v-if="summary || $slots.heading" class="review-heading">
-      <h3 v-if="summary">全部截图匹配查询</h3>
+      <h3 v-if="summary">
+        <button type="button" class="toggle-summary" :aria-expanded="summaryOpen" @click="summaryOpen=!summaryOpen">
+          <span aria-hidden="true">{{summaryOpen?'▼':'▶'}}</span>
+          全部截图匹配查询
+          <span>{{summaryOpen?'收起':'展开'}}</span>
+        </button>
+      </h3>
       <slot v-else name="heading"/>
-      <div v-if="!expanded" class="review-actions">
+      <div v-if="!expanded&&(!summary||summaryOpen)" class="review-actions">
         <span v-if="recentExtraction" class="extraction-time">最近提取时间 {{formatBusinessDateTime(recentExtraction)}}</span>
         <el-button @click="expanded=true">最大化查看</el-button>
       </div>
     </div>
+    <div v-show="!summary||summaryOpen">
+    <div :class="{'summary-filters':summary}">
     <template v-if="summary">
       <div class="toolbar scope-row">
         <el-select v-model="accountGroup" clearable placeholder="全部账户类型">
           <el-option v-for="title in Object.keys(groups)" :key="title" :label="title" :value="title"/>
         </el-select>
-        <el-select v-model="bank" clearable filterable placeholder="全部收款账户" style="width:260px">
+        <el-select v-model="bank" clearable filterable placeholder="全部收款账户" class="bank-select">
           <el-option v-for="k in summaryKeys" :key="k" :label="accounts[k]?.name" :value="k"/>
         </el-select>
         <el-select v-model="kind" clearable placeholder="全部项目类型">
@@ -41,7 +49,8 @@
           <el-option label="系统匹配" value="system"/><el-option label="人工匹配" value="manual"/>
           <el-option label="尚未匹配" value="unmatched"/>
         </el-select>
-        <el-select v-model="imageKey" clearable filterable placeholder="全部截图（可搜索编号）" style="width:320px">
+        <el-select v-model="imageKey" clearable filterable placeholder="截图编号" aria-label="搜索截图编号" class="image-select" :fit-input-width="false">
+          <template #label="{label}">{{label.split(' · ')[0]}}</template>
           <el-option v-for="item in screenshots" :key="item.key" :value="item.key" :label="item.label"/>
         </el-select>
       </div>
@@ -63,11 +72,36 @@
       </div>
     </div>
     <div class="toolbar query-row">
-      <el-input v-model="search" clearable class="incoming-search" placeholder="搜索户名、流水详情、订单、金额、账期、核对人、核对结果" @keyup.enter="query"/>
+      <el-input v-model="search" clearable class="incoming-search" :placeholder="summary?'搜索户名、订单、金额等':'搜索户名、流水详情、订单、金额、账期、核对人、核对结果'" title="搜索户名、流水详情、订单、金额、账期、核对人、核对结果" @keyup.enter="query"/>
       <el-select v-if="!summary&&keys.length>1" v-model="bank" clearable filterable
         aria-label="搜索银行或收款账户" placeholder="搜索银行或收款账户" style="width:248px">
         <el-option v-for="k in keys" :key="k" :label="accounts[k]?.name" :value="k"/>
       </el-select>
+      <el-popover v-if="summary" title="提取日期 / 批次" v-model:visible="batchOpened" trigger="click" placement="bottom-start" :width="400"
+        :popper-style="{maxWidth:'calc(100vw - 32px)'}" :persistent="false" :hide-selection-summary="true">
+        <template #reference>
+          <button type="button" class="extraction-trigger" :class="{chosen:extractionDay||selectedBatch}" :aria-expanded="batchOpened"
+            :title="selectedBatch?batchLabel(selectedBatch):'按提取日期或截图提取批次筛选'">
+            <span>{{extractionDay|| (selectedBatch?formatBusinessDateTime(selectedBatch.extracted_at):'提取日期 / 批次')}}</span>⌄
+          </button>
+        </template>
+        <div class="extraction-choices">
+          <div class="extraction-heading">
+            <b>按提取日期</b>
+            <el-button link type="primary" @click="clearExtraction">清空提取条件</el-button>
+          </div>
+          <el-date-picker v-model="extractionDay" type="date" value-format="YYYY-MM-DD" placeholder="选择提取日期"
+            :teleported="false" @change="v=>{if(v){dates=null;batch='';batchOpened=false}}"/>
+          <b>按截图提取批次</b>
+          <div class="batch-list">
+            <button v-for="item in batchPage.items" :key="item.key" type="button" :aria-pressed="batch===item.key"
+              @click="batch=item.key;dates=null;extractionDay='';batchOpened=false">{{batchLabel(item.row)}}</button>
+            <span v-if="!batchPage.items.length">没有可选的提取批次</span>
+          </div>
+          <el-button v-if="batchPage.more" type="primary" link @click="batchLimit+=3">加载更早的 3 次</el-button>
+        </div>
+      </el-popover>
+      <template v-else>
       <el-date-picker v-model="extractionDay" type="date" value-format="YYYY-MM-DD" placeholder="提取时间（日期）" @change="v=>{if(v){dates=null;batch=''}}"/>
       <el-select v-model="batch" clearable :filterable="false" aria-label="截图提取批次" placeholder="按截图提取时间选择"
         class="extraction-select" popper-class="extraction-options" :fit-input-width="false"
@@ -77,6 +111,7 @@
           <el-button type="primary" link @mousedown.prevent @click.stop="batchLimit+=3">加载更早的 3 次</el-button>
         </template>
       </el-select>
+      </template>
       <el-date-picker v-model="dates" type="daterange" value-format="YYYY-MM-DD" start-placeholder="交易开始日期" end-placeholder="交易结束日期" @change="v=>{if(v){extractionDay='';batch=''}}"/>
       <div class="status-row">
       <el-select v-model="state" multiple collapse-tags collapse-tags-tooltip clearable fit-input-width
@@ -123,6 +158,7 @@
       </el-popover>
       <el-button link @click="emit('refresh')">{{assigned?'刷新':'刷新已保存记录'}}</el-button>
       </div>
+    </div>
     </div>
     <div v-for="parent in selectedParents" :key="parent" class="reason-breakdown">
       <strong>{{parent}}共 {{stateCounts.get(parent)??0}} 笔</strong>
@@ -176,10 +212,18 @@
         <IncomingBreakdown :row="old"/>
       </div>
     </details>
+    <div :class="{'summary-actions':summary}">
     <div v-if="canReviewLine&&!assigned" class="batch-match retry-tools">
       <el-button type="primary" plain size="small" :disabled="busy||batchRunning||!retryJobs.length"
         @click="retryFiltered">再次核对筛选结果（{{retryJobs.length}} 笔）</el-button>
-      <span>筛选共 {{rows.length}} 笔，跨页处理，不受勾选影响。跳过 {{rows.length-retryJobs.length}} 笔</span>
+      <template v-if="summary">
+        <span>共 {{rows.length}} 笔 · 跳过 {{rows.length-retryJobs.length}} 笔</span>
+        <el-popover trigger="click" placement="top" :width="280">
+          <template #reference><el-button link type="primary" size="small">跨页说明</el-button></template>
+          筛选共 {{rows.length}} 笔，跨页处理，不受勾选影响。再次核对 {{retryJobs.length}} 笔，跳过 {{rows.length-retryJobs.length}} 笔。
+        </el-popover>
+      </template>
+      <span v-else>筛选共 {{rows.length}} 笔，跨页处理，不受勾选影响。跳过 {{rows.length-retryJobs.length}} 笔</span>
       <el-button v-if="retryReport?.running" size="small" :disabled="retryReport.stop" @click="retryReport.stop=true">
         {{retryReport.stop?'正在停止':'完成本笔后停止'}}
       </el-button>
@@ -187,9 +231,9 @@
     <div v-if="retryReport" class="retry-report" role="status">
       {{retryReport.running?'核对中':retryReport.done<retryReport.total?'已停止':'已结束'}}
       {{retryReport.done}} / {{retryReport.total}} 笔，核对成功 {{retryReport.matched}} 笔，
-      仍待处理 {{retryReport.pending}} 笔，失败或结果待确认 {{retryReport.failed}} 笔
+      仅比对 {{retryReport.compared}} 笔，仍待处理 {{retryReport.pending}} 笔，失败或结果待确认 {{retryReport.failed}} 笔
       <el-button v-if="!retryReport.running" link @click="retryReport=null">关闭</el-button>
-      <details v-if="retryReport.errors.length"><summary>查看未完成原因</summary>
+      <details v-if="retryReport.errors.length"><summary>查看比对结果及未完成原因</summary>
         <div v-for="(item,i) in retryReport.errors" :key="i">{{item}}</div>
       </details>
     </div>
@@ -197,7 +241,12 @@
       <el-checkbox :model-value="checked.size===eligible.length" :indeterminate="checked.size>0&&checked.size<eligible.length"
         @change="toggleChecked(eligible,$event)">全选筛选结果（{{eligible.length}} 笔可匹配）</el-checkbox>
       <el-button type="primary" plain size="small" :disabled="busy||!checked.size" @click="batchMatch">批量人工匹配（{{checked.size}}）</el-button>
-      <span>仅查询候选，入账需逐笔确认</span>
+      <el-popover v-if="summary" trigger="click" placement="top" :width="240">
+        <template #reference><el-button link type="primary" size="small">入账说明</el-button></template>
+        批量人工匹配仅查询候选，入账需逐笔确认。
+      </el-popover>
+      <span v-else>仅查询候选，入账需逐笔确认</span>
+    </div>
     </div>
     <el-table :data="pageRows" :empty-text="loadingDay?'正在查询…':dayError?'查询失败，请刷新':'暂无进账记录'" :max-height="expanded?'max(340px, calc(100vh - 260px))':420">
       <el-table-column v-if="admin" width="44" align="center">
@@ -265,7 +314,9 @@
       </template></el-table-column>
       <el-table-column label="客户主负责人" min-width="164"><template #default="{row}">
         <div class="owner-heading">
-          <div>{{Object.values(row.primary_managers||row.delivery?.managers||{}).join('、')||row.manager_reason||'未记录客户主负责人'}}</div>
+          <div><IncomingNameList :key="entryKey(row)" :names="Object.values(row.primary_managers||row.delivery?.managers||{})">
+            {{row.manager_reason||'未记录客户主负责人'}}
+          </IncomingNameList></div>
           <div v-if="admin&&row.assignable" class="owner-actions">
             <IncomingThreadStart :key="entryKey(row)" :row="row" @sent="emit('refresh')"/>
             <el-tooltip v-if="row.can_designate??(!row.assigned_client&&!row.delivery?.client)" content="手动指定客户并通知其主负责人" placement="top" :show-after="250">
@@ -288,6 +339,7 @@
           <div>{{formatBusinessDateTime(row.delivery.final.at)}}</div>{{row.delivery.final.text}}
         </div>
         <div v-else-if="row.notified&&row.assignable&&!row.registration_review">{{isShared(row)?'多人待确认':'待填写'}}</div>
+        <IncomingNameList v-if="isShared(row)" :key="entryKey(row)" label="已确认收到 · " :names="acknowledgedNames(row.delivery)"/>
 
       </template></el-table-column>
       <el-table-column label="结算单元 / 核对结果" min-width="244">
@@ -304,7 +356,7 @@
         <IncomingConflictComparison v-if="row.recheck_conflict&&!row.target" :row="row"/>
         <div v-if="!row.archived_override&&(row.delivery?.sent_at||needsManager(row))" class="delivery">
           <template v-if="Object.keys(row.delivery?.managers||{}).length">
-            已发送给 {{Object.values(row.delivery.managers).join('、')}} 客户经理
+            已发送给 <IncomingNameList :key="entryKey(row)" :names="Object.values(row.delivery.managers)"/> 客户经理
             <el-button v-if="admin&&needsManager(row)&&row.notified" link type="primary" @click="addNote(row)">补充说明</el-button>
             <details>
               <summary>查看回执及匹配进度 · {{row.delivery.events?.length||0}} 条</summary>
@@ -362,6 +414,8 @@
         </IncomingResult>
       </template></el-table-column>
       <el-table-column v-if="canReviewLine" label="行政与财务部核对" min-width="205"><template #default="{row}">
+        <el-button v-if="canRetry(row)" link
+          :loading="retrying===url(row)" :disabled="busy||batchRunning" @click="save(row,'retry')">{{retrying===url(row)?'正在核对…':'再次自动核对'}}</el-button>
         <span v-if="row.archived_override">历史记录，只读</span>
         <span v-else-if="row.legacy_project">已在原财务总表登记</span>
         <template v-else>
@@ -370,8 +424,7 @@
         <el-button v-if="!row.duplicate_payment" link :type="amountCount(row)?'danger':'primary'" :disabled="busy||!!matchQueue.get(row)?.pending"
           @click="requestMatch(row)">{{row.target?'查看与调整':amountCount(row)?'仅金额匹配':'人工匹配'}}</el-button>
         <el-button v-if="row.target&&row.reason" link :disabled="busy" type="primary" @click="save(row,'review')">确认核对</el-button>
-        <el-button v-if="canRetry(row)" link
-          :loading="retrying===url(row)" :disabled="busy||batchRunning" @click="save(row,'retry')">{{retrying===url(row)?'正在核对…':'仅再次核对本笔'}}</el-button>
+
         <el-button v-if="row.target" link type="danger" :disabled="busy" @click="save(row,'cancel')">删除匹配</el-button>
         <el-button v-if="!singleReceiptAccounts.includes(row.account)&&(row.line||row.target)" link :disabled="busy" @click="start({receipt:row.receipt,image:row.image,account:row.account,line:nextLine(row)})">同图新增流水</el-button></template>
         </template>
@@ -385,11 +438,47 @@
       </template></el-table-column>
     </el-table>
     <el-pagination v-if="rows.length" v-model:current-page="page" :page-sizes="[10,20,50]" v-model:page-size="pageSize" @size-change="page=1" :total="rows.length" layout="sizes,total,prev,pager,next"/>
+    </div>
     </template>
     <DraggableFormDialog :model-value="!!active" @update:model-value="v=>{if(!v)closePanel()}"
-      :title="active?.target?'查看与调整':assigned?'人工匹配':active?.fingerprint?'近似匹配结果':'人工匹配'"
-      width="min(1320px, calc(100vw - 32px))" top="5vh" append-to-body destroy-on-close help-scope="none" class="incoming-match-dialog">
+      :title="candidateInfo?'确认关联':active?.target?'查看与调整':assigned?'人工匹配':active?.fingerprint?'近似匹配结果':'人工匹配'"
+      :width="candidateInfo?'min(760px, calc(100vw - 32px))':'min(1320px, calc(100vw - 32px))'" top="5vh" append-to-body destroy-on-close help-scope="none" class="incoming-match-dialog">
     <div v-if="active" ref="panel">
+      <section v-if="candidateInfo" class="link-summary">
+        <strong>是否将以下流水与所选{{candidateInfo.grouped?'结算单元':'项目'}}关联？</strong>
+        <div>流水 · {{accounts[active.account]?.name}} · {{active.screenshot_id||active.image?.slice(0,8)}} · 第 {{active.line}} 行</div>
+        <div>{{active.payer||'户名待核实'}} · {{formatBusinessDateTime(active.at)}} · <b>{{activeCurrency}} {{active.amount}}</b></div>
+        <div>{{candidateInfo.clientName}} · {{candidateInfo.heading}}
+          <details v-if="candidateInfo.grouped">
+            <summary>{{candidateInfo.groupTitle}}</summary>
+            <div v-for="number in candidateInfo.numbers" :key="number">
+              <IncomingOrderNumber :number="number" :order="candidateInfo.orderFor(number)"
+                @expand="candidateInfo.resolveOrder(number)" @price="candidateInfo.openPrice(number)"/>
+            </div>
+          </details>
+          <IncomingOrderNumber v-else-if="candidateInfo.orderNo" :number="candidateInfo.orderNo"
+            :order="candidateInfo.orderFor(candidateInfo.orderNo)" @expand="candidateInfo.resolveOrder(candidateInfo.orderNo)"
+            @price="candidateInfo.openPrice(candidateInfo.orderNo)"/>
+        </div>
+        <div v-if="linkChoices.length>1">
+          <b>请选择本次关联的记录</b>
+          <label v-for="choice in linkChoices" :key="choice.id">
+            <input type="radio" name="link-choice" :disabled="busy" :checked="linkChoice===choice.id"
+              @change="pickCandidate(active,choice.item)"/> {{choice.text}}
+          </label>
+        </div>
+        <p v-if="looking" role="status">正在核实所选记录…</p>
+        <el-alert v-if="error" :title="error" type="error" :closable="false"/>
+        <template v-if="selected">
+          <div v-if="selected.registration">关联已有付款，不重复入账。{{selected.registration.method}} · {{selected.registration.stage_label}} ·
+            {{selected.registration.currency}} {{displayMoney(selected,selected.registration.amount)}} · {{paymentDate(selected.registration)}}</div>
+          <div v-else>应收 {{activeCurrency}} {{displayMoney(selected,selected.amount)}} · 待收 {{activeCurrency}} {{displayMoney(selected,selected.remaining)}} · 确认后登记本笔进账</div>
+          <div v-if="selected.issues?.length" class="warning">{{selected.issues.join('、')}}</div>
+          <div v-if="Number(selected.gap)>0" class="warning">金额相差 {{activeCurrency}} {{displayGap(selected,selected.gap)}}</div>
+          <div v-if="active.payer&&active.payer!==selected.clientName" class="warning">付款户名与客户名不同，请核实归属。</div>
+        </template>
+      </section>
+      <template v-else>
       <div class="toolbar">
         <strong>{{active.target&&!active.reviewer?'系统匹配':'人工匹配'}} · {{accounts[active.account]?.name}}</strong>
         <template v-if="assigned&&!threadAdmin">
@@ -564,12 +653,14 @@
           <span>已加载 {{loadedCount}} / {{pageInfo.total}} 条近似候选</span>
           <el-button v-if="loadedCount<pageInfo.total" :loading="looking" :disabled="busy" @click="reloadCandidates(true)">再加载 10 条</el-button>
         </div>
+      </div>
+      </template>
         <AppForm v-if="selected" :key="selected.signature" ref="matchForm" :model="draft" :rules="matchRules"
           label-position="top" class="match-form" data-auto-draft="off" :saved-sync-enabled="false">
           <div class="toolbar">
-            <strong>{{selected.label}} · {{selected.period}}</strong>
+            <strong v-if="!candidateInfo">{{selected.label}} · {{selected.period}}</strong>
             <IncomingMissingProjects :projects="selected.missing_projects"/>
-            <strong v-if="selected.registration">{{selected.clientName}} · {{selected.registration.stage_label}} · {{selected.registration.currency}} {{displayMoney(selected,selected.registration.amount)}} · {{paymentDate(selected.registration)}}</strong>
+            <strong v-if="selected.registration" v-show="!candidateInfo">{{selected.clientName}} · {{selected.registration.stage_label}} · {{selected.registration.currency}} {{displayMoney(selected,selected.registration.amount)}} · {{paymentDate(selected.registration)}}</strong>
             <strong v-else-if="registrationMode">{{selected.clientName}} · 登记{{stageLabel(draft)}} {{activeCurrency}} {{active.amount}}</strong>
             <strong v-else-if="amountOnly" class="warning">{{selected.clientName}} · 全款 CNY {{displayMoney(selected,selected.amount)}}</strong>
             <el-select v-else v-model="draftStage" aria-label="付款阶段">
@@ -594,11 +685,10 @@
             <el-input v-model="draft.difference_reason" maxlength="1000" placeholder="请说明实收与待收金额不同的原因"/>
           </el-form-item>
         </AppForm>
-      </div>
     </div>
     <template #footer>
-      <el-button :disabled="busy" @click="closePanel">关闭匹配</el-button>
-      <el-button v-if="active&&selected" :type="amountOnly?'danger':'primary'" :disabled="busy" @click="save(active,'manual')">{{selected.registration?'确认关联已有付款':amountOnly?'人工确认入账':'确认登记'}}</el-button>
+      <el-button :disabled="busy" @click="closePanel">{{candidateInfo?'取消':'关闭匹配'}}</el-button>
+      <el-button v-if="active&&selected" :type="amountOnly?'danger':'primary'" :disabled="busy" @click="save(active,'manual')">{{candidateInfo?'确认关联':selected.registration?'确认关联已有付款':amountOnly?'人工确认入账':'确认登记'}}</el-button>
     </template>
     </DraggableFormDialog>
     <IncomingOutstanding v-if="summary" :revision="revision" @statement="emit('statement',$event)"/>
@@ -626,6 +716,8 @@ import IncomingBreakdown from './IncomingBreakdown.vue'
 import {incomingReason} from '@/utils/incomingMatchDetails'
 import {sortIncomingEntries} from '@/utils/incomingEntrySort'
 import IncomingThreadStart from './IncomingThreadStart.vue'
+import IncomingNameList from './IncomingNameList.vue'
+import IncomingOrderNumber from './IncomingOrderNumber.vue'
 import IncomingConflictComparison from './IncomingConflictComparison.vue'
 import {reviewHints,reviewKind,registrationState,stateChildren,childKey,reviewStateKeys} from '@/utils/incomingReviewKinds'
 import {canRetry,retryPayload,retrySnapshot,runRetries} from '@/utils/incomingRetry'
@@ -661,9 +753,15 @@ function entrySaved(revision,{account,receipt}){
  emit('saved',{account,receipt,revision})
 }
 const expanded=ref(false),fullHost=ref(null),panel=ref(null),extractionDay=ref('')
+const summaryOpen=ref(true)
 const dayEntries=ref([]),loadingDay=ref(false),dayError=ref('')
 const displayedEntries=computed(()=>extractionDay.value?dayEntries.value:props.entries)
 const batch=ref(''),batchLimit=ref(3),batchOpened=ref(false)
+function clearExtraction(){
+ extractionDay.value=batch.value=''
+ batchLimit.value=3
+ batchOpened.value=false
+}
 const batches=computed(()=>{
  const groups=new Map()
  for(const row of displayedEntries.value){
@@ -772,7 +870,7 @@ const screenshots=computed(()=>{
    if(!summaryKeys.value.includes(r.account)||bank.value&&r.account!==bank.value)continue
    const key=imageId(r)
    if(items.has(key))continue
-   const label=[props.accounts[r.account]?.name,r.screenshot_id||r.image.slice(0,8),r.extracted_at?.slice(0,10)].filter(Boolean).join(' · ')
+   const label=[r.screenshot_id||r.image.slice(0,8),r.extracted_at?.slice(0,10),props.accounts[r.account]?.name].filter(Boolean).join(' · ')
    items.set(key,{key,label})
  }
  return [...items.values()]
@@ -927,13 +1025,13 @@ async function retryFiltered(){
  const banks=new Set(jobs.map(j=>j.account)).size
  try{
    await ElMessageBox.confirm(
-     '将按当前筛选结果跨页逐笔核对 '+banks+' 个账户的 '+jobs.length+' 笔流水，跳过 '+skipped+' 笔已匹配、重复、剔除或其他不可核对记录。与勾选无关。符合规则的会自动入账或关联原付款，并按原规则发送通知。不会重新提取截图。',
+     '将按当前筛选结果跨页逐笔核对 '+banks+' 个账户的 '+jobs.length+' 笔流水，跳过 '+skipped+' 笔系统已成功核对或只读记录。已有登记、重复、剔除、识别不完整等流水仅比对，不改原登记。与勾选无关。符合规则的会自动入账或关联原付款，并按原规则发送通知。不会重新提取截图。',
      '再次核对筛选结果',{type:'warning',confirmButtonText:'确认核对 '+jobs.length+' 笔',cancelButtonText:'取消'})
  }catch{return}
  if(disposed||busy.value||batchRunning.value)return
  if(JSON.stringify(jobs)!==JSON.stringify(retryJobs.value)){ElMessage.warning('筛选结果已变化，请重新确认范围');return}
  busy.value=batchRunning.value=true
- retryReport.value={running:true,total:jobs.length,done:0,matched:0,pending:0,failed:0,errors:[],stop:false}
+ retryReport.value={running:true,total:jobs.length,done:0,matched:0,compared:0,pending:0,failed:0,errors:[],stop:false}
  const report=retryReport.value
  try{
    await runRetries(jobs,(...args)=>api.post(...args),(status,job,message)=>{
@@ -1102,6 +1200,7 @@ function cancelLookup(){
 }
 function closePanel(){
  cancelLookup()
+ candidateInfo.value=null
  editing.value=null
  active.value=null
  unitResults.value=null
@@ -1172,9 +1271,16 @@ async function selectName(name){
  await nextTick()
  await lookup()
 }
-function progress(delivery,id){
+function currentDeliveryEvents(delivery){
  const since=delivery.notes?.at(-1)?.at||delivery.sent_at
- const actions=(delivery.events||[]).filter(e=>e.actor_id===id&&e.at>=since).map(e=>e.action)
+ return (delivery.events||[]).filter(e=>e.at>=since)
+}
+function acknowledgedNames(delivery){
+ const ids=new Set(currentDeliveryEvents(delivery).filter(e=>e.action==='确认收到').map(e=>e.actor_id))
+ return Object.entries(delivery.managers).filter(([id])=>ids.has(id)).map(([,name])=>name)
+}
+function progress(delivery,id){
+ const actions=currentDeliveryEvents(delivery).filter(e=>e.actor_id===id).map(e=>e.action)
  return [actions.includes('查看通知')?'已查看通知':'未点击通知',actions.includes('确认收到')?'已回执':'未回执',
    actions.includes('进入人工匹配')?'已进入人工匹配':'未进入人工匹配'].join(' / ')
 }
@@ -1201,6 +1307,19 @@ async function addNote(row){
  }catch(e){if(e!=='cancel'&&e!=='close')ElMessage.error(getLocalizedErrorMessage(e,'发送失败'))}
 }
 defineExpose({start})
+const candidateInfo=ref(null),linkChoice=ref('')
+const linkChoices=computed(()=>{
+ const item=candidateInfo.value
+ if(!item)return []
+ const records=(item.registrations||[]).map((p,index)=>({
+   id:p.payment_id||'missing-'+index,
+   item:{...item,registrations:[p],registration_only:true,payment_id:p.payment_id},
+   text:['关联已有付款',p.method,p.stage_label,paymentDate(p),activeCurrency.value+' '+p.amount].filter(Boolean).join(' · ')
+ }))
+ if(!records.length||(!item.registration_only&&!active.value?.registered_link))
+   records.push({id:'new',item,text:'登记新付款 · 待收 '+activeCurrency.value+' '+(item.remaining??'—')})
+ return records
+})
 async function start(r,cached=null,candidate=null){
  if(busy.value)return
  if(cached?.pending)return
@@ -1217,6 +1336,8 @@ async function start(r,cached=null,candidate=null){
  lookupPaid.value=[]
  similar.value=r.fingerprint&&!r.target?r.similar||[]:[]
  active.value=r;options.value=selected.value=null;filter.value=error.value=''
+ candidateInfo.value=candidate
+ linkChoice.value=''
  draft.value={version:reviewVersion(r),match_note:'',difference_reason:''}
  if(!r.fingerprint){
    draft.value.payer=r.payer||''
@@ -1227,18 +1348,25 @@ async function start(r,cached=null,candidate=null){
  const initial=active.value
  await nextTick()
  if(active.value!==initial)return
- if(candidate)return pickCandidate(initial,candidate)
+ if(candidate){
+   if(linkChoices.value.length===1)await pickCandidate(initial,linkChoices.value[0].item)
+   return
+ }
  if(cached?.error)error.value=getLocalizedErrorMessage(cached.error,'结算单元查询失败，请重试')
  else if(cached)applyOptions(cached.data)
  else if(r.fingerprint&&(props.assigned||r.target||amountCount(r)))void lookup(false)
 }
 async function pickCandidate(row,item){
+ cancelLookup()
+ options.value=selected.value=null
+ error.value=''
  const {payment,paymentId}=comparisonMatchTarget(item)
+ linkChoice.value=paymentId||'new'
  if(row.registered_link&&!payment){
-   error.value='本笔已关联付款，请在“同额”选项卡中点击“匹配此登记”。'
+   error.value='本笔已关联付款，请返回明细选择有付款登记的项目。'
    return
  }
- if(!row.fingerprint&&!draft.value.amount){
+ if(!row.fingerprint&&(!draft.value.amount||!draft.value.at)){
    error.value='请先核实并补齐本笔流水的金额和日期。'
    return
  }
@@ -1247,7 +1375,7 @@ async function pickCandidate(row,item){
  if(active.value!==row)return
  const query={unit:item.key||'',order_no:item.key?'':item.orderNo||'',payment_id:paymentId}
  if(!query.unit&&!query.order_no){
-   error.value='旧明细缺少订单编号，请按客户查询后选择。'
+   error.value='旧明细缺少订单编号，无法确认关联。'
    return
  }
  const loaded=await lookup(false,payment,query.unit,query)
@@ -1257,9 +1385,15 @@ async function pickCandidate(row,item){
    &&(payment?o.registration&&(!paymentId||o.registration.payment_id===paymentId):!o.registration))
  if(!matches.length)error.value='此项目当前不可匹配，请核实客户、付款状态、币种和交易日期。'
  else if(matches.length>1||pageInfo.value?.total>1||payment&&!paymentId)
-   error.value='请核实下方候选，手动选择具体记录。'
+   error.value='无法唯一确定这笔付款，请返回核对明细核实。'
  else if(matches[0].occupied)error.value='该付款已关联其他流水。'
- else choose(matches[0])
+ else {
+   choose(matches[0])
+   const target=candidateInfo.value
+   const number=target.grouped?target.groupTitle:target.orderNo
+   draft.value.match_note=['进账核对明细',row.payer,activeCurrency.value+' '+(row.amount||draft.value.amount),
+     payment?'关联已有付款':'登记进账',matches[0].clientName,number||matches[0].label].filter(Boolean).join(' · ').slice(0,1000)
+ }
 }
 watch(()=>draft.value.payer,()=>{if(!active.value?.fingerprint){similar.value=[];draft.value.match_name=''}})
 watch(()=>[draft.value.payer,draft.value.amount,draft.value.currency,draft.value.at,draft.value.match_name],()=>{
@@ -1343,6 +1477,10 @@ function choose(r){
  nextTick(()=>matchForm.value?.$el?.scrollIntoView({block:'nearest'}))
 }
 function notifyRetry(result){
+ if(result.retry_only){
+   ElNotification({title:'再次自动核对已结束',message:result.retry_summary,type:'info',duration:12000,showClose:true})
+   return
+ }
  const unit=result.target
  const detail=result.registered_link?[unit.period,unit.label,'已关联原付款',result.reason]:unit
    ? [unit.period,unit.label,basisText(unit),result.reason?'已入账，需人工核对':'已入账',result.reason,unit.possible_deposit_refund&&refundMessage(unit)]
@@ -1369,7 +1507,7 @@ async function save(row,action){
     Number(unit.gap)>0&&!unit.registration?.conversion&&'相差 '+activeCurrency.value+' '+displayGap(unit,unit.gap),
     unit.registration&&[unit.registration.method,paymentDate(unit.registration),unit.registration.currency+' '+displayMoney(unit,unit.registration.amount),
       unit.registration.conversion&&conversionText(unit.registration,row,unit),'只关联，不重复入账'].filter(Boolean).join(' · ')].filter(Boolean).join(' · ')
-   :{exclude:'剔除本行，原图仍保留',restore:'恢复本行到待核对列表',cancel:row.registered_link?'删除与 '+row.target.label+' 的关联，保留价格窗口的原付款和核对历史。':'删除与 '+row.target?.label+' 的匹配并撤销本次付款。保留原流水及删除记录，可再次核对。',retry:'仅再次核对本笔，不处理同图或其他流水。符合规则时会自动入账或关联原付款。',review:row.target?.label}[action]
+   :{exclude:'剔除本行，原图仍保留',restore:'恢复本行到待核对列表',cancel:row.registered_link?'删除与 '+row.target.label+' 的关联，保留价格窗口的原付款和核对历史。':'删除与 '+row.target?.label+' 的匹配并撤销本次付款。保留原流水及删除记录，可再次核对。',retry:'仅再次自动核对本笔。已有登记、重复、剔除或识别不完整的流水仅比对，保留原状态。其他符合规则的流水会自动入账或关联原付款。',review:row.target?.label}[action]
  const verifyName=manual&&data.match_name&&data.match_name!==(row.payer||data.payer)
  try{
    if(action==='review'){
@@ -1385,7 +1523,7 @@ async function save(row,action){
        amountWarning,{modalClass:'incoming-review-confirm',type:'warning',confirmButtonText:'核实无误，确认入账',cancelButtonText:'取消',confirmButtonClass:'el-button--danger'})
      if(selected.value!==unit||active.value!==row||!amountOnly.value)return
      Object.assign(data,{confirm_amount_only:true,amount_client_id:unit.client,stage:'full'})
-   }else{
+   }else if(!manual||!candidateInfo.value){
      await ElMessageBox.confirm([row.payer||data.payer||'原表第 '+row.line+' 行',row.amount||data.amount?(data.currency||currency(row))+' '+(row.amount||data.amount):'',verifyName?'请人工核实匹配客户：'+data.match_name:'',text].filter(Boolean).join(' · '),
        verifyName?'户名不同，请核实后登记':'确认核对结果',{modalClass:'incoming-review-confirm'})
    }
@@ -1396,6 +1534,7 @@ async function save(row,action){
  if(action==='retry')retrying.value=url(row)
  try{
    const result=await api.post(matchUrl(row),action==='retry'?retryPayload(row):{...data,action},{timeout:120000,retry:false})
+   if(action==='retry'&&result.retry_only){notifyRetry(result);return}
    closePanel()
    emit('saved',undefined,manual&&!row.target?unit.key:undefined)
    if(action==='retry')notifyRetry(result)
@@ -1462,6 +1601,9 @@ async function removeBatch(row){
   left:0!important;
   top:0!important;
 }
+.link-summary{display:grid;gap:10px;overflow-wrap:anywhere;margin-bottom:16px}
+.link-summary summary,.link-summary label{cursor:pointer;color:#244c77}
+.link-summary label{display:block;padding:5px 0}
 :global(.el-dialog.draggable-form-dialog.incoming-match-dialog:not(.is-maximized)){
   max-width:calc(100vw - 32px)!important;
   max-height:90dvh!important;
@@ -1473,6 +1615,8 @@ async function removeBatch(row){
 .approx-action{display:flex;justify-content:flex-end;margin-top:6px}
 .review-heading,.review-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px}
 .review-heading h3{margin:0}
+.toggle-summary{display:flex;align-items:center;gap:6px;cursor:pointer;border:0;background:none;color:inherit;font:inherit;padding:4px 0;text-align:left}
+.toggle-summary span{font-size:13px;font-weight:400;color:var(--el-color-primary)}
 .review-hints{display:flex;flex-wrap:wrap;align-items:flex-start;gap:4px 24px;flex:1 1 360px;min-width:0}
 .review-hints>.collapsible-hint{width:auto;margin:0}
 .review-hints>.collapsible-hint[open]{flex:1 1 320px}
@@ -1487,16 +1631,28 @@ async function removeBatch(row){
 .status-row{display:contents}
 .summary-bank{container-type:inline-size}
 .summary-bank .toolbar{gap:8px;margin:8px 0}
-.summary-bank .status-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;grid-column:1/-1;width:100%}
-.summary-bank .status-row .el-button{margin-left:0}
-.summary-bank .status-row>.el-select:first-child{width:clamp(220px,28%,324px)!important}
-@container (min-width:860px){
-  .summary-bank .scope-row{display:grid;grid-template-columns:1fr 1.45fr 1fr 1fr 1.6fr}
-  .summary-bank .query-row{display:grid;grid-template-columns:minmax(186px,1.5fr) minmax(164px,.8fr) minmax(190px,1fr) minmax(264px,1.25fr)}
-  .summary-bank .toolbar>.el-input,.summary-bank .toolbar>.el-select,.summary-bank .toolbar>:deep(.el-date-editor){
-    width:100%!important;min-width:0;max-width:none
-  }
-}
+.summary-filters,.summary-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin:8px 0;min-width:0}
+.summary-filters .scope-row,.summary-filters .query-row,.summary-filters .status-row{display:contents}
+.summary-filters .scope-row>.el-select{width:clamp(126px,8cqw,140px);min-width:0}
+.summary-filters .scope-row>.bank-select{width:182px}
+.summary-filters .scope-row>.image-select{width:98px}
+.summary-filters .scope-row :deep(.el-select__wrapper){padding-inline:6px;gap:3px}
+.summary-filters .query-row>.incoming-search{width:min(222px,100%)}
+.summary-filters .query-row>:deep(.el-range-editor){width:min(266px,100%)!important;flex:none;min-width:0}
+.summary-filters .status-row>.el-select:first-child{width:clamp(190px,16cqw,260px)!important}
+.summary-filters .status-row .el-button,.summary-actions .el-button{margin-left:0}
+.summary-actions{column-gap:18px}
+.summary-actions .batch-match{margin:0;gap:4px 8px;max-width:100%}
+.summary-actions .retry-report{order:3;flex-basis:100%}
+.extraction-trigger{display:flex;justify-content:space-between;align-items:center;width:min(196px,100%);background:white;border:1px solid var(--el-border-color);border-radius:4px;color:var(--el-text-color-placeholder);font:inherit;font-size:14px;height:var(--el-component-size,32px);padding:0 10px;cursor:pointer}
+.extraction-trigger span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.extraction-trigger.chosen{color:var(--el-text-color-regular)}
+.extraction-trigger:hover,.extraction-trigger[aria-expanded=true]{border-color:var(--el-color-primary)}
+.extraction-choices{display:grid;gap:10px;grid-template-columns:minmax(0,1fr)}
+.extraction-heading{display:flex;justify-content:space-between;align-items:center}
+.batch-list{max-height:min(240px,35vh);overflow:auto}
+.batch-list button{display:block;width:100%;text-align:left;padding:7px;cursor:pointer;font:inherit;border:0;background:white;color:inherit;overflow-wrap:anywhere}
+.batch-list button:hover,.batch-list button[aria-pressed=true]{background:var(--el-fill-color-light);color:var(--el-color-primary)}
 /* 下拉挂在 body 上，已选区预留两行，更多标签在区内滚动。 */
 :global(.incoming-state-dropdown .el-select-dropdown__item){
   padding-inline:12px 34px;
