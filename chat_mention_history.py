@@ -8,6 +8,7 @@ from sqlalchemy import and_, case, false, func, literal, or_
 import annotation_chat_service as annotation
 from annotation_models import AnnotationProject
 from chat_schema import phase_one_ready
+from chat_catalog_read import catalog_read
 from chat_time import api_time, now
 from models import (AnnotationChatMember, ChatProjectEnabled, ChatProjectMemberPref,
                     ChatProjectMessage, ChatProjectMention, TranslationProject)
@@ -170,7 +171,7 @@ def decorate_mention_sessions(db, user, rows, stats=None):
     from models import Client
     customers = {}
     for kind, model in [('annotation', AnnotationProject), ('translation', TranslationProject)]:
-        ids = [row['project_id'] for row in rows if row['kind'] == kind]
+        ids = [row['project_id'] for row in rows if row['kind'] == kind and 'customer_name' not in row]
         if ids:
             customers.update({(kind, str(pid)): short or name or '' for pid, short, name in db.query(
                 model.id, Client.client_short_name, Client.client_name
@@ -178,7 +179,7 @@ def decorate_mention_sessions(db, user, rows, stats=None):
     for row in rows:
         key = (row['kind'], str(row['project_id']))
         count, stamp = stats.get(key, (0, None))
-        row.update(mention_history_count=count, latest_mention_at=api_time(stamp), customer_name=customers.get(key, ''))
+        row.update(mention_history_count=count, latest_mention_at=api_time(stamp), customer_name=row.get('customer_name', customers.get(key, '')))
 
 
 def _normalize_uid(raw):
@@ -249,6 +250,7 @@ def _aggregate_senders(db, table, mention_kind=None):
     return [api_time(row) for row in items]
 
 
+@catalog_read
 def list_mention_senders(db, user, *, keyword='', project_type=None, project_status=None, project_id=None, mention_kind=None):
     table = history_query(db, user, keyword, project_type=project_type, project_status=project_status, project_id=project_id)
     items = _aggregate_senders(db, table, mention_kind=mention_kind)
@@ -259,6 +261,7 @@ def list_mention_senders(db, user, *, keyword='', project_type=None, project_sta
     )
 
 
+@catalog_read
 def list_mentions(db, user, *, keyword='', before=None, limit=50, project_type=None, project_status=None, project_id=None, sort='time_desc', mention_kind=None, sender_id=None, sender_name=None, sender_names=None, include_senders=False, history_range=None):
     import base64,json
     from uuid import UUID

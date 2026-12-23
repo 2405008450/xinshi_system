@@ -386,7 +386,13 @@ def recruitment_draft(client_id: UUID | None = None, sub_client_id: UUID | None 
 
 @router.get('/{module}/project/{uid}')
 def read(module:Module,uid:UUID,db=Depends(get_db),user=Depends(source.access)):
-    value=context(db,module,source.owner(db,module,uid))
+    project=source.owner(db,module,uid)
+    if module=='annotation':
+        from business_finance_hierarchy import preload
+        with preload(db,[project]) as saved:
+            value=context(db,module,project,stored=saved[uid])
+    else:
+        value=context(db,module,project)
     if value.get('dispatch_cycle'):cycles.summarize(db,[value])
     elif value['settlement_mode']=='individual':
         from payment_plan_storage import individual_statement_totals

@@ -113,9 +113,9 @@ def route_key(row):
     return row['image'], row['line'], identity(row)
 
 
-def display_rows(db):
+def display_rows(db, **options):
     from finance_payment_screenshots import _legacy_remarks
-    rows = [dict(r) for r in payments.incoming_display_rows(db)]
+    rows = [dict(r) for r in payments.incoming_display_rows(db, **options)]
     _legacy_remarks(db,[r for r in rows if not r.get('fingerprint') and not r.get('recognition_issue')
                        and r.get('reason') in ('请核实收支列及金额','请核对表头、交易时间、币种及收入金额',
                                                '请核实平安手机流水的账号、币种和收入金额')])
@@ -168,10 +168,11 @@ def special_route(row, directory, name, ids):
         return ZHAO_ONLY[0]
 
 
-def recipients(db, rows):
+def recipients(db, rows, *, directory=None):
     if not rows:
         return {}
-    directory = payments.client_directory(db)
+    if directory is None:
+        directory = payments.client_directory(db)
     owners = {}
     participants = {}
     owner_rows = {}
@@ -668,14 +669,23 @@ def commit_and_publish(db, pushes, rows):
 
 
 def authorized_rows(db, user, rows, *, include_matched=False, observe=False):
+    boss, observer = _assignment_access(db, user, observe)
+    yield from _visible_rows(db, user, rows, boss, observer, include_matched)
+
+
+def _assignment_access(db, user, observe):
     boss = supervisor(user)
-    observer=observe and not boss and can_manage_hr(db,user)
-    if not boss and not can_receive(db, user):
+    hr = not boss and can_manage_hr(db, user)
+    if not boss and not hr and managers(db).filter(AppUser.id == user.id).first() is None:
         raise HTTPException(403, '仅指定客户经理可查看待核流水')
+    return boss, observe and hr
+
+
+def _visible_rows(db, user, rows, boss, observer, include_matched, directory=None):
     rows = [r for r in rows if (pending(r) or (include_matched and (r.get('target') or r.get('legacy_project')) and not r.get('excluded')))
             and r.get('delivery') and
             (boss or observer or str(user.id) in r['delivery']['managers'])]
-    routing = recipients(db, rows)
+    routing = recipients(db, rows, directory=directory)
     for r in rows:
         delivery = r['delivery']
         uid, people = routing.get(route_key(r), (None, {}))
@@ -785,13 +795,16 @@ def comparison(uid:UUID,image:UUID,line:int,version:str='',manager_id:UUID|None=
 
 @router.get('')
 def inbox(db=Depends(get_db), user=Depends(read)):
-    if not can_receive(db, user):
-        raise HTTPException(403, '仅指定客户经理可查看待核流水')
-    rows = [dict(r) for r in display_rows(db) if r.get('delivery')]
-    payments.show_duplicate_payments(rows, payments.records(db))
+    boss, observer = _assignment_access(db, user, True)
+    previous = payments.records(db)
+    selected = [r for r in previous if r.get('delivery') and
+                (boss or observer or str(user.id) in r['delivery']['managers'])]
+    directory = payments.client_directory(db) if selected else None
+    rows = display_rows(db, selected=selected, directory=directory) if selected else []
+    # Duplicate detection needs payments outside the current user's assignments.
+    payments.show_duplicate_payments(rows, previous)
     items, matched = [], []
-    observer=can_manage_hr(db,user) and not supervisor(user)
-    for owner, name, row in authorized_rows(db, user, rows, include_matched=True,observe=True):
+    for owner, name, row in _visible_rows(db, user, rows, boss, observer, True, directory):
         item = {k: row.get(k) for k in ('account','receipt','image','line','payer','amount','currency','at',
                                         'fingerprint','reviewed_at','edited_at','reason')}
         item.update(status=kind(row), registration_review=registration_review(row), assignment_token=identity(row), assigned_client=row.get('assigned_client'),

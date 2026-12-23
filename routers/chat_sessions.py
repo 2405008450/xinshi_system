@@ -7,7 +7,7 @@ from pydantic import BaseModel
 from pydantic import Field
 from sqlalchemy import BigInteger, column as sql_column, func, or_, and_, values
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.orm import Session, undefer, selectinload
+from sqlalchemy.orm import Session, undefer, joinedload
 from database import get_db
 from routers.auth import get_current_user
 from models import (AppUser, AnnotationChatMember, ChatDirectConversation, ChatDirectMember,
@@ -510,26 +510,27 @@ def session_rows(db, user, ready, *, recent_only, scope=None):
                 subtitle=p.order_no, project_status=p.project_status, is_project_manager=is_project_manager,
                 following=bool(m and m.following), pinned=bool(ready and m and m.pinned), starred=bool(ready and m and m.starred), is_creator=user.id in (p.created_by, p.client_manager_id), **stats[p.id]))
     if ready and (scope is None or 'translation' in scope) and annotation.can_view(db, user):
-        prefs_query = db.query(ChatProjectMemberPref).filter_by(user_id=user.id)
-        projects_query = translation_sessions_query(db, user).options(selectinload(TranslationProject.client))
-        if scope is not None:
-            prefs_query = prefs_query.filter(ChatProjectMemberPref.project_id.in_(scope['translation']))
-            projects_query = projects_query.filter(TranslationProject.id.in_(scope['translation']))
-        prefs = {m.project_id: m for m in prefs_query}
-        if recent_only:
-            projects_query = projects_query.outerjoin(ChatProjectMemberPref, and_(
+        projects_query = (translation_sessions_query(db, user)
+            .options(joinedload(TranslationProject.client))
+            .outerjoin(ChatProjectMemberPref, and_(
                 ChatProjectMemberPref.project_id == TranslationProject.id,
-                ChatProjectMemberPref.user_id == user.id)).filter(active_project_scope(db,
+                ChatProjectMemberPref.user_id == user.id))
+            .add_entity(ChatProjectMemberPref))
+        if scope is not None:
+            projects_query = projects_query.filter(TranslationProject.id.in_(scope['translation']))
+        if recent_only:
+            projects_query = projects_query.filter(active_project_scope(db,
                     ChatProjectMessage.project_id, TranslationProject.id,
                     ChatProjectMemberPref.last_read_sequence, user.id,
                     pinned=ChatProjectMemberPref.pinned, starred=ChatProjectMemberPref.starred))
         projects = projects_query.all()
-        stats = summaries(db, ChatProjectMessage.project_id, [p.id for p in projects], {p.id: prefs[p.id].last_read_sequence if p.id in prefs else 0 for p in projects}, user.id)
-        for p in projects:
-            m = prefs.get(p.id)
-            client_name = (p.client.client_short_name or p.client.client_name or '').strip() if p.client else ''
+        stats = summaries(db, ChatProjectMessage.project_id, [p.id for p, _ in projects],
+                          {p.id: m.last_read_sequence if m else 0 for p, m in projects}, user.id)
+        for p, m in projects:
+            customer = (p.client.client_short_name or p.client.client_name or '') if p.client else ''
+            client_name = customer.strip()
             title = ' · '.join(part for part in (client_name, p.project_name or '未命名项目') if part)
-            rows.append(dict(key=f'translation:{p.id}', kind='translation', project_id=p.id, title=title,
+            rows.append(dict(key=f'translation:{p.id}', kind='translation', project_id=p.id, title=title, customer_name=customer,
                 subtitle=p.order_no, pinned=bool(m and m.pinned), starred=bool(m and m.starred),
                 is_creator=user.id in (p.created_by, p.project_manager_id), **stats[p.id]))
     if ready and (scope is None or 'direct' in scope):

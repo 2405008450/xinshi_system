@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>信实 · 音视频会议</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101925;color:#ecf4ff;font:15px/1.6 system-ui;display:flex;flex-direction:column;height:100dvh}
+header,footer,nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header,footer{padding:15px 3%;background:#192537}
+strong{font-size:18px;margin-right:auto}footer{justify-content:center}
+main{overflow:auto;flex:1;padding:16px;display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,350px),1fr))}
+article{display:flex;flex-direction:column;justify-content:center;background:#21334a;border-radius:14px;padding:12px;min-height:160px}
+nav{justify-content:center;margin:8px;overflow-wrap:anywhere}video{width:100%;max-height:62vh;border-radius:8px}article:has(.screen){grid-column:1/-1;order:-1}
+button{background:#344a66;color:white;padding:10px 15px;font:inherit;border:none;border-radius:9px;cursor:pointer}
+button:hover,button.active,#join{background:#1664d6}#leave{background:#be3948}button:disabled{opacity:.55}
+#message{text-align:center;color:#f8d7a2;padding:6px}#message:empty{display:none}small{color:#b3c4dc}
+</style>
+<header><strong id="topic">信实 · 音视频会议</strong><span id="status">准备入会</span></header>
+<div role="status" id="message"></div>
+<main id="people"><nav>入会时麦克风和摄像头默认关闭，可在加入后开启。</nav></main>
+<footer><button id="join">加入会议</button><div id="bar" hidden><nav>
+<button id="mic">开启麦克风</button><button id="cam">开启摄像头</button>
+<button id="share">共享屏幕</button><button id="audio" hidden>允许播放声音</button>
+<button id="copy">复制邀请链接</button><button id="record">本机录屏</button><button id="leave">离开会议</button>
+</nav></div></footer>
+<script src="livekit-client.umd.js"></script><script src="room.js"></script>
+</html>

@@ -23,7 +23,7 @@ test('项目页仅编辑模式跳过隐藏列表，普通财务页仍执行刷�
 
 function financeApi(get) {
   const code = source('api/translationCustomerFinance.js')
-  return new Function('api', 'getCachedOptions', 'invalidateOptionCache', 'createFinanceWriteGuard', code + '\nreturn { getFinanceRowFilterOptions, getCustomerFinancePage }')({ get }, getCachedOptions, invalidateOptionCache, createFinanceWriteGuard)
+  return new Function('api', 'getCachedOptions', 'invalidateOptionCache', 'createFinanceWriteGuard', code + '\nreturn { getFinanceRowFilterOptions, getCustomerFinancePage, getFinancePaymentSummary, getCustomerFinanceProject }')({ get }, getCachedOptions, invalidateOptionCache, createFinanceWriteGuard)
 }
 
 test('笔译列筛选按用户、月份、客户、经理和排除范围共享短期请求，写入和超时后重新加载', async t => {
@@ -118,6 +118,38 @@ function registry() {
   )))
   return { ...hooks, ...api, requests, change: () => version++, timers }
 }
+
+test('同一结算组打开23个订单，仅刷新当前付款汇总，关闭后不重放历史订单', async () => {
+  const r = registry()
+  // 真实页面的列表与多个付款汇总包含同一订单，不能仅依据订单 ID 推断窗口仍打开。
+  r.view.rows = [{id:'one'}]
+  for(let i=0;i<23;i++){
+    const summary=await r.getFinancePaymentSummary(i,'monthly')
+    r.view.summary={...summary,rootId:i}
+  }
+  await r.check()
+  r.requests.length=0
+  r.change()
+  await r.check()
+  assert.deepEqual(r.requests.map(x=>x.url), ['/translation-customer-finance/project/22/payment-summary'])
+  r.view.summary=null
+  r.requests.length=0
+  r.savedDataChanged(['project'])
+  r.timers.get(180)()
+  await r.check()
+  assert.equal(r.requests.length,0)
+})
+
+test('同 ID 的历史财务详情和完整列表不会被项目页的推送唤醒',async()=>{
+  const r=registry()
+  r.view.rows=[{id:'one'}]
+  await r.getCustomerFinancePage({skip:0})
+  await r.getCustomerFinanceProject('one')
+  await r.check()
+  r.change()
+  await r.check()
+  assert.equal(r.requests.length,0)
+})
 
 test('首屏临时数据不注册同步，付款详情完成前也不会重复加载预览', async () => {
   const r = registry()

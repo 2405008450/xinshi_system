@@ -20,7 +20,7 @@ from sqlalchemy import inspect, text
 from sqlalchemy.orm import Session
 
 from database import engine, get_db
-from performance_monitoring import begin_request, end_request, finish_request_log
+from performance_monitoring import begin_request, end_request, finish_request_log, watch_slow_read
 from auth_security import cleanup_login_security_data
 from auth_security_models import (
     LoginCaptchaChallenge,
@@ -285,6 +285,7 @@ async def add_security_headers(request: Request, call_next):
     request.state.failure_request_id = metrics.request_id
     status_code = 500
     logged = False
+    stop_watch = watch_slow_read(request, metrics)
     try:
         response = await call_next(request)
         status_code = response.status_code
@@ -311,6 +312,8 @@ async def add_security_headers(request: Request, call_next):
         )
         return response
     finally:
+        if stop_watch:
+            stop_watch()
         if not logged:
             finish_request_log(request, metrics, status_code)
         end_request(metrics_token)

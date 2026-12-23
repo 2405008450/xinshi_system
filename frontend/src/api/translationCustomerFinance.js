@@ -8,7 +8,7 @@ export async function getLedgerCustomerPage(params,signal){
   return {...data,sources:data.sources.map(source=>source.type==='translation'?camel(source):source)}
 }
 export const getCustomerFinancePage=(params,config={})=>api.get('/translation-customer-finance/page',{
-  timeout:60000, savedSyncVisibleOnly:!!params?.load_stage, savedSync:params?.load_stage!=='overview',
+  timeout:60000, savedSyncVisibleOnly:true, savedSync:params?.load_stage!=='overview',
   ...config, params, paramsSerializer:{indexes:null},
 }).then(camel)
 export function getFinanceRowFilterOptions(params = {}, signal) {
@@ -31,7 +31,7 @@ export function customerFinanceSort({ prop, order }) {
   return field + (order === 'ascending' ? '_asc' : '_desc')
 }
 export const getFinanceManagerOptions=(config={},departmentScope='both')=>getCachedOptions('finance-manager-options:'+departmentScope,()=>api.get('/translation-customer-finance/manager-options',{...config,params:{...config.params,department_scope:departmentScope},signal:undefined,timeout:15000}).then(camel),{signal:config.signal})
-export const getCustomerFinanceProject=(id,config)=>api.get(`/translation-customer-finance/project/${id}`,{timeout:60000,...config}).then(camel)
+export const getCustomerFinanceProject=(id,config)=>api.get(`/translation-customer-finance/project/${id}`,{timeout:60000,savedSyncVisibleOnly:true,...config}).then(camel)
 export const getSubClientPeriodProjects=(id,signal)=>api.get(`/translation-customer-finance/project/${id}/sub-client-period-projects`,{signal}).then(camel)
 export const getProjectInvoiceScope=(id,config)=>api.get(`/translation-customer-finance/project/${id}/invoice-scope`,config).then(camel)
 export const getSubClientFinancePreferences=(id,config)=>api.get(`/translation-customer-finance/sub-clients/${id}/preferences`,config)
@@ -43,7 +43,8 @@ export async function saveSpecialSettlement(id,data){
   notifyInvoiceParties({kind:'special-settlement',projectId:id})
   return result
 }
-export const getFinancePaymentSummary=(id,method,config)=>api.get(`/translation-customer-finance/project/${id}/payment-summary`,{...config,params:{method}}).then(camel)
+// 同一结算组的各项目共享订单 ID，仅刷新当前视图实际持有的汇总。
+export const getFinancePaymentSummary=(id,method,config)=>api.get(`/translation-customer-finance/project/${id}/payment-summary`,{...config,params:{method},savedSyncVisibleOnly:true}).then(camel)
 export const setProjectStatementRequired=(id,data)=>api.put(`/translation-customer-finance/project/${id}/statement-required`,data).then(camel)
 export const getStatementRequirementContext=params=>api.get('/translation-customer-finance/statement-requirement-context',{params}).then(camel)
 export const getStatementCustomers=(params,config={})=>api.get('/translation-customer-finance/statement-customers',{...config,params}).then(camel)

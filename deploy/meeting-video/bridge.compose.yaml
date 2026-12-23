@@ -1,0 +1,17 @@
+services:
+  bridge:
+    image: xinshi_prod-backend:ec4e2752
+    container_name: xinshi_meeting_bridge
+    working_dir: /video
+    user: "65534:65534"
+    command: ["python","-B","-m","uvicorn","bridge:app","--host","0.0.0.0","--port","8090","--no-access-log"]
+    volumes: ["./app:/video:ro"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks: [oa]
+    cpus: 0.5
+    mem_limit: 384m
+    restart: unless-stopped
+    logging:
+      options: {max-size: "5m", max-file: "2"}

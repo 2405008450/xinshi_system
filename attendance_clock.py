@@ -240,7 +240,8 @@ def today_status(db,user):
     shift=clock_shift(shift)
     home=home_office_day(db,user,day)
     if shift:shift={**shift,**home}
-    entries=[serialize(row,service.day_leaves(db,user.id,day)) for row in rows] if rows else [service.serialize_day(old,service.day_leaves(db,user.id,day))] if old else []
+    leaves=service.day_leaves(db,user.id,day) if rows or old else []
+    entries=[serialize(row,leaves) for row in rows] if rows else [service.serialize_day(old,leaves)] if old else []
     if home.get('home_office_day'):
         entries=[{**entry,'shift':{**entry['shift'],**home}} if not entry['shift'].get('overtime_only') else entry for entry in entries]
     pending=db.query(Clock).filter(Clock.user_id==user.id,Clock.day<day,Clock.check_out.is_(None)).order_by(Clock.day.desc()).first() if available else None

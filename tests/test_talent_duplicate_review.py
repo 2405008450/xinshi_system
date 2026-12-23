@@ -1621,6 +1621,52 @@ def test_contact_rule_preserves_existing_language_roles_and_source_remark_varian
     assert count_talents(db)==2
 
 
+def test_translation_project_review_lock_skips_only_unlinked_edits(db):
+    from models import TranslationProject, Translator
+    from sqlalchemy.exc import OperationalError
+
+    translator = Translator(id=uuid4(), translator_name='测试译员')
+    plain = TranslationProject(id=uuid4(), order_no='TP-TEST-001', project_name='未关联')
+    linked = TranslationProject(id=uuid4(), order_no='TP-TEST-002', project_name='已关联',
+                                translator_id=translator.id)
+    # 只构造锁竞争所需的两条业务记录，不依赖独立的业务编号序列迁移。
+    db.execute(Translator.__table__.insert().values(id=translator.id, translator_name=translator.translator_name))
+    for row in (plain, linked):
+        db.execute(TranslationProject.__table__.insert().values(
+            id=row.id, order_no=row.order_no, project_name=row.project_name, translator_id=row.translator_id))
+    db.commit()
+    engine = db.get_bind()
+
+    def blocked(sql, uid):
+        with engine.connect() as writer:
+            writer.execute(text("SET LOCAL lock_timeout = '250ms'"))
+            with pytest.raises(OperationalError) as failed:
+                writer.execute(text(sql), {'id':uid, 'translator':translator.id})
+            assert failed.value.orig.pgcode == '55P03'
+
+    update = "UPDATE translation_project SET project_name='修改' WHERE id=:id"
+    with engine.begin() as holder:
+        holder.execute(text('SELECT pg_advisory_xact_lock(724092401)'))
+        blocked(update, plain.id)
+    migration = Path(__file__).resolve().parents[1] / 'data/migrations/20261223_translation_project_review_lock.sql'
+    with engine.begin() as conn:
+        for _ in range(2):
+            conn.execute(text(migration.read_text(encoding='utf-8')))
+    with engine.begin() as holder:
+        holder.execute(text('SELECT pg_advisory_xact_lock(724092401)'))
+        with engine.begin() as writer:
+            writer.execute(text("SET LOCAL lock_timeout = '250ms'"))
+            assert writer.execute(text(update), {'id':plain.id}).rowcount == 1
+        blocked(update, linked.id)
+        blocked('UPDATE translation_project SET translator_id=:translator WHERE id=:id', plain.id)
+        blocked('UPDATE translation_project SET translator_id=NULL WHERE id=:id', linked.id)
+        blocked('DELETE FROM translation_project WHERE id=:id', plain.id)
+    with engine.begin() as writer:
+        assert writer.execute(text(update), {'id':linked.id}).rowcount == 1
+        with engine.connect() as other:
+            assert not other.scalar(text('SELECT pg_try_advisory_xact_lock(724092401)'))
+
+
 def test_review_lock_trigger_only_covers_direct_talent_tables_and_does_not_block_notifications(db):
     from models import AppNotification, AppUser
 

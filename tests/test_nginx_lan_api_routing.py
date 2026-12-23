@@ -336,6 +336,11 @@ def test_websocket_and_internal_targets_stay_local():
 
 @pytest.mark.parametrize("split", ["on", "off"])
 @pytest.mark.parametrize("path", [
+    "/api/incoming-assignments",
+    "/api/incoming-assignments/abc/def/1/comparison",
+    "/api/attendance/mine",
+    "/api/attendance/today",
+    "/api/projects/translation/550e8400-e29b-41d4-a716-446655440000",
     "/api/business-finance/annotation/ledger",
     "/api/business-finance/interpretation/ledger",
     "/api/business-finance/recruitment/ledger",
@@ -358,6 +363,9 @@ def test_business_finance_and_invoice_party_reads_go_to_cloud(path, split):
 @pytest.mark.parametrize("split", ["on", "off"])
 @pytest.mark.parametrize("method,path", [
     ("PUT", "/api/invoice-parties/settlement-units/annotation/550e8400-e29b-41d4-a716-446655440000"),
+    ("POST", "/api/incoming-assignments/dispatch"),
+    ("POST", "/api/attendance/check-in"),
+    ("PUT", "/api/projects/translation/550e8400-e29b-41d4-a716-446655440000"),
     ("PUT", "/api/business-finance/annotation/project/550e8400-e29b-41d4-a716-446655440000"),
 ])
 def test_business_finance_and_invoice_party_writes_stay_on_lan(method, path, split):

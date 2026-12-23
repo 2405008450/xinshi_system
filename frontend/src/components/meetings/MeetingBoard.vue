@@ -15,13 +15,17 @@
       <el-table-column label="会议时间（UTC+8）" min-width="240"><template #default="{row}">{{formatBusinessDateTime(row.start_at)}}<br>至 {{formatBusinessDateTime(row.end_at)}}</template></el-table-column>
       <el-table-column prop="location" label="地点" min-width="190" />
       <el-table-column label="回执" width="140"><template #default="{row}">{{row.participant_count-row.pending_count}} / {{row.participant_count}} 人已回执</template></el-table-column>
-<el-table-column label="操作" width="240" fixed="right"><template #default="{row}"><template v-if="row.is_organizer||row.my_response"><el-button link type="primary" @click="openDetail(row.id,'receipt')">议程与回执</el-button><el-button link type="primary" @click="openDetail(row.id,'records')">记录与任务</el-button></template></template></el-table-column>
+<el-table-column label="操作" width="290" fixed="right"><template #default="{row}"><template v-if="row.is_organizer||row.my_response"><el-button v-if="videoAvailable && row.status==='in_progress'" link type="success" @click="joinVideo(row.id)">进入会议</el-button><el-button link type="primary" @click="openDetail(row.id,'receipt')">议程与回执</el-button><el-button link type="primary" @click="openDetail(row.id,'records')">记录与任务</el-button></template></template></el-table-column>
     </el-table>
     <el-pagination v-model:current-page="page" :total="total" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" @size-change="query" layout="total, sizes, prev, pager, next" @current-change="load" />
     <MeetingForm v-model="createVisible" @saved="saved" />
     <DraggableFormDialog v-model="detailVisible" :title="detail?`${detail.meeting_no} · ${detailSection==='records'?'记录与任务':'议程与回执'}`:'议程与回执'" class="meeting-receipt-dialog" width="min(1000px, calc(100vw - 32px))" top="5vh" append-to-body destroy-on-close :close-on-click-modal="false">
       <el-alert v-if="detailError" :title="detailError" type="error" :closable="false" />
       <div v-if="detail" v-loading="detailLoading">
+        <div v-if="videoAvailable && (detail.is_organizer || detail.my_response)" class="meeting-video-entry">
+          <el-button v-if="detail.status==='in_progress'" type="primary" @click="joinVideo(detail.id)">进入音视频会议</el-button>
+          <span v-else-if="detail.status==='pending'">召开人将状态调整为「进行中」后，可在此进入音视频会议。</span>
+        </div>
         <template v-if="detailSection==='receipt'">
         <section class="meeting-zone" aria-label="会议基本信息"><h4>会议基本信息</h4><el-descriptions :column="2" border size="small"><el-descriptions-item label="会议编号">{{detail.meeting_no}}</el-descriptions-item><el-descriptions-item label="主题">{{detail.topic}}</el-descriptions-item><el-descriptions-item label="召开人">{{detail.organizer_name}}</el-descriptions-item><el-descriptions-item label="类型">{{detail.meeting_type}}</el-descriptions-item><el-descriptions-item label="地点" :span="2">{{detail.location}}</el-descriptions-item><el-descriptions-item label="开始">{{formatBusinessDateTime(detail.start_at)}}</el-descriptions-item><el-descriptions-item label="结束">{{formatBusinessDateTime(detail.end_at)}}</el-descriptions-item><el-descriptions-item label="关联信息" :span="2"><MeetingAssociationPopover :meeting="detail"/></el-descriptions-item><el-descriptions-item label="说明" :span="2">{{detail.note||'-'}}</el-descriptions-item></el-descriptions></section>
         <section class="meeting-zone" aria-label="会议议程"><h4>会议议程</h4><el-collapse v-model="expandedAgendas"><el-collapse-item v-for="(agenda,index) in detail.agendas" :key="index" :name="String(index)" :title="`议程${index+1}${participatesInMeetingAgenda(detail,agenda,currentUserId)?'（本人参加）':''}`"><p class="meeting-note">{{agenda.content}}</p><small>参与人员：{{detail.participants.filter(p=>agenda.same_people||agenda.user_ids?.includes(p.user_id)).map(p=>p.name).join('、')||'-'}}</small></el-collapse-item></el-collapse><el-empty v-if="!detail.agendas?.length" description="暂无会议议程" :image-size="48"/></section>
@@ -58,6 +62,17 @@ import { useFilterSession } from '@/composables/useFilterSession'
 
 
 const listPageSize = ref(10)
+const videoAvailable = ref(false)
+onMounted(async () => {
+  if (location.protocol !== 'https:') return
+  try {
+    const check = await fetch('/meeting-video/ready', { cache: 'no-store' })
+    videoAvailable.value = check.status === 204
+  } catch { /* 会议服务停用时仍可使用议程和记录 */ }
+})
+function joinVideo(id) {
+  window.open('/meeting-video/#' + encodeURIComponent(id), '_blank', 'noopener,noreferrer')
+}
 import {onBeforeUnmount,onMounted,reactive,ref,watch} from 'vue'
 import {ElMessage} from 'element-plus'
 import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'

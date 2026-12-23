@@ -116,7 +116,7 @@
   </section>
 </template>
 <script setup>
-import {computed,onBeforeUnmount,onMounted,reactive,ref} from 'vue'
+import {computed,onBeforeUnmount,reactive,ref} from 'vue'
 import api from '@/api'
 import {ElMessage,ElMessageBox} from 'element-plus'
 import IncomingOriginal from './IncomingOriginal.vue'
@@ -132,7 +132,7 @@ import IncomingThreadStart from './IncomingThreadStart.vue'
 import IncomingReview from './IncomingReview.vue'
 import IncomingAssignmentHint from './IncomingAssignmentHint.vue'
 
-const props=defineProps({noticeId:String})
+const props=defineProps({noticeId:String,active:{type:Boolean,default:true}})
 const emit=defineEmits(['saved'])
 const items=ref([]),boss=ref(false),opened=reactive(new Set()),matcher=ref(),empty=[]
 const stages={deposit:'定金',mid:'进度款',final:'尾款',full:'全款'}
@@ -236,12 +236,11 @@ async function sign(row){
   }catch(e){ElMessage.error(getLocalizedErrorMessage(e,'回执提交失败'))}
   finally{signing.value=false}
 }
-async function load(){
-  request?.abort()
+async function fetchInbox(){
   const current=request=new AbortController()
   loading.value=true
   try{
-    const data=await api.get('/incoming-assignments',{signal:current.signal})
+    const data=await api.get('/incoming-assignments',{signal:current.signal,savedSync:false})
     if(current.signal.aborted)return
     error.value=''
     items.value=data.items
@@ -257,8 +256,7 @@ async function load(){
   }finally{if(!current.signal.aborted)loading.value=false}
 }
 function saved(){void load();emit('saved')}
-onMounted(load)
-useIncomingSync(load)
+const load=useIncomingSync(fetchInbox,()=>props.active)
 onBeforeUnmount(()=>request?.abort())
 </script>
 <style scoped>

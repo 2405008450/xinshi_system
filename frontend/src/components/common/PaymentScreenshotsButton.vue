@@ -121,7 +121,7 @@
           <el-tab-pane label="核对汇总" name="summary" lazy>
             <template v-if="config.can_supervise&&group==='summary'">
               <el-button v-if="!showAssignments" plain @click="showAssignments=true">查询客户经理待核流水</el-button>
-              <IncomingAssignments v-else @saved="events.saved()"/>
+              <IncomingAssignments v-else :active="assignmentsActive" @saved="events.saved()"/>
             </template>
             <IncomingReview v-if="group==='summary'" v-bind="shared" :keys="Object.keys(accounts)" :groups="config.groups" v-on="events" summary/>
           </el-tab-pane>
@@ -163,6 +163,7 @@ import IncomingPartyDetails from './IncomingPartyDetails.vue'
 import {automaticAccounts,reviewVersion} from '@/utils/incomingAccounts'
 import {sourceTableRequest} from '@/utils/incomingSourceRow'
 
+defineProps({assignmentsActive:{type:Boolean,default:true}})
 const change=ref(0),emit=defineEmits(['saved','statement','price'])
 const entries=ref([])
 const matchQueue=createIncomingMatchQueue((...args)=>api.post(...args))

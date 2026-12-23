@@ -239,7 +239,7 @@ def attendance_report(db,user,anchor,period,*,admin=False,keyword='',department=
     end_exclusive=end+timedelta(days=1)
     from organization_service import directory
     # 名册及主部门、跨部门使用同一过滤范围；本人接口绝不接受其他人员选择。
-    catalog=directory(db,user)
+    catalog=directory(db,user) if admin else directory(db,user,person_id=user.id)
     candidates=catalog['people'] if admin else [person for person in catalog['people'] if person['id']==str(user.id)]
     terms=keyword.casefold().split()
     people={person['id']:person for person in candidates if all(term in f"{person['name']} {person['username']}".casefold() for term in terms)

@@ -114,7 +114,12 @@ def test_grouped_delivery_and_delegation(context, monkeypatch):
     assert work.dispatch_pending(db,boss)['updated'] == 0
     assert len(work.inbox(db,boss)['items']) == 4
     assert len(work.inbox(db,ethan)['items']) == 4
-    items = work.inbox(db,manager)['items']
+    from unittest.mock import patch
+    with patch.object(payments, 'client_directory', wraps=payments.client_directory) as directory, \
+         patch.object(work, 'can_manage_hr', wraps=work.can_manage_hr) as permission:
+        items = work.inbox(db,manager)['items']
+        directory.assert_called_once_with(db)
+        permission.assert_called_once_with(db, manager)
     assert len(items) == 2 and len({r['notice_id'] for r in items}) == 1
     assert all(r['manager_id']==str(manager.id) for r in items)
     first = items[0]

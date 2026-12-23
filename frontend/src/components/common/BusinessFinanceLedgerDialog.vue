@@ -9,9 +9,9 @@
 
       </div>
       <el-tabs v-model="tab"><el-tab-pane v-if="canViewIncoming" label="进账核对" name="incoming"/><el-tab-pane label="查账" name="audit" /><el-tab-pane label="追账" name="collection" /><el-tab-pane label="财务流程查询" name="process"/></el-tabs>
-      <PaymentScreenshotsButton v-if="canManageHr()" ref="receipts" v-show="tab==='incoming'" @saved="incomingChanged" @statement="openLedgerStatement($event,true)" @price="openPrice"/>
+      <PaymentScreenshotsButton v-if="canManageHr()" ref="receipts" :assignments-active="modelValue&&tab==='incoming'" v-show="tab==='incoming'" @saved="incomingChanged" @statement="openLedgerStatement($event,true)" @price="openPrice"/>
       <el-tabs v-else-if="canReceiveIncoming()&&tab==='incoming'" model-value="summary" class="app-secondary-tabs">
-        <el-tab-pane label="核对汇总" name="summary"><IncomingAssignments @saved="incomingChanged"/></el-tab-pane>
+        <el-tab-pane label="核对汇总" name="summary"><IncomingAssignments :active="modelValue" @saved="incomingChanged"/></el-tab-pane>
       </el-tabs>
       <template v-if="tab==='incoming'"></template>
       <FinanceProcessQuery v-else-if="tab==='process'" :module="module" :query="{...query,...managerSelection}" @price="openPrice($event)" @statement="openLedgerStatement"/><template v-else>

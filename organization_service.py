@@ -25,12 +25,19 @@ def department_condition(db, names):
     return or_(primary, AppUser.id.in_(ids))
 
 
-def directory(db, user):
+def directory(db, user, *, person_id=None):
     import department_service as departments
     result = departments.catalog(db, user)
     aliases = result['aliases']
-    people = db.query(AppUser).filter(AppUser.is_deleted.is_(False)).order_by(AppUser.full_name, AppUser.username).all()
-    links = db.query(DepartmentMember).all() if ready(db) else []
+    available = ready(db)
+    people_query = db.query(AppUser).filter(AppUser.is_deleted.is_(False))
+    links_query = db.query(DepartmentMember) if available else None
+    if person_id is not None:
+        people_query = people_query.filter(AppUser.id == person_id)
+        if available:
+            links_query = links_query.filter(DepartmentMember.user_id == person_id)
+    people = people_query.order_by(AppUser.full_name, AppUser.username).all()
+    links = links_query.all() if available else []
     by_id = {str(d['id']): d for d in result['items']}
     memberships = {}
     for link in links:
@@ -47,7 +54,7 @@ def directory(db, user):
                 groups[primary] = dict(id=dept['id'], name=primary, position='')
         items.append(dict(id=str(person.id), name=person.full_name or person.username, username=person.username,
                           active=person.is_active, primaryDepartment=primary, departments=list(groups.values())))
-    result.update(membershipReady=ready(db), people=items)
+    result.update(membershipReady=available, people=items)
     return result
 
 

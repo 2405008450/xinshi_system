@@ -198,3 +198,26 @@ def test_loop_monitor_detects_blocking_and_stops():
         stop.set()
         await task
     asyncio.run(scenario())
+
+
+def test_slow_read_progress_is_cancelled_and_omits_query_data(monkeypatch, caplog):
+    callbacks = []
+    cancelled = []
+    def later(delay, callback):
+        callbacks.append((delay, callback))
+        return SimpleNamespace(cancel=lambda: cancelled.append(delay))
+    monkeypatch.setattr(perf.asyncio, 'get_running_loop', lambda: SimpleNamespace(call_later=later))
+    request = Request({'type':'http', 'method':'GET', 'path':'/private/abc',
+                       'route':SimpleNamespace(path='/private/{id}'), 'query_string':b'secret=abc'})
+    request.state.failure_actor = {'id':'actor', 'name':'sensitive'}
+    metrics = perf.RequestPerformance('test-id', sql_count=8)
+    stop = perf.watch_slow_read(request, metrics)
+    assert [delay for delay, _ in callbacks] == [5, 11]
+    callbacks[0][1]()
+    assert 'request_id=test-id route=/private/{id} actor_id=actor' in caplog.text
+    assert 'sql_count=8' in caplog.text and '+08:00' in caplog.text
+    assert 'abc' not in caplog.text and 'sensitive' not in caplog.text
+    stop()
+    assert cancelled == [5, 11]
+    request.scope['method'] = 'POST'
+    assert perf.watch_slow_read(request, metrics) is None

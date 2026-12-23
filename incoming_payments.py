@@ -810,17 +810,18 @@ def _display_details(rows, directory=None, *, db):
     return rows
 
 
-def incoming_display_rows(db):
+def incoming_display_rows(db, *, selected=None, directory=None):
     # 老流水按当前项目重新判断提示，不写回凭证、不触发入账。
-    rows = list(records(db))
+    rows = list(records(db) if selected is None else selected)
     pending = {i:client_key(r.get('payer')) for i,r in enumerate(rows)
                if r.get('matched_client') and not r.get('target') and not r.get('excluded')
                and r.get('reason') in (NO_AMOUNT_MATCH, NO_PROJECTS)}
     unresolved = {i:client_key(r.get('payer')) for i,r in enumerate(rows)
                   if not r.get('target') and not r.get('excluded') and r.get('reason') in (UNKNOWN_NAME,LEGACY_UNKNOWN_NAME,SIMILAR_NAME,DUPLICATE_NAME,'客户全称未匹配或重名')}
     if not pending and not unresolved:
-        return _display_details(rows, db=db)
-    directory = client_directory(db)
+        return _display_details(rows, directory, db=db)
+    if directory is None:
+        directory = client_directory(db)
     hints = {name:unmatched_name(name,directory) for name in set(unresolved.values())}
     for i,name in unresolved.items():
         before = rows[i]

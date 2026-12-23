@@ -102,3 +102,23 @@ def test_finance_manager_options_keep_department_scope_and_inactive_people(envir
     assert {str(customer.id),str(sales.id)}.issubset({row['id'] for row in both})
     assert str(deleted.id) not in ids('both')
     assert next(row for row in both if row['id']==str(sales.id))['active'] is False
+
+
+def test_annotation_detail_batches_hierarchy_reads(environment):
+    db,users=environment
+    client,parent,_=seed(db)
+    for i in range(24):
+        db.add(AnnotationProject(id=uuid4(),order_no=f'AP-PERF-{i:03}',project_name='performance child',client_id=client.id,parent_project_id=parent.id,child_sequence_no=i+1,project_types=['text']))
+    db.commit();db.expire_all()
+    statements=[]
+    def capture(connection,cursor,statement,parameters,context,many):
+        if statement.lstrip().upper().startswith('SELECT'):statements.append(statement)
+    uid=parent.id
+    event.listen(db.bind,'before_cursor_execute',capture)
+    try:
+        result=finance.read('annotation',uid,db=db,user=users[0])
+    finally:
+        event.remove(db.bind,'before_cursor_execute',capture)
+    assert len(result['children'])==24
+    assert len(statements)<60, len(statements)
+    assert 'revenue_annotation_hierarchy' not in db.info

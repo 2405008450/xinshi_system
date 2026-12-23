@@ -13,6 +13,8 @@ from datetime import datetime, timedelta, timezone
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
 from typing import Optional
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
 
 from fastapi import Request
 from sqlalchemy import event
@@ -24,6 +26,18 @@ logger = logging.getLogger("xinshi.performance")
 logger.setLevel(logging.INFO)
 if not logger.hasHandlers():
     logger.addHandler(logging.StreamHandler())
+# Interactive Windows backends may have no persistent stdout capture.
+if os.name == 'nt':
+    try:
+        log_dir = Path(__file__).resolve().parent / 'logs'
+        log_dir.mkdir(exist_ok=True)
+        slow_file = RotatingFileHandler(log_dir / 'slow-reads.log',
+                                        maxBytes=5 * 1024 * 1024, backupCount=2,
+                                        encoding='utf-8', delay=True)
+        slow_file.addFilter(lambda record: getattr(record, 'slow_read', False))
+        logger.addHandler(slow_file)
+    except OSError:
+        logger.warning('Unable to configure slow read log', exc_info=True)
 BUSINESS_TZ = timezone(timedelta(hours=8))
 _loop_lag_ms = 0.0
 
@@ -153,15 +167,49 @@ def install_sqlalchemy_performance_hooks(engine: Engine) -> None:
             metrics.db_ms += (time.perf_counter() - metrics._query_starts.pop()) * 1000
 
 
+def _actor_id(request):
+    return (getattr(request.state, 'failure_actor', None) or {}).get('id', '-')
+
+
+def watch_slow_read(request, metrics):
+    """Record progress even if the proxy closes before receiving Server-Timing."""
+    if request.method != 'GET':
+        return None
+    loop = asyncio.get_running_loop()
+
+    def snapshot():
+        route = getattr(request.scope.get('route'), 'path', '-')
+        starts = metrics._query_starts.copy()
+        now = time.perf_counter()
+        logger.warning(
+            'request_pending at=%s request_id=%s route=%s actor_id=%s elapsed_ms=%.2f '
+            'db_ms=%.2f sql_count=%s active_sql_ms=%.2f capacity_wait_ms=%.2f pool_acquire_ms=%.2f',
+            log_time(), metrics.request_id, route, _actor_id(request),
+            (now - metrics.started_at) * 1000, metrics.db_ms, metrics.sql_count,
+            (now - starts[-1]) * 1000 if starts else 0,
+            metrics.capacity_wait_ms, metrics.pool_acquire_ms,
+            extra={"slow_read": True},
+        )
+
+    # One snapshot before the UI deadline, another if work continues beyond it.
+    handles = [loop.call_later(delay, snapshot) for delay in (5, 11)]
+
+    def stop():
+        for handle in handles:
+            handle.cancel()
+
+    return stop
+
+
 def finish_request_log(request: Request, metrics: RequestPerformance, status_code: int) -> float:
     metrics.loop_lag_ms = max(metrics.loop_lag_ms, _loop_lag_ms)
     total_ms = (time.perf_counter() - metrics.started_at) * 1000
     route = request.scope.get("route")
     route_path = getattr(route, "path", request.url.path)
-    log_method = logger.info if LOG_ALL_REQUESTS or total_ms >= REQUEST_SLOW_MS else logger.debug
-    finance = ''
+    log_method = logger.info if LOG_ALL_REQUESTS or total_ms >= min(REQUEST_SLOW_MS, 5000) else logger.debug
+    finance = f' actor_id={_actor_id(request)}' if total_ms >= 5000 else ''
     if metrics.finance_stage:
-        finance = ' finance_stage=' + metrics.finance_stage + ''.join(
+        finance += ' finance_stage=' + metrics.finance_stage + ''.join(
             f' finance_{name}_ms={elapsed:.2f}' for name, elapsed in metrics.finance_timings.items())
     log_method(
         "request at=%s request_id=%s method=%s route=%s status=%s duration_ms=%.2f db_ms=%.2f sql_count=%s capacity_wait_ms=%.2f pool_acquire_ms=%.2f loop_lag_ms=%.2f%s",
@@ -177,5 +225,6 @@ def finish_request_log(request: Request, metrics: RequestPerformance, status_cod
         metrics.pool_acquire_ms,
         max(metrics.loop_lag_ms, _loop_lag_ms),
         finance,
+        extra={"slow_read": request.method == "GET" and total_ms >= 5000},
     )
     return total_ms
