@@ -61,8 +61,7 @@
                   autocapitalize="characters"
                   :spellcheck="false"
                   clearable
-                  @input="normalizeCaptchaInput"
-                  @keyup.enter="handleLogin"
+                  @input="normalizeCaptchaInput" @keyup.enter="handleLogin"
                 />
                 <button
                   type="button"

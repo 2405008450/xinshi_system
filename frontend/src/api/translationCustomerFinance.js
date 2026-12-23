@@ -1,4 +1,5 @@
 import api from './index'
+import {createFinanceWriteGuard} from '../utils/financeWriteGuard.js'
 import {notifyInvoiceParties} from './invoiceParties'
 import {getCachedOptions, invalidateOptionCache} from '@/utils/optionCache'
 const camel = value => Array.isArray(value) ? value.map(camel) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key,item]) => [key.replace(/_([a-z])/g,(_,letter)=>letter.toUpperCase()),camel(item)])) : value
@@ -46,8 +47,12 @@ export const getFinancePaymentSummary=(id,method,config)=>api.get(`/translation-
 export const setProjectStatementRequired=(id,data)=>api.put(`/translation-customer-finance/project/${id}/statement-required`,data).then(camel)
 export const getStatementRequirementContext=params=>api.get('/translation-customer-finance/statement-requirement-context',{params}).then(camel)
 export const getStatementCustomers=(params,config={})=>api.get('/translation-customer-finance/statement-customers',{...config,params}).then(camel)
-export const saveCustomerFinanceProject=(id,data)=>api.put(`/translation-customer-finance/project/${id}`,data,
-  data.payment_draft!=null||data.payment_confirmation!=null?{timeout:30000}:undefined).then(camel)
+const writeFinance=createFinanceWriteGuard(
+  (method,id,data,config)=>api[method](`/translation-customer-finance/project/${id}${method==='patch'?'/table':''}`,data,config).then(camel),
+  getCustomerFinanceProject,
+  ()=>localStorage.getItem('user_id'),
+)
+export const saveCustomerFinanceProject=(id,data)=>writeFinance('put',id,data)
 export const getCustomerTranslationRates=(id,config)=>api.get(`/customer-translation-rates/${id}`,config).then(camel)
 export const saveCustomerTranslationRates=(id,data,config)=>api.put(`/customer-translation-rates/${id}`,data,config).then(camel)
 export const getCustomerTranslationRateHistory=(id,params={},config={})=>api.get(`/customer-translation-rates/${id}/history`,{...config,params:{...config.params,...params}}).then(camel)
@@ -56,7 +61,7 @@ export const previewSameMonthPrices=(id,data)=>api.post(`/translation-customer-f
 export const applySameMonthPrices=(id,data)=>api.post(`/translation-customer-finance/project/${id}/sync-orders/apply`,data).then(camel)
 export const getSameMonthPriceSyncStatus=(id,orderId)=>api.get(`/translation-customer-finance/project/${id}/sync-orders/status`,{params:{order_id:orderId}}).then(camel)
 
-export const saveCustomerFinanceTable=(id,data)=>api.patch(`/translation-customer-finance/project/${id}/table`,data,{timeout:30000}).then(camel)
+export const saveCustomerFinanceTable=(id,data)=>writeFinance('patch',id,data)
 
 export const getStatementCustomerGroups=(params,config={})=>api.get('/translation-customer-finance/statement-customer-groups',{timeout:30000,...config,params,paramsSerializer:{indexes:null}}).then(camel)
 export const moveStatementCustomer=(id,data)=>api.put(`/translation-customer-finance/statement-customer-groups/${id}`,data).then(camel)

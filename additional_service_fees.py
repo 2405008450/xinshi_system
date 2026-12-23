@@ -108,12 +108,10 @@ def apply_translation(node):
 
 def save_translation(db,project,order_id,fees,actor_id):
     from fastapi import HTTPException
-    from translation_document_requirements import TranslationProjectDocuments,ready
+    from translation_document_requirements import _document_for_write,ready
     from annotation_progress_time import business_now
     if not ready(db):raise HTTPException(503,'项目单据存储尚未初始化')
-    row=db.get(TranslationProjectDocuments,project.id)
-    if row is None:
-        row=TranslationProjectDocuments(project_id=project.id,quotation_revision=0);db.add(row)
+    row=_document_for_write(db,project.id)
     stored=dict(row.quotation_data or {});orders=dict(stored.get('_additional_service_fees') or {})
     orders[str(order_id)]=fees.model_dump(mode='json')
     row.quotation_data={**stored,'_additional_service_fees':orders}

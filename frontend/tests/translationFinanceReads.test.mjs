@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
 import * as vue from 'vue'
+import { createFinanceWriteGuard } from '../src/utils/financeWriteGuard.js'
 import * as merge from '../src/utils/savedDataMerge.js'
 import { getCachedOptions, invalidateOptionCache } from '../src/utils/optionCache.js'
 
@@ -11,7 +12,7 @@ const source = file => readFileSync(new URL('../src/' + file, import.meta.url), 
 
 function financeApi(get) {
   const code = source('api/translationCustomerFinance.js')
-  return new Function('api', 'getCachedOptions', 'invalidateOptionCache', code + '\nreturn { getFinanceRowFilterOptions, getCustomerFinancePage }')({ get }, getCachedOptions, invalidateOptionCache)
+  return new Function('api', 'getCachedOptions', 'invalidateOptionCache', 'createFinanceWriteGuard', code + '\nreturn { getFinanceRowFilterOptions, getCustomerFinancePage }')({ get }, getCachedOptions, invalidateOptionCache, createFinanceWriteGuard)
 }
 
 test('笔译列筛选按用户、月份、客户、经理和排除范围共享短期请求，写入和超时后重新加载', async t => {

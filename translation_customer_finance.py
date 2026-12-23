@@ -327,7 +327,7 @@ def attach_monthly_payment_peers(db, projects):
 
 
 def preserve_paid_monthly_members(db,project):
-    from translation_document_requirements import TranslationProjectDocuments,attach,ready
+    from translation_document_requirements import _document_for_write,attach,ready
     if not ready(db):
         return
     attach(db,[project])
@@ -335,10 +335,7 @@ def preserve_paid_monthly_members(db,project):
     members=getattr(project,'unpaid_monthly_member_ids',[])
     if payment_method(project)!='monthly' or str(project.id) not in members or len(members)<2:
         return
-    document=db.get(TranslationProjectDocuments,project.id)
-    if document is None:
-        document=TranslationProjectDocuments(project_id=project.id,quotation_revision=0)
-        db.add(document)
+    document=_document_for_write(db,project.id)
     document.quotation_data={**(document.quotation_data or {}),'_paid_monthly_members':members}
     db.flush()
 
@@ -667,7 +664,7 @@ def sync_statement_customer(db, project, scope, value, user, locked_client, paym
     sync_project_statement_default(db, scope.client_id, scope.revision, value, user, payment_method, finance_values)
 
 
-def tree(project, billing_month=None, *, summary_only=False, include_billing_tax_mode=True, include_version=True, amounts_only=False):
+def tree(project, billing_month=None, *, summary_only=False, include_billing_tax_mode=True, include_version=True, amounts_only=False, include_payment_details=True):
     from customer_finance_sync import reference_tax
     import translation_certificate_rates as certificates
     client_name = _pricing_client_name(project)
@@ -763,7 +760,7 @@ def tree(project, billing_month=None, *, summary_only=False, include_billing_tax
             if payment_method(project)!='special':
                 nodes[key]['customer_document_sources']['invoice_required']=False
             nodes[key]['customer_statements']=getattr(project,'customer_statements',[])
-            if db and not summary_only:
+            if db and not summary_only and include_payment_details:
                 from icbc_payment_reviews import with_project_reviews
                 payment = getattr(project, 'payment_confirmation', None)
                 if payment is None:
@@ -1388,6 +1385,23 @@ def payment_summary(db, project, method=None, *, include_orders=False):
     return result
 
 
+def charge_write_metadata(db, charge_ids):
+    """供订单保存和参考价同步共用。完整加载可写行，缺失才新增。"""
+    import pricing_scope_metadata as scope
+    directions, bases, scopes = {}, {}, {}
+    for offset in range(0, len(charge_ids), 4000):
+        ids = charge_ids[offset:offset + 4000]
+        directions.update(rates.metadata(db, ids))
+        if quantity_basis.ready(db):
+            model = quantity_basis.TranslationChargeQuantityBasis
+            bases.update((r.charge_id, r) for r in db.query(model).filter(model.charge_id.in_(ids)))
+        if scope.ready(db):
+            model = scope.PricingScopeMetadata
+            scopes.update((r.entity_id, r) for r in db.query(model).filter(
+                model.kind == 'translation_charge', model.entity_id.in_(ids)))
+    return directions, bases, scopes
+
+
 def load_charge_metadata(db,projects):
     from pricing_scope_metadata import read_many
     ids=[charge.id for project in projects for owner in [project,*project.sub_orders] for charge in owner.customer_charge_items]
@@ -1539,16 +1553,7 @@ def save_prices(db,user,project,owners,parents,key,payload):
         # 分别 db.get 语言方向、计价口径，价格明细较多时会形成明显的 N+1 查询。
         existing_ids=[row.id for row in existing]
         import pricing_scope_metadata as scope
-        directions = rates.metadata(db, existing_ids)
-        bases = {}
-        scopes = {}
-        if existing_ids and quantity_basis.ready(db):
-            model = quantity_basis.TranslationChargeQuantityBasis
-            bases = {r.charge_id: r for r in db.query(model).filter(model.charge_id.in_(existing_ids))}
-        if existing_ids and scope.ready(db):
-            model = scope.PricingScopeMetadata
-            scopes = {r.entity_id: r for r in db.query(model).filter(
-                model.kind == 'translation_charge', model.entity_id.in_(existing_ids))}
+        directions, bases, scopes = charge_write_metadata(db, existing_ids)
         by_key={rates.rate_key(item):by_id[UUID(item['id'])] for item in rates.order_rates(db,owner,owner.language_pair or project.language_pair)}
         kept=set()
         charge_details=[]
@@ -1828,6 +1833,8 @@ def _apply_finance(db, user, project_id, payload, *, allow_incomplete=False):
         sync_statement_customer(db, project, payload.statement_customer_sync, payload.statement_required, user,
                                 client_id, None if payload.payment_method=='special' else payload.payment_method, finance_values)
     if policies and not use_sub_client:
+        # 同步默认值会批量重新查询项目单据，须让当前事务新建的行可见。
+        db.flush()
         from customer_statements import auto_sync_document_defaults
         auto_sync_document_defaults(db,user,client_id,
             statement_default=('required' if policies['statement_required'] else 'not_required') if 'statement_required' in policies else None,

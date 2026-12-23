@@ -227,14 +227,28 @@ def attach(db, projects):
         project.cleared_price_orders = set(stored.get('_cleared_price_orders', []))
 
 
+def _document_for_write(db, project_id):
+    # With autoflush disabled, pending instances are not visible to Session.get.
+    for row in db.new:
+        if isinstance(row, TranslationProjectDocuments) and row.project_id == project_id:
+            return row
+    row = db.get(TranslationProjectDocuments, project_id)
+    if row is None and db.get_bind().dialect.name == 'postgresql':
+        # Serialize first creation on the parent, even when no document exists yet.
+        from models import TranslationProject
+        db.query(TranslationProject.id).filter_by(id=project_id).with_for_update().one()
+        row = db.get(TranslationProjectDocuments, project_id)
+    if row is None:
+        row = TranslationProjectDocuments(project_id=project_id, quotation_revision=0)
+        db.add(row)
+    return row
+
+
 def set_price_default_disabled(db, project, order_id, disabled, actor_id):
     cleared = getattr(project, 'cleared_price_orders', set()).copy()
     if (order_id in cleared) == disabled:
         return
-    row = db.get(TranslationProjectDocuments, project.id)
-    if row is None:
-        row = TranslationProjectDocuments(project_id=project.id, quotation_revision=0)
-        db.add(row)
+    row = _document_for_write(db, project.id)
     if disabled:
         cleared.add(order_id)
     else:
@@ -248,10 +262,7 @@ def set_price_default_disabled(db, project, order_id, disabled, actor_id):
 def save_consistency_review(db, project, review, actor_id):
     if not ready(db):
         raise HTTPException(503, '项目单据存储尚未初始化')
-    row = db.get(TranslationProjectDocuments, project.id)
-    if row is None:
-        row = TranslationProjectDocuments(project_id=project.id, quotation_revision=0)
-        db.add(row)
+    row = _document_for_write(db, project.id)
     stored = dict(row.quotation_data or {})
     if review:
         stored['_document_consistency_review'] = review
@@ -268,10 +279,7 @@ def save(db, project, *, statement_required=None, quotation_draft=None, document
         return
     if not ready(db):
         raise HTTPException(503, '项目单据存储尚未初始化')
-    row = db.get(TranslationProjectDocuments, project.id)
-    if row is None:
-        row = TranslationProjectDocuments(project_id=project.id, quotation_revision=0)
-        db.add(row)
+    row = _document_for_write(db, project.id)
     is_child = document_order_id is not None and document_order_id != project.id
     if statement_required is not None and not is_child:
         row.statement_required = project.statement_required = statement_required
@@ -372,10 +380,7 @@ def order_pricing_modes(db, project):
 def save_order_total_adjustment(db, project, order_id, changes, currency, actor_id):
     if not ready(db):
         raise HTTPException(503, '项目单据存储尚未初始化')
-    row = db.get(TranslationProjectDocuments, project.id)
-    if row is None:
-        row = TranslationProjectDocuments(project_id=project.id, quotation_revision=0)
-        db.add(row)
+    row = _document_for_write(db, project.id)
     stored = dict(row.quotation_data or {})
     adjustments = dict(stored.get('_order_total_adjustments', {}))
     entry = {**adjustments.get(order_id, {}), 'currency': currency}
@@ -397,10 +402,7 @@ def save_order_total_adjustment(db, project, order_id, changes, currency, actor_
 def save_order_pricing_mode(db, project, order_id, mode, actor_id):
     if not ready(db):
         raise HTTPException(503, '项目单据存储尚未初始化')
-    row = db.get(TranslationProjectDocuments, project.id)
-    if row is None:
-        row = TranslationProjectDocuments(project_id=project.id, quotation_revision=0)
-        db.add(row)
+    row = _document_for_write(db, project.id)
     stored = dict(row.quotation_data or {})
     modes = dict(stored.get('_order_pricing_modes', {}))
     modes[str(order_id)] = mode

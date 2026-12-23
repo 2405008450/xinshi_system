@@ -48,7 +48,7 @@ def capture(project):
             from decimal import Decimal
             result[row['id']]['adjusted_total']=format(Decimal(result[row['id']]['adjusted_total']),'.2f')
         for child in row['children']:visit(child)
-    visit(tree(project)['item'])
+    visit(tree(project, include_version=False, include_payment_details=False)['item'])
     return result
 
 

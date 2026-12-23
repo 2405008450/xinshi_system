@@ -75,10 +75,18 @@
       <el-button link type="primary" :disabled="loading" @click="load()">重试</el-button>
     </el-alert>
     <p v-if="overviewRows && !error" class="finance-help" role="status">已显示项目基本信息，正在加载工作量、计价、付款状态和订单总数…</p>
-    <p v-else-if="canWrite&&!statementClientView&&!overviewRows" class="finance-help">点击需要修改的单元格即可编辑，修改后自动保存，与“价格与付款”窗口同步。</p>
-    <el-alert v-if="tableError" type="error" :closable="false" :title="tableError"><el-button link type="primary" @click="tableEditing.flush()">重试保存</el-button><el-button link type="primary" @click="discardTableDrafts">放弃未保存内容并重新加载</el-button></el-alert>
+    <p v-else-if="canWrite&&!statementClientView&&!overviewRows" class="finance-help">
+      <span role="status">
+        <template v-if="tableStatus.saving">正在保存… </template>
+        <template v-if="tableStatus.pending">{{ tableStatus.pending }} 个订单待保存 </template>
+        <template v-if="tableStatus.failed">{{ tableStatus.failed }} 个订单保存失败</template>
+        <template v-if="!tableStatus.saving&&!tableStatus.pending&&!tableStatus.failed">{{ tableSaved ? '修改已保存' : '结束单元格编辑后，停止输入 3 秒自动保存' }}</template>
+      </span>
+      <el-button link type="primary" :disabled="!!tableStatus.saving" @click="saveTableNow">立即保存 (Ctrl+S)</el-button>
+    </p>
+    <el-alert v-if="tableError" type="error" :closable="false" :title="tableError"><el-button link type="primary" @click="tableEditing.flush()">重试保存</el-button><el-button link type="primary" :disabled="!!tableStatus.saving" @click="discardTableDrafts">放弃未保存内容并重新加载</el-button></el-alert>
     <div v-if="filters.clientOrderCount==='multiple'" class="finance-client-group-toolbar"><span>按当前筛选结果统计：{{total}} 个多订单客户，共 {{groupOrderTotal}} 个母订单；每页 10 个客户。</span><el-button link @click="collapseClientGroups(false)">全部展开</el-button><el-button link @click="collapseClientGroups(true)">全部收起</el-button></div>
-    <AppForm :model="tableEditing.states" label-position="top" class="finance-sheet-form" data-auto-draft="off">
+    <AppForm :model="tableEditing.states" label-position="top" class="finance-sheet-form" data-auto-draft="off" @input.capture="tableSaved=false;tableEditing.activity()" @keydown.ctrl.s.prevent.stop="saveTableNow">
     <el-table v-loading="(loading&&!overviewRows)||editorLoading" ref="statementTableRef" @selection-change="onStatementSelection" @sort-change="sortFinanceRows" @expand-change="onStatementExpandChange" :data-native-table-scroll="statementClientView?true:undefined" :height="statementClientView?'min(440px, 50vh)':undefined" class="finance-project-table" :class="{'finance-project-table--order-controls':!statementClientView}" :data="tableRows" :span-method="clientGroupSpan" :row-class-name="({row})=>row._clientGroup?'finance-client-group-row':keepsSplitChildren(row)?'finance-order-split-row':''" row-key="id" border :default-expand-all="!statementClientView" :expand-row-keys="statementClientView?statementExpandedIds:undefined" scrollbar-always-on empty-text="暂无笔译项目">
       <OrderedTableColumns settings-key="translation-customer-finance" preserve-fixed>
       <el-table-column v-if="statementClientView" type="selection" :selectable="canSelectStatementProject" reserve-selection width="44" />
@@ -214,7 +222,7 @@
     </el-table>
 
     </AppForm>
-    <el-pagination v-show="!overviewRows" :disabled="editorLoading" v-model:current-page="page" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" @size-change="page=1;load()" :total="total" layout="slot, sizes, prev, pager, next, jumper" @current-change="load"><span v-if="!statementClientView">{{appliedBillingMonth||'全部月份'}} · </span><span>{{filters.clientOrderCount==='multiple'?`共 ${total} 个客户（${groupOrderTotal} 个母订单）`:`共 ${total} 条`}}</span></el-pagination>
+    <el-pagination v-show="!overviewRows" :disabled="editorLoading" :current-page="page" :page-size="listPageSize" :page-sizes="[10, 20, 50]" @update:page-size="changeTablePage(1,$event)" :total="total" layout="slot, sizes, prev, pager, next, jumper" @update:current-page="changeTablePage($event)"><span v-if="!statementClientView">{{appliedBillingMonth||'全部月份'}} · </span><span>{{filters.clientOrderCount==='multiple'?`共 ${total} 个客户（${groupOrderTotal} 个母订单）`:`共 ${total} 条`}}</span></el-pagination>
     <section v-if="statementClientView&&projectPreview" class="finance-project-preview">
       <h3>对账单预览</h3>
       <div v-for="preview in projectPreview.settlement_previews || [projectPreview]" :key="`${preview.sub_client_code||preview.client_code}:${preview.month}`">
@@ -1003,7 +1011,35 @@ const headerFilterDefinitions={
   projectStatus:{key:'projectStatus',label:'项目状态',type:'select',options:statuses},
   pricingMode:{key:'pricingMode',label:'计价方式',type:'select',multiple:false,options:[{value:'metric',label:'工作量'},{value:'fixed',label:'固定收费'},{value:'aggregate',label:'子订单汇总'}]},
 }
-const tableEditing=useFinanceTableEditing(onTablePriceSaved)
+const tableSaved=ref(false)
+const tableEditing=useFinanceTableEditing(result=>onTablePriceSaved(result,false),{
+  debounce:true,
+  afterBatch:async()=>{
+    tableSaved.value=true
+    await load({fromTable:true})
+  }
+})
+const tableStatus=tableEditing.status
+async function saveTableNow(){
+  if(tableStatus.value.saving)return
+  if(!await tableEditing.flush())ElMessage.warning('有单元格尚未保存，请检查提示')
+}
+function warnUnsavedTable(event){
+  if(!tableEditing.hasChanges())return
+  event.preventDefault()
+  event.returnValue=''
+}
+onMounted(()=>window.addEventListener('beforeunload',warnUnsavedTable))
+onBeforeUnmount(()=>{
+  window.removeEventListener('beforeunload',warnUnsavedTable)
+  tableEditing.dispose()
+})
+async function changeTablePage(nextPage,nextSize=listPageSize.value){
+  if(!await tableEditing.flush())return
+  page.value=nextPage
+  listPageSize.value=nextSize
+  await load()
+}
 watch(rows,values=>tableEditing.syncRows(values),{flush:'sync'})
 const clientGroups=ref([]),groupOrderTotal=ref(0),collapsedClients=ref([]),childPagination=ref(false)
 const orderDisplayOffset = ref(0)
@@ -1129,7 +1165,7 @@ async function toggleClientGroup(key){if(!await tableEditing.flush())return;coll
 async function collapseClientGroups(collapse){if(!await tableEditing.flush())return;collapsedClients.value=collapse?clientGroups.value.map(group=>group.key):[]}
 
 const tableError=computed(()=>[...tableEditing.states.values()].find(state=>state.error)?.error||'')
-async function discardTableDrafts(){try{await ElMessageBox.confirm('放弃尚未保存的单元格内容并重新加载？','重新加载',{type:'warning'})}catch{return}tableEditing.discard();await load({fromTable:true})}
+async function discardTableDrafts(){try{await ElMessageBox.confirm('放弃尚未保存的单元格内容并重新加载？','重新加载',{type:'warning'})}catch{return}if(tableStatus.value.saving)return;tableEditing.discard();await load({fromTable:true})}
 const selfName=localStorage.getItem('user_full_name')||localStorage.getItem('user_name')||'当前用户'
 const defaultManagerScope=()=>props.clientScope?'all':'self'
 const managerPicker=ref()
@@ -2103,7 +2139,7 @@ function syncMergedFinanceForm(item,fields=[]){
     target.effectiveBillingTaxMode=order.effectiveBillingTaxMode
   }
 }
-async function onTablePriceSaved(result){
+async function onTablePriceSaved(result,reload=true){
   const item=result?.item
   if(item){
     syncSavedFinanceRows(item)
@@ -2118,7 +2154,7 @@ async function onTablePriceSaved(result){
     }))
   }
   emit('saved')
-  await load({fromTable:true})
+  if(reload)await load({fromTable:true})
 }
 function onSameMonthSynced(){emit('saved')}
 function paymentConfirmationInput(value){

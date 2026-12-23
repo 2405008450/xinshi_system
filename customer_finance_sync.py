@@ -125,18 +125,34 @@ def auto_translation(db, user, client_id, before, after, project_id=None, *, cha
         query = query.filter(TranslationProject.sub_client_id == sub_client_id)
     if project_id:
         query = query.filter(TranslationProject.id == project_id)
-    projects = query.order_by(TranslationProject.id).with_for_update(of=TranslationProject).all()
+    from sqlalchemy.orm import selectinload
+    from models import TranslationSubOrder
+    from translation_document_requirements import load_order_pricing_modes
+    projects = query.options(
+        selectinload(TranslationProject.client),
+        selectinload(TranslationProject.sub_client),
+        selectinload(TranslationProject.customer_charge_items),
+        selectinload(TranslationProject.sub_orders).selectinload(TranslationSubOrder.customer_charge_items),
+    ).order_by(TranslationProject.id).with_for_update(of=TranslationProject).all()
+    if not projects:
+        return
+    # 只批量读取计价和财务审计所需字段，不逐个加载稿件、文件和人员。
+    load_order_pricing_modes(db, projects)
+    finance.crud._attach_word_count_matrices(db, projects=projects)
+    finance.load_charge_metadata(db, projects)
+    finance.load_finance_details(db, projects, include_price_defaults=False)
     child_refs_by_id = {
         child_id: rates.library(db, client_id, child_id)['items']
         for child_id in {project.sub_client_id for project in projects if project.sub_client_id}
     } if not sub_client_id else {}
+    affected = []
+    charge_changes = []
     for project in projects:
-        project = finance.crud.get_translation_project(db,project.id)
+        project.client_short_name = project.client.client_short_name if project.client else None
         child_refs = child_refs_by_id.get(project.sub_client_id, [])
         defaults = rates.project_rate_defaults(after, child_refs)
         competing_ids = {row['id'] for row in child_refs}
-        finance.crud._attach_word_count_matrices(db,projects=[project])
-        captured = audit.capture(project)
+        captured = None
         changed_orders = []
         owners, numbers, parents = finance.hierarchy(project)
         modes = finance.order_pricing_modes(db, project)
@@ -183,33 +199,52 @@ def auto_translation(db, user, client_id, before, after, project_id=None, *, cha
                 if not ref or (changed_only and ref['id'] not in changed_ids):
                     continue
                 charge = by_id.get(data.get('id'))
+                if (charge is not None and reference_id == ref['id']
+                        and number(data['amount']) == number(ref['amount'])
+                        and tax_signature(data) == tax_signature(ref)
+                        and data.get('reference_revision') == ref['revision']):
+                    continue
+                # 仅在第一次实际写入前生成完整审计快照。
+                if captured is None:
+                    captured = audit.capture(project)
                 moment = business_now().replace(tzinfo=None)
                 if charge is None:
                     charge = TranslationSubOrderChargeItem(id=uuid4(), translation_project_id=project.id if owner is project else None,
                         sub_order_id=None if owner is project else owner.id, sequence_no=max((item.sequence_no or 0 for item in owner.customer_charge_items),default=0)+1,
                         item_name='翻译费', pricing_mode='metric', created_at=moment)
                     owner.customer_charge_items.append(charge)
-                elif reference_id == ref['id'] and number(data['amount']) == number(ref['amount']) and tax_signature(data)==tax_signature(ref) and data.get('reference_revision') == ref['revision']:
-                    continue
                 tax=ref.get('tax_prices')
                 charge.unit_price_excl_tax=Decimal(tax['unit_price_excl_tax']) if tax and tax.get('unit_price_excl_tax') is not None else (None if tax else Decimal(ref['amount']))
                 charge.unit_price_incl_tax=Decimal(tax['unit_price_incl_tax']) if tax and tax.get('unit_price_incl_tax') is not None else None
                 charge.unit_price=charge.unit_price_excl_tax if charge.unit_price_incl_tax is not None else Decimal(ref['amount'])
                 charge.currency = ref['currency']; charge.metric_type = quantity_basis.storage_metric(quantity_basis.resolve(owner.word_count_matrix,ref['metric'])[2]); charge.unit_size = Decimal(ref['unit_size'])
                 charge.updated_at = moment; owner.updated_at = moment; project.updated_at = moment
-                db.flush()
-                quantity_basis.store(db,charge,data['metric'] if rows else ref['metric'],owner.word_count_matrix)
-                meta = db.get(rates.TranslationChargeDirection, charge.id)
-                if meta is None:
-                    meta = rates.TranslationChargeDirection(charge_id=charge.id); db.add(meta)
-                meta.language_pair = ref['language_pair']; meta.reference_id = UUID(ref['id']); meta.reference_revision = ref['revision']
-                from pricing_scope_metadata import write as write_scope
-                write_scope(db,'translation_charge',charge.id,{'project_subtype':ref.get('project_subtype')})
+                charge_changes.append((charge, data['metric'] if rows else ref['metric'], owner.word_count_matrix, ref))
                 changed = True
             if changed:
                 changed_orders.append((owner, rows))
         if changed_orders:
-            db.flush(); rates.invalidate_metadata(db); quantity_basis.invalidate(db)
+            affected.append((project, numbers, changed_orders, captured))
+    if affected:
+        # 先落收费主行以满足即时外键，再批量加载附表；避免逐条 flush 清空计价缓存。
+        from pricing_scope_metadata import write as write_scope
+        db.flush()
+        directions, bases, scopes = finance.charge_write_metadata(db, [row.id for row, *_ in charge_changes])
+        for charge, metric, matrix, ref in charge_changes:
+            quantity_basis.store(db, charge, metric, matrix, rows=bases)
+            meta = directions.get(charge.id)
+            if meta is None:
+                meta = directions[charge.id] = rates.TranslationChargeDirection(charge_id=charge.id)
+                db.add(meta)
+            meta.language_pair = ref['language_pair']
+            meta.reference_id = UUID(ref['id'])
+            meta.reference_revision = ref['revision']
+            write_scope(db, 'translation_charge', charge.id, {'project_subtype': ref.get('project_subtype')}, rows=scopes)
+        db.flush()
+        rates.invalidate_metadata(db)
+        quantity_basis.invalidate(db)
+        finance.load_charge_metadata(db, [entry[0] for entry in affected])
+        for project, numbers, changed_orders, captured in affected:
             if sub_client_id:
                 for owner, before_rates in changed_orders:
                     rates.record_library_history(

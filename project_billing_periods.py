@@ -188,11 +188,9 @@ def prime_legacy_periods(db,module,projects,records):
 def adjust_from_statement(db,module,project,user,month,number,*,second_only=False):
     """单据流程赋予的第二账期与财务主表使用同一记录、同一事务。"""
     if module=='translation':
-        from translation_document_requirements import TranslationProjectDocuments
+        from translation_document_requirements import _document_for_write
         from annotation_progress_time import business_now
-        row=db.get(TranslationProjectDocuments,project.id)
-        if row is None:
-            row=TranslationProjectDocuments(project_id=project.id,quotation_revision=0);db.add(row)
+        row=_document_for_write(db,project.id)
         old=deepcopy((row.quotation_data or {}).get('_billing_period') or {})
         value={**old,'month':month,'number':number}
         value['billing_periods']=assign(project.order_no,translation_state(db,project,old),old.get('month') or order_month(project.order_no),old.get('number'),month,number,explicit=True)
