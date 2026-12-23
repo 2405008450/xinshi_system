@@ -78,6 +78,30 @@ test('共享请求失败后每个订阅者收到独立错误，下一次可重�
   calls[1].resolve({data:'ok'})
   assert.equal((await retry).data,'ok')
 })
+test('行内箭头和全部展开复用完整分支，不拼接被分页截断的子订单',t=>{
+  globalThis.localStorage={getItem:()=>null}
+  t.after(()=>delete globalThis.localStorage)
+  const views=createFinanceOrderViews()
+  const q={skip:0,limit:10,paginate_children:false,count_parent_orders:false}
+  const all={...q,paginate_children:true,count_parent_orders:true,expand_all_orders:true}
+  const one={...all,expand_all_orders:false,order_expansion_ids:['a']}
+  const roots=['a','b'].map(id=>({id,childOrderCount:2,children:[]}))
+  const page={items:roots,total:2}
+  views.begin(q,false).save(page)
+  assert.equal(views.begin(one,true).data,undefined)
+  const items=roots.map(row=>({...row,children:[1,2].map(n=>({id:row.id+n,childOrderCount:0}))}))
+  views.begin(all,true).save({paginationUnit:'child_orders',items,total:6})
+  const partial=views.begin(one,true).data
+  assert.equal(partial.total,4)
+  assert.deepEqual(partial.items.map(x=>x.pageIndex),[1,4])
+  assert.deepEqual(partial.items[0].children.map(x=>x.id),['a1','a2'])
+  assert.equal(partial.items[1].children.length,0)
+  assert.equal(views.begin({...all,order_expansion_ids:['b']},true).data.total,4)
+  assert.equal(views.begin(q,true).data,page)
+  views.begin(q,false).save(page)
+  views.begin(all,true).save({paginationUnit:'child_orders',items:[{...items[0],children:items[0].children.slice(0,1)}]})
+  assert.equal(views.begin(one,true).data,undefined)
+})
 test('切换母子订单复用当前窗口同条件同页，刷新、切换用户、权限和筛选后作废',t=>{
   const owner={user_id:'a'}
   globalThis.localStorage={getItem:k=>owner[k]}

@@ -102,11 +102,9 @@
             <template v-else-if="row.registered_link">
               <div><el-button link type="primary" @click="confirmLink(row)">确认关联</el-button></div>
               <el-button link type="primary" @click="matcher.start(row)">人工匹配和调整</el-button>
-              <small>（暂停使用）</small>
             </template>
             <template v-else>
               <el-button link type="primary" @click="matcher.start(row)">{{boss?'代为匹配':'人工匹配'}}</el-button>
-              <small>（暂停使用）</small>
             </template>
             <IncomingLegacyProject v-if="(!row.thread_ref||row.final||boss)&&row.status==='客户无项目'" :key="[row.receipt,row.image,row.line,row.manager_id,row.fingerprint].join('/')" :row="row" @saved="saved" @refresh="load"/>
             </template>

@@ -72,6 +72,10 @@ class OrderTotalAdjustment(BaseModel):
     incl_discount: int | None = Field(default=None, ge=1, le=99)
 
 
+class TableRateDraft(rates.RateInput):
+    amount: Decimal | None = Field(default=None,ge=0,max_digits=14,decimal_places=4)
+
+
 class PriceWrite(BaseModel):
     model_config = ConfigDict(extra='forbid')
     record_initial_finance: bool = False
@@ -105,7 +109,7 @@ class PriceWrite(BaseModel):
     customer_explanation:str|None=Field(default=None,max_length=5000)
     billing_month: str | None = Field(default=None, pattern=r'^\d{4}-(0[1-9]|1[0-2])$')
     additional_fees: ServiceFees | None = None
-    prices: list[rates.RateInput] | None = Field(default=None,min_length=1,max_length=100)
+    prices: list[TableRateDraft | rates.RateInput] | None = Field(default=None,min_length=1,max_length=100)
     update_library: bool = False
     sync_confirmed: bool = False
     library_version: str | None = None
@@ -848,7 +852,7 @@ def tree(project, billing_month=None, *, summary_only=False, include_billing_tax
         use_defaults = references and allow_inheritance
         if not node['prices'] and use_defaults:
             node['prices']=[
-                {**row,'id':None,'reference_id':row['id'],'reference_revision':row['revision'],
+                {**row,'id':None,'reference_id':row['id'],'reference_revision':row['revision'],'auto_reference':True,
                  'tax_prices':reference_tax(row) or {'unit_price_excl_tax':row['amount']}}
                 for row in rate_matching.references_for_new_prices(references,node['language_pair'],node['word_count_matrix'],node.get('project_subtypes'))
             ]
@@ -858,7 +862,7 @@ def tree(project, billing_month=None, *, summary_only=False, include_billing_tax
                     continue
                 reference=rate_matching.automatic_reference(references,price,node['word_count_matrix'])
                 if reference:
-                    price.update(amount=reference['amount'], reference_id=reference['id'], reference_revision=reference['revision'],
+                    price.update(amount=reference['amount'], reference_id=reference['id'], reference_revision=reference['revision'],auto_reference=True,
                                  tax_prices={**(reference_tax(reference) or {'unit_price_excl_tax':reference['amount']}),
                                              **{key:value for key,value in price['tax_prices'].items() if key.startswith('total_')}})
         amounts={};missing=False
@@ -1177,13 +1181,22 @@ def missing_child_order_fields(root, order_directions):
     return missing
 
 
-def read(db, project_id, *, invoice_only=False):
+def read(db, project_id, *, invoice_only=False, saved_order_id=None):
     # 保存后也会复用当前会话：通过公共查询批量刷新订单、收费及统计，避免逐个子单查询。
     project=crud.get_translation_project(db,project_id,refresh=True)
     if not project: raise HTTPException(404,'笔译项目不存在')
     attach_monthly_payment_peers(db,[project])
     attach_customer_price_defaults(db,[project])
     result=tree(project,include_version=not invoice_only)
+    if saved_order_id is not None:
+        # 复用已刷新的订单树，避免项目编辑窗口保存后再次拉取整份项目。
+        from schemas import TranslationSubOrderChargeItemResponse
+        owner = next((order for order in [project, *project.sub_orders] if order.id == saved_order_id), None)
+        if owner is not None:
+            result['saved_charge_items'] = [
+                TranslationSubOrderChargeItemResponse.model_validate(row).model_dump(mode='json')
+                for row in owner.customer_charge_items
+            ]
     if invoice_only:
         # 发票展示不使用价格编辑版本、经理名册、客户参考价库或付款明细。
         # 发票自身的并发版本仍由 translation_project_invoices 根据实时状态生成。
@@ -1457,7 +1470,7 @@ def record_order_rates(db,user,project,owner,order_no,previous,current,*,initial
     after=snapshot(current)
     if finance_signature('translation',before)==finance_signature('translation',after):
         return
-    library=rates.library(db,client_id)['items']
+    library=rates.library(db,client_id,project.sub_client_id)['items'] if after else []
     matches_customer=bool(after) and all(
         (reference:=rate_matching.automatic_reference(library,item,owner.word_count_matrix)) is not None
         and number(reference['amount'])==item['amount'] and tax_signature(reference)==tax_signature(item)
@@ -1465,6 +1478,58 @@ def record_order_rates(db,user,project,owner,order_no,previous,current,*,initial
     )
     rates.record_order_finance(db,user,client_id,owner.id,order_no,'order_rates',before,after,
                               matches_customer=matches_customer,initial=initial)
+
+
+def sync_edited_prices(db,user,project,owner,previous,current):
+    """仅回写本次编辑的参考价，不向其他项目扩散。"""
+    from customer_finance_sync import number,tax_signature,translation_basis_matches
+    import translation_certificate_rates as certificates
+    client_id=statement_client_id(project)
+    def value(row):
+        return number(row.get('amount')),tax_signature(row)
+    before={rates.rate_key(r):r for r in previous if r.get('amount') is not None}
+    after={rates.rate_key(r):r for r in current if r.get('amount') is not None}
+    changes=[r for k,r in after.items() if k not in before or value(before[k])!=value(r)]
+    kept={str(r['id']) for r in after.values()}
+    removed=[r for k,r in before.items() if k not in after and str(r['id']) not in kept]
+    if not changes and not removed:return
+    warnings=[]
+    if client_id:
+        library=rates.library(db,client_id,project.sub_client_id)
+        updates=[]
+        clear_ids=set()
+        for row in [*removed,*changes]:
+            if certificates.scoped(row) and _pricing_client_name(project)==certificates.CLIENT:
+                continue
+            matches=[r for r in library['items'] if translation_basis_matches(r,row,owner.word_count_matrix)
+                     or (r['metric']!='customer_auto' and rates.rate_key(r)==rates.rate_key(row))]
+            linked=row.get('reference_id') or before.get(rates.rate_key(row),{}).get('reference_id')
+            ref=next((r for r in matches if r['id']==str(linked)),None)
+            if not ref and len(matches)>1:
+                warnings.append(row['language_pair']+'有多条匹配参考价，未改动客户管理，请人工选择')
+                continue
+            ref=ref or next(iter(matches),None)
+            if row in removed:
+                if ref and not any(translation_basis_matches(ref,existing,owner.word_count_matrix)
+                                   for existing in after.values()):
+                    clear_ids.add(ref['id'])
+                continue
+            if ref and value(ref)==value(row):continue
+            metric=row['metric']
+            if metric=='customer_auto':
+                _,dimension,unit,_=quantity_basis.resolve(owner.word_count_matrix,metric)
+                if not unit:
+                    warnings.append(row['language_pair']+'未确定计量单位，未回写客户参考价')
+                    continue
+                metric=('company_' if dimension=='company' else 'customer_auto:')+unit
+            updates.append(rates.RateInput(**{**row,'id':None,'reference_id':None,'reference_revision':None,
+                                              'metric':ref['metric'] if ref else metric}))
+        if updates or clear_ids:
+            rates.write_library(db,user,client_id,updates,library['version'],origin='automatic_project',merge=True,
+                                sub_client_id=project.sub_client_id,project_id=project.id,order_id=owner.id,
+                                order_no=project.order_no if owner is project else owner.sub_order_no,clear_ids=clear_ids)
+    return {'order_id':str(owner.id),'price_ids':[str(r['id']) for r in changes],
+            'cleared':bool(removed),'warnings':warnings}
 
 
 def save_prices(db,user,project,owners,parents,key,payload):
@@ -1478,6 +1543,20 @@ def save_prices(db,user,project,owners,parents,key,payload):
     client_id = statement_client_id(project)
     client = db.get(Client, client_id) if client_id else None
     certificate_client = client is not None and (client.client_short_name or '').strip() == certificates.CLIENT
+    previous=rates.order_rates(db,target,target.language_pair or project.language_pair)
+    cleared_ids={id(data) for data in values if data['amount'] is None and (data.get('id') or data.get('reference_id'))}
+    for data in values:
+        if id(data) in cleared_ids:
+            if not data.get('id') and data.get('reference_id') and client_id:
+                from customer_finance_sync import translation_basis_matches
+                original=rates.scoped_rates(db,client_id,project.sub_client_id).filter(
+                    rates.CustomerTranslationRate.id==data['reference_id'],rates.CustomerTranslationRate.active.is_(True)).first()
+                if original:
+                    ref=rates.serialize(original)
+                    if original.revision!=data.get('reference_revision') or not translation_basis_matches(ref,data,target.word_count_matrix):
+                        raise HTTPException(409,'参考价已变化，请刷新后再清空')
+                    previous.append(dict(ref,reference_id=ref['id']))
+            data.update(reference_id=None,reference_revision=None)
     if certificate_client and any(data['amount'] is None for data in values):
         prepare_certificate_prices(db, [project])
         catalog, categories = getattr(project, '_certificate_price_context', (None, {}))
@@ -1488,7 +1567,7 @@ def save_prices(db,user,project,owners,parents,key,payload):
                       language_pair=target.language_pair or project.language_pair,
                       word_count_matrix=target.word_count_matrix)
         for data in values:
-            if fill_certificate_price(catalog, source, data):
+            if id(data) not in cleared_ids and fill_certificate_price(catalog, source, data):
                 data['unit_size'] = Decimal(data['unit_size'])
                 if data['amount'] is not None:
                     data['amount'] = Decimal(data['amount'])
@@ -1501,13 +1580,14 @@ def save_prices(db,user,project,owners,parents,key,payload):
     if len(set(submitted_ids))!=len(submitted_ids):raise HTTPException(422,'同一收费项不能重复提交，请删除重复单价')
     if any(item.id and item.id not in own_ids for item in payload.prices):raise HTTPException(422,'单价不属于当前订单，请重新打开后编辑')
     active_rate = rates.CustomerTranslationRate.active.is_(True)
-    parent_refs = rates.scoped_rates(db, client_id).filter(active_rate).all() if client_id else []
-    child_refs = rates.scoped_rates(db, client_id, project.sub_client_id).filter(active_rate).all() if client_id and project.sub_client_id else []
+    need_refs=payload.update_library or any(data.get('reference_id') or (data['amount'] is None and not data.get('id')) for data in values)
+    parent_refs = rates.scoped_rates(db, client_id).filter(active_rate).all() if need_refs and client_id else []
+    child_refs = rates.scoped_rates(db, client_id, project.sub_client_id).filter(active_rate).all() if need_refs and client_id and project.sub_client_id else []
     references = {row.id: row for row in [*parent_refs, *child_refs]}
     if references and any(data['amount'] is None for data in values):
         quotes = rates.project_rate_defaults(list(map(rates.serialize, parent_refs)), list(map(rates.serialize, child_refs)))
         for data in values:
-            if data['amount'] is not None or data.get('reference_id') or data.get('certificate_auto'):
+            if id(data) in cleared_ids or data['amount'] is not None or data.get('reference_id') or data.get('certificate_auto'):
                 continue
             reference=rate_matching.automatic_reference(quotes,data,target.word_count_matrix)
             if reference:
@@ -1524,28 +1604,28 @@ def save_prices(db,user,project,owners,parents,key,payload):
             ref=references.get(ref_id)
             if not ref or ref.revision!=data.get('reference_revision') or not rate_matching.matches(rates.serialize(ref),data,right_matrix=target.word_count_matrix,left_reference=True):raise HTTPException(409,'所采用的客户参考价已变化或不匹配，请重新选择')
     if payload.update_library:
+        if any(data['amount'] is None for data in values):raise HTTPException(422,'请填写同步到客户管理的单价')
         if certificate_client and any(map(certificates.scoped, values)):
             raise HTTPException(422, '证件单价请在客户管理的证件翻译单价中维护')
         if not user_has_permission(db,user.id,'clients:write'):raise HTTPException(403,'同步客户参考价需要客户管理编辑权限')
         if not payload.sync_confirmed:raise HTTPException(422,'请点击并确认同步客户参考价')
         if not client_id:raise HTTPException(422,'请先为项目选择客户')
-        from translation_rate_matching import matches,unit
+        from translation_rate_matching import unit
         library_items=[]
         for data in values:
             metric=unit(data['metric'],target.word_count_matrix)
             if not metric:raise HTTPException(422,'同步客户报价前，请先明确项目计量单位')
-            candidates=[ref for ref in (child_refs if project.sub_client_id else parent_refs) if matches(rates.serialize(ref),data,right_matrix=target.word_count_matrix,left_reference=True)]
+            from customer_finance_sync import translation_basis_matches
+            candidates=[ref for ref in (child_refs if project.sub_client_id else parent_refs) if translation_basis_matches(rates.serialize(ref),data,target.word_count_matrix)]
             if len(candidates)>1:raise HTTPException(422,'客户报价存在多条完整匹配项，请先编辑客户报价消除重复')
-            library_items.append(rates.RateInput(**{**data,'id':None,'reference_id':None,'reference_revision':None,'metric':candidates[0].metric if candidates else 'customer_auto:'+metric}))
+            dimension=quantity_basis.resolve(target.word_count_matrix,data['metric'])[1]
+            library_items.append(rates.RateInput(**{**data,'id':None,'reference_id':None,'reference_revision':None,'metric':candidates[0].metric if candidates else ('company_' if dimension=='company' else 'customer_auto:')+metric}))
         order_no = project.order_no if target is project else target.sub_order_no
         rates.write_library(db,user,client_id,library_items,payload.library_version,origin='project',merge=True,
                             sub_client_id=project.sub_client_id,project_id=project.id,order_id=target.id,order_no=order_no)
         by_key={rates.rate_key(rates.serialize(row)):row for row in rates.scoped_rates(db,client_id,project.sub_client_id).filter(active_rate)}
         for data,library_item in zip(values,library_items):data.update(reference_id=by_key[rates.rate_key(library_item.model_dump())].id,reference_revision=by_key[rates.rate_key(library_item.model_dump())].revision)
-    old={uid:rates.order_rates(db,owner,owner.language_pair or project.language_pair) for uid,owner in owners.items()}
-    def comparable(items):
-        from customer_finance_sync import tax_signature
-        return {rates.rate_key(item):((str(Decimal(str(item['amount'])).normalize()) if item['amount'] is not None else None), tax_signature(item)) for item in items}
+    # 其他订单仅在用户确认预览后由同步接口修改。
     moment=business_now().replace(tzinfo=None)
     def write(owner,items,explicit):
         for fixed in list(owner.customer_charge_items):
@@ -1566,6 +1646,7 @@ def save_prices(db,user,project,owners,parents,key,payload):
                 row=TranslationSubOrderChargeItem(id=uuid4(),translation_project_id=project.id if owner is project else None,sub_order_id=None if owner is project else owner.id,created_at=moment)
                 owner.customer_charge_items.append(row)
             kept.add(row.id)
+            data['id']=row.id
             row.item_name='翻译费';row.pricing_mode='metric';row.sequence_no=index+1
             tax=data.get('tax_prices')
             row.unit_price_excl_tax=tax.get('unit_price_excl_tax') if tax is not None else data['amount']
@@ -1600,44 +1681,17 @@ def save_prices(db,user,project,owners,parents,key,payload):
                 if meta:db.delete(meta)
                 owner.customer_charge_items.remove(row);db.delete(row)
         owner.updated_at=moment
-    write(target,values,True);changed={key:values}
-    direct_modes={key for key,mode in order_pricing_modes(db,project).items() if mode=='fixed'}
-    for uid,owner in owners.items():
-        parent=parents.get(uid)
-        if parent not in changed or parent in direct_modes or uid in direct_modes or split_role(owner)=='child':continue
-        before=comparable(old[uid]);parent_before=comparable(old[parent])
-        if before and not all(k in parent_before and parent_before[k]==value for k,value in before.items()):continue
-        choices=set(str(owner.language_pair or project.language_pair or '').split('；'))
-        if certificate_client and any(certificates.scoped(price) for price in [*changed[parent], *old[uid]]):
-            continue
-        inherited=[item for item in changed[parent] if not choices or choices=={''} or item['language_pair'] in choices]
-        if inherited:write(owner,inherited,False);changed[uid]=inherited
+    write(target,values,True)
     project.updated_at=moment
     rates.invalidate_metadata(db)
     quantity_basis.invalidate(db)
     if not payload.update_library:
-        record_order_rates(db,user,project,target,hierarchy(project)[1][key],old[key],values,
+        record_order_rates(db,user,project,target,hierarchy(project)[1][key],previous,values,
                            initial=payload.record_initial_finance)
-        # 单价保存与客户参考价属于同一事务；空价格和订单总额不进入参考价。
-        if client_id:
-            from customer_finance_sync import number, tax_signature
-            scoped = rates.library(db,client_id,project.sub_client_id)
-            scoped_by_id = {row['id']: row for row in scoped['items']}
-            updates=[]
-            for data in values:
-                if data['amount'] is None or (certificate_client and certificates.scoped(data)):
-                    continue
-                ref = scoped_by_id.get(str(data.get('reference_id')))
-                if not ref:
-                    ref = rate_matching.automatic_reference(scoped['items'],data,target.word_count_matrix)
-                if ref and number(ref['amount'])==number(data['amount']) and tax_signature(ref)==tax_signature(data):
-                    continue
-                metric=ref['metric'] if ref else data['metric']
-                updates.append(rates.RateInput(**{**data,'id':None,'reference_id':None,'reference_revision':None,'metric':metric}))
-            if updates:
-                rates.write_library(db,user,client_id,updates,scoped['version'],origin='automatic_project',merge=True,
-                                    sub_client_id=project.sub_client_id,project_id=project.id,order_id=target.id,
-                                    order_no=hierarchy(project)[1][key])
+        if cleared_ids:
+            from translation_document_requirements import set_price_default_disabled
+            set_price_default_disabled(db,project,key,True,user.id)
+        return sync_edited_prices(db,user,project,target,previous,values)
 
 
 
@@ -1679,9 +1733,9 @@ def _write_finance(db, user, project_id, payload, *, allow_incomplete=False):
         from translation_document_requirements import attach
         attach(db,[previous])
     entering_special=previous is not None and payment_method(previous)!='special'
-    _apply_finance(db,user,project_id,payload,allow_incomplete=allow_incomplete)
+    change=_apply_finance(db,user,project_id,payload,allow_incomplete=allow_incomplete)
     if not entering_special:
-        return
+        return change
     db.flush()
     rates.invalidate_metadata(db)
     project=crud.get_translation_project(db,project_id,refresh=True)
@@ -1702,6 +1756,7 @@ def _write_finance(db, user, project_id, payload, *, allow_incomplete=False):
             raise HTTPException(422,f"{item['order_no']} 请先填写或算出至少一个不含税或含税总价，再改为特殊结算")
 
     validate_price(node)
+    return change
 
 
 def _apply_finance(db, user, project_id, payload, *, allow_incomplete=False):
@@ -1853,8 +1908,9 @@ def _apply_finance(db, user, project_id, payload, *, allow_incomplete=False):
         if payload.update_library or payload.prices or payload.adjusted_total is not None or payload.adjusted_total_incl_tax is not None:
             raise HTTPException(422,'清空价格时不能同时提交单价或金额')
         owner=by_id[key]
-        record_order_rates(db,user,project,owner,numbers[key],
-                           rates.order_rates(db,owner,owner.language_pair or project.language_pair),[])
+        previous=rates.order_rates(db,owner,owner.language_pair or project.language_pair)
+        record_order_rates(db,user,project,owner,numbers[key],previous,[])
+        change=sync_edited_prices(db,user,project,owner,previous,[])
         from translation_document_requirements import set_price_default_disabled
         set_price_default_disabled(db,project,key,True,user.id)
         for charge in list(owner.customer_charge_items):owner.customer_charge_items.remove(charge);db.delete(charge)
@@ -1862,7 +1918,7 @@ def _apply_finance(db, user, project_id, payload, *, allow_incomplete=False):
         db.flush();rates.invalidate_metadata(db);quantity_basis.invalidate(db)
         finish_payment()
         audit.append(db,user,project,before)
-        return
+        return change
     if payload.pricing_mode=='fixed':
         if payload.update_library:raise HTTPException(422,'固定收费不能同步为客户参考单价')
         adjustment=getattr(project,'order_total_adjustments',{}).get(key,{})
@@ -1882,11 +1938,11 @@ def _apply_finance(db, user, project_id, payload, *, allow_incomplete=False):
     if payload.prices is not None:
         from translation_document_requirements import set_price_default_disabled
         set_price_default_disabled(db,project,key,False,user.id)
-        save_prices(db,user,project,by_id,parents,key,payload)
+        change=save_prices(db,user,project,by_id,parents,key,payload)
         db.flush();
         finish_payment()
         audit.append(db,user,project,before)
-        return
+        return change
     if payload.amount is None:raise HTTPException(422,'请填写单价')
     old={uid:signature(primary(owner)) for uid,owner in by_id.items()}
     moment=business_now().replace(tzinfo=None)
@@ -1917,7 +1973,7 @@ def _apply_finance(db, user, project_id, payload, *, allow_incomplete=False):
 
 def save(db, user, project_id, payload, *, allow_incomplete=False):
     try:
-        _write_finance(db,user,project_id,payload,allow_incomplete=allow_incomplete)
+        change=_write_finance(db,user,project_id,payload,allow_incomplete=allow_incomplete)
         if payload.document_consistency_review is not None:
             save_document_consistency_review(db, user, project_id, payload.document_consistency_review)
         db.commit()
@@ -1925,7 +1981,9 @@ def save(db, user, project_id, payload, *, allow_incomplete=False):
         db.rollback()
         _clear_finance_session_cache(db)
         raise
-    return _read_saved_finance(db, project_id)
+    result = _read_saved_finance(db, project_id)
+    if change:result['price_change']=change
+    return result
 
 
 def inherit_new_order(db, child):
@@ -2208,6 +2266,22 @@ def page(excluded_customers:str='',manager_basis:str=Query('customer',pattern='^
         return [] if load_stage=='details' else subtotal_nodes(nodes)
 
     def finish(result):
+        # 复用本页已批量加载的参考价，同一客户范围只传一次。
+        scopes={str(item.get('sub_client_id') or item.get('client_id')) for item in result.get('items',[])}
+        catalogs_by_scope={}
+        for project in projects:
+            if not hasattr(project,'customer_price_defaults'):
+                continue
+            scope=str(project.sub_client_id or statement_client_id(project))
+            if scope not in scopes or scope in catalogs_by_scope:
+                continue
+            child_ids=getattr(project,'sub_client_reference_ids',())
+            catalogs_by_scope[scope]=[dict(
+                {key:rate.get(key) for key in ('id','project_subtype','language_pair','metric','currency','unit_size','amount','tax_prices')},
+                reference_scope='sub_client' if rate['id'] in child_ids else 'client'
+            ) for rate in project.customer_price_defaults]
+        if catalogs_by_scope:
+            result['price_references_by_scope']=catalogs_by_scope
         # 每个客户仅发送一份价目，供主表修改条件和人工选择流水版本。
         catalogs = {str(statement_client_id(p)): p._certificate_price_context[0] for p in projects
                     if hasattr(p, '_certificate_price_context')}
@@ -2925,13 +2999,16 @@ def update(project_id:UUID,payload:PriceWrite,db:Session=Depends(get_db),user=De
             save_document_consistency_review(db, user, project_id, payload.document_consistency_review)
         db.commit()
     _run_with_lock_retry(db, commit_once)
-    result = _read_saved_finance(db, project_id)
-    if mode_notice:result['settlement_mode_notice']=mode_notice
-    return finance_order_response(db, result)
-
-
-class TableRateDraft(rates.RateInput):
-    amount: Decimal | None = Field(default=None,ge=0,max_digits=14,decimal_places=4)
+    try:
+        _clear_finance_session_cache(db)
+        result=read(db,project_id,saved_order_id=payload.order_id)
+        if mode_notice:result['settlement_mode_notice']=mode_notice
+        return finance_order_response(db, result)
+    except Exception as exc:
+        import logging
+        logging.getLogger(__name__).exception('价格已提交，回读失败 project_id=%s', project_id)
+        raise HTTPException(500, detail={'code':'finance_saved_refresh_failed',
+            'message':'价格与付款已保存，最新数据读取失败，请重新打开核实，勿重复提交。'}) from exc
 
 
 class TablePriceWrite(PriceWrite):
@@ -2990,6 +3067,15 @@ def save_table_cell(db,user,project_id,payload):
         raise HTTPException(422,'子订单汇总模式下，请在子订单编辑收费')
     if any(key in changes and changes[key] is None for key in ('pricing_mode','currency','prices')):
         raise HTTPException(422,'计价模式、货币和单价明细不能为 null')
+    # 单独清空已存单价时直接沿用当前收费项的非单价字段，无需再构造整棵财务展示树。
+    if set(changes)=={'prices'} and payload.prices and all(p.id and p.amount is None for p in payload.prices):
+        target=next((o for o in hierarchy(guard)[0] if o.id==payload.order_id),None) if guard else None
+        charge=primary(target) if target else None
+        if charge and charge.pricing_mode=='metric':
+            return save(db,user,project_id,TablePriceWrite(version=payload.version,order_id=payload.order_id,
+                        prices=payload.prices,currency=charge.currency or 'CNY',billing_month=charge.billing_month,
+                        adjusted_total=charge.total_excl_tax,adjusted_total_incl_tax=charge.total_incl_tax,
+                        explanation=charge.remarks or '',**review),allow_incomplete=True)
     if changes.get('prices') or 'pricing_mode' in changes:
         if editing_prices:
             # 单价明细由请求提供，只需补齐本单计价字段。保存时仍校验版本并计算同月税价。
@@ -3066,8 +3152,11 @@ def save_table_cell(db,user,project_id,payload):
     if 'prices' in changes:
         changes.pop('prices')
         if row and row.pricing_mode=='fixed':raise HTTPException(422,'固定收费不涉及单价')
-        record_order_rates(db,user,project,owner,hierarchy(project)[1][str(owner.id)],
-                           rates.order_rates(db,owner,owner.language_pair or project.language_pair),[])
+        previous=rates.order_rates(db,owner,owner.language_pair or project.language_pair)
+        record_order_rates(db,user,project,owner,hierarchy(project)[1][str(owner.id)],previous,[])
+        change=sync_edited_prices(db,user,project,owner,previous,[])
+        from translation_document_requirements import set_price_default_disabled
+        set_price_default_disabled(db,project,str(owner.id),True,user.id)
         retained={key:getattr(row,key) if row is not None else None for key in ('currency','billing_month','remarks','total_excl_tax','total_incl_tax','amount_override')}
         charges = list(owner.customer_charge_items)
         ids = [charge.id for charge in charges]
@@ -3111,7 +3200,9 @@ def save_table_cell(db,user,project_id,payload):
         if key=='adjusted_total':row.amount_override=value
     row.updated_at=owner.updated_at=project.updated_at=moment
     db.flush();confirmations.recheck_after_fee_change(db,project.id,user.id);finish_settlement_tax(db,user,affected_tax_peers);audit.append(db,user,project,before);db.commit()
-    return _read_saved_finance(db, project_id)
+    result = _read_saved_finance(db, project_id)
+    if 'prices' in payload.model_fields_set and change:result['price_change']=change
+    return result
 
 
 @router.patch('/project/{project_id}/table',dependencies=[Depends(require_permission('projects:write'))])

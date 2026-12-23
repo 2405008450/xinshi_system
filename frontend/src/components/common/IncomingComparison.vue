@@ -51,7 +51,7 @@
     <div v-if="!groups[active].length" class="empty">{{applied?'没有符合搜索条件的记录':data.restricted?'当前权限范围内没有相应明细':'没有符合条件的记录'}}</div>
     <article v-for="(item,index) in entries" :key="[active,item.key,item.payment_id,offset+index].join('-')">
       <div class="unit-title">
-        <b>{{offset+index+1}}. {{item.clientName}} · {{item.heading}}</b>
+        <b>{{offset+index+1}}. {{item.clientName}}<span class="primary-names">（主负责人：{{item.primary_names?.join('、') || '未确定'}}）</span> · {{item.heading}}</b>
         <button v-if="item.grouped" class="group-number" type="button" :aria-expanded="expanded.has(item)"
           @click="toggle(item)">{{item.groupTitle}}</button>
         <template v-for="number in item.inline" :key="number">
@@ -89,13 +89,11 @@
         <div v-for="p in item.registrations" :key="p.payment_id">
           <span :class="p.method_same?'ok':'warn'">{{p.method_hint}}</span> · {{p.stage_label}} · {{p.distance!=null?'A · ':''}}{{p.date_hint}}
           <el-button v-if="onCandidate" link @click.stop="onCandidate(p)">匹配此登记</el-button>
-          <small v-if="onCandidate">（暂停使用）</small>
         </div>
         <div v-for="hint in item.plan_hints" :key="hint">{{hint}}</div>
       </template>
-      <div v-if="onCandidate&&!item.registration_only" class="match-action">
+      <div v-if="onCandidate" class="match-action">
         <el-button type="primary" size="small" @click.stop="onCandidate(item)">匹配</el-button>
-        <small>（暂停使用）</small>
       </div>
     </article>
     <el-pagination v-if="total" v-model:current-page="page" v-model:page-size="pageSize"

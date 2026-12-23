@@ -31,7 +31,7 @@ export function customerFinanceSort({ prop, order }) {
   return field + (order === 'ascending' ? '_asc' : '_desc')
 }
 export const getFinanceManagerOptions=(config={},departmentScope='both')=>getCachedOptions('finance-manager-options:'+departmentScope,()=>api.get('/translation-customer-finance/manager-options',{...config,params:{...config.params,department_scope:departmentScope},signal:undefined,timeout:15000}).then(camel),{signal:config.signal})
-export const getCustomerFinanceProject=(id,config)=>api.get(`/translation-customer-finance/project/${id}`,config).then(camel)
+export const getCustomerFinanceProject=(id,config)=>api.get(`/translation-customer-finance/project/${id}`,{timeout:60000,...config}).then(camel)
 export const getSubClientPeriodProjects=(id,signal)=>api.get(`/translation-customer-finance/project/${id}/sub-client-period-projects`,{signal}).then(camel)
 export const getProjectInvoiceScope=(id,config)=>api.get(`/translation-customer-finance/project/${id}/invoice-scope`,config).then(camel)
 export const getSubClientFinancePreferences=(id,config)=>api.get(`/translation-customer-finance/sub-clients/${id}/preferences`,config)
@@ -48,7 +48,7 @@ export const setProjectStatementRequired=(id,data)=>api.put(`/translation-custom
 export const getStatementRequirementContext=params=>api.get('/translation-customer-finance/statement-requirement-context',{params}).then(camel)
 export const getStatementCustomers=(params,config={})=>api.get('/translation-customer-finance/statement-customers',{...config,params}).then(camel)
 const writeFinance=createFinanceWriteGuard(
-  (method,id,data,config)=>api[method](`/translation-customer-finance/project/${id}${method==='patch'?'/table':''}`,data,config).then(camel),
+  (method,id,data,config)=>api[method](`/translation-customer-finance/project/${id}${method==='patch'?'/table':''}`,data,method==='put'?{...config,timeout:60000}:config).then(camel),
   getCustomerFinanceProject,
   ()=>localStorage.getItem('user_id'),
 )

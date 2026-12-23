@@ -186,10 +186,15 @@ def root_message(db,room,item):
 
 
 def invite_transferee(db,receipt,ref,user,person):
-    item=next((v for v in (receipt.results.get(KEY) or {}).values() if v['client_id']==ref),None)
-    if not item:
+    links = dict(receipt.results.get(KEY) or {})
+    key = next((k for k,v in links.items() if v['client_id']==ref),None)
+    if not key:
         return
+    item=links[key]
     room=finance_room(db,user,UUID(item['room']))
+    if str(person.id) not in thread_participants(item):
+        links[key]=dict(item,invited=[*item.get('invited',[]),str(person.id)])
+        receipt.results={**receipt.results,KEY:links}
     if db.query(DiscussionMember).filter_by(room_id=room,user_id=person.id).first():
         return
     if not discussion_mentions.eligible_users(db,chat.require_room(db,user,room),{person.id}):
@@ -263,9 +268,11 @@ def _create_thread(db,user,room,receipt,row,data,*,automatic=False):
                 currency=row.get('currency') or 'CNY',uncertain=not row.get('fingerprint'),status=kind(row))
     item['candidate_names']=candidate_names(db,receipt,row)
     if root:
-        item=links[key]
-    else:
-        links[key] = item
+        item=dict(links[key])
+    # 行政成员参与沟通，不作为客户负责人，也不额外发送核对通知。
+    item['invited']=sorted((set(item.get('invited',[])) | {p['id'] for p in admins} |
+                            set(owners)) - set(item['owners']) - {item['sender']})
+    links[key] = item
     if automatic:
         # 已通过同图分组铃铛通知。自动 @ 不登记为人工指定的参与者。
         entries=list(receipt.results[payments.KEY])
@@ -370,23 +377,31 @@ def threads(room:UUID,db=Depends(get_db),user=Depends(actor)):
     messages = [*roots.values(),*rows]
     mentioned = {mid for mid, in db.query(DiscussionMention.message_id).filter(
         DiscussionMention.user_id==user.id,DiscussionMention.message_id.in_([m.id for m in messages]))}
+    from discussion_message_actions import load as load_actions
+    actions = load_actions(db, [m.id for m in messages], user.id)
     for m in messages:
+        action = actions.get(m.id, {})
         result[m.reply_to_id or m.id]['messages'].append(dict(id=str(m.id),author=m.sender_name,
+            author_id=str(m.sender_id),is_acknowledged=action.get('is_acknowledged',False),
+            acknowledgements=[dict(userId=str(a['user_id']), userName=a['user_name'],
+                                   acknowledgedAt=a['acknowledged_at'].isoformat()) for a in action.get('acknowledgements',[])],
             at=api_time(m.created_at).isoformat(),text=m.content,mentioned=m.id in mentioned))
     # 单次读取全部未读提醒，群内 @ 和铃铛可能同时指向同一笔流水。
     unread = {str(uid) for uid, in db.query(AppNotification.related_entity_id).filter(
         AppNotification.recipient_user_id==user.id,AppNotification.notification_type=='incoming_thread',
-        AppNotification.is_read.is_(False),AppNotification.related_entity_id.in_(links.keys()))}
+        AppNotification.is_read.is_not(True),AppNotification.related_entity_id.in_(links.keys()))}
     unread_mentions = {mid for mid, in db.query(DiscussionMention.message_id).join(
         AppNotification,AppNotification.id==DiscussionMention.notification_id).filter(
         DiscussionMention.user_id==user.id,DiscussionMention.message_id.in_(mentioned),
-        AppNotification.is_read.is_(False))} if mentioned else set()
+        AppNotification.is_read.is_not(True))} if mentioned else set()
     for item in result.values():
+        item['participants'] = sorted(thread_participants(item) | {m['author_id'] for m in item['messages']})
         for m in item['messages']:
             m['unread_mention'] = int(m['id']) in unread_mentions
         item['unread'] = item['client_id'] in unread or any(m['unread_mention'] for m in item['messages'])
         for reply in item.pop('replies',[]):
             data = dict(reply)
+            data['is_acknowledged'] = any(a['userId']==str(user.id) for a in data.get('acknowledgements',[]))
             data['notice_id'] = data.pop('notice_ids',{}).get(str(user.id))
             data['mentioned'] = str(user.id) in data.pop('recipients',[])
             item['messages'].append(data)
@@ -419,12 +434,69 @@ def locate(ref:UUID,db=Depends(get_db),user=Depends(actor),uid:UUID|None=None):
     return dict(room=str(room),message=str(root.id))
 
 
+def thread_participants(item):
+    ids = {item['sender'], *item['owners'], *item.get('invited',[])}
+    for reply in item.get('replies',[]):
+        ids.update(reply.get('recipients',[]))
+        if reply.get('author_id'):
+            ids.add(reply['author_id'])
+    return ids
+
+
 class Reply(BaseModel):
     receipt: UUID
     client_id: UUID
     text: str = Field(min_length=1,max_length=2000)
     owners: list[UUID] = Field(default_factory=list,max_length=20)
     invite: bool = False
+    reply_to: str | None = Field(default=None,max_length=36)
+    inline_mentions: bool = False
+    auto_quote: bool = False
+    mention_all: bool = False
+    mention_managers: bool = False
+    mention_departments: list[str] = Field(default_factory=list,max_length=100)
+
+
+class ThreadAcknowledgement(BaseModel):
+    receipt: UUID
+    enabled: bool
+
+
+@router.put('/{room}/{ref}/replies/{message_id}/acknowledgement')
+def acknowledge_reply(room:UUID,ref:UUID,message_id:UUID,data:ThreadAcknowledgement,db=Depends(get_db),user=Depends(actor)):
+    finance_room(db,user,room)
+    receipt=locked_receipt(db,data.receipt)
+    links = dict(receipt.results.get(KEY) or {})
+    key=next((k for k,v in links.items() if v['client_id']==str(ref) and v['room']==str(room)),None)
+    if not key or not root_message(db,room,links[key]):
+        raise HTTPException(404,'子会话不存在或已撤回')
+    item = links[key]
+    replies = list(item.get('replies',[]))
+    index = next((i for i,m in enumerate(replies) if m['id']==str(message_id)),None)
+    if index is None:
+        raise HTTPException(404,'回复不存在')
+    message = replies[index]
+    if message.get('author_id')==str(user.id):
+        raise HTTPException(400,'不能确认收到自己的消息')
+    actions = {a['userId']:a for a in message.get('acknowledgements',[])}
+    if data.enabled:
+        actions.setdefault(str(user.id),dict(userId=str(user.id),userName=user.full_name or user.username,
+                                             acknowledgedAt=now().isoformat()))
+        notice = message.get('notice_ids',{}).get(str(user.id))
+        if notice:
+            from chat_message_notifications import mark_notifications_read
+            mark_notifications_read(db.query(AppNotification).filter_by(id=UUID(notice),
+                recipient_user_id=user.id,notification_type='incoming_thread',related_entity_id=ref
+            ).filter(AppNotification.is_read.is_not(True)))
+    else:
+        actions.pop(str(user.id),None)
+    replies[index] = dict(message,acknowledgements=list(actions.values()))
+    links[key] = dict(item,replies=replies)
+    receipt.results={**receipt.results,KEY:links}
+    members={uid for uid, in db.query(DiscussionMember.user_id).filter_by(room_id=room)}
+    db.commit()
+    chat.publish(db,{'id':str(room)},members,kind='incoming_thread',message_id=None)
+    return dict(saved=True)
 
 
 @router.get('/{room}/invite-options')
@@ -441,13 +513,26 @@ def reply(room:UUID,ref:UUID,data:Reply,db=Depends(get_db),user=Depends(actor)):
     receipt=locked_receipt(db,data.receipt)
     links = dict(receipt.results.get(KEY) or {})
     key=next((k for k,v in links.items() if v['client_id']==str(ref) and v['room']==str(room)),None)
-    if not key or not root_message(db,room,links[key]):
+    root = root_message(db,room,links[key]) if key else None
+    if not root:
         raise HTTPException(404,'子会话不存在或已撤回')
     item=dict(links[key])
     if not data.text.strip():
         raise HTTPException(422,'请填写回复')
     if any(m['id']==str(data.client_id) for m in item.get('replies',[])):
         return dict(saved=True)
+    quoted_author = None
+    if data.reply_to:
+        quoted = next((m for m in item.get('replies',[]) if m['id']==data.reply_to),None)
+        if quoted:
+            quoted_author = UUID(quoted['author_id'])
+        elif data.reply_to == str(root.id):
+            quoted_author = root.sender_id
+        elif data.reply_to.isascii() and data.reply_to.isdigit() and int(data.reply_to)<2**63:
+            quoted_author = db.query(DiscussionMessage.sender_id).filter_by(
+                room_id=room,reply_to_id=root.id,id=int(data.reply_to),recalled_at=None).scalar()
+        if not quoted_author:
+            raise HTTPException(409,'引用消息已撤回或不属于当前子会话')
     members={uid for uid, in db.query(DiscussionMember.user_id).filter_by(room_id=room)}
     recipients=set(data.owners)-{user.id}
     if data.invite:
@@ -462,19 +547,37 @@ def reply(room:UUID,ref:UUID,data:Reply,db=Depends(get_db),user=Depends(actor)):
         item['invited']=sorted(set(item.get('invited',[]))|set(map(str,recipients)))
     if not recipients.issubset(members):
         raise HTTPException(409,'接收人已不在群内，请刷新')
-    names = [u.full_name or u.username for u in db.query(AppUser).filter(AppUser.id.in_(recipients),AppUser.is_active.is_(True))]
+    explicit = recipients.copy()
+    # 引用时系统补上的 @ 只提醒原作者，不追加财务核对责任。
+    if data.auto_quote:
+        explicit.discard(quoted_author)
+    if not data.invite and (data.mention_all or data.mention_managers or data.mention_departments):
+        from chat_mention_recipients import department_recipients, manager_role_user_ids
+        participants = {UUID(uid) for uid in thread_participants(item)}
+        participants.update(uid for uid, in db.query(DiscussionMessage.sender_id).filter_by(
+            room_id=room,reply_to_id=root.id,recalled_at=None))
+        scope = (members & participants) - {user.id}
+        scope = {uid for uid, in db.query(AppUser.id).filter(AppUser.id.in_(scope),
+                 AppUser.is_active.is_(True),AppUser.is_deleted.is_not(True))}
+        if data.mention_all:
+            recipients.update(scope)
+        if data.mention_managers:
+            recipients.update(scope & manager_role_user_ids(db))
+        recipients.update(department_recipients(db,scope,user,data.mention_departments))
+    names = [u.full_name or u.username for u in db.query(AppUser).filter(AppUser.id.in_(recipients),AppUser.is_active.is_(True),AppUser.is_deleted.is_not(True))]
     if len(names)!=len(recipients):
         raise HTTPException(409,'接收人已停用，请刷新')
     message=dict(id=str(data.client_id),author=user.full_name or user.username,author_id=str(user.id),
-                 at=now().isoformat(),text=''.join('@'+n+' ' for n in names)+data.text.strip(),
+                 at=now().isoformat(),text=('' if data.inline_mentions else ''.join('@'+n+' ' for n in names))+data.text.strip(),
+                 reply_to=data.reply_to,
                  recipients=list(map(str,recipients)))
     affected=set()
-    if recipients and not data.invite:
+    if explicit and not data.invite:
         eligible={UUID(p['id']) for p in primary_users(db,room,user)}
         row=next((dict(r,account=receipt.account) for r in receipt.results.get(payments.KEY,[])
                   if thread_key(data.receipt,r)==key),None)
         if row and pending(row):
-            affected=attach_participants(db,receipt,row,recipients & eligible,ref)
+            affected=attach_participants(db,receipt,row,explicit & eligible,ref)
     notices = notifications(db,item,list(recipients),user) if recipients else []
     message['notice_ids'] = {str(n.recipient_user_id):str(n.id) for n in notices}
     links[key]=dict(item,replies=[*item.get('replies',[]),message])

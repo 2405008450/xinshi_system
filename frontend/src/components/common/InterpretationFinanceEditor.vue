@@ -138,6 +138,7 @@ import {getProjectStatusLabel} from '@/utils/projectStatus'
 import {hasPermission} from '@/utils/permission'
 import api from '@/api'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
+import {financeSaveError} from '@/utils/financeSaveError'
 import {requestInterpretationPricingModeSwitch} from '@/utils/interpretationPricingModeSwitch'
 const props=defineProps({
   scope:{type:String,default:'project'},targetId:{type:[String,Number],default:''},canWrite:Boolean,
@@ -302,6 +303,7 @@ async function close(done){
 }
 async function save(syncToClient=false){
   if(saving.value||pricingModeSwitching.value||!props.canWrite||!await form.value?.validate().catch(()=>false))return
+  if(saving.value)return
   if(syncToClient){
     try{await ElMessageBox.confirm(
       props.deferSave?'确认在保存项目时同步单价至客户管理？':'确认同步单价至客户管理？客户参考价变更会同步至匹配项目，保留工作量及总价调整。',
@@ -319,15 +321,18 @@ async function save(syncToClient=false){
     close()
     return
   }
+  if(saving.value)return
   saving.value=true;error.value=''
+  let committed=false
   try{
     const data=await saveInterpretationFinance(props.scope,props.targetId,payload)
+    committed=true
     context.value=data;draft.value=financeDraft(data.payload);original.value=signature();historyPage.value=1
     historyOnly.value&&void loadHistory()
     emit('saved')
     notifyInvoiceParties({kind:'statement-subject',clientId:data.client_id})
     ElMessage.success('财务调整已保存并记录')
-  }catch(e){error.value=getLocalizedErrorMessage(e,'保存失败')}
+  }catch(e){error.value=committed?'财务调整已保存，请重新打开核实最新数据。':financeSaveError(e,getLocalizedErrorMessage(e,'保存失败'))}
   finally{saving.value=false}
 }
 async function refreshFinanceSubject(){

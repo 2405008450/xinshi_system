@@ -92,6 +92,7 @@ import FinanceNoteCell from '@/components/common/FinanceNoteCell.vue'
 import {notifyInvoiceParties,invoicePartiesEvent,connectInvoiceParties} from '@/api/invoiceParties'
 import {hasPermission} from '@/utils/permission'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
+import {financeSaveError} from '@/utils/financeSaveError'
 import {matchesSearch} from '@/utils/searchMatching'
 import {quotationLineCents,quotationMoney} from '@/utils/quotation'
 import {translationSettlementModeLabels as modes} from '@/utils/settlementModes'
@@ -255,11 +256,18 @@ const childPaymentState=reactive({dirty:false,busy:false})
 const editing=ref(null),editVisible=ref(false),draft=ref({}),editBody=ref(),editForm=ref(),saving=ref(false);let baseline=''
 const {fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField,clearFieldSearch}=useDialogFieldSearch(editBody)
 let editRequest
+const editBusy=ref(false)
 function cancelEditRequest(){
   editRequest?.abort()
   editRequest=null
+  editBusy.value=false
 }
 onBeforeUnmount(cancelEditRequest)
+watch(editBusy,(busy,_,cleanup)=>{
+  if(!busy)return
+  const message=ElMessage.info({message:'正在加载价格与付款，请稍候…',duration:0})
+  cleanup(()=>message.close())
+})
 watch(module,cancelEditRequest)
 watch(editVisible,visible=>{if(!visible)cancelEditRequest()},{flush:'sync'})
 async function switchDispatchOrder(id){
@@ -267,18 +275,21 @@ async function switchDispatchOrder(id){
   return open('edit',{id})
 }
 async function edit(row){
+  if(editRequest&&editRequest.orderId===row.id)return
   cancelEditRequest()
   if(!row.id)return populateEditor(row)
   // 财务表、项目编辑、对账单和查账入口都以同一份项目详情为准。
   const request=editRequest=new AbortController()
+  request.orderId=row.id
+  editBusy.value=true
   try{
-    const current=await api.get(`/business-finance/${module.value}/project/${row.id}`,{signal:request.signal})
+    const current=await api.get(`/business-finance/${module.value}/project/${row.id}`,{signal:request.signal,timeout:60000})
     if(request.signal.aborted)return
     actionRow.value=current
     populateEditor(current)
   }catch(error){
     if(!request.signal.aborted)ElMessage.error(getLocalizedErrorMessage(error,'价格与付款加载失败'))
-  }finally{if(editRequest===request)editRequest=null}
+  }finally{if(editRequest===request){editRequest=null;editBusy.value=false}}
 }
 function populateEditor(row){Object.assign(childPaymentState,{dirty:false,busy:false});editing.value=row;draft.value=JSON.parse(JSON.stringify(row.payload));Object.assign(draft.value,businessPaymentForm(row.payload.payment_registration));for(const price of draft.value.rates){price.taxPrices=taxPriceForm(price.tax_prices);if(price.tax_prices==null&&draft.value.settlement.tax_basis!=='legacy')price.taxPrices[draft.value.settlement.tax_basis==='incl_tax'?'unitPriceInclTax':'unitPriceExclTax']=price.amount==null?undefined:Number(price.amount);price.amount=price.amount==null?undefined:Number(price.amount);price.quantity=price.quantity==null?undefined:Number(price.quantity)}draft.value.salary_basis=draft.value.salary_basis==null?undefined:Number(draft.value.salary_basis);if(module.value==='recruitment'){draft.value.salary_pricing??=['annual_salary_rate','monthly_salary_multiple'].includes(row.service_fee_type);draft.value.salary_period??=row.service_fee_type==='annual_salary_rate'?'annual':'monthly';const multiple=draft.value.salary_multiplier??(row.service_fee_type==='annual_salary_rate'&&row.service_fee_rate!=null?Number(row.service_fee_rate)/100:row.service_fee_multiplier);draft.value.salary_multiplier=multiple==null?undefined:Number(multiple);for(const price of draft.value.rates){price.unit='人';price.quantity??=row.headcount_min??row.headcount_max??undefined}if(row.project_subtype==='全职外派'){
   const model=draft.value
@@ -304,6 +315,7 @@ async function openUnit(action,unit){
   }catch(e){ElMessage.error(getLocalizedErrorMessage(e,'子订单加载失败'))}
 }
 async function save(){
+  if(saving.value)return
   if(editing.value.dispatch_cycle?.is_parent){
     if(draft.value.dispatch_cycle){
       saving.value=true
@@ -319,12 +331,21 @@ async function save(){
   const dispatch=draft.value.dispatchPricing&&draft.value.settlement.pricing_mode!=='fixed'
   const fixedPeople=editing.value.project_subtype==='全职外派'&&!draft.value.dispatchPricing&&draft.value.settlement.pricing_mode!=='fixed'&&draft.value.rates.some(rate=>rate.salary_candidate_ids?.length)
   if(dispatch&&(!draft.value.rates.length||draft.value.rates.some(r=>breakdown(r.dispatch_salary).total==null)))return ElMessage.warning('请完整填写客户薪资和加班费')
-  if(!await editForm.value.validate().catch(()=>false))return;saving.value=true;try{const fields=['dispatch_cycle','rates','settlement','settlement_adjustments','explanation','salary_basis','salary_pricing','salary_period','salary_multiplier','aggregate_version','aggregate_children','additional_fees','workload_counts'];const payload=Object.fromEntries(fields.map(key=>[key,draft.value[key]]));if(dispatch||fixedPeople)payload.settlement_adjustments=[];payload.payment_registration=businessPaymentPayload(draft.value);payload.rates=payload.rates.map(({taxPrices,dispatch_salary,...price})=>({...price,...(dispatch?{dispatch_salary}:draft.value.dispatchPricing!=null&&!fixedPeople?{salary_candidate_ids:[]}:{}),tax_prices:taxPricePayload(taxPrices),amount:price.amount??null,quantity:price.quantity??null}));if (!editing.value.id) {
+  if(!await editForm.value.validate().catch(()=>false)||saving.value)return
+  saving.value=true
+  let committed=false
+  try{const fields=['dispatch_cycle','rates','settlement','settlement_adjustments','explanation','salary_basis','salary_pricing','salary_period','salary_multiplier','aggregate_version','aggregate_children','additional_fees','workload_counts'];const payload=Object.fromEntries(fields.map(key=>[key,draft.value[key]]));if(dispatch||fixedPeople)payload.settlement_adjustments=[];payload.payment_registration=businessPaymentPayload(draft.value);payload.rates=payload.rates.map(({taxPrices,dispatch_salary,...price})=>({...price,...(dispatch?{dispatch_salary}:draft.value.dispatchPricing!=null&&!fixedPeople?{salary_candidate_ids:[]}:{}),tax_prices:taxPricePayload(taxPrices),amount:price.amount??null,quantity:price.quantity??null}));if (!editing.value.id) {
     emit('draft-saved', JSON.parse(JSON.stringify({revision:0,...payload})))
     editVisible.value=false
     return
   }
-  await api.put(`/business-finance/${module.value}/project/${editing.value.id}`,{revision:editing.value.revision,...payload});editVisible.value=false;notifyInvoiceParties({kind:'statement-subject',clientId:editing.value.client_id});ElMessage.success('财务已保存并记录');await load()}catch(e){ElMessage.error(getLocalizedErrorMessage(e,'财务保存失败'))}finally{saving.value=false}}
+  await api.put(`/business-finance/${module.value}/project/${editing.value.id}`,{revision:editing.value.revision,...payload},{timeout:60000,retry:false})
+  committed=true
+  editVisible.value=false
+  notifyInvoiceParties({kind:'statement-subject',clientId:editing.value.client_id})
+  ElMessage.success('财务已保存并记录')
+  void load()
+  }catch(e){ElMessage.error(committed?'财务已保存，请重新打开核实最新数据。':financeSaveError(e,getLocalizedErrorMessage(e,'财务保存失败')))}finally{saving.value=false}}
 connectInvoiceParties()
 async function subjectChanged(event){
   if(saving.value||!event.detail?.clientId)return

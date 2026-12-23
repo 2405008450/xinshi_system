@@ -13,8 +13,11 @@ import translation_finance_audit as audit
 
 def setup(db,owner):
     client,source,_,_=context(db,owner)
+    source.service_content='翻译'
+    db.commit()
     write(db,owner,source,source,[item(amount='.2',metric='customer_auto:foreign_words')],billing_month='2026-11')
     target=TranslationProject(id=uuid4(),order_no='TP-MATCH-001',project_name='目标.docx',client_id=client.id,language_pair='英语→简中')
+    target.service_content='翻译'
     db.add(target);db.flush()
     child=TranslationSubOrder(id=uuid4(),parent_project_id=target.id,sub_order_no=target.order_no+'.001',sub_project_name='目标子订单.docx',language_pair='英语→简中')
     third=TranslationSubOrder(id=uuid4(),parent_project_id=target.id,sub_order_no=target.order_no+'.001.001',sub_project_name='目标三级.docx',language_pair='英语→简中')
@@ -31,6 +34,110 @@ def setup(db,owner):
     finance.primary(other_month).billing_month='2026-10'
     db.commit()
     return source,target,child,third,other_month
+
+
+def test_save_and_clear_do_not_scan_other_orders(environment,monkeypatch):
+    db,(user,_,_)=environment
+    source,target,_,_,child=setup(db,user)
+    def forbidden(*args,**kwargs):
+        pytest.fail('保存当前单价不应触发跨订单同步')
+    monkeypatch.setattr('customer_finance_sync.auto_translation',forbidden)
+    monkeypatch.setattr(sync,'plan',forbidden)
+    data=write(db,user,target,child,[item(amount='.8',metric='customer_auto:foreign_words')])
+    assert data['price_change']['price_ids']==[str(finance.primary(child).id)]
+    assert finance.primary(source).unit_price_excl_tax==Decimal('.2')
+    assert Decimal(sync.rates.library(db,source.client_id)['items'][0]['amount'])==Decimal('.8')
+    result=finance.save_table_cell(db,user,target.id,finance.TablePatch(
+        version=data['version'],order_id=child.id,prices=[dict(id=finance.primary(child).id,
+        language_pair='英语→简中',metric='customer_auto:foreign_words',amount=None)]))
+    assert result['price_change']['cleared'] and not result['price_change']['price_ids']
+    assert not sync.rates.library(db,source.client_id)['items']
+    assert finance.primary(child).unit_price_excl_tax is None
+    assert finance.primary(source).unit_price_excl_tax==Decimal('.2')
+
+
+def test_post_save_only_selected_months_and_changed_prices(environment,monkeypatch):
+    db,(user,_,_)=environment
+    now=sync.business_now().replace(year=2026,day=1)
+    monkeypatch.setattr(sync,'business_now',lambda: now)
+    source,target,child,_,other=setup(db,user)
+    saved=write(db,user,source,source,[item(amount='.45',metric='customer_auto:foreign_words')])
+    payload=sync.SyncScope(order_id=source.id,version=saved['version'],billing_month='2026-11',
+                           period='current_year',months=['2026-10'],edited_price_ids=saved['price_change']['price_ids'])
+    result,_=sync.plan(db,source.id,payload)
+    assert result['months']==['2026-10']
+    assert {r['order_id'] for r in result['targets']}=={str(other.id)}
+    assert finance.primary(child).unit_price_excl_tax==Decimal('.7')
+    payload.token=result['token']
+    sync.apply(db,user,source.id,payload)
+    assert finance.primary(child).unit_price_excl_tax==Decimal('.7')
+    assert finance.primary(other).unit_price_excl_tax==Decimal('.45')
+
+
+def test_missing_or_ambiguous_subtype_is_not_a_match():
+    from types import SimpleNamespace
+    project=SimpleNamespace(service_content=None)
+    assert sync.scoped_price({},project,project) is None
+    project.service_content='翻译+校对'
+    assert sync.scoped_price({},project,project) is None
+    assert sync.scoped_price({'project_subtype':'翻译'},project,project)['project_subtype']=='翻译'
+    project.service_content='校对'
+    assert sync.scoped_price({'project_subtype':'翻译'},project,project) is None
+
+
+def test_period_validation(monkeypatch):
+    from datetime import date
+    monkeypatch.setattr(sync,'business_now',lambda: date(2027,1,1))
+    def months(period,selected=None,scope='same_month'):
+        return sync.target_months(sync.SyncScope(order_id=uuid4(),version='v',billing_month='2026-01',
+                                                scope=scope,period=period,months=selected or []))
+    assert months('previous_month')==['2025-12']
+    assert months('past_years',['2025-11','2023-12','2025-11'])==['2023-12','2025-11']
+    assert months('current_year',['2027-02'])==['2027-02']
+    assert months('past_years',['2026-02'])==['2026-02']
+    for period,values in [('current_year',[]),('past_years',[]),('past_years',['2027-01']),
+                          ('current_year',['2026-12']),('previous_month',['2025-10']),('same_month',['2026-02'])]:
+        with pytest.raises(HTTPException):months(period,values)
+    with pytest.raises(HTTPException):months('previous_month',scope='project_children')
+
+
+@pytest.mark.parametrize('period,months,scope',[('previous_month',[],'same_month'),
+                                                ('current_year',['2026-10','2026-01'],'same_sub_client_month'),
+                                                ('past_years',['2024-11','2025-10'],'same_sub_client_month')])
+def test_period_sync_preserves_month_and_checks_subtype(environment,period,months,scope,monkeypatch):
+    now=sync.business_now().replace(year=2026,day=1)
+    monkeypatch.setattr(sync,'business_now',lambda: now)
+    from models import SubClient
+    db,(owner,_,_)=environment
+    source,target,child,_,other=setup(db,owner)
+    sub=SubClient(id=uuid4(),parent_client_id=source.client_id,sub_client_code='SUB',client_name='甲',client_short_name='甲')
+    db.add(sub);db.flush()
+    source.sub_client_id=sub.id
+    source.service_content='翻译'
+    target.service_content='校对'
+    month='2025-10' if period=='past_years' else '2026-10'
+    finance.primary(other).billing_month=month
+    db.commit()
+    path=sync.SyncScope(order_id=source.id,version=finance.read(db,source.id)['version'],billing_month='2026-11',
+                        scope=scope,period=period,months=months)
+    assert not sync.plan(db,source.id,path)[0]['targets']
+    target.service_content='翻译'
+    db.commit()
+    if scope=='same_sub_client_month':
+        assert not sync.plan(db,source.id,path)[0]['targets']
+        target.sub_client_id=sub.id
+        db.commit()
+    preview,_=sync.plan(db,source.id,path)
+    assert [(t['order_id'],t['billing_month']) for t in preview['targets']]==[(str(other.id),month)]
+    path.token=preview['token']
+    if period=='current_year':
+        with pytest.raises(HTTPException) as exc:sync.apply(db,owner,source.id,path.model_copy(update={'months':[month]}))
+        assert exc.value.status_code==409
+    assert sync.apply(db,owner,source.id,path)['updated_orders']==1
+    assert finance.primary(other).billing_month==month
+    assert finance.primary(other).unit_price_excl_tax==Decimal('.2')
+    assert finance.primary(child).unit_price_excl_tax==Decimal('.7')
+    assert sync.rates.order_rates(db,other)[0]['project_subtype']=='翻译'
 
 
 def test_project_scope_syncs_matching_children_only_and_preserves_billing_month(environment):
@@ -145,6 +252,23 @@ def test_different_unit_and_unit_size_are_not_matched(environment):
     finance.read(db,target.id)
     assert finance.primary(child).unit_price_excl_tax==Decimal('.7')
     assert finance.primary(third).unit_size==1000
+
+
+def test_manual_sync_requires_same_statistics_source(environment):
+    db,(owner,_,_)=environment
+    source,target,child,_,_=setup(db,owner)
+    scope=sync.SyncScope(order_id=source.id,version=finance.read(db,source.id)['version'],
+                         billing_month='2026-11',prices=[item(amount='.4',metric='customer_auto:foreign_words')])
+    preview,_=sync.plan(db,source.id,scope)
+    assert any(row['order_no']==child.sub_order_no for row in preview['targets'])
+    scope.token=preview['token']
+    scope.prices=[item(amount='.4',metric='company_foreign_words')]
+    updated,_=sync.plan(db,source.id,scope)
+    assert not any(row['order_no']==child.sub_order_no for row in updated['targets'])
+    assert any(row['order_no']==child.sub_order_no and '统计口径不一致' in row['reason'] for row in updated['skipped'])
+    with pytest.raises(HTTPException) as stale:
+        sync.execute(source.id,scope,db,owner)
+    assert stale.value.status_code==409
 
 
 def test_draft_prices_sync_without_saving_source_and_preview_tracks_draft(environment):

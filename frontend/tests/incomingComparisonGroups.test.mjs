@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {matchesComparison,rankedComparisonGroups} from '../src/utils/incomingComparisonGroups.js'
+import {comparisonMatchTarget,matchesComparison,rankedComparisonGroups} from '../src/utils/incomingComparisonGroups.js'
 
 test('各收款账户按支付方式、规则和距离排序，交叉匹配互斥，实际待收同额成组',()=>{
   const item=(key,rule,method_same,distance,net_exact=false,names=['甲'])=>
@@ -22,4 +22,13 @@ test('折叠订单的名称、编号、来稿日期与客户名可以跨字段�
   const orders={translation:{a:{'TP-02':{name:'合同',date:'2026-12-05'}}}}
   assert.ok(matchesComparison(row,orders,'合同 tp-02 2026/12/05 客户甲'))
   assert.ok(!matchesComparison(row,orders,'合同 客户乙'))
+})
+
+test('右侧匹配区分未收项目和已有付款，存在多笔同额登记时不默认选中第一笔',()=>{
+  const p={payment_id:'p1',date_status:'missing'}
+  const item={...p,registration_only:true,registrations:[p]}
+  assert.deepEqual(comparisonMatchTarget({key:'unit',registrations:[p]}),{payment:false,paymentId:''})
+  assert.deepEqual(comparisonMatchTarget(item),{payment:true,paymentId:'p1'})
+  assert.deepEqual(comparisonMatchTarget({...item,registrations:[p,{payment_id:'p2'}]}),{payment:true,paymentId:''})
+  assert.deepEqual(comparisonMatchTarget(p),{payment:true,paymentId:'p1'})
 })

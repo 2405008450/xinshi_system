@@ -21,7 +21,9 @@
           <div class="sheet-price-heading"><small v-if="new Set(draft.prices.map(item=>item.languagePair).filter(Boolean)).size>1">{{certificateDirection(price.languagePair,isCertificateClient(row))||'请选择方向'}}</small><button type="button" :aria-label="`减少单价 ${index+1}`" title="移除此单价" @click="removePrice(index)">－</button></div>
           <small v-if="price.certificateAuto">{{price.amount == null ? '请选择流水版本' : '自动匹配 · 含税 '+formatFinanceUnitPrice(price.amount)+' 元/'+certificateUnit(price)}}</small>
           <small v-if="showCertificateField(row) && price.amount != null && missingCertificateQuantity(row,price)" class="missing-certificate-quantity">{{ missingCertificateQuantity(row,price) }}，暂不计算总价</small>
-          <small v-if="price.referenceId">来自{{price.referenceScope === 'sub_client' ? '子客户参考价' : '客户参考价'}} <button type="button" @click="useManualPrice(price,$event)">改用人工单价</button></small>
+          <CustomerRateStatus :price="price" :references="row.priceReferences" :matrix="row.wordCountMatrix"
+            :disabled="readonly||state.saving" @choose="priceActions?.adopt($event,price,index)" />
+          <small v-if="price.referenceId"><button type="button" @click="useManualPrice(price,$event)">改用人工单价</button></small>
           <label class="sheet-settings-field"><span>项目子类型</span><DeferredFinanceSelect v-model="price.projectSubtype" :defer-editor="deferEditor" :display-label="price.projectSubtype" clearable :disabled="readonly" aria-label="单价项目子类型" @change="priceChanged(price)"><el-option v-for="kind in (row.projectSubtypes?.length?row.projectSubtypes:TRANSLATION_SERVICE_CONTENT_OPTIONS)" :key="kind" :label="kind" :value="kind"/></DeferredFinanceSelect></label>
           <div v-if="deferEditor && !editingUnits" class="sheet-price-tax-fields">
             <button type="button" class="sheet-edit-preview" :aria-label="`编辑不含税单价 ${index+1}`" @click="activateUnits($event,0)">未税 {{unitInput(price.taxPrices?.unitPriceExclTax,index+'-excl') || '待填写'}}</button>
@@ -42,7 +44,12 @@
           </el-popover>
         </div>
         <button type="button" class="sheet-config-toggle" @click="addPrice">＋单价</button>
-        <FinanceTablePriceActions :row="row" :prepare="prepare" @saved="emit('saved',$event)" />
+        <template v-if="!draft.prices.length">
+          <CustomerRateStatus v-for="price in expectedOrderPrices([],row.languagePair)" :key="price.languagePair"
+            :price="price" :references="row.priceReferences" :matrix="row.wordCountMatrix" :disabled="readonly||state.saving"
+            @choose="priceActions?.adopt($event,price)" />
+        </template>
+        <FinanceTablePriceActions ref="priceActions" :row="row" :prepare="prepare" @saved="emit('saved',$event)" />
         <AdditionalFeesPopover :row="row" module="translation" :disabled="!billingEditable" :prepare="prepare" @saved="emit('saved',$event)"/>
       </template>
     </template>
@@ -97,6 +104,9 @@ import {financeFormatter} from '@/utils/financeAmountDisplay'
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import {computed,nextTick,ref} from 'vue'
+import CustomerRateStatus from './CustomerRateStatus.vue'
+import {expectedOrderPrices} from '@/utils/customerRateMatching'
+const priceActions=ref(null)
 import DeferredFinanceSelect from './DeferredFinanceSelect.vue'
 import {TRANSLATION_SERVICE_CONTENT_OPTIONS} from '@/utils/translationServiceContent'
 import {useFinanceNoteSelection} from '@/utils/financeNotePreferences'
@@ -208,7 +218,13 @@ function commitNumber(event,field){
   props.state.error=''
   commit(field)
 }
-function setPrice(price,key,value){price.certificateAuto=false;price.manualReference=true;price.taxPrices={...price.taxPrices,[key]:value===''?null:Number(value)};price.amount=taxUnitAmount(price.taxPrices,null);price.referenceId=null;price.referenceRevision=null}
+function setPrice(price,key,value){
+  price.certificateAuto=false
+  price.manualReference=true
+  price.taxPrices={...price.taxPrices,[key]:value===''?null:Number(value)}
+  price.amount=taxUnitAmount(price.taxPrices,null)
+  if(price.amount!=null || price.id){price.referenceId=null;price.referenceRevision=null}
+}
 function useManualPrice(price,event){
   activateUnits(event,0)
   price.referenceId=null

@@ -37,7 +37,7 @@ test('新增项目保存后补存客户说明和参考价，使用新生成收�
 const readView=path=>readFileSync(new URL('../src/'+path,import.meta.url),'utf8')
 const business=readView('views/project/BusinessFinance.vue')
 function businessEntry(module,api,listed=[]){
-  const ctx=vm.createContext({module:ref(module),api,rows:ref(listed),flattenFinance:items=>items,
+  const ctx=vm.createContext({ref,module:ref(module),api,rows:ref(listed),flattenFinance:items=>items,
     inlineRates:{commit:async row=>{assert.ok(row.payload)},stateFor:()=>({})},
     actionRow:ref(null),allowClose:async()=>true,AbortController,opened:[],
     populateEditor:row=>ctx.opened.push(row)})
@@ -47,6 +47,21 @@ function businessEntry(module,api,listed=[]){
     section('async function switchDispatchOrder','function populateEditor'),ctx)
   return ctx
 }
+
+test('连续打开同一订单只请求一次，切换订单后忽略过期响应',async()=>{
+  const pending=[]
+  const ctx=businessEntry('annotation',{get:(path,{signal})=>new Promise(resolve=>pending.push({path,signal,resolve}))})
+  const a=ctx.edit({id:'first'})
+  await ctx.edit({id:'first'})
+  assert.equal(pending.length,1)
+  assert.equal(pending[0].signal.aborted,false)
+  const b=ctx.edit({id:'second'})
+  assert.ok(pending[0].signal.aborted)
+  pending[1].resolve({id:'second'})
+  pending[0].resolve({id:'first'})
+  await Promise.all([a,b])
+  assert.deepEqual(ctx.opened,[{id:'second'}])
+})
 
 for(const module of ['annotation','recruitment']){
   test(module+' 的财务表及外部入口都以相同订单的最新详情打开，新增草稿保持本地',async()=>{

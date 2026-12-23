@@ -36,8 +36,27 @@ def choose_people(tabs,owners,staff):
     return dict(staff),'all'
 
 
+def primary_lookup(db,units):
+    """按当前可见的客户批量取主负责人，展示与分派使用同一归属规则。"""
+    from sub_client_hierarchy import SubClientHierarchy, ready
+    roots={UUID(str(i['client'])) for i in units if i.get('client')}
+    states=responsibility_states(db,roots)[0] if roots else {}
+    children={UUID(str(c)) for i in units for c in i.get('subClientIds') or [i.get('subClientId')] if c}
+    parents={}
+    if children and ready(db):
+        parents={str(c):str(p) for c,p in db.query(SubClientHierarchy.sub_client_id,
+                 SubClientHierarchy.parent_sub_client_id).filter(SubClientHierarchy.sub_client_id.in_(children)) if p}
+    def lookup(unit):
+        main=states.get(('client',str(unit.get('client'))),{}).get('primaries',[])
+        for child in unit.get('subClientIds') or [unit.get('subClientId')]:
+            people=states.get(('sub_client',str(child)),{}).get('primaries')
+            if not people and str(child) in parents:
+                people=states.get(('sub_client',parents[str(child)]),{}).get('primaries')
+            yield from people or main
+    return lookup
+
+
 def plans(db,receipt,rows,staff):
-    from incoming_payments import client_directory
     snapshots=receipt.results.get('_comparison_details') or {}
     groups={}
     for row in rows:
@@ -46,16 +65,7 @@ def plans(db,receipt,rows,staff):
             details=snapshot.get('details') or {}
             if 'exact' in details and 'payments' in details:
                 groups[row['line']]=discussion_tabs(row,details)
-    roots={UUID(str(i['client'])) for tabs in groups.values() for tab in tabs for i in tab if i.get('client')}
-    states=responsibility_states(db,roots)[0] if roots else {}
-    parents=client_directory(db).parents if roots else {}
+    lookup=primary_lookup(db,[i for tabs in groups.values() for tab in tabs for i in tab])
     def owners(unit):
-        root=str(unit.get('client'))
-        main=states.get(('client',root),{}).get('primaries',[])
-        for child in unit.get('subClientIds') or [unit.get('subClientId')]:
-            people=states.get(('sub_client',str(child)),{}).get('primaries')
-            if not people and str(child) in parents:
-                people=states.get(('sub_client',parents[str(child)]),{}).get('primaries')
-            for p in people or main:
-                yield p.get('id')
+        return (p.get('id') for p in lookup(unit))
     return {line:choose_people(tabs,owners,staff) for line,tabs in groups.items()}

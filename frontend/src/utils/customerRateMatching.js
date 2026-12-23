@@ -8,7 +8,7 @@ export function preferredCustomerRates(parent = [], child = []) {
     String(row.metric).replace(/^customer_auto:/, ''),
   ])
   const childKeys = new Set(child.map(key))
-  return [...child, ...parent.filter(row => !childKeys.has(key(row)))]
+  return [...child.map(row=>({...row,referenceScope:'sub_client'})), ...parent.filter(row => !childKeys.has(key(row)))]
 }
 export function pricingUnit(mode,matrix,reference=false){
   if(mode==='customer_auto')return reference?null:resolveRateQuantity(matrix,mode).metric||null
@@ -26,20 +26,42 @@ export function priceMatch(reference,price,matrix){
   if(Number(reference.unitSize||1)!==Number(price.unitSize||1))reasons.push('单价对应数量不同')
   return {matched:!reasons.length,reasons}
 }
-export function fillCustomerReferencePrice(price,references,matrix){
-  if(price.referenceId||price.manualReference||price.amount!=null||
-    price.taxPrices?.unitPriceExclTax!=null||price.taxPrices?.unitPriceInclTax!=null)return false
+export function matchingCustomerRates(price,references,matrix){
   const dimension=price.metric==='customer_auto'
     ?resolveRateQuantity(matrix,price.metric).dimension
     :String(price.metric).startsWith('company_')?'company':'customer'
-  const matching=references.filter(reference=>{
+  return references.filter(reference=>{
     const referenceDimension=String(reference.metric).startsWith('company_')?'company':'customer'
     return dimension===referenceDimension&&priceMatch(reference,price,matrix).matched
   })
+}
+export function customerRateStatus(price,references,matrix){
+  if(!price || price.certificateAuto || !references)return null
+  const matches=matchingCustomerRates(price,references,matrix)
+  const filled=[price.amount,price.taxPrices?.unitPriceExclTax,price.taxPrices?.unitPriceInclTax].some(v=>v!=null&&v!=='')
+  const linked=matches.find(r=>price.referenceId&&r.id===price.referenceId)
+  const clientOnly=(linked||matches[0])?.referenceScope!=='sub_client'
+  const status=(kind,label)=>({kind,label,clientOnly})
+  if(!linked&&matches.length>1)return status('multiple',`匹配到 ${matches.length} 条客户参考价，请人工选择`)
+  if(filled&&matches.length&&!sameCustomerRatePrice(linked||matches[0],price))
+    return status('different','与客户参考价不一致，点击比较')
+  if(linked&&filled){
+    const source=clientOnly?'客户参考价':'子客户参考价'
+    return status('linked',(price.autoReference?'已自动采用':'已采用')+source)
+  }
+  if(price.inherited)return status('inherited','已继承上级单价')
+  if(filled)return status('manual','已人工填写单价')
+  if(matches.length)return status('available','有匹配的客户参考价，点击选择')
+  return status('missing','未找到对应客户参考价')
+}
+export function fillCustomerReferencePrice(price,references,matrix){
+  if(price.referenceId||price.manualReference||price.amount!=null||
+    price.taxPrices?.unitPriceExclTax!=null||price.taxPrices?.unitPriceInclTax!=null)return false
+  const matching=matchingCustomerRates(price,references,matrix)
   if(matching.length!==1)return false
   const {amount,taxPrices,referenceId,referenceRevision}=referenceDraft(matching[0])
   if(taxPrices.unitPriceExclTax==null&&taxPrices.unitPriceInclTax==null)taxPrices.unitPriceExclTax=amount
-  Object.assign(price,{amount,taxPrices,referenceId,referenceRevision})
+  Object.assign(price,{amount,taxPrices,referenceId,referenceRevision,autoReference:true})
   return true
 }
 export function customerPricesForDirections(languagePair,references,matrix,projectSubtypes=[]){
@@ -51,6 +73,7 @@ export function customerPricesForDirections(languagePair,references,matrix,proje
       (row.metric.startsWith('company_')?'company':'customer')===dimension&&pricingUnit(row.metric,null,true)===metric)
     if(matching.length!==1)return []
     const price=referenceDraft(matching[0])
+    price.autoReference=true
     if(price.taxPrices.unitPriceExclTax==null&&price.taxPrices.unitPriceInclTax==null)price.taxPrices.unitPriceExclTax=price.amount
     return [price]
   })

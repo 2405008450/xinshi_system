@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 import * as screenshots from '../src/utils/screenshotReferences.js'
-import { hasSelectedMention, isIndividualMention, mentionSelection } from '../src/utils/chatMentionInput.js'
+import { departmentFromId, hasSelectedMention, isIndividualMention, mentionSelection } from '../src/utils/chatMentionInput.js'
 import { projectMentionOrder, projectManagerRecipients } from '../src/utils/projectMentionOrder.js'
 
 const users = [{ id: '__all__', all: true }, { id: 'ordinary', name: '普通成员' },
@@ -21,7 +21,7 @@ test('点击项目经理标题一次插入多名经理，保留原文和已有�
   const mentionIds = { value: ['a'] }, content = { value: '@甲 @ 请确认' }
   const textarea = { selectionStart: 4, setSelectionRange(start) { this.selectionStart = start } }
   const select = runInNewContext(handlers + ';selectProjectManagers', {
-    ...screenshots, projectManagers, mentionIds, content, hasSelectedMention, isIndividualMention,
+    ...screenshots, departmentPicker:{pending:new Map()}, departmentFromId, projectManagers, mentionIds, content, hasSelectedMention, isIndividualMention,
     input: { value: { textarea, focus() {} } }, mentionTrigger: 3, closeMention() {}, nextTick() {},
   })
   await select()

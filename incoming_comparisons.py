@@ -128,6 +128,12 @@ def read_details(db,user,receipt,row,*,assigned=False,mode='saved'):
         for item in details[group]:
             if info := item.pop('order_info',None):
                 orders.setdefault(item['module'],{}).setdefault(item['client'],{}).update(info)
+    if db is not None:
+        from incoming_thread_ranking import primary_lookup
+        units=[item for group in ('exact','near','payments','projects') for item in details[group]]
+        lookup=primary_lookup(db,units)
+        for item in units:
+            item['primary_names']=list(dict.fromkeys(p['name'] for p in lookup(item) if p.get('name')))
     return dict(saved=saved,restricted=assigned,report=report,order_details=orders,
                 **{**details, **ranked_details(row, details)})
 

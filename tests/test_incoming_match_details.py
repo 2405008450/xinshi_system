@@ -99,10 +99,16 @@ def test_single_retry_masked_alipay_refreshes_saved_report_only_for_selected_lin
     assert shown['amount_comparison']['payer_count']==1
     assert shown['amount_comparison']['combined']==0
     assert '_comparison_details' not in screens.public_results(owner.results)
+    from client_primary_managers import ClientPrimaryManagerChange
+    db.add(ClientPrimaryManagerChange(owner_type='client',owner_id=clients[0].id,revision=1,
+        action='adjust',actor_id=actor.id,actor_name='测试',reason='测试',
+        new_managers=[dict(id=str(actor.id),key=str(actor.id),name=actor.full_name or actor.username)]))
+    db.commit()
     monkeypatch.setattr(incoming,'candidates',lambda *a,**kw:pytest.fail('查看已存明细不能重跑核对'))
     snapshot = assignments.comparison(owner.id,UUID(old['image']),old['line'],shown['comparison_ref'],db=db,user=actor)
     assert snapshot['saved'] and snapshot['projects'][0]['names']==['测试春']
     project = snapshot['projects'][0]
+    assert project['primary_names']==[actor.full_name or actor.username]
     resolved = snapshot['order_details'][project['module']][project['client']][project['orderNo']]
     assert resolved['id'] and resolved['name'] == project['projectName']
     assert snapshot['near'][0]['gap']=='200.00'
