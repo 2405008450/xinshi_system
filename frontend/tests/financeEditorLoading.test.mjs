@@ -5,7 +5,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import vm from 'node:vm'
-import {computed,reactive,ref} from 'vue'
+import {computed,reactive,ref,watch} from 'vue'
 import {copySavedValue} from '../src/utils/savedDataMerge.js'
 import {paymentConfirmationForm} from '../src/utils/paymentConfirmation.js'
 import {taxPriceForm} from '../src/utils/taxPrices.js'
@@ -23,7 +23,7 @@ for(const prices of [[{id:'price',languagePair:'中→英',amount:'0.2',unitSize
     const errors=[]
     const context={preferredCustomerRates,totalAdjustmentDraft,totalAdjustmentPatchKeys,paymentDetailsForm,paymentDetailsSignature,originalPaymentDetails:ref('[]'),structuredClone,copySavedValue,paymentConfirmationForm,taxPriceForm,newCustomerRate,ratePayload,
       canWrite:true,tableEditing:{flush:async()=>true},guardEditor:async()=>true,editorSequence:0,sequence:0,disposed:false,
-      timer:null,clearTimeout,controller:null,nextTick:async()=>{},clearFieldSearch:()=>{},referenceDefaults:()=>{throw new Error('不得自动采用客户参考价')},
+      timer:null,clearTimeout,setTimeout,AbortController,watch,controller:null,nextTick:async()=>{},clearFieldSearch:()=>{},referenceDefaults:()=>{throw new Error('不得自动采用客户参考价')},
       getCustomerFinanceProject:async()=>data,orderStatementMonth:()=> '2026-10',editorSignature:()=> 'signature',
       treeVersion:'',libraryVersion:'',original:ref(''),pricingModeOnlySignature:ref(null),originalPaymentConfirmation:ref(''),
       switchingOrder:ref(false),orderNavigation:ref(null),invoiceReview:ref(false),projectFormTarget:ref(null),documentParent:ref(null),linkedQuotationVisible:ref(false),documentDraft:()=>({}),loadDocumentReview:()=>{},
@@ -50,7 +50,7 @@ test('放弃计价方式切换后，重开恢复已保存的计价方式、单�
   const context={preferredCustomerRates,totalAdjustmentDraft,totalAdjustmentPatchKeys,paymentDetailsForm,paymentDetailsPayload,paymentDetailsSignature,originalPaymentDetails:ref('[]'),
     copySavedValue,paymentConfirmationForm,taxPriceForm,newCustomerRate,ratePayload,requestPricingModeSwitch,aggregatesOrderPrices,
     canWrite:true,tableEditing:{flush:async()=>true},editorSequence:0,sequence:0,disposed:false,
-    timer:null,clearTimeout,controller:null,nextTick:async()=>{},clearFieldSearch:()=>{},
+    timer:null,clearTimeout,setTimeout,AbortController,controller:null,nextTick:async()=>{},clearFieldSearch:()=>{},
     getCustomerFinanceProject:async()=>({item,version:'v1'}),orderStatementMonth:()=> '2026-10',
     treeVersion:'',libraryVersion:'',original:ref(''),pricingModeOnlySignature:ref(null),pricingModeBeforeSwitch:null,
     originalPaymentConfirmation:ref(''),formRef:ref(),pricingModeSwitching:ref(false),
@@ -88,4 +88,47 @@ test('放弃计价方式切换后，重开恢复已保存的计价方式、单�
   assert.equal(context.editor.value.explanation,'原内部说明')
   assert.equal(context.editor.value.paymentConfirmation.fullPaymentAmount,125)
   assert.equal(context.editorDirty.value,false)
+})
+
+test('上一单保存中保留最后一次点击，过期读取不能覆盖下一单，失败后可重试',async()=>{
+  const reads=[],errors=[]
+  const ctx={AbortController,setTimeout,clearTimeout,watch,canWrite:true,disposed:false,
+    timer:null,controller:null,sequence:0,editorSequence:0,tableEditing:{flush:async()=>true},
+    saving:ref(true),editorVisible:ref(true),saveError:ref(''),editorLoading:ref(false),loading:ref(false),
+    ElMessage:{info(){},error:m=>errors.push(m)},getLocalizedErrorMessage:e=>e.message,
+    getCustomerFinanceProject:(id,{signal})=>new Promise((resolve,reject)=>reads.push({id,signal,resolve,reject}))}
+  vm.runInNewContext(openEditor,ctx)
+  const open=id=>ctx.openEditor({id,rootId:id})
+  const tick=()=>new Promise(resolve=>setImmediate(resolve))
+  const first=open('first'),second=open('second')
+  assert.equal(await first,false)
+  assert.equal(reads.length,0)
+  ctx.editorVisible.value=false
+  ctx.saving.value=false
+  await tick()
+  assert.equal(reads[0].id,'second')
+  const third=open('third')
+  await tick()
+  assert.equal(reads[0].signal.aborted,true)
+  reads[0].reject(new Error('旧请求'))
+  assert.equal(await second,false)
+  assert.equal(ctx.editorLoading.value,true)
+  reads[1].reject(new Error('读取失败'))
+  assert.equal(await third,false)
+  assert.deepEqual(errors,['读取失败'])
+  assert.equal(ctx.editorLoading.value,false)
+  ctx.saving.value=ctx.editorVisible.value=true
+  const failed=open('fourth')
+  await tick()
+  ctx.saveError.value='保存失败'
+  ctx.saving.value=false
+  assert.equal(await failed,false)
+  assert.equal(ctx.editorVisible.value,true)
+  assert.equal(reads.length,2)
+  ctx.editorVisible.value=false
+  const retry=open('fourth')
+  await tick()
+  assert.equal(reads[2].id,'fourth')
+  reads[2].reject(new Error('离线'))
+  await retry
 })

@@ -1,4 +1,5 @@
 import { isDesktopAttentionNotification } from '../src/utils/notificationChannels.js'
+import { screenshotPreview } from '../src/utils/screenshotReferences.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -22,12 +23,17 @@ function setup({ permission = 'granted', enabled = true, throws = false, worker 
   }
   const api = runInNewContext(`${source}; ({ showDesktopNotification, enableDesktopNotifications, disableDesktopNotifications })`, {
     window, localStorage: { getItem: key => values.get(key), setItem: (k, v) => values.set(k, v) },
-    isDesktopAttentionNotification, notificationAcknowledgements: acknowledgements, console: { error() {} },
+    isDesktopAttentionNotification, screenshotPreview, notificationAcknowledgements: acknowledgements, console: { error() {} },
     ...(worker ? { navigator: { serviceWorker: worker } } : {}),
   })
   return { ...api, instances, callbacks, acknowledgements, values }
 }
 const notification = { id: 'message-1', title: '私聊新消息', content: '点击查看' }
+test('纯文字桌面通知不显示截图地址和签名', () => {
+  const api = setup()
+  api.showDesktopNotification({...notification,content:'事由![截图](screenshot://12345678-1234-1234-1234-123456789012#'+'a'.repeat(64)+')'})
+  assert.equal(api.instances[0].options.body,'事由[截图]')
+})
 
 test('桌面发送、展示反馈与异步失败分离，重复失败仅回退一次', () => {
   const api = setup(); let shown = 0, errors = 0

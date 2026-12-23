@@ -425,6 +425,9 @@ def patch_word_count_matrix(
         db.query(TranslationProject).filter_by(id=project_id).populate_existing().with_for_update().first()
         if entity_type == 'suborder':
             db.query(TranslationSubOrder).filter_by(id=entity_id).populate_existing().with_for_update().first()
+        if touched:
+            import translation_price_review as review_rates
+            prior_rates = review_rates.snapshot(db, project_id)
         if entity_type == 'suborder' and 'expected_path' in payload.model_fields_set and (entity.network_file_path or '').strip() != payload.expected_path:
             raise HTTPException(409, '子订单原文路径已变更，请重新提取')
         if entity_type == 'project' and 'expected_path' in payload.model_fields_set:
@@ -541,6 +544,8 @@ def patch_word_count_matrix(
         if record_changes:
             db.flush()
             _record_word_count_changes(db, entity_type, entity, before, updated_by)
+        if touched:
+            review_rates.rematch(db, project_id, prior_rates, updated_by)
         if payload.certificate and payload.certificate.identity_split:
             from translation_identity_split import apply_splits
             apply_splits(db, db.get(TranslationProject, project_id), [(entity, payload.certificate)], updated_by)

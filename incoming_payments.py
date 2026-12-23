@@ -784,7 +784,7 @@ def _display_details(rows, directory=None, *, db):
         elif row.get('recheck_conflict') or row.get('payer_review'):
             details = ['客户名：需人工核实', '识别结果有冲突，未按本次识别结果入账']
         elif row.get('manual_input') and not row.get('target'):
-            details = ['客户名：待人工核实', '补录或订正后尚未完成人工匹配']
+            details = ['客户名：待人工核实', '补录或订正后尚未完成核对']
         elif not row.get('fingerprint') and not row.get('target'):
             details = ['客户名：未核对', '流水信息不完整，未继续核对应收及付款登记']
         elif row.get('reason') == '重复流水，未重复登记':
@@ -2004,6 +2004,35 @@ def clear_amount_selection(row):
         row['matched_client'] = False
 
 
+def retry_comparison(db, user, row, previous, guard):
+    """只用当前台账复核，禁止改写已有付款、剔除状态或触发新通知。"""
+    from incoming_receivable_hints import compare_amount
+    cache = {}
+    report = compare_amount(db, user, row, cache)
+    parts = [guard]
+    if report:
+        parts.append(f"同额结算单元 {report['receivables']} 个，同额付款登记 {report['registrations']} 笔")
+        probe = dict(row, payer=row.get('payer') or '', fingerprint=row.get('fingerprint') or '',
+                     amount=report['amount'], currency=report['currency'])
+        for key in ('target','registered_link','match_name','excluded','legacy_project','duplicate_payment','duplicate_of'):
+            probe.pop(key, None)
+        if not probe.get('at') or not mobile_time(str(probe['at'])[:19]):
+            parts.append('请核实交易时间')
+        elif not probe['payer'] and probe['account'] in COMPANY:
+            parts.append('请补充对方户名')
+        else:
+            outcome = resolve(db,user,probe,previous,cache)
+            target = outcome.get('target')
+            if target:
+                parts.append('本次候选 '+str(target.get('label') or target.get('key')))
+            if outcome.get('reason'):
+                parts.append(outcome['reason'])
+    else:
+        parts.append('请补充或核实收入金额和币种')
+    parts.append('仅比对，未改动原记录，未新增入账')
+    return dict(retry_only=True, retry_summary='。'.join(parts), amount_comparison=report)
+
+
 def review(db,user,receipt,image,line,choice,version,action='review',stage='full',difference_reason='',match_note='',**data):
     if action!='options':
         lock(db)
@@ -2019,9 +2048,9 @@ def review(db,user,receipt,image,line,choice,version,action='review',stage='full
         i=len(entries)
         entries.append(dict(image=str(image),line=line,transaction_remark=''))
     before=entries[i]
-    if action=='retry' and data.get('retry_fingerprint') is not None and data['retry_fingerprint']!=before.get('fingerprint'):
+    if action=='retry' and data.get('retry_fingerprint') is not None and data['retry_fingerprint']!=(before.get('fingerprint') or ''):
         raise HTTPException(409,'该行流水已变化，请刷新后再核对')
-    if before.get('legacy_project'):
+    if before.get('legacy_project') and action!='retry':
         raise HTTPException(409,'已在原财务总表登记，不能重复匹配')
     if before.get('registered_link') and action in ('options','manual') and clean(data.get('match_name')):
         raise HTTPException(409,'请先删除原关联，再按客户登记新收款')
@@ -2038,6 +2067,22 @@ def review(db,user,receipt,image,line,choice,version,action='review',stage='full
     db.info['incoming_rows']=previous
     db.info.pop('incoming_index',None)
     row = {**before,'account':receipt.account}
+    if action=='retry':
+        from finance_payment_screenshots import _summary_status
+        if receipt.account not in COMPANY and receipt.account not in PERSONAL:
+            raise HTTPException(422,'该账户没有自动核对规则')
+        if _summary_status(row)=='系统已成功核对':
+            raise HTTPException(409,'本笔已由系统成功核对，请刷新')
+        guard = next((message for condition,message in (
+            (row.get('legacy_project'),'已在原财务总表登记'),
+            (row.get('excluded'),'本笔已剔除'),
+            (row.get('target') or row.get('registered_link'),'已有匹配，保留原付款'),
+            (row.get('duplicate_of') or row.get('duplicate_payment') or booked_payment(row,previous),'重复流水'),
+            (row.get('recheck_conflict'),'再次提取与原记录不一致'),
+            (not row.get('fingerprint'),'流水识别不完整，请核实原图'),
+        ) if condition),None)
+        if guard:
+            return retry_comparison(db,user,row,previous,guard)
     row.pop('match_details', None)
     row.pop('progress_review', None)
     row.pop('amount_review', None)
@@ -2146,12 +2191,6 @@ def review(db,user,receipt,image,line,choice,version,action='review',stage='full
             if not target.get('missing_projects'):
                 result['match_details'].append(f"金额：进账 {row.get('currency') or 'CNY'} {amount:.2f}，核对前待收 {remaining:.2f}")
     elif action=='retry':
-        if row.get('duplicate_of') or row.get('duplicate_payment') or booked_payment(row,previous):
-            raise HTTPException(409,'重复流水已有关联付款，已跳过本笔')
-        if row.get('recheck_conflict'):
-            raise HTTPException(409,'再次提取与原核对记录不一致，请人工匹配')
-        if receipt.account not in ('gz_gf','sh_gf','sz_pa_web','sz_pa_mobile',*PERSONAL) or not row.get('fingerprint') or row.get('manual_input') or row.get('target'):
-            raise HTTPException(422,'请先撤销已有登记，人工录入的流水请使用人工匹配')
         row.pop('match_name',None)
         result.update(resolve(db,user,row,previous,comparison_cache))
         result['processed_at']=now().isoformat()

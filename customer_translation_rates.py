@@ -1,5 +1,5 @@
 """客户语种参考价、订单收费语种关联及不可覆盖的变更记录。"""
-from typing import Annotated
+from typing import Annotated, Literal
 from tax_prices import TaxPrices, reference_tax_prices
 from tax_prices import TaxPriceMixin, TaxFieldsMixin
 import hashlib
@@ -136,7 +136,7 @@ def order_rates(db,owner,language_pair=None,meta=None):
     bases=quantity_basis.metadata(db,[row.id for row in charges])
     from pricing_scope_metadata import read_many
     scopes=read_many(db,'translation_charge',[row.id for row in charges])
-    return [{'id':str(row.id),'project_subtype':scopes.get(row.id,{}).get('project_subtype'),'language_pair':meta[row.id].language_pair if row.id in meta else language_pair or owner.language_pair or '',
+    return [{'id':str(row.id),**({'needs_price_review':True} if scopes.get(row.id,{}).get('needs_price_review') else {}),'project_subtype':scopes.get(row.id,{}).get('project_subtype'),'language_pair':meta[row.id].language_pair if row.id in meta else language_pair or owner.language_pair or '',
              'amount':str(amount) if (amount:=order_unit_amount(row)) is not None else None,
              'currency':row.currency or 'CNY','metric':bases.get(row.id,row.metric_type),'unit_size':str(Decimal(str(row.unit_size or 1)).normalize()),
              'reference_id':str(meta[row.id].reference_id) if row.id in meta and meta[row.id].reference_id else None,
@@ -309,7 +309,13 @@ def write_library(db,user,client_id,items,expected,origin='client',merge=False,*
     record_library_history(db,user,client_id,sub_client_id,before['items'],after['items'],
                            'automatic_project_sync' if origin=='automatic_project' else 'manual_project_sync' if origin=='project' else 'manual_entry',
                            project_id=project_id,order_id=order_id,order_no=order_no)
-    if origin=='client':
+    if origin=='client_manual':
+        from customer_finance_sync import number, tax_signature
+        old={r['id']:(rate_key(r),number(r['amount']),tax_signature(r)) for r in before['items']}
+        after['changed_rate_ids']=[r['id'] for r in after['items']
+            if old.get(r['id']) != (rate_key(r),number(r['amount']),tax_signature(r))]
+        after['current_month']=business_now().strftime('%Y-%m')
+    elif origin=='client':
         from customer_finance_sync import auto_translation
         auto_translation(db,user,client_id,before['items'],after['items'],changed_only=True,sub_client_id=sub_client_id,overwrite=True)
     return after
@@ -331,8 +337,48 @@ def get(client_id:UUID,db=Depends(get_db),sub_client_id:UUID|None=None):
 @router.put('/{client_id}',dependencies=[Depends(require_permission('clients:write'))])
 def put(client_id:UUID,payload:LibraryWrite,db=Depends(get_db),user=Depends(get_current_user),sub_client_id:UUID|None=None):
     try:
-        result=write_library(db,user,client_id,payload.items,payload.version,sub_client_id=sub_client_id,certificate_amounts=payload.certificate_amounts,certificate_only=payload.certificate_only);db.commit();return result
+        result=write_library(db,user,client_id,payload.items,payload.version,origin='client_manual',sub_client_id=sub_client_id,certificate_amounts=payload.certificate_amounts,certificate_only=payload.certificate_only);db.commit();return result
     except Exception:db.rollback();raise
+
+
+class CustomerOrderSync(BaseModel):
+    version: str
+    rate_ids: list[UUID] = Field(min_length=1,max_length=100)
+    period: Literal['same_month','previous_month','current_year','past_years','all']
+    months: list[Annotated[str,Field(pattern=r'^[0-9]{4}-(0[1-9]|1[0-2])$')]]=Field(default_factory=list)
+    token: str | None = Field(default=None,min_length=64,max_length=64)
+
+
+@router.post('/{client_id}/sync-orders',dependencies=[Depends(require_permission('clients:write'))])
+def sync_orders(client_id:UUID,payload:CustomerOrderSync,db=Depends(get_db),user=Depends(get_current_user),sub_client_id:UUID|None=None):
+    from customer_finance_sync import auto_translation
+    from translation_month_price_sync import SyncScope, target_months
+    apply=payload.token is not None
+    try:
+        if apply:
+            db.query(Client).filter_by(id=client_id).with_for_update().one_or_none()
+        current=library(db,client_id,sub_client_id)
+        ids={str(i) for i in payload.rate_ids}
+        if current['version']!=payload.version or not ids.issubset({r['id'] for r in current['items']}):
+            raise HTTPException(409,'参考价已变化，请重新核实')
+        if payload.period=='all' and payload.months:
+            raise HTTPException(422,'全部月份不能另选月份')
+        months=[] if payload.period=='all' else target_months(SyncScope(
+            order_id=client_id,version=payload.version,billing_month=business_now().strftime('%Y-%m'),
+            period=payload.period,months=payload.months))
+        targets=[]
+        auto_translation(db,user,client_id,[],current['items'],sub_client_id=sub_client_id,overwrite=True,
+                         selection=ids,months=months,preview=not apply,targets=targets)
+        snapshot=[str(client_id),str(sub_client_id),payload.version,sorted(ids),payload.period,months,targets]
+        token=hashlib.sha256(json.dumps(snapshot,sort_keys=True,default=str).encode()).hexdigest()
+        if apply:
+            if token!=payload.token:
+                raise HTTPException(409,'订单或单价已变化，本次未同步，请重新预览')
+            db.commit()
+        return dict(targets=targets,months=months,token=token,updated_orders=len({r['order_id'] for r in targets}) if apply else 0)
+    except Exception:
+        db.rollback()
+        raise
 
 
 @router.get('/{client_id}/history',dependencies=[Depends(read_access)])

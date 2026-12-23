@@ -1,17 +1,30 @@
 <template>
   <el-config-provider :z-index="overlayZ">
-  <aside v-if="opened.length" class="finance-thread" :style="{flexBasis:width + '%'}" aria-label="进账子会话" @keydown.esc.stop="close(selected||opened[0].id)"
+  <aside v-if="opened.length||standalone" class="finance-thread" :style="{flexBasis:standalone?'100%':width + '%'}" aria-label="进账子会话" @keydown.esc.stop="close(selected||opened[0]?.id)"
     @pointerdown.capture="raiseOverlay" @focusin.capture="raiseOverlay">
-    <div class="thread-resizer" role="separator" aria-orientation="vertical" tabindex="0" aria-label="调整子会话宽度"
+    <div v-if="!standalone" class="thread-resizer" role="separator" aria-orientation="vertical" tabindex="0" aria-label="调整子会话宽度"
       :aria-valuenow="Math.round(width)" aria-valuemin="15" aria-valuemax="85" title="拖动调整宽度，双击恢复默认宽度"
       @pointerdown.prevent.stop="beginResize" @pointermove="resize" @dblclick="resetWidth"
       @keydown.left.prevent="setWidth(width+2)" @keydown.right.prevent="setWidth(width-2)" @keydown.home.prevent="resetWidth" />
-    <div class="thread-tools"><b>进账子会话</b><el-button link size="small" @click="resetWidth">默认宽</el-button></div>
+    <div class="thread-tools">
+      <el-button v-if="standalone" size="small" @click="emit('open-group')">打开内部财务群</el-button>
+      <template v-else>
+        <b>进账子会话</b>
+        <el-button link size="small" @click="resetWidth">默认宽</el-button>
+      </template>
+    </div>
+    <div v-if="standalone&&!opened.length" role="status">
+      {{standaloneError||'正在打开子会话…'}}
+      <el-button v-if="standaloneError" link @click="enqueue(target)">重试</el-button>
+    </div>
     <nav ref="tabs" aria-label="已打开的子会话">
       <div v-for="t in opened" :key="t.id" class="thread-tab" :class="{active:selected===t.id}" :data-thread="t.id">
         <button type="button" class="switch" :title="[t.payer,t.bank,t.amount].join(' · ')" :aria-expanded="selected===t.id" @click="toggle(t)">
-          <span class="payer">{{selected===t.id?'▾':'▸'}} {{t.payer}}</span>
-          <span v-if="t.messages.some(m=>m.mentioned)" class="mention">@我</span>
+          <span class="payer" :title="t.payer">{{selected===t.id?'▾':'▸'}} {{t.payer}}</span>
+          <span class="thread-labels">
+            <span class="thread-state" role="status" :class="{confirmed:threadStatus(t)==='人工已核对'}">{{threadStatus(t)}}</span>
+            <span v-if="t.messages.some(m=>m.mentioned)" class="mention">@我</span>
+          </span>
           <span class="meta">{{t.at?.slice(0,10)||'日期待核实'}} · {{t.currency}} {{t.amount||'金额待核实'}}</span>
         </button>
         <el-popover trigger="click" placement="bottom-end" :width="190" popper-class="thread-more-popper"
@@ -36,7 +49,7 @@
             </template>
           </ChatParticipantsPopover>
         </el-popover>
-        <button type="button" class="close" :aria-label="'关闭子会话 '+t.payer" @click="close(t.id)">×</button>
+        <button v-if="!standalone" type="button" class="close" :aria-label="'关闭子会话 '+t.payer" @click="close(t.id)">×</button>
       </div>
     </nav>
     <template v-if="current">
@@ -60,7 +73,7 @@
         </div>
         <details class="thread-review" :key="current.client_id">
           <summary>结算单元 / 核对结果</summary>
-          <div>{{current.status}}</div>
+          <div v-if="!review">{{current.status}}</div>
           <IncomingResult v-if="review" open :row="review" :status="review.match_status" :kind="review.review_kind"
             :on-candidate="review.can_match?pickCandidate:undefined"/>
           <div v-else-if="reviewError">{{reviewError}} <el-button link @click="loadReview">重试</el-button></div>
@@ -122,7 +135,9 @@ import {createUuid as newClientId} from '@/utils/uuid'
 import {subscribe} from '@/utils/realtimeSocket'
 import {formatBusinessDateTime} from '@/utils/dateTime'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
-const props=defineProps({room:String,active:Boolean,target:String,seq:Number,noticeId:String})
+const props=defineProps({room:String,active:Boolean,target:String,seq:Number,noticeId:String,standalone:Object})
+const emit=defineEmits(['close','open-group'])
+const standaloneError=ref('')
 const overlayZ=ref(3000)
 function raiseOverlay(event){
   overlayZ.value=Math.max(overlayZ.value,chatOverlayZIndex(event.currentTarget))
@@ -144,6 +159,7 @@ async function loadSource(thread){
 const opened=ref([]),selected=ref(''),highlight=ref(''),log=ref(),tabs=ref()
 const current=computed(()=>opened.value.find(t=>t.id===selected.value))
 const review=ref(null),reviewError=ref('')
+const threadStatus=t=>(selected.value===t.id&&review.value?.match_status)||t.status||'待核对'
 const matcherComponent=shallowRef(null),matcher=ref()
 async function pickCandidate(item){
   const row=review.value
@@ -164,7 +180,10 @@ async function loadReview(){
   try{
     const result=await api.get('/incoming-threads/'+props.room+'/'+thread.client_id+'/review',
       {params:{uid:thread.receipt},signal:controller.signal})
-    if(!controller.signal.aborted)review.value=result
+    if(!controller.signal.aborted){
+      review.value=result
+      if(result.match_status&&current.value?.id===thread.id)current.value.status=result.match_status
+    }
   }catch(e){
     if(controller.signal.aborted)return
     review.value=null
@@ -193,6 +212,7 @@ const me=localStorage.getItem('user_id')
 const seen=new Set(),pending=new Map()
 let request,lastTarget='',timer,refreshTimer,disposed=false
 function close(id){
+  if(props.standalone)return emit('close')
   opened.value=opened.value.filter(t=>t.id!==id)
   pending.delete(id)
   if(selected.value===id)focus(opened.value[0])
@@ -230,8 +250,11 @@ async function load(){
   request?.abort()
   const q=request=new AbortController()
   try{
-    const rows=await api.get('/incoming-threads/'+props.room,{signal:q.signal})
+    const single=props.standalone
+    const result=await api.get('/incoming-threads/'+props.room,{signal:q.signal,params:single?{uid:single.uid,ref:single.ref}:undefined})
     if(q.signal.aborted)return
+    const rows=single?result.filter(t=>t.client_id===single.ref&&t.receipt===single.uid):result
+    if(single)standaloneError.value=rows.length?'':'子会话不存在或已撤回'
     for(const thread of rows){
       thread.messages=thread.messages.map(m=>({...m,content:m.text,senderUserId:m.author_id,
         senderName:m.author,isAcknowledged:m.is_acknowledged,discussion:/^\d+$/.test(m.id),
@@ -276,12 +299,13 @@ async function load(){
     }
   }catch(e){
     if(q.signal.aborted)return
+    if(props.standalone)standaloneError.value='读取子会话失败'
     if([403,404].includes(e.response?.status)){opened.value=[];pending.clear();selected.value=''}
     ElMessage.error(getLocalizedErrorMessage(e,'读取子会话失败'))
   }
 }
 function open(e){if(e.detail.room===props.room)enqueue(e.detail.id,e.detail.noticeId)}
-window.addEventListener('incoming-thread-open',open)
+if(!props.standalone)window.addEventListener('incoming-thread-open',open)
 watch(()=>[props.active,props.target,props.seq,props.noticeId],([active,target,seq,notice])=>{
   if(!active){request?.abort();return}
   const key=target+':'+seq
@@ -294,12 +318,12 @@ const stopReview=subscribe('incoming_assignments_changed',()=>{
 })
 const stopNotice=subscribe('notification',e=>{
   const n=e?.notification
-  if(n?.notification_type==='incoming_thread')enqueue(n.related_entity_id,n.id,true)
+  if(!props.standalone&&n?.notification_type==='incoming_thread')enqueue(n.related_entity_id,n.id,true)
 })
 const unsubscribe=subscribe('chat_sessions_changed',e=>{
   if(e.projectType!=='discussion'||String(e.projectId)!==props.room)return
   if(e.membersChanged && opened.value.length)void loadMembers()
-  if(e.kind==='message'&&e.messageId&&(!e.message||e.message.mentions?.some(m=>String(m.mentioned_user_id??m.mentionedUserId)===me))){
+  if(!props.standalone&&e.kind==='message'&&e.messageId&&(!e.message||e.message.mentions?.some(m=>String(m.mentioned_user_id??m.mentionedUserId)===me))){
     enqueue(e.messageId,'',true)
   }else if(opened.value.length||e.kind==='incoming_thread')enqueue()
 })
@@ -466,9 +490,12 @@ nav:last-child{max-height:100%}
 .thread-tab button:hover{background:#d7e9fb}
 .switch{display:grid;flex:1;min-width:0;grid-template-columns:minmax(0,1fr) auto;gap:2px 4px}
 .payer,.meta{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.payer{font-weight:600}
+.payer{font-weight:600;max-width:50cqw;min-width:0}
+.thread-labels{display:flex;align-items:center;justify-content:flex-end;gap:5px;flex-wrap:wrap;max-width:38cqw}
+.thread-state{color:#425973;background:#e7edf5;padding:1px 5px;border-radius:4px;font-size:12px}
+.thread-state.confirmed{color:#116041;background:#d9f6e7}
 .meta{grid-column:1/-1;font-size:12px;color:#4f657a}
-.active .payer,.active .meta{white-space:normal}
+.active .meta{white-space:normal}
 .mention{color:#ab3219;font-weight:700}
 header,footer{padding:8px;line-height:1.5;min-height:0}
 header{background:#f2f8ff;max-height:30%;overflow:auto}
@@ -495,5 +522,5 @@ footer :deep(.screenshot-text--with-images){max-height:75px;overflow:auto}
 }
 .thread-send small{font-size:11px}
 @container(max-width:255px){.thread-send small{display:none}.thread-send{justify-content:flex-end}}
-@container(max-width:245px){.switch{grid-template-columns:minmax(0,1fr)}.meta,.active .payer{white-space:normal}.thread-tab button{padding:4px}}
+@container(max-width:280px){.switch{grid-template-columns:minmax(0,1fr)}.thread-labels{max-width:100%;justify-content:flex-start}.meta{white-space:normal}.thread-tab button{padding:4px}}
 </style>

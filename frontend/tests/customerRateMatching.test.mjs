@@ -25,3 +25,22 @@ test('来源可不同，但实际单位、方向、币种及计价数量必须�
  assert.equal(replaceMatchedReference([price],reference,{}),0)
  assert.throws(()=>replaceMatchedReference([price],{...reference,unitSize:1000},{}))
 })
+
+import {rematchOrderRate,confirmOrderRate} from '../src/utils/customerRateMatching.js'
+test('六项条件逐一变化保留待核原价，匹配唯一子客户价后更新',()=>{
+ const base={...price,projectSubtype:'翻译',amount:0.3,id:'client',revision:3}
+ for(const delta of [{projectSubtype:'校对'},{languagePair:'英→中'},{metric:'customer_auto:words'},{metric:'company_pages'},{unitSize:10},{currency:'USD'}]){
+   const draft={...base,...delta,amount:0.2,referenceId:'old'}
+   assert.equal(rematchOrderRate(draft,[base],{}),false)
+   assert.equal(draft.amount,0.2)
+   assert.equal(draft.needsPriceReview,true)
+   confirmOrderRate(draft)
+   assert.equal(draft.needsPriceReview,false)
+ }
+ const draft={...base,amount:0.2}
+ assert.equal(rematchOrderRate(draft,[base,base],{}),false)
+ assert.equal(rematchOrderRate(draft,[base,{...base,referenceScope:'sub_client',id:'child',amount:0.4}],{}),true)
+ assert.equal(draft.referenceId,'child')
+ assert.equal(draft.referenceRevision,3)
+ assert.equal(draft.amount,0.4)
+})

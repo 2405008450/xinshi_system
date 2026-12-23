@@ -1,13 +1,16 @@
 <template>
   <details class="incoming-result" @toggle.self="expanded=$event.target.open">
           <summary>
-            <b :class="{warning:row.reason===reviewPending||row.recheck_conflict}">{{status}}</b>
+            <span class="status-line">
+              <b :class="{warning:row.reason===reviewPending||row.recheck_conflict}">{{status}}</b>
+              <IncomingComparisonLink v-if="row.receipt && row.image && !row.archived_override && (row.amount_comparison || row.comparison_ref || onCandidate)" shortcut :item="manualEntry"/>
+            </span>
             <span class="payer-result">{{incomingPayerSummary(row)}}</span>
             <span v-if="reviewStateKeys(row,status,kind).has(registrationState)" class="registration-result">
               {{registrationState}} · {{row.registered_link?'已关联原付款，未重复入账':row.reason}}
             </span>
           </summary>
-        <IncomingBreakdown :row="row" :interactive="expanded" :on-candidate="onCandidate">
+        <IncomingBreakdown :row="row" :interactive="expanded">
           <template #query><slot name="query"/></template>
         </IncomingBreakdown>
         <details v-if="assignmentHints[kind]" :key="kind"><summary>{{kind}} · 说明</summary>{{assignmentHints[kind]}}</details>
@@ -41,12 +44,16 @@
           </div>
         </details>
         <slot/>
+    <component v-if="price" :is="price.component" :key="price.key" ref="editor"
+      v-bind="price.options"/>
   </details>
 </template>
 <script setup>
 import {incomingPayerSummary} from '@/utils/incomingMatchDetails'
 import {registrationState,reviewStateKeys,assignmentHints} from '@/utils/incomingReviewKinds'
 import {formatBusinessDateTime} from '@/utils/dateTime'
+import {useIncomingComparison} from './useIncomingComparison'
+import IncomingComparisonLink from './IncomingComparisonLink.vue'
 import IncomingBreakdown from './IncomingBreakdown.vue'
 import IncomingMissingProjects from './IncomingMissingProjects.vue'
 import IncomingPartyDetails from './IncomingPartyDetails.vue'
@@ -55,9 +62,12 @@ import {ref} from 'vue'
 import {actionLabel,basisText,conversionText,currency,displayMoney,paymentDate,refundMessage,stageLabel} from '@/utils/incomingResultText'
 const expanded=ref(false)
 const reviewPending='已系统自动匹配但存疑'
-defineProps({row:{type:Object,required:true},kind:String,status:String,summary:Boolean,onCandidate:Function})
+const props=defineProps({row:{type:Object,required:true},kind:String,status:String,summary:Boolean,onCandidate:Function})
+const manualEntry={text:'人工进账核对',detail:'combined_date'}
+const {price,editor}=useIncomingComparison(props)
 </script>
 <style scoped>
+.status-line{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px}
 .incoming-result>summary{display:grid;grid-template-columns:.85em minmax(0,1fr);gap:0 .25em;align-items:baseline}
 .incoming-result>summary::before{content:'▶';font-size:.8em}
 .incoming-result[open]>summary::before{content:'▼'}
@@ -66,7 +76,7 @@ defineProps({row:{type:Object,required:true},kind:String,status:String,summary:B
 .incoming-result .payer-result,.registration-result{font-size:13px;font-weight:400;color:var(--el-text-color-regular)}
 .incoming-result .match-step{display:block;overflow-wrap:anywhere}
 .incoming-result[open]>summary{margin-bottom:4px}
-.incoming-result[open]>summary>.payer-result:first-of-type{display:none}
+.incoming-result[open]>summary>.payer-result{display:none}
 .match-note{display:block;white-space:pre-wrap;overflow-wrap:anywhere}
 .warning{color:var(--el-color-danger)}
 summary{cursor:pointer}

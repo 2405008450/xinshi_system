@@ -185,6 +185,56 @@ def root_message(db,room,item):
         sender_id=UUID(item['sender']),recalled_at=None).first()
 
 
+def refresh_thread_statuses(receipt,image,line):
+    # 折叠时只读取子会话摘要，撤销、再次核对等操作也同步更新。
+    from finance_payment_screenshots import _summary_status
+    links=receipt.results.get(KEY)
+    if not links:
+        return
+    updated={}
+    for row in receipt.results.get(payments.KEY,[]):
+        if row['image']!=str(image) or (line is not None and row['line']!=line):
+            continue
+        key=thread_key(receipt.id,row)
+        if key in links:
+            status=_summary_status(dict(row,account=receipt.account))
+            if links[key].get('status')!=status:
+                updated[key]=dict(links[key],status=status)
+    if updated:
+        receipt.results={**receipt.results,KEY:{**links,**updated}}
+
+
+def announce_confirmation(db,receipt,row,user,people):
+    """将结果作为原子会话内的 @ 回复保存，不创建新的铃铛。"""
+    links=dict(receipt.results.get(KEY) or {})
+    key=thread_key(receipt.id,row)
+    ref=(row.get('delivery') or {}).get('thread_ref')
+    previous=next((k for k,v in links.items() if ref and v['client_id']==ref),key)
+    item=links.get(previous)
+    if not item or (previous!=key and key in links):
+        return set()
+    room=UUID(item['room'])
+    if not root_message(db,room,item):
+        return set()
+    members={uid for uid, in db.query(DiscussionMember.user_id).filter_by(room_id=room)}
+    ids={UUID(uid) for uid in people} & members - {user.id}
+    names={str(p.id):p.full_name or p.username for p in managers(db).filter(AppUser.id.in_(ids))} if ids else {}
+    recipients=[uid for uid in people if uid in names]
+    author=user.full_name or user.username
+    target=row['target']
+    text=''.join('@'+names[uid]+' ' for uid in recipients)+author+' 已确认关联 · 人工已核对'
+    text+=' · '+(target.get('label') or target.get('orderNo') or '结算单元')
+    message=dict(id=str(uuid4()),author=author,author_id=str(user.id),at=now().isoformat(),
+                 text=text,recipients=recipients,reply_to=None)
+    links.pop(previous)
+    links[key]=dict(item,status='人工已核对',replies=[*item.get('replies',[]),message])
+    receipt.results={**receipt.results,KEY:links}
+    for notice in db.query(AppNotification).filter_by(notification_type='incoming_thread',
+            related_entity_id=UUID(item['client_id'])).with_for_update():
+        notice.content='该笔进账已由'+author+'确认关联 · 人工已核对。'
+    return members & {UUID(uid) for uid in thread_participants(links[key])}
+
+
 def invite_transferee(db,receipt,ref,user,person):
     links = dict(receipt.results.get(KEY) or {})
     key = next((k for k,v in links.items() if v['client_id']==ref),None)
@@ -328,6 +378,7 @@ def thread_review(room:UUID,ref:UUID,uid:UUID,db=Depends(get_db),user=Depends(ac
             if any(owner==str(user.id) for owner,_,_ in authorized_rows(db,user,[row],include_matched=True)):
                 result['manager_id']=str(user.id)
         if admin or result.get('manager_id'):
+            result['comparison_restricted']=not admin and not supervisor(user)
             result.update(receipt=str(uid),image=row['image'],line=row['line'],comparison_ref=row.get('comparison_ref'))
             final=delivery.get('final') or {}
             responsible=result.get('manager_id') and final.get('owner_id')==result['manager_id']
@@ -360,10 +411,13 @@ def thread_source(room:UUID,ref:UUID,uid:UUID,db=Depends(get_db),user=Depends(ac
 
 
 @router.get('/{room}')
-def threads(room:UUID,db=Depends(get_db),user=Depends(actor)):
+def threads(room:UUID,db=Depends(get_db),user=Depends(actor),uid:UUID|None=None,ref:UUID|None=None):
     finance_room(db,user,room)
-    links = {UUID(item['client_id']):dict(item,receipt=str(uid)) for uid,data in db.query(Receipt.id,Receipt.results[KEY])
-             for item in (data or {}).values() if item['room']==str(room)}
+    receipts=db.query(Receipt.id,Receipt.results[KEY])
+    if uid:
+        receipts=receipts.filter(Receipt.id==uid)
+    links = {UUID(item['client_id']):dict(item,receipt=str(receipt_id)) for receipt_id,data in receipts
+             for item in (data or {}).values() if item['room']==str(room) and (not ref or item['client_id']==str(ref))}
     if not links:
         return []
     roots = {m.id:m for m in db.query(DiscussionMessage).filter(DiscussionMessage.room_id==room,

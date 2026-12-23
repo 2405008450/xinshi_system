@@ -61,7 +61,7 @@ def sum_child_amounts(children, field):
 
 def price_details(node):
     return {key:node.get(key) for key in (
-        'currency','pricing_mode','total_adjustment','discounted_totals','adjusted_total','adjusted_total_incl_tax'
+        'price_change_notice','currency','pricing_mode','total_adjustment','discounted_totals','adjusted_total','adjusted_total_incl_tax'
     )}
 
 

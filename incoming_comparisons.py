@@ -72,6 +72,7 @@ def collect(db, row, cache, report, details, exact, nearest, payments):
     details.update(projects=projects, names=owners, currency=code)
     if ranked_dates:
         ranked = ranked_details(row, details)['ranked']
+        report['project_count'] = len(projects)
         report['rank_counts'] = dict(exact=len(ranked),
             combined_date=sum(bool(i['names'] and i['rule']) for i in ranked),
             combined=sum(bool(i['names'] and not i['rule']) for i in ranked),

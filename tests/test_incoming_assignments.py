@@ -162,7 +162,7 @@ def test_grouped_delivery_and_delegation(context, monkeypatch):
     for viewer, expected in ((manager,1),(sales,1),(boss,2),(ethan,2)):
         snapshot = work.inbox(db,viewer)
         assert len(snapshot['items']) == len(snapshot['matched']) == expected
-        assert all(r['reviewer']=='Ethan' and r['match_note']=='首笔定金' and r['label']==option['label']
+        assert all(r['match_status']=='人工已核对' and r['reviewer']=='Ethan' and r['match_note']=='首笔定金' and r['label']==option['label']
                    for r in snapshot['matched'])
         assert all(r['line']!=line for r in snapshot['items'])
     assert all('1 笔' in n.content for n in db.query(AppNotification))

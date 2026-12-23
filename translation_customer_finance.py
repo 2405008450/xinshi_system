@@ -73,6 +73,7 @@ class OrderTotalAdjustment(BaseModel):
 
 
 class TableRateDraft(rates.RateInput):
+    review_confirmed: bool = False
     amount: Decimal | None = Field(default=None,ge=0,max_digits=14,decimal_places=4)
 
 
@@ -731,6 +732,8 @@ def tree(project, billing_month=None, *, summary_only=False, include_billing_tax
                 if name in categories[key]:
                     nodes[key][name] = categories[key][name]
         nodes[key]['prices']=rates.order_rates(db,owner,owner.language_pair or project.language_pair,meta) if db else []
+        from translation_price_review import notice
+        nodes[key]['price_change_notice']=notice(db,[project.id])
         effective_client_id=project.client_id or (project.sub_client.parent_client_id if project.sub_client else None)
         nodes[key]['client_id']=str(effective_client_id) if effective_client_id else None
         nodes[key]['sub_client_id']=str(project.sub_client_id) if project.sub_client_id else None
@@ -855,7 +858,7 @@ def tree(project, billing_month=None, *, summary_only=False, include_billing_tax
             node['prices']=[
                 {**row,'id':None,'reference_id':row['id'],'reference_revision':row['revision'],'auto_reference':True,
                  'tax_prices':reference_tax(row) or {'unit_price_excl_tax':row['amount']}}
-                for row in rate_matching.references_for_new_prices(references,node['language_pair'],node['word_count_matrix'],node.get('project_subtypes'))
+                for row in rate_matching.references_for_new_prices(references,(node['language_pair'] or '').split('；')[0],node['word_count_matrix'],node.get('project_subtypes'))[:1]
             ]
         elif use_defaults:
             for price in node['prices']:
@@ -875,6 +878,12 @@ def tree(project, billing_month=None, *, summary_only=False, include_billing_tax
                 child_refs = getattr(project, 'sub_client_reference_ids', ())
                 price['reference_scope'] = 'sub_client' if price['reference_id'] in child_refs else 'client'
             quantity,dimension,actual_metric,quantity_error=quantity_basis.resolve(node['word_count_matrix'],price['metric'])
+            if price.get('needs_price_review'):
+                price.update(quantity=quantity,quantity_dimension=dimension,quantity_metric=actual_metric,
+                             quantity_error='计价条件有变动，请核实或修改原价',total=None)
+                missing=True
+                node['amount']=None
+                continue
             price['quantity']=quantity
             price['quantity_dimension']=dimension;price['quantity_metric']=actual_metric;price['quantity_error']=quantity_error
             amount=None if quantity is None or price['amount'] is None else (Decimal(str(quantity))*Decimal(price['amount'])/Decimal(price['unit_size'])).quantize(Decimal('.01'),rounding=ROUND_HALF_UP)
@@ -1151,6 +1160,7 @@ def attach_customer_price_defaults(db, projects):
 
 def missing_child_order_fields(root, order_directions):
     missing = {'language_pair': [], 'word_count': [], 'unit_price': []}
+    root['price_direction_mismatches'] = []
 
     def visit(node):
         if node['children']:
@@ -1174,6 +1184,8 @@ def missing_child_order_fields(root, order_directions):
                     priced_directions.add(price.get('language_pair'))
                 else:
                     has_empty_rate = True
+            if directions and (priced_directions - {None, ''}) - directions:
+                root['price_direction_mismatches'].append(order_no)
             if not priced_directions or has_empty_rate or directions - priced_directions:
                 missing['unit_price'].append(order_no)
 
@@ -1401,6 +1413,7 @@ def payment_summary(db, project, method=None, *, include_orders=False):
 
 def load_charge_metadata(db,projects):
     from pricing_scope_metadata import read_many
+    read_many(db,'translation_price_change',[project.id for project in projects])
     ids=[charge.id for project in projects for owner in [project,*project.sub_orders] for charge in owner.customer_charge_items]
     for offset in range(0,len(ids),4000):
         batch=ids[offset:offset+4000]
@@ -1481,6 +1494,9 @@ def sync_edited_prices(db,user,project,owner,previous,current):
         updates=[]
         clear_ids=set()
         for row in [*removed,*changes]:
+            if row.get('reference_id') and row in changes:
+                # 采用已有报价时不把母客户报价复制成子客户专属报价。
+                continue
             if certificates.scoped(row) and _pricing_client_name(project)==certificates.CLIENT:
                 continue
             matches=[r for r in library['items'] if translation_basis_matches(r,row,owner.word_count_matrix)
@@ -1526,6 +1542,13 @@ def save_prices(db,user,project,owners,parents,key,payload):
     client = db.get(Client, client_id) if client_id else None
     certificate_client = client is not None and (client.client_short_name or '').strip() == certificates.CLIENT
     previous=rates.order_rates(db,target,target.language_pair or project.language_pair)
+    from translation_price_review import mark
+    old_by_id={row['id']:row for row in previous}
+    for data in values:
+        confirmed=data.pop('review_confirmed',False)
+        old=old_by_id.get(str(data.get('id')))
+        if old and old.get('needs_price_review') and not confirmed and not data.get('reference_id') and data['amount'] is not None:
+            raise HTTPException(422,'计价条件已变化，请核实原价或重新填写单价')
     cleared_ids={id(data) for data in values if data['amount'] is None and (data.get('id') or data.get('reference_id'))}
     for data in values:
         if id(data) in cleared_ids:
@@ -1562,10 +1585,27 @@ def save_prices(db,user,project,owners,parents,key,payload):
     if len(set(submitted_ids))!=len(submitted_ids):raise HTTPException(422,'同一收费项不能重复提交，请删除重复单价')
     if any(item.id and item.id not in own_ids for item in payload.prices):raise HTTPException(422,'单价不属于当前订单，请重新打开后编辑')
     active_rate = rates.CustomerTranslationRate.active.is_(True)
-    need_refs=payload.update_library or any(data.get('reference_id') or (data['amount'] is None and not data.get('id')) for data in values)
+    # 即便旧版入口提交了旧单价，计价条件变化时也按当前价目再核对一次。
+    unverified=[data for data,item in zip(values,payload.prices)
+        if not getattr(item,'review_confirmed',False) and not data.get('reference_id')
+        and data['amount'] is not None and (old:=old_by_id.get(str(data.get('id'))))
+        and rates.rate_key(data)!=rates.rate_key(old)]
+    need_refs=payload.update_library or bool(unverified) or any(data.get('reference_id') or (data['amount'] is None and not data.get('id')) for data in values)
     parent_refs = rates.scoped_rates(db, client_id).filter(active_rate).all() if need_refs and client_id else []
     child_refs = rates.scoped_rates(db, client_id, project.sub_client_id).filter(active_rate).all() if need_refs and client_id and project.sub_client_id else []
     references = {row.id: row for row in [*parent_refs, *child_refs]}
+    if unverified:
+        quotes=rates.project_rate_defaults(list(map(rates.serialize,parent_refs)),list(map(rates.serialize,child_refs)))
+        for data in unverified:
+            from translation_month_price_sync import scoped_price
+            scoped=scoped_price(data,project,target)
+            ref=rate_matching.automatic_reference(quotes,scoped,target.word_count_matrix) if scoped else None
+            if not ref:
+                raise HTTPException(422,'计价条件已变化，没有唯一参考价，请核实或修改原价后再保存')
+            tax=ref.get('tax_prices') or {'unit_price_excl_tax':ref['amount']}
+            data.update(project_subtype=scoped['project_subtype'],amount=Decimal(ref['amount']),
+                        reference_id=UUID(ref['id']),reference_revision=ref['revision'],
+                        tax_prices={k:Decimal(str(v)) if v is not None else None for k,v in tax.items()})
     if references and any(data['amount'] is None for data in values):
         quotes = rates.project_rate_defaults(list(map(rates.serialize, parent_refs)), list(map(rates.serialize, child_refs)))
         for data in values:
@@ -1653,6 +1693,11 @@ def save_prices(db,user,project,owners,parents,key,payload):
                 owner.customer_charge_items.remove(row);db.delete(row)
         owner.updated_at=moment
     write(target,values,True)
+    from customer_finance_sync import tax_signature, number
+    def signature(rows):
+        return [(rates.rate_key(r),number(r.get('amount')),tax_signature(r),bool(r.get('needs_price_review'))) for r in rows]
+    if previous and signature(previous)!=signature(values):
+        mark(db,project.id)
     project.updated_at=moment
     rates.invalidate_metadata(db)
     quantity_basis.invalidate(db)
@@ -2248,7 +2293,7 @@ def page(excluded_customers:str='',manager_basis:str=Query('customer',pattern='^
                 continue
             child_ids=getattr(project,'sub_client_reference_ids',())
             catalogs_by_scope[scope]=[dict(
-                {key:rate.get(key) for key in ('id','project_subtype','language_pair','metric','currency','unit_size','amount','tax_prices')},
+                {key:rate.get(key) for key in ('id','revision','project_subtype','language_pair','metric','currency','unit_size','amount','tax_prices')},
                 reference_scope='sub_client' if rate['id'] in child_ids else 'client'
             ) for rate in project.customer_price_defaults]
         if catalogs_by_scope:
@@ -2950,7 +2995,9 @@ def update(project_id:UUID,payload:PriceWrite,db:Session=Depends(get_db),user=De
     ):
         raise HTTPException(422,'有子订单的订单只能选择子订单汇总或固定收费')
     mode_notice={}
+    price_notice={}
     def commit_once():
+        price_notice.clear()
         mode_notice.clear()
         if payload.payment_method is not None:
             current=crud.get_translation_project(db,project_id,refresh=True)
@@ -2958,7 +3005,8 @@ def update(project_id:UUID,payload:PriceWrite,db:Session=Depends(get_db),user=De
                 from translation_statement_mode_notice import active_boards
                 boards=active_boards(db,current)
                 if boards:mode_notice.update(boards=boards,message='已生成的有效对账单未相应调整，需要重新生成对账单。')
-        _write_finance(db,user,project_id,payload)
+        change=_write_finance(db,user,project_id,payload)
+        if change:price_notice.update(change)
         if payload.document_consistency_review is not None:
             save_document_consistency_review(db, user, project_id, payload.document_consistency_review)
         db.commit()
@@ -2968,6 +3016,7 @@ def update(project_id:UUID,payload:PriceWrite,db:Session=Depends(get_db),user=De
         quantity_basis.invalidate(db)
         result=read(db,project_id,saved_order_id=payload.order_id)
         if mode_notice:result['settlement_mode_notice']=mode_notice
+        if price_notice:result['price_change']=price_notice
         return finance_order_response(db, result)
     except Exception as exc:
         import logging

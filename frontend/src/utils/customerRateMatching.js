@@ -35,6 +35,29 @@ export function matchingCustomerRates(price,references,matrix){
     return dimension===referenceDimension&&priceMatch(reference,price,matrix).matched
   })
 }
+export function confirmOrderRate(price){
+  Object.assign(price,{needsPriceReview:false,reviewConfirmed:true,manualReference:true,
+    referenceId:null,referenceRevision:null,autoReference:false})
+}
+
+export function rematchOrderRate(price,references,matrix,subtypes=[]){
+  if(!price.projectSubtype && subtypes.length===1)price.projectSubtype=subtypes[0]
+  const candidates=price.projectSubtype?matchingCustomerRates(price,references||[],matrix):[]
+  const child=candidates.filter(row=>row.referenceScope==='sub_client')
+  const matches=child.length?child:candidates
+  Object.assign(price,{referenceId:null,referenceRevision:null,autoReference:false,reviewConfirmed:false})
+  if(matches.length!==1 || matches[0].amount==null){
+    price.needsPriceReview=true
+    return false
+  }
+  const {amount,taxPrices,referenceId,referenceRevision}=referenceDraft(matches[0])
+  if(taxPrices.unitPriceExclTax==null&&taxPrices.unitPriceInclTax==null)taxPrices.unitPriceExclTax=amount
+  Object.assign(price,{amount,taxPrices:{...taxPrices,totalExclTax:price.taxPrices?.totalExclTax,
+    totalInclTax:price.taxPrices?.totalInclTax},referenceId,referenceRevision,autoReference:true,
+    manualReference:false,needsPriceReview:false})
+  return true
+}
+
 export function customerRateStatus(price,references,matrix){
   if(!price || price.certificateAuto || !references)return null
   const matches=matchingCustomerRates(price,references,matrix)

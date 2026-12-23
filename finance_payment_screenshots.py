@@ -832,7 +832,7 @@ def _summary_status(row):
             return PENDING
         if reason:
             return '需人工核对'
-        if row.get('match_origin') == 'manual':
+        if row.get('match_origin') == 'manual' or row.get('reviewer') or '人工核对' in (row.get('resolution') or ''):
             return '人工已核对'
         return '系统已成功核对（可能需退定金）' if row['target'].get('possible_deposit_refund') else '系统已成功核对'
     if row.get('resolution')=='已取消核对':
@@ -1092,7 +1092,12 @@ def review_payment(uid:UUID,image:UUID,line:int,data:Review,db=Depends(get_db),u
     writing = data.action != 'options'
     receipt=_review_receipt(db,user,uid,key,writing=writing)
     result=review(db,user,receipt,image,line,**data.model_dump())
-    if writing:
+    if data.action=='retry' and result.get('retry_only'):
+        return result
+    if data.action in ('manual','review') and result.get('target') and not result.get('reason'):
+        from incoming_assignments import commit_confirmation
+        commit_confirmation(db,receipt,image,line,user)
+    elif writing:
         from incoming_assignments import commit_image
         commit_image(db,receipt,image,actor=user,only_line=line if data.action=='retry' else None,
                      auto_threads=data.action=='retry')

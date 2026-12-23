@@ -4,13 +4,15 @@ export const screenshotPattern=/!\[截图\]\(screenshot:\/\/([0-9a-f-]{36})(?:#[
 export const invoiceDragType='application/x-xinshi-invoice-file'
 export const screenshotMarker = '▧'
 
-export function screenshotParts(value) {
+// 旧记录及转发文本可能只保留 URI。仅在展示时兼容，编辑与保存仍使用标准标记。
+const displayPattern = new RegExp(screenshotPattern.source + '|screenshot://([0-9a-f-]{36})(?:#[0-9a-f]{64})?', 'gi')
+export function screenshotParts(value, displayOnly = false) {
   const text = String(value ?? '')
   const parts = []
   let offset = 0
-  for (const match of text.matchAll(new RegExp(screenshotPattern))) {
+  for (const match of text.matchAll(displayOnly ? displayPattern : screenshotPattern)) {
     if (offset < match.index) parts.push({ text: text.slice(offset, match.index) })
-    parts.push({ id: match[1].toLowerCase(), token: match[0] })
+    parts.push({ id: (match[1] || match[2]).toLowerCase(), token: match[0] })
     offset = match.index + match[0].length
   }
   if (offset < text.length) parts.push({ text: text.slice(offset) })
@@ -82,7 +84,7 @@ export const screenshotIds=value=>{current();return [...new Set(Array.from(Strin
 const trailingRefs=/\n?(?:!\[截图\]\(screenshot:\/\/[0-9a-f-]{36}(?:#[0-9a-f]{64})?\)\n?)+$/i
 export const screenshotText=value=>{const text=String(value??'');return screenshotIds(text).length?text.replace(trailingRefs,'').replace(screenshotPattern,''):text}
 export const screenshotValue=(text,ids)=>{current();return ids.length?[String(text||''),...ids.map(id=>`![截图](${String(id).startsWith('screenshot://')?id:signedRefs.get(id)||`screenshot://${id}`})`)].filter(Boolean).join('\n'):String(text??'')}
-export const screenshotPreview=value=>emojiPreview(String(value??'')).replace(/\[附件\]\(discussion-file:\/\/[0-9a-f-]{36}\)/gi,'[附件]').replace(/!\[截图\]\(screenshot:\/\/[^\s)]*(?:\)|$)/gi,'[截图]').replace(/screenshot:\/\/[0-9a-f-]*/gi,'[截图]')
+export const screenshotPreview=value=>emojiPreview(String(value??'')).replace(/\[附件\]\(discussion-file:\/\/[0-9a-f-]{36}\)/gi,'[附件]').replace(/!\[截图\]\(screenshot:\/\/[^\s)]*(?:\)|$)/gi,'[截图]').replace(/screenshot:\/\/[0-9a-f-]*(?:#[0-9a-f]{1,64})?/gi,'[截图]')
 let identity='',entries=new Map(),pending=new Map(),signedRefs=new Map()
 function current(){const storage=globalThis.localStorage,key=storage?`${storage.getItem('user_id')}:${storage.getItem('token')}`:'unit';if(key!==identity){identity=key;entries=new Map();signedRefs=new Map()}}
 export function rememberScreenshotGrant(response){

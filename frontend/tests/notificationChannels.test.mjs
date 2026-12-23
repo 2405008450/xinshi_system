@@ -1,3 +1,4 @@
+import { screenshotPreview } from '../src/utils/screenshotReferences.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { CHAT_NOTIFICATION_TYPES, isBusinessNotification, isChatNotification, isChatMentionNotification, isChatAttentionNotification, isDesktopAttentionNotification, isSystemNotification, CONVERSATION_NOTIFICATION_TYPES } from '../src/utils/notificationChannels.js'
@@ -39,7 +40,7 @@ test('Windows API只收到符合数字提醒范围的通知，普通消息与已
  class NativeNotification {static permission='granted';constructor(title){sent.push(title)}close(){}}
  const source=readFileSync(new URL('../src/utils/desktopNotifications.js',import.meta.url),'utf8').replace(/^import .*$/gm,'').replace(/export const /g,'const ')
  const desktop=runInNewContext(`${source}; ({showDesktopNotification})`,{
-  isDesktopAttentionNotification,notificationAcknowledgements:{has:()=>false,subscribe:()=>()=>{},acknowledge(){}},
+  isDesktopAttentionNotification,screenshotPreview,notificationAcknowledgements:{has:()=>false,subscribe:()=>()=>{},acknowledge(){}},
   window:{Notification:NativeNotification,isSecureContext:true},
   localStorage:{getItem:key=>key==='user_id'?'alice':key==='desktop_notifications_enabled:alice'?'1':null},console,
  })

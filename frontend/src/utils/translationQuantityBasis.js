@@ -78,7 +78,7 @@ export function calculateOrderPriceTree(order,originalPrices=order.prices||[]){
       if(!isSplitSource(node))return
     }
     if(!newPrices.length)incomplete=true
-    for(const price of newPrices){const {quantity}=resolveRateQuantity(node.wordCountMatrix,price.metric);const amount=calculateCustomerPrice(price.amount,quantity,price.unitSize||1);if(amount==null){incomplete=true;continue}const cents=BigInt(amount.replace('.',''));totals.set(price.currency||'CNY',(totals.get(price.currency||'CNY')||0n)+cents)}
+    for(const price of newPrices){if(price.needsPriceReview){incomplete=true;continue}const {quantity}=resolveRateQuantity(node.wordCountMatrix,price.metric);const amount=calculateCustomerPrice(price.amount,quantity,price.unitSize||1);if(amount==null){incomplete=true;continue}const cents=BigInt(amount.replace('.',''));totals.set(price.currency||'CNY',(totals.get(price.currency||'CNY')||0n)+cents)}
   }
   visit(order,order.prices||[],originalPrices)
   return {totals:Object.fromEntries([...totals].map(([currency,cents])=>[currency,`${cents/100n}.${String(cents%100n).padStart(2,'0')}`])),incomplete}

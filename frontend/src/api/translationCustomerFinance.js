@@ -50,6 +50,8 @@ export const saveCustomerFinanceProject=(id,data)=>api.put(`/translation-custome
   {timeout:60000,retry:false}).then(camel)
 export const getCustomerTranslationRates=(id,config)=>api.get(`/customer-translation-rates/${id}`,config).then(camel)
 export const saveCustomerTranslationRates=(id,data,config)=>api.put(`/customer-translation-rates/${id}`,data,config).then(camel)
+export const syncCustomerOrders=(id,subId,data)=>api.post(`/customer-translation-rates/${id}/sync-orders`,data,
+  {params:{sub_client_id:subId||undefined},timeout:120000,retry:false}).then(camel)
 export const getCustomerTranslationRateHistory=(id,params={},config={})=>api.get(`/customer-translation-rates/${id}/history`,{...config,params:{...config.params,...params}}).then(camel)
 export const getTranslationFinanceHistory=(id,params={},config={})=>api.get(`/translation-customer-finance/project/${id}/history`,{...config,params}).then(camel)
 export const previewSameMonthPrices=(id,data)=>api.post(`/translation-customer-finance/project/${id}/sync-orders/preview`,data).then(camel)

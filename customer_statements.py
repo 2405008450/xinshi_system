@@ -891,6 +891,10 @@ def build_statement(db,project_id,order_id,month,scope,order_display='children',
                 if not prices and not item.get('page_split_without_charge'):
                     append(item,None,None,None,item['currency'],item.get('explanation',''),issue='未登记客户单价')
                 for price in prices:
+                    if price.get('needs_price_review'):
+                        append({**item,'language_pair':price.get('language_pair') or item['language_pair']},
+                               None,None,None,price['currency'],item.get('explanation',''),issue='计价条件已变化，原单价待核实')
+                        continue
                     tax=price.get('tax_prices') or {};unit=tax.get('unit_price_'+kind)
                     if unit is None and not any(tax.get('unit_price_'+side) is not None for side in ('excl_tax','incl_tax')):
                         if kind=='excl_tax' or not special and not item.get('unified_billing_tax_mode'):

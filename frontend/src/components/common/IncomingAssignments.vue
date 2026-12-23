@@ -1,9 +1,14 @@
 <template>
   <section class="assigned-incoming">
     <div class="heading">
-      <strong>{{boss?'客户经理待核流水':'我的待核流水'}} · {{items.length}} 笔{{boss?'（按接收人计）':''}}</strong>
+      <button type="button" class="toggle-assignments" :aria-expanded="listOpen" @click="listOpen=!listOpen">
+        <span aria-hidden="true">{{listOpen?'▼':'▶'}}</span>
+        <strong>{{boss?'客户经理待核流水':'我的待核流水'}} · {{items.length}} 笔{{boss?'（按接收人计）':''}}</strong>
+        <span>{{listOpen?'收起':'展开'}}</span>
+      </button>
       <el-button link type="primary" :loading="loading" @click="load">刷新</el-button>
     </div>
+    <div v-show="listOpen">
     <IncomingAssignmentHint/>
     <el-radio-group v-model="showMatched" size="small" aria-label="流水状态">
       <el-radio-button :value="false">待核流水 {{items.length}}</el-radio-button>
@@ -45,6 +50,7 @@
           </template></el-table-column>
           <el-table-column label="进账金额" min-width="120"><template #default="{row}">{{row.currency||'CNY'}} {{row.amount||row.possible_income||'待核实'}}<div v-if="!row.fingerprint">待核实</div></template></el-table-column>
           <el-table-column v-if="showMatched" label="核对结果" min-width="260"><template #default="{row}">
+            <div v-if="row.match_status"><el-tag size="small" :type="row.match_status==='人工已核对'?'success':'info'">{{row.match_status}}</el-tag></div>
             <strong v-if="row.filled_only">{{row.final.actor}} 已填写 · 待核对入账</strong>
             <strong v-else-if="row.status==='新系统以前的项目'">{{row.label}} · 原表登记</strong>
             <strong v-else>{{row.label}} · {{stages[row.stage]||'已匹配'}}</strong>
@@ -112,11 +118,20 @@
         </el-table>
       </section>
     </component>
+    </div>
     <IncomingReview ref="matcher" assigned :assigned-rows="items" :entries="empty" :accounts="accounts" :keys="empty" @saved="saved" @refresh="load"/>
+    <DraggableFormDialog v-model="threadVisible" title="进账子会话" width="min(600px, calc(100vw - 32px))"
+      top="5vh" append-to-body destroy-on-close help-scope="none" :close-on-click-modal="false">
+      <div v-if="threadVisible" class="single-thread">
+        <FinanceThreadPane :key="thread.ref" active :room="thread.room" :target="thread.message"
+          :standalone="thread" @open-group="openGroup" @close="threadVisible=false"/>
+      </div>
+    </DraggableFormDialog>
   </section>
 </template>
 <script setup>
-import {computed,onBeforeUnmount,onMounted,reactive,ref} from 'vue'
+import {computed,defineAsyncComponent,onBeforeUnmount,onMounted,reactive,ref} from 'vue'
+import DraggableFormDialog from './DraggableFormDialog.vue'
 import api from '@/api'
 import {ElMessage,ElMessageBox} from 'element-plus'
 import IncomingOriginal from './IncomingOriginal.vue'
@@ -137,6 +152,7 @@ const emit=defineEmits(['saved'])
 const items=ref([]),boss=ref(false),opened=reactive(new Set()),matcher=ref(),empty=[]
 const stages={deposit:'定金',mid:'进度款',final:'尾款',full:'全款'}
 const matched=ref([]),showMatched=ref(false)
+const listOpen=ref(true)
 const currentRows=computed(()=>showMatched.value?matched.value:items.value)
 const loading=ref(false),error=ref('')
 const accounts=computed(()=>Object.fromEntries(items.value.map(r=>[r.account,{name:r.bank}])))
@@ -184,9 +200,24 @@ async function transfer(row){
   }catch(e){ElMessage.error(getLocalizedErrorMessage(e,'转交失败'))}
   finally{sending.delete(key)}
 }
+const FinanceThreadPane=defineAsyncComponent(()=>import('../chat/FinanceThreadPane.vue'))
+const threadVisible=ref(false),thread=ref(null)
+let locating
 async function openThread(row){
-  try{await openFinanceThread(await api.get('/incoming-threads/locate/'+row.thread_ref,{params:{uid:row.receipt}}))}
-  catch(e){ElMessage.error(getLocalizedErrorMessage(e,'无法打开子会话'))}
+  locating?.abort()
+  const controller=locating=new AbortController()
+  try{
+    const result=await api.get('/incoming-threads/locate/'+row.thread_ref,{params:{uid:row.receipt},signal:controller.signal})
+    if(controller.signal.aborted)return
+    thread.value={...result,ref:row.thread_ref,uid:row.receipt}
+    threadVisible.value=true
+  }catch(e){if(!controller.signal.aborted)ElMessage.error(getLocalizedErrorMessage(e,'无法打开子会话'))}
+}
+async function openGroup(){
+  try{
+    await openFinanceThread(thread.value)
+    threadVisible.value=false
+  }catch(e){ElMessage.error(getLocalizedErrorMessage(e,'无法打开内部财务群'))}
 }
 async function replyTo(row,final=false){
   const key=rowKey(row),text=drafts[key]?.trim()
@@ -247,6 +278,7 @@ async function load(){
     matched.value=data.matched||[]
     boss.value=data.supervisor||data.observer
     const currentNotice=props.noticeId&&items.value.find(row=>row.notice_id===props.noticeId)
+    if(props.noticeId&&!currentNotice&&matched.value.some(row=>row.notice_id===props.noticeId))showMatched.value=true
     if(currentNotice?.own_assignment&&!viewed){
       viewed=true
       receipt(currentNotice,'view').catch(()=>{viewed=false})
@@ -258,12 +290,15 @@ async function load(){
 function saved(){void load();emit('saved')}
 onMounted(load)
 useIncomingSync(load)
-onBeforeUnmount(()=>request?.abort())
+onBeforeUnmount(()=>{request?.abort();locating?.abort()})
 </script>
 <style scoped>
+.single-thread{display:flex;height:min(720px,calc(85vh - 96px));min-height:0}
 .handoff{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:6px}
 .handoff-form{display:grid;gap:10px;max-width:100%}
 .heading{display:flex;gap:16px;align-items:center}
+.toggle-assignments{display:flex;align-items:center;gap:6px;cursor:pointer;border:0;background:none;color:inherit;font:inherit;padding:4px 0;text-align:left}
+.toggle-assignments span{font-size:13px;color:var(--el-color-primary)}
 .assigned-incoming{padding:8px 0;min-width:0}
 details{margin-top:8px}
 summary,h4{padding:10px;background:#f1f5f9;margin:6px 0}

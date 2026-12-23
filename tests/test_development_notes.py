@@ -90,6 +90,33 @@ def test_files_images_history_and_http_permission(setup):
         with pytest.raises(HTTPException):notes.validate_document(doc(src=source))
 
 
+def test_delete_only_own_current_revision_with_history_and_files(setup):
+    db,(owner,reader,other)=setup
+    note=block(db,owner)
+    keep=block(db,owner)
+    app=FastAPI()
+    app.include_router(notes.router)
+    app.dependency_overrides[notes.get_db]=lambda:db
+    app.dependency_overrides[notes.get_current_user]=lambda:owner
+    client=TestClient(app)
+    url='/development-notes/blocks/'+note['id']
+    file=client.post(url+'/files',files={'file':('a.txt',b'note','text/plain')}).json()
+    notes.save_block(db,owner,note['id'],write(attachment_ids=[file['id']]))
+    notes.save_block(db,owner,note['id'],write(1))
+    for actor in (reader,other):
+        app.dependency_overrides[notes.get_current_user]=lambda:actor
+        assert client.delete(url,params={'revision':2}).status_code==403
+    app.dependency_overrides[notes.get_current_user]=lambda:owner
+    assert client.delete(url).status_code==422
+    assert client.delete(url,params={'revision':1}).status_code==409
+    assert client.get(url+'/history').json()['total']==2
+    assert client.delete(url,params={'revision':2}).status_code==204
+    assert client.get(url+'/history').status_code==404
+    assert client.get('/development-notes/files/'+file['id']).status_code==404
+    assert db.query(notes.DevelopmentNoteRevision).count()==0
+    assert notes.listing(db,owner)['owners'][0]['blocks']==[keep]
+
+
 def test_migration_is_idempotent(setup):
     db,_=setup
     from tools.apply_development_notes_migration import apply_migration

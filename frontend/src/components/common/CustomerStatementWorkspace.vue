@@ -77,6 +77,7 @@
               <span>项目 {{tasksFor(board.id).length}} 项</span>
               <el-button v-if="!deleteMode" link :aria-label="`最大化查看对账单：${board.name}`" @click="maximizedBoardId=board.id">最大化查看</el-button>
             </div>
+            <strong v-if="board.statement.price_change_notice" style="color:var(--el-color-danger)">{{board.statement.price_change_notice}}</strong>
             <CollapsibleHint v-if="statementBoardMonths(board).length>1"><el-alert  class="statement-merged-months" :title="`合并对账单 · 共 ${statementBoardMonths(board).length} 个月份：${statementBoardMonths(board).join('、')}`" type="info" :closable="false" /></CollapsibleHint>
             <details v-if="crossMonthStatementProjects(state.payload.tasks,board.id).length" class="statement-cross-month-projects">
               <summary>非本月项目归入本账单 · {{crossMonthStatementProjects(state.payload.tasks,board.id).length}} 个项目<span v-if="board.period_number"> · 第 {{board.period_number}} 期</span></summary>

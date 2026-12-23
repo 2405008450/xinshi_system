@@ -1,4 +1,5 @@
 <template>
+  <strong v-if="order?.priceChangeNotice || order?.price_change_notice" style="color:var(--el-color-danger)">{{order.priceChangeNotice || order.price_change_notice}}</strong>
   <small v-for="entry in details" :key="entry.kind" class="order-price-detail">
     {{ entry.label }}{{ entry.description }}
   </small>

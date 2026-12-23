@@ -124,6 +124,8 @@ def plan(db,project_id,payload,lock=False):
         ids=set(map(str,payload.edited_price_ids))
         source_prices=[row for row in source_prices if row['id'] in ids]
         if len(source_prices)!=len(ids):raise HTTPException(409,'来源单价已变化，请重新打开订单')
+    if any(row.get('needs_price_review') for row in source_prices):
+        raise HTTPException(422,'请先核实或修改来源订单的待核单价')
     if not source_prices or any(row['amount'] is None for row in source_prices):raise HTTPException(422,'请填写来源订单的单价后再同步')
     source_prices=[scoped_price(row,source,source_owner) for row in source_prices]
     if None in source_prices:raise HTTPException(422,'请先明确来源单价的项目子类型，并确认与订单登记一致')
@@ -249,6 +251,8 @@ def apply(db,user,project_id,payload):
         owner.updated_at=moment;root.updated_at=moment
     db.flush();rates.invalidate_metadata(db);basis.invalidate(db)
     for root_id,root in roots.items():
+        from translation_price_review import mark
+        mark(db,root_id)
         finance.confirmations.recheck_after_fee_change(db,root_id,user.id)
         audit.append(db,user,root,captured[root_id])
     count=preview['sync_count']+1

@@ -6,7 +6,7 @@
     <p v-else-if="!loading&&!error">{{ready?'已登记项目单价与客户信息一致':'客户单价存储尚未初始化'}}</p>
     <DraggableFormDialog v-model="visible" append-to-body class="customer-rate-differences-dialog" width="min(1200px, calc(100vw - 32px))" top="5vh" title="客户与项目单价差异" :close-on-click-modal="false" :before-close="close">
       <p v-if="module==='annotation'">逐条核对标注类型、货币、单位及金额，确认后将所选项目单价引入客户资料，项目原报价保留。</p>
-      <p v-else-if="module==='translation'">订单单价差异自动记入客户单价的修改记录。保存客户参考价会更新匹配的订单。</p>
+      <p v-else-if="module==='translation'">订单单价差异自动记入客户单价的修改记录。保存后可选择范围，确认后更新匹配订单。</p>
       <p v-else>客户参考价自动带入项目。项目中单独调整的价格予以保留；同步前请核对方向、货币和单位。数量、加班费、调整后总价及说明保持原值。</p>
       <el-alert v-if="error" :title="error" type="error" :closable="false" />
       <el-table v-loading="loading||busy" :data="items" border row-key="order_id"

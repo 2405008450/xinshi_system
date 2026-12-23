@@ -16,6 +16,24 @@ test('历史付款登记提示解释查询范围，只有原核对步骤明确�
 const base = { fingerprint:'demo', payer:'识别到的户名', amount:'358.00', currency:'CNY' }
 const reason = '赵震锋中行 CNY 没有同金额的付款登记'
 
+test('核对摘要与六个页签使用相同分组，客户数不能代替候选项目数量',()=>{
+  const report={amount:'300.00',currency:'CNY',receivables:5,registrations:24,near:10,payer_count:1,
+    project_count:3,rank_counts:{combined_date:0,combined:0,eligible:21,exact:29}}
+  const row={...base,account:'alipay',amount_comparison:report}
+  const links=(r,data)=>incomingBreakdown(r,'',data).sections.find(s=>s.label==='交叉匹配').items.map(i=>i.text)
+  assert.deepEqual(links(row),['客户名＋同额＋日期 0','客户名＋同额 0','同额＋日期 21','同额 8','近似金额 10','客户名候选项目 3'])
+  const restricted={report,ranked:[{names:[],rule:'C'},{names:[],rule:null}],projects:[],near:[]}
+  assert.deepEqual(links(row,restricted),['客户名＋同额＋日期 0','客户名＋同额 0','同额＋日期 1','同额 1','近似金额 0','客户名候选项目 0'])
+  for(const account of ['shop','zzf_icbc']){
+    const cross=incomingBreakdown({...row,account}).sections.find(s=>s.label==='交叉匹配')
+    assert.deepEqual(cross.items.map(i=>i.disabled),[true,true,false,false,false,true])
+    assert.deepEqual(cross.items.filter(i=>!i.disabled).map(i=>i.text),['同额＋日期 21','同额 8','近似金额 10'])
+  }
+  const manager={...row,comparison_restricted:true}
+  assert.ok(links(manager).every(t=>t.endsWith('查看明细')))
+  assert.deepEqual(links(manager,restricted),links(row,restricted))
+})
+
 test('金额统计独立于自动入账，保留人工确认提醒',()=>{
   const report={amount:'300.00',currency:'CNY',receivables:2,registrations:1,near:3,closest:'298.00',gap:'2.00'}
   for (const account of automaticAccounts) {
