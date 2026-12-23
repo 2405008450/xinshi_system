@@ -24,98 +24,107 @@
     <div class="word-count-matrix" data-auto-draft="off">
       <CollapsibleHint v-if="Object.keys(draft?.simpleRequirementWordCountMatrix||{}).length"><el-alert  type="info" :closable="false" :title="'本单统计已加入简单需求工作量：'+formatWordCountMatrix(draft.simpleRequirementWordCountMatrix)" /></CollapsibleHint>
       <div class="word-count-matrix__header">
-        <div>
-
-          <strong>{{ readOnly ? '当前统计仅供查看' : '填写当前订单的统计数量' }}</strong>
-          <p>各级订单独立填报。字数类、份数、页数与时长可同时填写，分钟和小时可切换。0 表示已登记为零，预统计不用于计算费用。</p>
+        <div class="word-count-matrix__header-main">
+          <strong>{{ readOnly ? '当前统计仅供查看' : '填写当前订单统计数量' }}</strong>
+          <el-tooltip
+            content="各级订单独立填报。字数类、份数、页数与时长可同时填写，分钟和小时可切换。0 表示已登记为零，预统计不用于计算费用。"
+            placement="bottom-start"
+          >
+            <span class="word-count-matrix__tip">填报说明</span>
+          </el-tooltip>
         </div>
         <el-tag size="small" :type="hasChanges ? 'warning' : 'info'">{{ readOnly ? '只读查看' : hasChanges ? '未保存修改' : (aggregated ? '文件夹汇总' : (localMode ? '随项目保存' : '已保存统计')) }}</el-tag>
       </div>
-      <OrderWordCountSource :order="draft" />
-      <IdentitySplitNotice v-if="draft?.pendingSplit" :certificate="draft.pendingSplit.certificate" />
+      <div class="word-count-matrix__scroll">
+        <OrderWordCountSource :order="draft" />
+        <IdentitySplitNotice v-if="draft?.pendingSplit" :certificate="draft.pendingSplit.certificate" />
 
-      <el-alert v-if="hasDuration" title="本项目可能属于标注项目，请与标注项目部沟通。" type="warning" :closable="false" show-icon />
-      <el-alert v-if="pathChange" type="warning" :closable="false" show-icon
-        :title="'保存工作量时将同步原文路径至 ' + pathChange.source_path + (entityType === 'project' ? '，并更新原目录下匹配的子订单路径。' : '')" />
-      <small v-if="!readOnly && aggregated">请在下级文件订单提取工作量。打开时自动核对已保存的下级合计，确认后覆盖原值。</small>
-      <FolderSummaryRefresh v-if="visible && aggregated && !loading && !readOnly && !localMode && !splitLocked"
-        :id="entityId" :type="entityType" :disabled="saving || hasChanges" @saving="saving=$event" @saved="summarySaved" />
-      <el-collapse v-if="!readOnly && draft && !aggregated && !splitLocked && !loading" class="file-counter-collapse">
-        <el-collapse-item title="选择文件／UNC 共享路径自动统计" name="files">
-          <DocumentWordCounter :certificate="certificateClient || !!savedOrder || !!currentCertificate" :current-certificate="certificateDraft || currentCertificate"
-            :source-path="counterPath" :can-sync-source-path="canSyncPath" @update:source-path="selectSourcePath"
-            :registered-path="props.entityId ? (draft.nextSourcePath ?? draft.sourcePath) : undefined"
-            @bank-variant="setBankVariant" @certificate="applyCertificate" @clear-split="clearPendingSplit"
-            :key="matrixOwner" :current-matrix="draft" @apply="applyFileCount" />
-        </el-collapse-item>
-      </el-collapse>
-      <div ref="matrixBody" v-loading="loading" :inert="saving || loading" class="word-count-matrix__body">
-        <table>
-          <thead>
-            <tr>
-              <th class="word-count-matrix__row-title">统计维度</th>
-              <th v-for="metric in regularMetrics" :key="metric.key">{{ metric.label }}</th>
-              <th>分钟／小时</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="row in rows" :key="row.key">
-              <th class="word-count-matrix__row-title">
-                <span>{{ row.label }}</span>
-                <small v-if="row.hint">{{ row.hint }}</small>
-                <small v-if="rowReadonly(row)">只读</small>
-                <template v-else>
-                  <small>{{ rowMetricHint(row) }}</small>
-                  <el-button v-if="rowHasValues(row)" link type="primary" size="small" @click="clearRow(row)">清空本行</el-button>
-                </template>
-              </th>
-              <td
-                v-for="metric in regularMetrics"
-                :key="metric.key"
-                :data-word-count-cell="`${row.key}-${metric.key}`"
-                :class="{ 'is-word-count-target': row.scope === 'entity' && row.dimension === initialDimension && metric.key === initialMetricType }"
-              >
-                <ReadonlyField
-                  v-if="cellDisabled(row, metric.key)"
-                  :model-value="row.values[metric.key] ?? ''"
-                  :source="rowReadonly(row) ? 'auto' : 'locked'"
-                  :placeholder="rowReadonly(row) ? '—' : '已锁定'"
-                  :tooltip="cellHint(row)"
-                  :aria-label="`${row.label}-${metric.label}`"
-                  size="small"
-                />
-                <el-input-number
-                  v-else
-                  :key="`${row.key}-${metric.key}-${cellDisabled(row,metric.key)}`"
-                  v-model="row.values[metric.key]"
-                  :disabled="cellDisabled(row,metric.key)"
-                  size="small"
-                  :min="0"
-                  :step="1"
-                  :precision="0"
-                  :controls="false"
-                  :aria-label="`${row.label}-${metric.label}`"
-                  placeholder="填写数量"
-                />
-                <el-button v-if="row.key === 'entity-company' && metric.key === 'words' && draft?.pageFileName"
-                  type="primary" size="small" link :disabled="saving" @click.stop="openPages">逐页字数</el-button>
-              </td>
-              <td class="word-count-time-cell">
-                <template v-if="cellDisabled(row,timeMetric(row))">
-                  <small class="word-count-time-unit">{{ timeMetric(row) === 'hours' ? '小时' : '分钟' }}</small>
-                  <ReadonlyField :model-value="row.values[timeMetric(row)] ?? ''" :source="rowReadonly(row) ? 'auto' : 'locked'" :placeholder="rowReadonly(row) ? '—' : '已锁定'" :tooltip="cellHint(row)" size="small" :aria-label="`${row.label}-时长`" />
-                </template>
-                <template v-else>
-                  <select :value="timeMetric(row)" :aria-label="`${row.label}-时长单位`" @change="changeTimeUnit(row,$event.target.value)"><option value="minutes">分钟</option><option value="hours">小时</option></select>
-                  <el-input-number v-model="row.values[timeMetric(row)]" :min="0" :precision="4" :controls="false" placeholder="填写时长" size="small" :aria-label="`${row.label}-时长`" />
-                </template>
-              </td>
-            </tr>
-            <tr v-if="!rows.length">
-              <td :colspan="WORD_COUNT_METRICS.length + 1" class="word-count-matrix__empty">暂无可编辑的统计维度</td>
-            </tr>
-          </tbody>
-        </table>
+        <el-alert v-if="hasDuration" title="本项目可能属于标注项目，请与标注项目部沟通。" type="warning" :closable="false" show-icon />
+        <el-alert v-if="pathChange" type="warning" :closable="false" show-icon
+          :title="'保存工作量时将同步原文路径至 ' + pathChange.source_path + (entityType === 'project' ? '，并更新原目录下匹配的子订单路径。' : '')" />
+        <small v-if="!readOnly && aggregated" class="word-count-matrix__inline-note">请在下级文件订单提取工作量。打开时自动核对已保存的下级合计，确认后覆盖原值。</small>
+        <FolderSummaryRefresh v-if="visible && aggregated && !loading && !readOnly && !localMode && !splitLocked"
+          :id="entityId" :type="entityType" :disabled="saving || hasChanges" @saving="saving=$event" @saved="summarySaved" />
+        <el-collapse v-if="!readOnly && draft && !aggregated && !splitLocked && !loading" class="file-counter-collapse" @change="refreshPopperPosition">
+          <el-collapse-item title="选择文件／UNC 共享路径自动统计" name="files">
+            <DocumentWordCounter compact :certificate="certificateClient || !!savedOrder || !!currentCertificate" :current-certificate="certificateDraft || currentCertificate"
+              :source-path="counterPath" :can-sync-source-path="canSyncPath" @update:source-path="selectSourcePath"
+              :registered-path="props.entityId ? (draft.nextSourcePath ?? draft.sourcePath) : undefined"
+              @bank-variant="setBankVariant" @certificate="applyCertificate" @clear-split="clearPendingSplit"
+              :key="matrixOwner" :current-matrix="draft" @apply="applyFileCount" />
+          </el-collapse-item>
+        </el-collapse>
+        <div ref="matrixBody" v-loading="loading" :inert="saving || loading" class="word-count-matrix__body">
+          <table>
+            <thead>
+              <tr>
+                <th class="word-count-matrix__row-title">统计维度</th>
+                <th v-for="metric in regularMetrics" :key="metric.key">{{ metric.label }}</th>
+                <th class="word-count-time-col">分钟／小时</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in rows" :key="row.key">
+                <th class="word-count-matrix__row-title">
+                  <div class="word-count-matrix__row-head">
+                    <span>{{ row.label }}</span>
+                    <el-button v-if="!rowReadonly(row) && rowHasValues(row)" link type="primary" size="small" @click="clearRow(row)">清空</el-button>
+                  </div>
+                  <div class="word-count-matrix__row-meta">
+                    <small v-if="row.hint">{{ row.hint }}</small>
+                    <small>{{ rowReadonly(row) ? '只读' : rowMetricHint(row) }}</small>
+                  </div>
+                </th>
+                <td
+                  v-for="metric in regularMetrics"
+                  :key="metric.key"
+                  :data-word-count-cell="`${row.key}-${metric.key}`"
+                  :class="{ 'is-word-count-target': row.scope === 'entity' && row.dimension === initialDimension && metric.key === initialMetricType }"
+                >
+                  <ReadonlyField
+                    v-if="cellDisabled(row, metric.key)"
+                    :model-value="row.values[metric.key] ?? ''"
+                    :source="rowReadonly(row) ? 'auto' : 'locked'"
+                    :placeholder="rowReadonly(row) ? '—' : '已锁定'"
+                    :tooltip="cellHint(row)"
+                    :aria-label="`${row.label}-${metric.label}`"
+                    size="small"
+                  />
+                  <el-input-number
+                    v-else
+                    :key="`${row.key}-${metric.key}-${cellDisabled(row,metric.key)}`"
+                    v-model="row.values[metric.key]"
+                    :disabled="cellDisabled(row,metric.key)"
+                    size="small"
+                    :min="0"
+                    :step="1"
+                    :precision="0"
+                    :controls="false"
+                    :aria-label="`${row.label}-${metric.label}`"
+                    placeholder="填写"
+                  />
+                  <el-button v-if="row.key === 'entity-company' && metric.key === 'words' && draft?.pageFileName"
+                    class="word-count-pages-btn" type="primary" size="small" link :disabled="saving" @click.stop="openPages">逐页字数</el-button>
+                </td>
+                <td class="word-count-time-cell">
+                  <div class="word-count-time-inline">
+                    <template v-if="cellDisabled(row,timeMetric(row))">
+                      <small class="word-count-time-unit">{{ timeMetric(row) === 'hours' ? '小时' : '分钟' }}</small>
+                      <ReadonlyField :model-value="row.values[timeMetric(row)] ?? ''" :source="rowReadonly(row) ? 'auto' : 'locked'" :placeholder="rowReadonly(row) ? '—' : '已锁定'" :tooltip="cellHint(row)" size="small" :aria-label="`${row.label}-时长`" />
+                    </template>
+                    <template v-else>
+                      <select :value="timeMetric(row)" :aria-label="`${row.label}-时长单位`" @change="changeTimeUnit(row,$event.target.value)"><option value="minutes">分钟</option><option value="hours">小时</option></select>
+                      <el-input-number v-model="row.values[timeMetric(row)]" :min="0" :precision="4" :controls="false" placeholder="时长" size="small" :aria-label="`${row.label}-时长`" />
+                    </template>
+                  </div>
+                </td>
+              </tr>
+              <tr v-if="!rows.length">
+                <td :colspan="WORD_COUNT_METRICS.length + 1" class="word-count-matrix__empty">暂无可编辑的统计维度</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </div>
 
       <div class="word-count-matrix__footer">
@@ -453,6 +462,11 @@ async function loadMatrix() {
   if (sequence === loadSequence && visible.value) await focusInitialCell()
 }
 
+async function refreshPopperPosition() {
+  await nextTick()
+  await popoverRef.value?.popperRef?.popperInstanceRef?.update()
+}
+
 async function focusInitialCell() {
   await nextTick()
   // 异步加载后表格高度会变化，重新定位并把操作栏限制在视口内。
@@ -460,8 +474,9 @@ async function focusInitialCell() {
   const body = matrixBody.value
   const target = body?.querySelector('.is-word-count-target')
   if (!visible.value || !target) return
+  const scrollContainer = body?.closest('.word-count-matrix__scroll') || body
   // 复用公共字段导航；横向定位只滚动统计表，不带动外层长表单。
-  if (body.scrollHeight > body.clientHeight) scrollFormTarget(target, body)
+  if (scrollContainer.scrollHeight > scrollContainer.clientHeight) scrollFormTarget(target, scrollContainer)
   if (body.scrollWidth > body.clientWidth) {
     const bodyRect = body.getBoundingClientRect()
     const targetRect = target.getBoundingClientRect()
@@ -680,62 +695,122 @@ async function saveMatrix() {
 </script>
 
 <style scoped>
-.file-counter-collapse { flex: 0 1 auto; overflow: auto; min-height: 44px; max-height: 390px; }
+.word-count-matrix {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: min(760px, calc(100vh - 96px));
+}
+.word-count-matrix__header {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 8px;
+  background: var(--el-fill-color-lighter);
+}
+.word-count-matrix__header-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.word-count-matrix__header strong { font-size: 13px; color: var(--el-text-color-primary); }
+.word-count-matrix__tip {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  border-bottom: 1px dashed var(--el-border-color-dark);
+  cursor: help;
+}
+.word-count-matrix__header .el-tag { flex-shrink: 0; }
+.word-count-matrix__inline-note { font-size: 12px; color: var(--el-text-color-secondary); line-height: 1.5; }
+.word-count-matrix__scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-right: 2px;
+}
+.file-counter-collapse {
+  flex: 0 0 auto;
+  border: 1px solid var(--color-border, #e2e8f0);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.file-counter-collapse :deep(.el-collapse-item__wrap) {
+  border-bottom: 0;
+}
+.file-counter-collapse :deep(.el-collapse-item__content) {
+  padding: 8px 10px 10px;
+}
 .file-counter-collapse :deep(.el-collapse-item__header) {
   box-sizing: border-box;
   width: 100%;
-  min-height: 44px;
+  min-height: 36px;
   height: auto;
-  padding: 10px 14px;
-  border: 1px solid var(--color-border, #e2e8f0);
-  border-radius: 8px;
+  padding: 6px 12px;
+  border: 0;
   background: var(--color-surface-muted, #f1f5f9);
   color: var(--color-primary, #334155);
+  font-size: 13px;
   font-weight: 600;
-  line-height: 1.5;
+  line-height: 1.4;
   cursor: pointer;
-  transition: background-color .15s, border-color .15s;
+  transition: background-color .15s;
 }
 .file-counter-collapse :deep(.el-collapse-item__header:hover),
 .file-counter-collapse :deep(.el-collapse-item__header.is-active) {
   background: var(--color-primary-soft, #e2e8f0);
-  border-color: #cbd5e1;
 }
 .file-counter-collapse :deep(.el-collapse-item__header:focus-visible) {
   outline: 2px solid var(--color-primary, #334155);
   outline-offset: -3px;
 }
 
-.word-count-matrix { display: flex; flex-direction: column; gap: 14px; max-height: min(680px, calc(100vh - 120px)); }
-.word-count-matrix__header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 14px 16px; border: 1px solid var(--el-border-color-lighter); border-radius: 10px; background: var(--el-fill-color-lighter); }
-.word-count-matrix__header strong { font-size: 14px; color: var(--el-text-color-primary); }
-.word-count-matrix__header p { max-width: 680px; margin: 6px 0 0; color: var(--el-text-color-regular); font-size: 12px; line-height: 1.7; }
-.word-count-matrix__header .el-tag { flex-shrink: 0; }
-.word-count-matrix__body { flex: 1; min-height: 120px; overflow: auto; border: 1px solid var(--el-border-color); border-radius: 8px; }
-table { width: 100%; min-width: 880px; border-collapse: separate; border-spacing: 0; table-layout: fixed; }
-th, td { padding: 10px 6px; border-right: 1px solid var(--el-border-color-lighter); border-bottom: 1px solid var(--el-border-color-lighter); background: var(--el-bg-color); vertical-align: middle; }
-thead th { position: sticky; top: 0; z-index: 2; padding: 12px 6px; background: var(--el-fill-color-light); color: var(--el-text-color-primary); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.word-count-matrix__body {
+  flex: 0 0 auto;
+  overflow-x: auto;
+  overflow-y: visible;
+  border: 1px solid var(--el-border-color);
+  border-radius: 8px;
+}
+table { width: 100%; min-width: 820px; border-collapse: separate; border-spacing: 0; table-layout: fixed; }
+th, td { padding: 6px 5px; border-right: 1px solid var(--el-border-color-lighter); border-bottom: 1px solid var(--el-border-color-lighter); background: var(--el-bg-color); vertical-align: middle; }
+thead th { padding: 7px 5px; background: var(--el-fill-color-light); color: var(--el-text-color-primary); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
 tr:last-child th, tr:last-child td { border-bottom: 0; }
 th:last-child, td:last-child { border-right: 0; }
-.word-count-matrix__row-title { width: 166px; padding: 12px; text-align: left; background: var(--el-fill-color-lighter); line-height: 1.5; }
-.word-count-matrix__row-title span { display: block; color: var(--el-text-color-primary); font-size: 13px; }
-.word-count-matrix__row-title small { display: block; margin-top: 4px; color: var(--el-text-color-secondary); font-size: 11px; font-weight: 400; overflow-wrap: anywhere; }
-.word-count-time-cell select { width: 100%; height: 28px; margin-bottom: 6px; border: 1px solid var(--el-border-color); border-radius: 6px; background: #fff; color: var(--el-text-color-regular); }
-.word-count-time-unit { display: block; margin-bottom: 6px; text-align: center; color: var(--el-text-color-secondary); }
+.word-count-matrix__row-title { width: 152px; padding: 6px 10px; text-align: left; background: var(--el-fill-color-lighter); line-height: 1.35; }
+.word-count-matrix__row-head { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+.word-count-matrix__row-head span { color: var(--el-text-color-primary); font-size: 12px; font-weight: 600; }
+.word-count-matrix__row-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 6px; margin-top: 2px; }
+.word-count-matrix__row-meta small { color: var(--el-text-color-secondary); font-size: 11px; font-weight: 400; overflow-wrap: anywhere; }
+.word-count-time-col { width: 148px; }
+.word-count-time-inline { display: flex; align-items: center; gap: 4px; }
+.word-count-time-cell select { flex: 0 0 54px; height: 28px; padding: 0 2px; border: 1px solid var(--el-border-color); border-radius: 6px; background: #fff; color: var(--el-text-color-regular); font-size: 12px; }
+.word-count-time-unit { flex: 0 0 auto; font-size: 11px; color: var(--el-text-color-secondary); white-space: nowrap; }
+.word-count-pages-btn { display: block; margin-top: 2px; padding: 0; height: auto; font-size: 11px; }
 td :deep(.el-input-number) { width: 100%; }
-td :deep(.el-input__wrapper) { min-height: 32px; padding: 0 6px; border-radius: 6px; }
+td :deep(.el-input__wrapper) { min-height: 28px; padding: 0 6px; border-radius: 6px; }
 .is-word-count-target :deep(.el-input__wrapper) { box-shadow: inset 0 0 0 2px var(--el-color-primary); }
-.word-count-matrix__empty { padding: 28px; text-align: center; color: var(--el-text-color-secondary); }
-.word-count-matrix__footer { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 12px; border-top: 1px solid var(--el-border-color-lighter); }
-.word-count-matrix__footer > span { color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.6; }
-.word-count-matrix__footer > div { display: flex; flex-shrink: 0; }
+.word-count-matrix__empty { padding: 20px; text-align: center; color: var(--el-text-color-secondary); }
+.word-count-matrix__footer { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-top: 8px; border-top: 1px solid var(--el-border-color-lighter); }
+.word-count-matrix__footer > span { color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.4; }
+.word-count-matrix__footer > div { display: flex; gap: 6px; flex-shrink: 0; }
 @media (max-width: 600px) {
-  .word-count-matrix__header { flex-direction: column; gap: 8px; padding: 10px; }
+  .word-count-matrix__header { flex-direction: column; align-items: flex-start; gap: 6px; padding: 6px 8px; }
 }
 </style>
 
 <style>
-.word-count-matrix-popper { max-width: calc(100vw - 32px) !important; padding: 16px !important; }
-.word-count-matrix-popper .app-window-popover__body { display: flex; overflow: hidden; padding-top: 12px; }
-.word-count-matrix-popper .word-count-matrix { flex: 1; min-width: 0; min-height: 0; max-height: min(680px, calc(100vh - 120px)) !important; }
+.word-count-matrix-popper { max-width: calc(100vw - 32px) !important; }
+.word-count-matrix-popper .app-window-popover__body { display: flex; overflow: hidden; padding: 10px 12px; }
+.word-count-matrix-popper .word-count-matrix { flex: 1; min-width: 0; min-height: 0; max-height: min(760px, calc(100vh - 96px)) !important; }
+.word-count-matrix-popper.app-window-popover--maximized .word-count-matrix { max-height: none !important; height: 100%; }
 </style>

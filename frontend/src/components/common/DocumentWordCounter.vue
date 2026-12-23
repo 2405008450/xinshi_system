@@ -1,32 +1,66 @@
 <template>
-  <section class="document-counter" data-dialog-field-search-label="文件字数统计">
-    <div class="counter-heading"><strong>从文件统计工作量</strong><span>{{ certificate ? "A 模式按证件规则判定份数。" : "每个成功提取的文件计 1 份。" }}回填其他口径时自动补入空白份数，保留已填份数。</span></div>
-    <DocumentExtractionOptions v-model="mode" v-model:count-options="countOptions" :disabled="busy" />
-    <small v-if="pagesOnly">B 模式不提取正文、不运行 OCR。无法取得页数时留空。</small>
-    <p v-if="originalPath" class="counter-path">当前原文路径　{{ originalPath }}</p>
-    <el-radio-group v-model="source" :disabled="busy" size="small"><el-radio-button value="upload">选择本机文件</el-radio-button><el-radio-button value="unc">UNC 共享路径</el-radio-button></el-radio-group>
+  <section class="document-counter" :class="{ 'is-compact': compact }" data-dialog-field-search-label="文件字数统计">
+    <div v-if="!compact" class="counter-heading">
+      <strong>从文件统计工作量</strong>
+      <span>{{ certificate ? "A 模式按证件规则判定份数。" : "每个成功提取的文件计 1 份。" }}回填其他口径时自动补入空白份数，保留已填份数。</span>
+    </div>
+    <div class="counter-toolbar">
+      <el-radio-group v-model="source" :disabled="busy" size="small">
+        <el-radio-button value="upload">选择本机文件</el-radio-button>
+        <el-radio-button value="unc">UNC 共享路径</el-radio-button>
+      </el-radio-group>
+      <el-tooltip placement="bottom-end">
+        <template #content>
+          <div class="counter-rules-tooltip">
+            <div>{{ certificate ? 'A 模式按证件规则判定份数；' : '每个成功提取的文件计 1 份；' }}回填其他口径时自动补入空白份数，保留已填份数。</div>
+            <div>支持 Office、WPS（.wps/.et/.dps）、PDF、TXT 及图片；每批最多 50 份，单文件 50 MB，合计 200 MB。</div>
+            <div>Excel/ET 页数只计可见工作表，隐藏内容只影响字数；PPT/DPS 页数为幻灯片数量。</div>
+            <div>内嵌图片选项适用于 Word 和 PDF，扫描件仍按原规则自动识别。</div>
+          </div>
+        </template>
+        <span class="counter-rules-tip">规则说明</span>
+      </el-tooltip>
+    </div>
+    <DocumentExtractionOptions v-model="mode" v-model:count-options="countOptions" :disabled="busy" :compact="compact" />
+    <small v-if="pagesOnly" class="counter-inline-hint">B 模式不提取正文、不运行 OCR，无法取得页数时留空。</small>
+    <p v-if="showOriginalPath" class="counter-path" :title="originalPath">当前原文路径：{{ originalPath }}</p>
     <div v-if="source === 'upload'" class="counter-input">
-      <small v-if="originalPath">浏览器需要您重新选择对应的文件或文件夹才能读取本机原文。</small>
-      <input ref="fileInput" type="file" multiple accept=".docx,.xlsx,.pptx,.doc,.xls,.ppt,.wps,.et,.dps,.pdf,.txt,.png,.jpg,.jpeg,.bmp,.tif,.tiff,.webp" :disabled="busy" aria-label="选择待统计文件" @change="pickFiles" />
-      <label>本机文件夹<input ref="folderInput" type="file" multiple webkitdirectory :disabled="busy" aria-label="选择重新统计文件夹" @change="pickFiles" /></label>
-      <small v-if="hasRun || hasCounts">重新提取将统计所选的全部本机文件。</small>
-      <small>支持 Office、WPS（.wps／.et／.dps）、PDF、TXT 及图片。WPS 专有格式需可用转换组件。A 模式下图片和扫描 PDF 使用 OCR。每批最多 50 份，单文件 50 MB，合计 200 MB。</small>
+      <div class="counter-upload-row">
+        <input ref="fileInput" type="file" multiple accept=".docx,.xlsx,.pptx,.doc,.xls,.ppt,.wps,.et,.dps,.pdf,.txt,.png,.jpg,.jpeg,.bmp,.tif,.tiff,.webp" :disabled="busy" aria-label="选择待统计文件" @change="pickFiles" />
+        <label class="counter-folder-picker">本机文件夹<input ref="folderInput" type="file" multiple webkitdirectory :disabled="busy" aria-label="选择重新统计文件夹" @change="pickFiles" /></label>
+      </div>
+      <div class="counter-actions-bar">
+        <small class="counter-inline-hint">
+          <template v-if="originalPath">需重新选择对应文件或文件夹以读取本机原文。</template>
+          <template v-else-if="hasRun || hasCounts">重新提取将统计所选的全部本机文件。</template>
+          <template v-else>A 模式下图片和扫描 PDF 将自动使用 OCR。</template>
+        </small>
+        <div class="counter-options">
+          <el-button size="small" type="primary" :disabled="busy || !canStart" :loading="busy" @click="start(false)">开始统计</el-button>
+          <el-button v-if="hasRun || hasCounts || folderPicked" size="small" :disabled="busy || !canRecount" @click="start(true)">重新提取工作量</el-button>
+          <el-button v-if="busy" size="small" type="danger" plain :loading="cancelling" @click="cancel">取消统计</el-button>
+        </div>
+      </div>
     </div>
     <div v-else class="counter-input">
-      <el-input v-model="path" :disabled="busy" placeholder="例如 \\Win-server\共享目录\项目文件" aria-label="统计共享路径" @input="clearDiscovery" />
-      <div><el-checkbox v-model="recursive" :disabled="busy" @change="clearDiscovery">包含子文件夹</el-checkbox><el-button :loading="discovering" :disabled="busy || !path.trim()" @click="discover">读取文件列表</el-button></div>
-      <small v-if="directShared">点击“开始统计”将读取该文件或整个目录（含子文件夹）。也可先读取列表，再勾选指定文件。</small>
-      <el-table v-if="available.length" :data="available" max-height="210" size="small" row-key="relative_path" @selection-change="value => selected = value">
+      <el-input v-model="path" size="small" :disabled="busy" placeholder="例如 \\Win-server\共享目录\项目文件" aria-label="统计共享路径" @input="clearDiscovery" />
+      <div class="counter-actions-bar">
+        <div class="counter-unc-controls">
+          <el-checkbox v-model="recursive" :disabled="busy" @change="clearDiscovery">包含子文件夹</el-checkbox>
+          <el-button size="small" :loading="discovering" :disabled="busy || !path.trim()" @click="discover">读取文件列表</el-button>
+        </div>
+        <div class="counter-options">
+          <el-button size="small" type="primary" :disabled="busy || !canStart" :loading="busy" @click="start(false)">开始统计</el-button>
+          <el-button v-if="hasRun || hasCounts || folderPicked" size="small" :disabled="busy || !canRecount" @click="start(true)">重新提取工作量</el-button>
+          <el-button v-if="busy" size="small" type="danger" plain :loading="cancelling" @click="cancel">取消统计</el-button>
+        </div>
+      </div>
+      <small v-if="directShared && !available.length" class="counter-inline-hint">直接点击“开始统计”读取该路径（含子文件夹），也可先读取列表勾选指定文件。</small>
+      <el-table v-if="available.length" :data="available" max-height="180" size="small" row-key="relative_path" @selection-change="value => selected = value">
         <el-table-column type="selection" :selectable="() => !busy" width="40" /><el-table-column prop="relative_path" label="选择需要统计的共享文件" min-width="220" show-overflow-tooltip /><el-table-column label="大小" width="90"><template #default="{row}">{{ Math.ceil(row.size/1024) }} KB</template></el-table-column>
       </el-table>
-      <small v-if="hasRun || hasCounts">重新提取将读取当前共享路径。若为目录，将统计目录和子文件夹中的全部文件。</small>
-      <small v-if="available.length">共 {{ available.length }} 份，已选 {{ selected.length }} 份。共享路径由当前应用服务器读取。</small>
-    </div>
-    <small>Excel／ET 页数只计可见工作表，勾选隐藏内容只影响字数。PPT／DPS 页数为幻灯片数量。</small>
-    <div class="counter-options">
-      <el-button type="primary" :disabled="busy || !canStart" :loading="busy" @click="start(false)">开始统计</el-button>
-      <el-button v-if="hasRun || hasCounts || folderPicked" :disabled="busy || discovering || (source==='upload' ? !files.length : !path.trim())" @click="start(true)">重新提取工作量</el-button>
-      <el-button v-if="busy" type="danger" plain :loading="cancelling" @click="cancel">取消统计</el-button>
+      <small v-if="available.length" class="counter-inline-hint">共 {{ available.length }} 份，已选 {{ selected.length }} 份。仅处理勾选的文件。</small>
+      <small v-else-if="(hasRun || hasCounts) && !directShared" class="counter-inline-hint">重新提取将读取当前共享路径下的全部文件。</small>
     </div>
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
     <el-alert v-else-if="notice" :title="notice" type="info" :closable="false" />
@@ -116,7 +150,7 @@
 <script setup>
 import {computed, nextTick, onBeforeUnmount, ref, watch} from 'vue'
 import api from '@/api'
-import {recountFiles,cancelDocumentCount, uploadDocumentCount} from '@/api/documentWordCounts'
+import {recountFiles,cancelDocumentCount, uploadDocumentCount, verifySharedSelection} from '@/api/documentWordCounts'
 import {workloadTotals} from '@/utils/translationFileCounts'
 import {localWorkloadSource, matchingWorkloadPath, sameWorkloadPath, sharedWorkloadSource, workloadPath} from '@/utils/workloadSourcePath'
 import {extractedCertificate, identitySplit} from '@/utils/translationCertificate'
@@ -129,6 +163,7 @@ import CertificateReviewNotice from './CertificateReviewNotice.vue'
 import {FILE_WORD_COUNT_METRICS} from '@/utils/wordCountMatrix'
 const emit = defineEmits(['apply', 'file-name', 'certificate', 'bank-variant', 'update:sourcePath', 'clear-split'])
 const props = defineProps({
+  compact: Boolean,
   certificate:Boolean, currentCertificate:Object, currentMatrix: {type:Object, default:()=>({})},
   sourcePath:String, registeredPath:String, canSyncSourcePath:Boolean,
 })
@@ -136,10 +171,11 @@ const source=ref('upload'), path=ref(''), recursive=ref(true), files=ref([]), av
 const fileInput=ref(null), folderInput=ref(null)
 const inputPath=computed(()=>workloadPath(props.sourcePath))
 const originalPath=computed(()=>workloadPath(props.registeredPath ?? props.sourcePath))
+const showOriginalPath=computed(()=>!!originalPath.value && (source.value!=='unc' || !sameWorkloadPath(originalPath.value,path.value)))
 const pendingAction=ref(''), manualPath=ref(''), accepted=ref(false), pendingVariant=ref(), statisticsOnly=ref(false)
 const selectedSource=computed(()=>source.value==='upload'
   ? localWorkloadSource(files.value)
-  : sharedWorkloadSource(path.value,selected.value,available.value,recursive.value,result.value?.recount,originalPath.value))
+  : sharedWorkloadSource(path.value,selected.value,available.value,recursive.value,result.value?.wholePath,originalPath.value))
 const needsConfirmation=computed(()=>props.sourcePath!==undefined && (originalPath.value || props.canSyncSourcePath)
   && !accepted.value && (!selectedSource.value.path || !sameWorkloadPath(originalPath.value,selectedSource.value.path)))
 const syncBlocked=computed(()=>!props.canSyncSourcePath || originalPath.value==='同上一级订单'
@@ -193,6 +229,8 @@ function syncDimensionTarget(visible) {
 let timer, active=true, runToken=0, requestController=null
 const directShared=computed(()=>props.sourcePath!==undefined && source.value==='unc' && path.value.trim() && recursive.value && !available.value.length)
 const canStart=computed(()=>!discovering.value && (source.value==='upload' ? files.value.length>0 : directShared.value || selected.value.length>0))
+const canRecount=computed(()=>!discovering.value && (source.value==='upload' ? files.value.length>0
+  : !!path.value.trim() && (!available.value.length || selected.value.length>0)))
 function clearDiscovery(){available.value=[];selected.value=[]}
 function pickFiles(event){
   const other=event.target===fileInput.value ? folderInput.value : fileInput.value
@@ -286,8 +324,10 @@ function offerFilename(name){
   else emit('file-name',filename)
 }
 async function start(refresh=false){
+  if(busy.value || !(refresh ? canRecount.value : canStart.value))return
   resetDecision()
   if(source.value==='unc')path.value=workloadPath(path.value)
+  const selection=source.value==='unc' && available.value.length ? [...selected.value] : undefined
   if(refresh || folderPicked.value || directShared.value){
     const token=++runToken
     requestController=new AbortController()
@@ -295,10 +335,10 @@ async function start(refresh=false){
     busy.value=true;result.value=null;error.value='';notice.value='';ocrConfirmed.value=false;replacing.value=false
     try{
       const filesRead=await recountFiles(path.value,source.value==='upload'?files.value:null,
-        requestController.signal,documentCountOptions(mode.value,countOptions.value,props.certificate))
+        requestController.signal,documentCountOptions(mode.value,countOptions.value,props.certificate),selection)
       if(!active || token!==runToken)return
       const success=filesRead.filter(file=>file.status==='counted')
-      result.value=normalizeCountResult({recount:true,files:filesRead,total:filesRead.length,completed:filesRead.length,
+      result.value=normalizeCountResult({recount:true,wholePath:source.value==='unc' && !selection,files:filesRead,total:filesRead.length,completed:filesRead.length,
         counted_files:success.length,failed_files:filesRead.length-success.length,status:'completed',
         documents:success.reduce((sum,file)=>sum+extractedDocuments(file),0)})
       if(filesRead.length===1){
@@ -306,7 +346,7 @@ async function start(refresh=false){
         fillCertificate(result.value,fileSourceKey(filesRead[0].name))
       }
       hasRun.value=true
-      notice.value='已统计全部 '+filesRead.length+' 个文件，核对后回填工作量。'
+      notice.value=selection ? `已统计勾选的 ${filesRead.length} 个文件，核对后回填工作量。` : '已统计全部 '+filesRead.length+' 个文件，核对后回填工作量。'
     }catch(exc){if(active && token===runToken && !isAbortError(exc))error.value=detail(exc)}
     finally{if(active && token===runToken)busy.value=false}
     return
@@ -319,7 +359,7 @@ async function start(refresh=false){
   busy.value=true;cancelling.value=false;error.value='';notice.value='';result.value=null;ocrConfirmed.value=false;replacing.value=false;currentJobId.value=''
   try{
     const options = documentCountOptions(mode.value, countOptions.value, props.certificate)
-    const names = source.value === 'upload' ? files.value.map(file => file.name) : selected.value.map(file => file.relative_path)
+    const names = source.value === 'upload' ? files.value.map(file => file.name) : selection.map(file => file.relative_path)
     let response
     if(source.value==='upload'){
       response = await uploadDocumentCount(files.value, requestController.signal, options)
@@ -327,7 +367,7 @@ async function start(refresh=false){
     if(!active || token!==runToken)return
     if (!hasRun.value && names.length === 1)offerFilename(names[0])
     currentJobId.value=response.job_id
-    await poll(response.job_id, token, fileSourceKey(names[0]))
+    await poll(response.job_id, token, fileSourceKey(names[0]),selection)
   }catch(exc){
     if(!active || token!==runToken || isAbortError(exc))return
     error.value=detail(exc);busy.value=false;currentJobId.value=''
@@ -380,11 +420,15 @@ function normalizeCountResult(data) {
   }
   return totals
 }
-async function poll(id, token, sourceKey){
+async function poll(id, token, sourceKey, selection){
   if(!active || token!==runToken)return
   try{
     const data=await api.get(`/document-word-count/jobs/${id}`,{signal:requestController?.signal})
     if(!active || token!==runToken)return
+    if(selection && data.status==='completed'){
+      result.value=null
+      verifySharedSelection(selection,data.files,data.total)
+    }
     result.value=normalizeCountResult(data)
     if(['completed','failed','cancelled'].includes(data.status)){
       busy.value=false;currentJobId.value=''
@@ -394,7 +438,7 @@ async function poll(id, token, sourceKey){
       if(data.status==='cancelled')notice.value='已取消本次工作量统计，可重新选择文件或再次开始。'
       return
     }
-    timer=setTimeout(()=>poll(id, token, sourceKey),800)
+    timer=setTimeout(()=>poll(id, token, sourceKey,selection),800)
   }catch(exc){
     if(!active || token!==runToken || isAbortError(exc))return
     error.value=detail(exc);busy.value=false;currentJobId.value=''
@@ -460,9 +504,32 @@ onBeforeUnmount(()=>{
 })
 </script>
 <style scoped>
-.counter-path{overflow-wrap:anywhere;margin:6px 0;font-size:13px}
-.counter-path-choice{border:1px solid var(--el-color-warning-light-5);padding:10px;border-radius:6px;margin-top:10px}
-.counter-path-choice small{display:block;margin:6px 0}
+.document-counter{border:1px solid var(--el-border-color);border-radius:6px;padding:10px 12px;margin:10px 0;background:var(--el-bg-color);display:flex;flex-direction:column;gap:6px}
+.document-counter.is-compact{border:0;border-radius:0;padding:0;margin:0;background:transparent}
+.counter-heading{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.counter-toolbar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.counter-rules-tip{font-size:12px;color:var(--el-text-color-secondary);border-bottom:1px dashed var(--el-border-color-dark);cursor:help}
+.counter-rules-tooltip{max-width:340px;line-height:1.55;display:grid;gap:4px}
+.counter-path{margin:0;font-size:12px;color:var(--el-text-color-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.counter-inline-hint{font-size:12px;color:var(--el-text-color-secondary);line-height:1.4}
+.counter-path-choice{border:1px solid var(--el-color-warning-light-5);padding:10px;border-radius:6px;margin-top:4px}
+.counter-path-choice .counter-path{white-space:normal;overflow-wrap:anywhere;margin:4px 0}
+.counter-path-choice small{display:block;margin:4px 0}
 .counter-path-choice .counter-path-error{color:var(--el-color-danger)}
-.document-counter{border:1px solid var(--el-border-color);border-radius:6px;padding:12px;margin:12px 0;background:var(--el-bg-color)}.counter-heading,.counter-options,.counter-apply{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:8px 0}.counter-heading span,.document-counter small{font-size:12px;color:var(--el-text-color-secondary)}.counter-input{display:grid;gap:8px;margin:10px 0}.counter-summary{padding:10px 0;font-size:13px}.counter-apply{padding-top:8px}.counter-metric-select{width:230px;max-width:100%;height:32px;border:1px solid var(--el-border-color);border-radius:4px;padding:0 8px;background:var(--el-bg-color);color:var(--el-text-color-regular);font:inherit;font-size:13px;cursor:pointer}.counter-metric-select:focus-visible{outline:2px solid var(--el-color-primary);outline-offset:1px}.ocr-preview{padding:12px;display:grid;gap:8px}.counter-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin-bottom:10px}.counter-metric{display:flex;flex-direction:column;gap:6px;padding:10px 8px;background:var(--el-fill-color-light);border:1px solid var(--el-border-color-lighter);border-radius:6px}.counter-metric span{font-size:12px;color:var(--el-text-color-secondary)}.counter-metric strong{font-size:18px;color:var(--el-text-color-primary)}
+.counter-options,.counter-apply{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.counter-heading span,.document-counter small{font-size:12px;color:var(--el-text-color-secondary)}
+.counter-input{display:grid;gap:6px}
+.counter-upload-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:12px}
+.counter-folder-picker{display:inline-flex;align-items:center;gap:6px;color:var(--el-text-color-regular)}
+.counter-actions-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.counter-unc-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.counter-summary{padding:4px 0;font-size:12px;color:var(--el-text-color-regular)}
+.counter-apply{padding-top:4px}
+.counter-metric-select{width:220px;max-width:100%;height:30px;border:1px solid var(--el-border-color);border-radius:4px;padding:0 8px;background:var(--el-bg-color);color:var(--el-text-color-regular);font:inherit;font-size:12px;cursor:pointer}
+.counter-metric-select:focus-visible{outline:2px solid var(--el-color-primary);outline-offset:1px}
+.ocr-preview{padding:10px;display:grid;gap:6px}
+.counter-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:6px}
+.counter-metric{display:flex;flex-direction:column;gap:4px;padding:8px;background:var(--el-fill-color-light);border:1px solid var(--el-border-color-lighter);border-radius:6px}
+.counter-metric span{font-size:12px;color:var(--el-text-color-secondary)}
+.counter-metric strong{font-size:16px;color:var(--el-text-color-primary)}
 </style>

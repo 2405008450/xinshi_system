@@ -39,10 +39,19 @@ export const inspectSingleSharedSource = (path, signal, options) =>
 export const discoverWorkload = (path,signal) =>
   api.post('/document-word-count/discover',{path,recursive:true},{signal,timeout:60000}).then(data=>data.files)
 
+export function verifySharedSelection(selection, files = [], total = files.length) {
+  const returned = new Set(files.map(file => countPathKey(file.name)))
+  if (total !== selection.length || files.length !== selection.length || returned.size !== selection.length ||
+      selection.some(item => !returned.has(countPathKey(item.relative_path)))) {
+    throw Error('统计结果与勾选文件不一致，请重新读取文件列表后再统计。')
+  }
+}
+
 // 重新统计只使用工作量接口，不调用文件导入或订单创建接口。
-export async function recountFiles(path, local, signal, options) {
+export async function recountFiles(path, local, signal, options, selectedSharedFiles) {
   const shared = !local
-  const inputs = shared ? await discoverWorkload(path,signal)
+  // 只有未打开文件列表时才扫描整个目录，空选不能回退到全目录。
+  const inputs = shared ? (selectedSharedFiles ?? await discoverWorkload(path,signal))
     : local.filter(file=>folderCountableFile.test(file.name) && !file.name.startsWith('~$'))
   if (!inputs.length) throw Error('没有可统计的文件，请核对原文路径')
   const output = []
@@ -53,6 +62,7 @@ export async function recountFiles(path, local, signal, options) {
     },{signal,timeout:120000}) : await uploadDocumentCount(batch,signal,options)
     const files = await waitForDocumentCount(task.job_id,signal)
     signal.throwIfAborted()
+    if (selectedSharedFiles) verifySharedSelection(batch, files)
     const bySource = new Map(files.map(file=>[shared ? countPathKey(file.name) : file.file_index,file]))
     batch.forEach((item,index)=>{
       const file = bySource.get(shared ? countPathKey(item.relative_path) : index)

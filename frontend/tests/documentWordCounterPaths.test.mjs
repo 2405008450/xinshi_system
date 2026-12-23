@@ -124,6 +124,46 @@ test('目录统计按全部文件合计，另选单个文件经确认后重提�
   assert.deepEqual(requests.at(-1)[1].relative_paths,names)
 })
 
+test('共享目录两份文件只勾选一份，开始统计和重提均仅提交该文件，回填使用其完整路径', async t => {
+  for (const refresh of [false,true]) {
+    const names = ['01 活动证明.jpg','子目录/02 荣誉证书.jpg']
+    const {counter,requests,props,events} = mount(t,folder,names)
+    await counter.discover()
+    await counter.start(refresh)
+    assert.equal(requests.length,1)
+    counter.selected.value = [counter.available.value[1]]
+    await nextTick()
+    await counter.start(refresh)
+    assert.equal(requests.length,2)
+    assert.equal(requests[1][0],'/document-word-count/paths')
+    assert.deepEqual(requests[1][1].relative_paths,[names[1]])
+    assert.equal(!!requests[1][1].refresh,refresh)
+    assert.equal(counter.result.value.files.length,1)
+    assert.equal(counter.result.value.words,30)
+    counter.requestApply(refresh ? 'replace' : 'metric')
+    assert.equal(events.length,0)
+    await counter.resolveSource(true)
+    assert.equal(props.sourcePath,folder+'\\子目录\\02 荣誉证书.jpg')
+    assert.equal(events.at(-1)[0],'apply')
+  }
+})
+
+test('勾选单个共享文件后返回多份结果时禁止回填', async t => {
+  const names = ['a.jpg','b.jpg']
+  const {counter,events} = mount(t,folder,names)
+  await counter.discover()
+  counter.selected.value = [counter.available.value[0]]
+  await nextTick()
+  api.get = async () => ({status:'completed',total:2,files:names.map(name=>({name,status:'counted',words:30}))})
+  for (const refresh of [false,true]) {
+    await counter.start(refresh)
+    assert.match(counter.error.value,/勾选文件不一致/)
+    assert.equal(counter.result.value,null)
+    assert.equal(counter.busy.value,false)
+    assert.deepEqual(events,[])
+  }
+})
+
 test('切换共享来源后取消无副作用，仅回填不改路径及原证件类型', async t => {
   const {counter,props,emitted} = mount(t,original,['其他.pdf'])
   counter.path.value=folder+'\\其他.pdf'
