@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { compile } from 'vue'
 import { certificateQuote } from '../src/utils/certificatePricing.js'
-import { hasCustomerRateConflict } from '../src/utils/customerRateMatching.js'
+import { expectedOrderPrices, hasCustomerRateConflict } from '../src/utils/customerRateMatching.js'
 
 test('笔译订单没有单价行时仍可渲染客户参考价入口', () => {
   const source = readFileSync(new URL('../src/views/project/translation/CustomerFinance.vue', import.meta.url), 'utf8')
@@ -13,7 +13,7 @@ test('笔译订单没有单价行时仍可渲染客户参考价入口', () => {
   })
   const context = {
     PriceEditor: {}, editor: { pricingMode: 'metric', prices: [] },
-    certificateQuote, hasCustomerRateConflict, referencePrices: [],
+    certificateQuote, expectedOrderPrices, hasCustomerRateConflict, referencePrices: [],
   }
   // CustomerTranslationPriceEditor 在空列表时调用 before-prices 插槽，不传 row。
   const nodes = render(context, []).children['before-prices']({})
