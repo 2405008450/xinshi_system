@@ -7,8 +7,8 @@ import {chatNavigationHelpSections} from '../src/utils/chatNavigationHelp.js'
 
 test('分组、项目经理提醒、发票预览与进账详情均可在对应帮助中查阅',()=>{
   for(const [sections,...labels] of [
-    [chatNavigationHelpSections,'@全部项目经理','红色数字','进账核对详情'],
-    [financeWorkflowSections,'项目预览（合并结算前）','实际待收同额','匹配说明'],
+    [chatNavigationHelpSections,'@全部项目经理','红色数字','进账核对详情','邀请并通知'],
+    [financeWorkflowSections,'项目预览（合并结算前）','实际待收同额','匹配说明','确认转交','项目款所属年月','暂停使用','客户名＋同额＋日期'],
     [buildModuleHelp('/annotation-details','标注项目'),'按部门','@全部项目经理'],
     [buildModuleHelp('/finance-management/translation','笔译财务'),'同额付款登记','查看流水截图']
   ]) for(const label of labels) assert.ok(JSON.stringify(sections).includes(label), label)

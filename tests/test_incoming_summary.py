@@ -30,7 +30,7 @@ def test_incoming_department_and_review_column(environment, monkeypatch):
         db.commit()
         assert client.get(url).status_code == 403
         assert client.post(f'{url}/gz_gf/{uuid4()}/confirm?revision=1').status_code == 403
-        actor.department = '行政部'
+        actor.department = '行政与财务部'
         actor.full_name = '赵震锋'
         for username, visible in [('williamzhao', True), ('Lulu', True), ('Ethan', True), ('other', False)]:
             actor.username = username
@@ -134,7 +134,7 @@ def test_summary_route_all_accounts_modules_and_permissions(environment):
         assert client.get(url).status_code in (401,403)
         app.dependency_overrides[api.read] = lambda:actor
         assert client.get(url).status_code == 403
-        actor.department = '行政部'
+        actor.department = '行政与财务部'
         db.commit()
         result = client.get(url)
         assert result.status_code==200

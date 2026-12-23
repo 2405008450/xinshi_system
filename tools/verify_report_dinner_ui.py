@@ -24,7 +24,7 @@ def api(route):
     elif u.path.endswith('/finalize'):
         payload=route.request.post_data_json;submissions.append(copy.deepcopy(payload));report={**payload,'id':'11111111-1111-4111-8111-111111111111','report_date':'2026-11-29','status':'finalized','user_name':'演示人员','dinner':{**payload['dinner'],'minutes':35}};cloud={};data=report
     elif u.path.endswith('/dinner-statistics'):
-        statistics_requests.append(params);data={'date_from':'2026-11-23','date_to':'2026-11-29','total':1,'items':[{'id':'demo','name':'演示人员','department_name':'行政部','eaten_days':2,'dinner_minutes':65,'missing_count':1,'days':[{'date':'2026-11-28','eaten':True,'start':'18:30','end':'19:00','minutes':30},{'date':'2026-11-29','eaten':True,'start':'18:30','end':'19:05','minutes':35},{'date':'2026-11-27','eaten':None}]}],'basis':'按已确认报告的归属日期统计，历史未记录单独列示。'}
+        statistics_requests.append(params);data={'date_from':'2026-11-23','date_to':'2026-11-29','total':1,'items':[{'id':'demo','name':'演示人员','department_name':'行政与财务部','eaten_days':2,'dinner_minutes':65,'missing_count':1,'days':[{'date':'2026-11-28','eaten':True,'start':'18:30','end':'19:00','minutes':30},{'date':'2026-11-29','eaten':True,'start':'18:30','end':'19:05','minutes':35},{'date':'2026-11-27','eaten':None}]}],'basis':'按已确认报告的归属日期统计，历史未记录单独列示。'}
     elif u.path.endswith('/review-directory'):data={'can_manage_dinner':True,'can_statistics':True,'people':[],'departments':[]}
     elif u.path.endswith('/received'):data={'items':[],'total':0}
     else:data={'items':[],'total':0}

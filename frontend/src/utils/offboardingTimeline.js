@@ -27,7 +27,7 @@ export function buildOffboardingTimeline(detail) {
   const rejectLog = latestLogByActions(logs, ['rejected'])
   const cancelLog = latestLogByActions(logs, ['cancelled'])
   const managerName = detail.manager_approver_name || '未指定主管'
-  const hrName = detail.hr_approved_by_name || detail.hr_owner_name || '行政部'
+  const hrName = detail.hr_approved_by_name || detail.hr_owner_name || '行政与财务部'
   const progress = detail.checklist_progress || { completed: 0, total: 0, required_pending: 0 }
   const scanSummary = detail.business_scan?.summary || null
 
@@ -37,7 +37,7 @@ export function buildOffboardingTimeline(detail) {
     title: isDirect ? '行政发起' : '提交申请',
     status: 'finish',
     brief: isDirect ? '已发起' : '已提交',
-    owner: isDirect ? (detail.hr_owner_name || '行政部') : (detail.employee_name || '-'),
+    owner: isDirect ? (detail.hr_owner_name || '行政与财务部') : (detail.employee_name || '-'),
     ownerLabel: '发起人',
     meta: fmtTime(detail.created_at) || detail.apply_date || '',
     hint: detail.last_working_date ? `最后工作日：${detail.last_working_date}` : '',
@@ -129,7 +129,7 @@ export function buildOffboardingTimeline(detail) {
   }
 
   // 4. 业务与清单交接
-  const handoverOwnerParts = [detail.hr_owner_name || '行政部']
+  const handoverOwnerParts = [detail.hr_owner_name || '行政与财务部']
   if (detail.manager_approver_name && detail.manager_approver_name !== detail.hr_owner_name) {
     handoverOwnerParts.push(detail.manager_approver_name)
   }
@@ -207,7 +207,7 @@ export function buildOffboardingTimeline(detail) {
     title: '办结归档',
     status: step5Status,
     brief: step5Brief,
-    owner: detail.hr_owner_name || '行政部',
+    owner: detail.hr_owner_name || '行政与财务部',
     ownerLabel: '办结人',
     meta: step5Meta,
     hint: step5Hint,

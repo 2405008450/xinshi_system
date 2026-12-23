@@ -19,7 +19,9 @@ _LOADING: dict[tuple, object] = {}
 _MAX_ENTRIES = 4096
 _PENDING_KEYS = '_chat_metadata_pending_keys'
 
-_PERMISSION_TABLES = frozenset({'role', 'user_role', 'role_permission', 'app_user'})
+_PERMISSION_TABLES = frozenset({
+    'role', 'user_role', 'role_permission', 'app_user', 'system_department', 'system_department_member',
+})
 _ROOM_TABLES = frozenset({
     'chat_session_category',
     'chat_session_category_folder',

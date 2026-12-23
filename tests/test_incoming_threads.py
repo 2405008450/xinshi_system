@@ -9,16 +9,109 @@ from chat_session_category_models import ChatSessionCategory
 from discussion_chat_models import DiscussionMessage, DiscussionMention
 from models import AppNotification
 import incoming_threads as t
+import incoming_assignments as work
 
 
-@pytest.mark.parametrize('proxy',[None,'williamzhao','lulu','ethan'])
+@pytest.mark.parametrize('scenario',['none','ocr','same','prefix','short','transfer','client','ranked'])
+def test_incoming_routing(context,chat_env,monkeypatch,scenario):
+    _,db,clients,_,boss=context
+    _,users=chat_env
+    _,one,two=users
+    boss.username='williamzhao'
+    boss.department,one.department,two.department='行政与财务部','客户部','销售部'
+    for module in (t,work):
+        monkeypatch.setattr(module,'broadcast_to_users',lambda *a,**kw:None)
+    monkeypatch.setattr(work,'dispatch_personal_message',lambda *a,**kw:None)
+    monkeypatch.setattr('project_chat_crud._dispatch_notifications',lambda *a,**kw:None)
+    room=setup_discussion(db,users)
+    db.get(ChatSessionCategory,room).name=t.ROOM
+    admin=t.AppUser(id=uuid4(),username='dept-admin',password_hash='disabled',is_active=True,department='行政与财务部')
+    db.add(admin)
+    base='华东技术服务集团'
+    for i,c in enumerate(clients):
+        c.client_name=base+('甲' if not i or scenario=='same' else '乙')
+        p=[one,two][i]
+        db.add(ClientPrimaryManagerChange(owner_type='client',owner_id=c.id,revision=1,action='adjust',
+            actor_id=boss.id,actor_name='行政',reason='测试',new_managers=[dict(key=str(p.id),id=str(p.id),name=p.username)]))
+    image=uuid4()
+    payer={'none':'未知付款企业','ocr':'识别有误','short':'华东技术...','prefix':base+'...'}.get(scenario,clients[0].client_name)
+    entry=dict(image=str(image),line=1,payer=payer,amount='358.00',fingerprint='token',at='2026-12-01T09:30:01+08:00')
+    if scenario=='ocr':
+        entry.update(payer_review=True)
+        entry.pop('fingerprint')
+    if scenario=='short':
+        entry.update(suggestions=[clients[0].client_name])
+    if scenario in ('transfer','ranked'):
+        entry.update(progress_review=True)
+    if scenario=='client':
+        entry.update(reason=t.payments.UNKNOWN_NAME,payer='新增档案测试公司')
+    receipt=t.Receipt(account='gz_gf',content=f'![截图]({t.screenshots.signed_reference(image)})',
+                      created_by=boss.id,results={t.payments.KEY:[entry]})
+    if scenario=='ranked':
+        from incoming_comparisons import save_snapshot
+        save_snapshot(receipt,entry,dict(exact=[],payments=[],projects=[],currency='CNY'))
+    db.add(receipt)
+    db.commit()
+    work.commit_image(db,receipt,image,actor=boss,auto_threads=True)
+    def bells():
+        return {n.recipient_user_id for n in db.query(AppNotification).filter_by(notification_type='incoming_review')}
+    if scenario in ('none','ocr','client'):
+        assert bells()=={boss.id}
+        assert len(work.inbox(db,boss)['items'])==1
+        assert not db.query(DiscussionMessage).count()
+        if scenario=='client':
+            from sqlalchemy.orm import sessionmaker
+            from models import Client
+            factory=sessionmaker(bind=db.get_bind())
+            work.install_client_notifications(factory)
+            new_id=uuid4()
+            with factory() as writer:
+                writer.add(Client(id=new_id,client_code='NEW',client_name=entry['payer'],client_short_name='新增档案'))
+                writer.commit()
+                writer.add(ClientPrimaryManagerChange(owner_type='client',owner_id=new_id,revision=1,action='adjust',
+                    actor_id=boss.id,actor_name='行政',reason='新增主负责人',new_managers=[
+                        dict(key=str(one.id),id=str(one.id),name=one.username)]))
+                writer.commit()
+            db.rollback()
+            t.payments.refresh(db)
+            assert one.id in bells() and len(work.inbox(db,one)['items'])==1
+            assert 'target' not in receipt.results[t.payments.KEY][0]
+        return
+    if scenario!='transfer':
+        assert bells()==({one.id,two.id} if scenario=='short' else {one.id,two.id,boss.id})
+        assert {m.user_id for m in db.query(DiscussionMention)}=={one.id,two.id}
+        assert db.get(t.DiscussionMember,(room,admin.id))
+        assert db.query(DiscussionMessage).count()==1
+        return
+    opts=t.options(receipt.id,image,1,'token',db,one,assigned=True)
+    assert {p['id'] for p in opts['people']}=={str(two.id)}
+    data=t.Start(room=room,uid=receipt.id,image=image,line=1,token='token',assigned=True,all_staff=True,invite=True)
+    opened=t.start(data,db,one)
+    assert t.start(data,db,one)==opened
+    assert db.query(DiscussionMessage).filter_by(reply_to_id=None).count()==1
+    assert {m.user_id for m in db.query(DiscussionMention)}=={two.id}
+    move=work.Transfer(fingerprint='token',recipient=two.id,note='核实订单')
+    work.transfer(receipt.id,image,1,move,db,one)
+    assert {admin.id,two.id,boss.id}<=bells()
+    assert not work.inbox(db,one)['items']
+    assert work.inbox(db,two)['items'][0]['transfers'][0]['note']=='核实订单'
+    assert work.inbox(db,admin)['items'][0]['readonly']
+    work.commit_image(db,receipt,image,actor=boss,only_line=1,auto_threads=True)
+    assert not work.inbox(db,one)['items']
+    assert len(work.inbox(db,two)['items'])==1
+    assert db.query(DiscussionMessage).filter_by(reply_to_id=None).count()==1
+    with pytest.raises(HTTPException):
+        work.transfer(receipt.id,image,1,move,db,one)
+
+
+@pytest.mark.parametrize('proxy',[None,'williamzhao','lulu','ethan','masked','upload','retry'])
 def test_group_thread_mentions_replies_and_permissions(context,chat_env,monkeypatch,proxy):
     _,db,clients,_,boss=context
     _,users=chat_env
     _,one,two=users
     monkeypatch.setattr('project_chat_crud._dispatch_notifications',lambda *a,**kw:None)
     monkeypatch.setattr(t,'broadcast_to_users',lambda *a,**kw:None)
-    boss.department,one.department,two.department='行政部','客户部','销售部'
+    boss.department,one.department,two.department='行政与财务部','客户部','销售部'
     room=setup_discussion(db,users)
     db.get(ChatSessionCategory,room).name=t.ROOM
     db.add(ClientPrimaryManagerChange(owner_type='client',owner_id=clients[0].id,revision=1,
@@ -27,16 +120,35 @@ def test_group_thread_mentions_replies_and_permissions(context,chat_env,monkeypa
     image=uuid4()
     entry=dict(image=str(image),line=1,source_line=4,payer=clients[0].client_name,amount='358.00',fingerprint='token',
                at='2026-12-01T09:30:01+08:00',progress_review=True)
+    masked=proxy=='masked'
+    if masked:
+        proxy=None
+        entry['payer']='*'+entry['payer'][1:]
     receipt=t.Receipt(account='gz_gf',content=f'![截图]({t.screenshots.signed_reference(image)})',created_by=boss.id,results={t.payments.KEY:[entry]})
     db.add(receipt)
     db.commit()
     options=t.options(receipt.id,image,1,'token',db,boss)
-    assert set(options['suggested'])=={str(one.id),str(two.id)}
+    if masked:
+        assert not options['suggested'] and clients[0].client_name in options['candidate_names']
+    else:
+        assert set(options['suggested'])=={str(one.id),str(two.id)}
     data=t.Start(room=room,uid=receipt.id,image=image,line=1,token='token',owners=[one.id,two.id])
     with pytest.raises(HTTPException):
         t.threads(room,db,two)
     with pytest.raises(HTTPException):
         t.start(data,db,boss)
+    if proxy in ('upload','retry'):
+        import incoming_assignments as work
+        monkeypatch.setattr(work,'broadcast_to_users',lambda *a,**kw:None)
+        monkeypatch.setattr(work,'dispatch_personal_message',lambda *a,**kw:None)
+        for line in (1 if proxy=='retry' else None,1):
+            work.commit_image(db,receipt,image,actor=boss,only_line=line,auto_threads=True)
+        assert db.query(DiscussionMessage).count()==1
+        assert db.query(DiscussionMention).count()==2
+        assert db.query(AppNotification).filter_by(notification_type='incoming_review').count()==2
+        ref=receipt.results[t.payments.KEY][0]['delivery']['thread_ref']
+        assert t.threads(room,db,one)[0]['client_id']==t.threads(room,db,two)[0]['client_id']==ref
+        return
     data.invite=True
     opened=t.start(data,db,boss)
     assert t.start(data,db,boss)==opened
@@ -44,6 +156,8 @@ def test_group_thread_mentions_replies_and_permissions(context,chat_env,monkeypa
     assert db.query(DiscussionMessage).count()==1
     assert db.query(AppNotification).filter_by(notification_type='incoming_thread').count()==2
     row,=t.threads(room,db,one)
+    if masked:
+        assert row['candidate_names']==options['candidate_names']
     assert row['payer']==entry['payer'] and row['amount']=='358.00' and row['messages'][0]['mentioned']
     ref=UUID(row['client_id'])
     review=t.thread_review(room,ref,receipt.id,db,one)
@@ -114,12 +228,12 @@ def test_department_thread_includes_admin_without_mention(context,chat_env,monke
     _,users=chat_env
     monkeypatch.setattr('project_chat_crud._dispatch_notifications',lambda *a,**kw:None)
     monkeypatch.setattr(t,'broadcast_to_users',lambda *a,**kw:None)
-    boss.department='行政部'
+    boss.department='行政与财务部'
     room=setup_discussion(db,users)
     db.get(ChatSessionCategory,room).name=t.ROOM
     people=[t.AppUser(id=uuid4(),username=f'team-{i}',password_hash='disabled',is_active=True,
                       department='客户部' if i%2 else '销售部') for i in range(22)]
-    admin=t.AppUser(id=uuid4(),username='hr-test',password_hash='disabled',is_active=True,department='行政部')
+    admin=t.AppUser(id=uuid4(),username='hr-test',password_hash='disabled',is_active=True,department='行政与财务部')
     db.add_all([*people,admin])
     image=uuid4()
     entry=dict(image=str(image),line=3,payer=clients[0].client_name,amount='358.00',fingerprint='token',

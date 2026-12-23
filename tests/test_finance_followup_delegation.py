@@ -59,7 +59,7 @@ def test_delegation_revision_audit_search_and_module_isolation(environment,modul
     other='annotation' if module!='annotation' else 'translation'
     assert delegated.listing(other,'',0,20,db,actor)['total']==0
 
-@pytest.mark.parametrize('role,department,expected',[('客户专员',None,True),('销售专员',None,True),('销售',None,True),('项目经理','行政部',True),('admin','项目部',False),('项目经理','项目部',False)])
+@pytest.mark.parametrize('role,department,expected',[('客户专员',None,True),('销售专员',None,True),('销售',None,True),('项目经理','行政与财务部',True),('admin','项目部',False),('项目经理','项目部',False)])
 def test_delegation_access_no_admin_bypass(environment,monkeypatch,role,department,expected):
     db,(actor,*_)=environment
     monkeypatch.setattr('crud.get_user_roles_with_role_names',lambda *_:[role])

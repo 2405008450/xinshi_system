@@ -36,14 +36,14 @@ with sync_playwright() as pw:
     option.click();expect(dialog).to_contain_text('可先提交补下班')
     filldate('实际应补下班时间','2026年11月04日 22:11:00')
     filldate('下次/第二天上班时间（顺延时间）','2026年11月05日 10:30:00')
-    item('向行政部说明原因').locator('textarea').fill('演示：漏打上班卡，已提交补上班申请；现在补下班并登记顺延时间。')
+    item('向行政与财务部说明原因').locator('textarea').fill('演示：漏打上班卡，已提交补上班申请；现在补下班并登记顺延时间。')
     item('证据截图及说明（必须有截图）').locator('input[type=file]').set_input_files({'name':'演示补卡证据.png','mimeType':'image/png','buffer':png})
     expect(item('证据截图及说明（必须有截图）')).to_contain_text('以下为图文顺序预览')
     for label,answer in [('提前到达的时间是否确实已在工作','否'),('是否在早餐后打卡','是'),('是否用晚餐（实际签退超过18:50）','无')]:
         item(label).get_by_text(answer,exact=True).click()
     dialog.locator('.el-dialog__body').evaluate('el=>el.scrollTop=0')
     dialog.screenshot(path=str(OUT/'attendance-linked-correction-form.png'),animations='disabled')
-    dialog.get_by_role('button',name='提交并通知行政部',exact=True).click()
+    dialog.get_by_role('button',name='提交并通知行政与财务部',exact=True).click()
     expect(dialog).not_to_be_visible()
     assert writes[-1]['record_id'] is None
     assert writes[-1]['check_in_correction_id']==source_id

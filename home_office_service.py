@@ -1,4 +1,5 @@
 """居家资格、日申请额度与行政通知；不把待审批记录当作获批。"""
+from department_utils import ADMIN_DEPARTMENT_NAMES
 import calendar
 from datetime import date,datetime,timedelta
 from uuid import UUID,uuid4
@@ -62,7 +63,7 @@ class QuotaReductionWrite(BaseModel):
         return value.strip() if isinstance(value, str) else value
 
 
-RESTRICTION_MESSAGE = '行政部已暂停你的普通居家办公申请，请联系行政部。'
+RESTRICTION_MESSAGE = '行政与财务部已暂停你的普通居家办公申请，请联系行政与财务部。'
 
 
 def restrictions_ready(db):
@@ -247,7 +248,7 @@ def quota(db,user,day):
     quarter_minutes=sum(row['minutes'] for row in values if row['requested_date'].year==day.year and (row['requested_date'].month-1)//3==quarter)
     half_minutes=sum(row['minutes'] for row in values if row['requested_date'].year==day.year and (row['requested_date'].month-1)//6==half)
     messages=[]
-    if not manual_ready:messages.append('请先联系行政部补录今年已居家天数（含0天）')
+    if not manual_ready:messages.append('请先联系行政与财务部补录今年已居家天数（含0天）')
     if month_minutes>=960:messages.append('本月16小时已满')
     if quarter_minutes>=4*480:messages.append('本季度4天已满')
     if half_minutes>=8*480:messages.append('本半年8天已满')
@@ -287,10 +288,10 @@ def overview(db,user,requested_date=None):
 
 def notify(db,user,row,kind):
     from organization_service import department_condition
-    recipients=db.query(AppUser).filter(AppUser.is_active.is_(True),AppUser.is_deleted.is_(False),department_condition(db,['行政部','行政部门'])).all()
+    recipients=db.query(AppUser).filter(AppUser.is_active.is_(True),AppUser.is_deleted.is_(False),department_condition(db,ADMIN_DEPARTMENT_NAMES)).all()
     approver=manager(db)
     if kind=='qualification' and approver and all(target.id!=approver.id for target in recipients):recipients.append(approver)
-    if not recipients:raise HTTPException(503,'行政部尚无在用人员，申请未提交，请联系管理员')
+    if not recipients:raise HTTPException(503,'行政与财务部尚无在用人员，申请未提交，请联系管理员')
     title=f'居家办公{"资格" if kind=="qualification" else ""}申请 · {user.full_name or user.username}'
     content=f'{user.full_name or user.username} 提交居家办公{"资格" if kind=="qualification" else ""}申请。'+(f'申请日期：{row.requested_date.isoformat()}，时长 {getattr(row,"request_minutes",480)/60:g} 小时。' if kind!='qualification' else '批准人：总经理 赵震锋。')+f'理由：{row.reason}。审批：待开发。'
     moment=now();events=[]
@@ -320,7 +321,7 @@ def apply_qualification(db,user,payload):
     try:events=notify(db,user,row,'qualification');db.commit()
     except Exception:db.rollback();raise
     publish(events)
-    return {'message':'资格申请已通知行政部及总经理赵震锋；审批待开发',**overview(db,user)}
+    return {'message':'资格申请已通知行政与财务部及总经理赵震锋；审批待开发',**overview(db,user)}
 
 
 def apply(db,user,payload):
@@ -348,7 +349,7 @@ def apply(db,user,payload):
     try:events=notify(db,user,row,'application');db.commit()
     except Exception:db.rollback();raise
     publish(events)
-    return {'message':'居家办公申请已通知行政部；审批待开发',**overview(db,user,day)}
+    return {'message':'居家办公申请已通知行政与财务部；审批待开发',**overview(db,user,day)}
 
 
 def company(db,user):

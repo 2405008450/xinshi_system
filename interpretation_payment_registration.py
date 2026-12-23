@@ -67,7 +67,7 @@ def mark_confirmed(state,actor,payment_id):
 
 def confirm(db, actor, project_id, data):
     from hr_access import can_manage_hr
-    if not can_manage_hr(db,actor):raise HTTPException(403,'仅行政部人员可确认付款')
+    if not can_manage_hr(db,actor):raise HTTPException(403,'仅行政与财务部人员可确认付款')
     import interpretation_customer_finance as finance
     project=finance.owner(db,'project',project_id)
     from incoming_payments import index

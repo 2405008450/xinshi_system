@@ -3,6 +3,7 @@ export const abc = 'zzf_abc'
 export const alipay = 'alipay'
 export const wechat = 'lulu'
 export const shop = 'shop'
+export const accountsWithoutPayerName = [icbc, shop]
 export const pinganWeb = 'sz_pa_web'
 export const bocAccounts = { zzf_boc: '赵震锋中行', ljq_boc: 'LUU中行' }
 export const cmbAccounts = { zzf_cmb: '赵震锋招行', ljq_cmb: 'LUU招行' }

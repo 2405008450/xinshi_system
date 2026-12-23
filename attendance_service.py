@@ -216,7 +216,7 @@ def create_leave(db,user,payload):
     if inspect(db.connection()).has_table(AttendanceCompTimeRequest.__tablename__) and db.query(AttendanceCompTimeRequest.id).filter(AttendanceCompTimeRequest.user_id==user.id,AttendanceCompTimeRequest.status.in_(['pending','approved']),AttendanceCompTimeRequest.start_at<payload.end_at,AttendanceCompTimeRequest.end_at>payload.start_at).first():raise HTTPException(409,'所选时段与已有调休申请重叠，请先撤回待审批调休或调整时段')
     if db.query(EmployeeLeave.id).filter(EmployeeLeave.employee_id==user.id,EmployeeLeave.start_date<payload.end_at.replace(tzinfo=None),EmployeeLeave.end_date>payload.start_at.replace(tzinfo=None)).first():raise HTTPException(409,'所选时段与已有请假重叠')
     preview=preview_leave(db,user,payload)
-    if preview['minutes']<=0:raise HTTPException(422,'所选时段没有有效班次，请调整时段或联系行政部安排班次')
+    if preview['minutes']<=0:raise HTTPException(422,'所选时段没有有效班次，请调整时段或联系行政与财务部安排班次')
     uid=uuid4();moment=now()
     row=AttendanceLeave(id=uid,client_id=payload.client_id,user_id=user.id,start_at=payload.start_at,end_at=payload.end_at,reason=payload.reason.strip(),days=preview['days'],created_at=moment)
     db.add(row)

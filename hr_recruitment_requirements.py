@@ -1,4 +1,4 @@
-"""行政部招聘需求：日期编号、并发版本、搜索与软删除；独立于招聘项目。"""
+"""行政与财务部招聘需求：日期编号、并发版本、搜索与软删除；独立于招聘项目。"""
 from datetime import date,datetime
 from uuid import UUID,uuid4
 from fastapi import APIRouter,Depends,HTTPException,Query

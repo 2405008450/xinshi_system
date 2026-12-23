@@ -11,7 +11,7 @@ from test_chat_participant_access import environment
 from test_work_report_access import configure_user, report
 
 
-@pytest.mark.parametrize('department,secondary', [('行政部', False), ('行政部门', False), ('行政部', True)])
+@pytest.mark.parametrize('department,secondary', [('行政与财务部', False), ('行政与财务部', False), ('行政与财务部', True)])
 def test_admin_members_can_see_alerts_without_report_role(environment, monkeypatch, department, secondary):
     from department_models import Department, DepartmentMember
     from permission_service import user_has_permission

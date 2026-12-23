@@ -83,7 +83,7 @@ def submit(db,user,payload):
         previous=next(item for item in row.history if item['client_id']==str(payload.client_id))
         if previous['shift_code']!=payload.shift_code or previous['reason']!=payload.reason:raise HTTPException(409,'提交标识已使用，请重新打开窗口')
         return {'message':'该次调整已处理，请勿重复提交',**overview(db,user,payload.day)}
-    if payload.day<now().date():raise HTTPException(422,'本人临时调班仅限今天或未来日期，历史考勤调整请联系行政部')
+    if payload.day<now().date():raise HTTPException(422,'本人临时调班仅限今天或未来日期，历史考勤调整请联系行政与财务部')
     if (row.revision if row else None)!=payload.expected_revision:raise HTTPException(409,'班次已被调整，请刷新后重新核对')
     if row and len(row.history)>=2:raise HTTPException(409,'本日临时调班的一次修改机会已使用，不能再次修改')
     catalog={item['code']:item for item in choices()}

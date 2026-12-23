@@ -9,9 +9,9 @@ from department_models import Department,DepartmentMember
 import monthly_shift as service
 
 def setup(db,users):
-    rows=[Department(id=uuid4(),name=name,aliases=[],revision=1) for name in ['行政部','销售部','客户部','项目部','标注项目部','HR部','排版','IT部']]
+    rows=[Department(id=uuid4(),name=name,aliases=[],revision=1) for name in ['行政与财务部','销售部','客户部','项目部','标注项目部','HR部','排版','IT部']]
     db.add_all(rows);db.flush()
-    users[0].department='行政部';users[1].department='销售部';users[2].department='项目部';db.commit()
+    users[0].department='行政与财务部';users[1].department='销售部';users[2].department='项目部';db.commit()
     return {row.name:row for row in rows}
 
 def payload(user,revision=0,department='customer',shift='early'):
@@ -30,14 +30,14 @@ def test_administration_participates_in_all_schedule_periods(environment):
     db,(admin,person,other)=environment;setup(db,[admin,person,other])
     data=service.directory(db,admin)
     administrator=next(row for row in data['people'] if row['id']==str(admin.id))
-    assert administrator['departments']==[{'id':'administration','name':'行政部'}]
+    assert administrator['departments']==[{'id':'administration','name':'行政与财务部'}]
     assignment={'user_id':admin.id,'department':'administration','shift':'early'}
     monthly=service.save_plan(db,admin,'2026-11',service.PlanWrite(revision=0,assignments=[assignment]))
     weekly=weekly_shift.save_plan(db,admin,'2026-11-02',weekly_shift.WeeklyPlanWrite(revision=0,assignments=[assignment]))
     duty=weekend_duty.save_plan(db,admin,'2026-11',weekend_duty.DutyWrite(revision=0,assignments=[{'user_id':admin.id,'department':'administration','date':'2026-11-01'}]))
     for result in (monthly,weekly,duty):
         assert result['assignments'][0]['department']=='administration'
-        assert {'code':'administration','label':'行政部'} in result['departments']
+        assert {'code':'administration','label':'行政与财务部'} in result['departments']
     sync(db,admin,'2026-11-02')
     assert weekly_shift.my_plan(db,admin,'2026-11-02')['assignment']['department']=='administration'
 
@@ -59,7 +59,7 @@ def test_admin_only_and_sales_separate_from_customer_globally(environment):
             with pytest.raises(HTTPException) as error:operation()
             assert error.value.status_code==403
     # 跨部门行政成员也有权限；账号停用立即失效。
-    db.add(DepartmentMember(department_id=db.query(Department).filter_by(name='行政部').one().id,user_id=users[1].id,position=''));db.commit()
+    db.add(DepartmentMember(department_id=db.query(Department).filter_by(name='行政与财务部').one().id,user_id=users[1].id,position=''));db.commit()
     assert can_manage_hr(db,users[1])
     users[1].is_active=False;db.commit();assert not can_manage_hr(db,users[1])
 

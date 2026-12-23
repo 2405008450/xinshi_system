@@ -1,4 +1,5 @@
-"""月班次安排；每人每月唯一，行政部调整，本人只读。"""
+"""月班次安排；每人每月唯一，行政与财务部调整，本人只读。"""
+from department_utils import ADMIN_DEPARTMENT_NAMES
 from datetime import date,datetime,timedelta
 from uuid import UUID
 from fastapi import HTTPException
@@ -17,7 +18,7 @@ SHIFTS=[
     {'code':'customer_remote','label':'晚班（客户部居家）','periods':['10:30–12:00','13:30–18:00','21:00–23:00'],'description':'适用于客户部居家班次：上午 10:30–12:00、下午 13:30–18:00、晚间 21:00–23:00；其余时段为非排班时段。'},
     {'code':'late_late','label':'晚晚班','periods':['13:30–21:30'],'description':'下午 13:30 到岗，工作至 21:30；班次内休息安排按公司制度执行。'},
 ]
-DEPARTMENTS=[{'code':'customer','label':'客户/销售部'},{'code':'hr','label':'HR部'},{'code':'project','label':'项目部（翻译+标注）'},{'code':'layout','label':'排版部'},{'code':'it','label':'IT部门'},{'code':'administration','label':'行政部'}]
+DEPARTMENTS=[{'code':'customer','label':'客户/销售部'},{'code':'hr','label':'HR部'},{'code':'project','label':'项目部（翻译+标注）'},{'code':'layout','label':'排版部'},{'code':'it','label':'IT部门'},{'code':'administration','label':'行政与财务部'}]
 
 class MonthlyShiftPlan(Base):
     __tablename__='monthly_shift_plan'
@@ -63,7 +64,7 @@ def group_code(name):
     if value in {'排版','排版部'}:return 'layout'
     if value in {'项目部','翻译项目部','标注项目部'}:return 'project'
     if value in {'it部','it部门','技术部'}:return 'it'
-    if value in {'行政','行政部','行政部门'}:return 'administration'
+    if value in {'行政',*ADMIN_DEPARTMENT_NAMES}:return 'administration'
 
 def directory(db,user):
     require_hr(db,user)

@@ -1,6 +1,6 @@
 <template>
   <el-popover title="查找进账子会话" popper-class="finance-thread-list" ref="pop" trigger="click" placement="bottom-end" :width="540" :popper-style="{maxWidth:'calc(100vw - 32px)'}" @show="load" @hide="stop">
-    <template #reference><el-button link type="primary" @mousedown.stop>子会话</el-button></template>
+    <template #reference><el-button class="finance-thread-trigger" link type="primary" @mousedown.stop>子会话</el-button></template>
     <b>进账子会话 · {{filtered.length}}</b>
     <div class="filters">
       <el-input v-model="input" placeholder="搜索户名、日期、金额、人员或消息" clearable @keyup.enter="query"/>

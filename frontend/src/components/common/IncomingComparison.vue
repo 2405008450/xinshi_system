@@ -1,16 +1,42 @@
 <template>
   <div ref="panel" class="comparison">
     <div class="comparison-heading">
-      <strong>{{data.currency}} {{data.report.amount}} · {{data.saved?'核对时的明细':'按当前台账查询，可能与历史数量不同'}}</strong>
+      <strong>{{data.currency}} {{data.report.amount}} · {{data.saved?'核对时保存的明细':'当前台账查询结果'}}</strong>
       <IncomingOriginal v-if="row?.image" :row="row" @viewing="$emit('viewing',$event)"/>
     </div>
+    <p v-if="!data.saved">查询结果仅在当前窗口内复用，可能与原核对数量不同。未改写流水或付款记录。</p>
     <p v-if="data.restricted">上方统计覆盖全部客户，下方明细仅列本次分派客户有权查看的项目。</p>
     <nav>
-      <button v-for="key in tabs" :key="key" type="button" :aria-pressed="active===key" @click="active=key">
-        {{titles[key]}} {{groups[key].length}}
+      <button v-for="key in tabs" :key="key" type="button" :aria-pressed="active===key"
+        :disabled="disabledTab(key)" :title="disabledTab(key)?'此账户未提供客户名':undefined"
+        @click="active=key">
+        {{tabTitle(key)}} {{groups[key].length}}
       </button>
     </nav>
-    <details v-if="active==='payments'||active==='net'" :key="active" class="explanation">
+    <div class="comparison-search">
+      <el-input v-model="keyword" clearable placeholder="搜索客户名、项目名称、订单号、来稿日期"
+        @input="scheduleSearch" @keyup.enter.stop="search"/>
+      <el-button @click.stop="search">查询</el-button>
+    </div>
+    <p v-if="withoutPayerName">此账户未提供客户名，灰色选项卡不可用。</p>
+    <template v-if="rankedComparison">
+      <p v-if="active==='near'">按金额差额从小到大排列。</p>
+      <p v-else-if="active==='projects'">按客户名相似度排列，相同时优先显示待收金额最接近的项目。</p>
+      <template v-else>
+        <p v-if="active==='exact'">已排除“同额＋日期”中的单元。同额应收和付款登记合并展示，实际待收同额优先，再按支付方式和日期排列。</p>
+        <p v-else-if="active==='combined'">只列客户名和金额符合、日期未符合或待核实的单元。支付方式一致优先，再按建单日期与交易日期的差距排列。</p>
+        <p v-else>支付方式一致优先，再按 A 至 E 排列。{{active==='eligible'&&!withoutPayerName?'已排除客户名也符合的单元。':''}}</p>
+        <details class="explanation">
+          <summary>查看日期规则及同额结算单元的统计范围</summary>
+          <p>A 为同额付款登记，B 为同额付款计划。单日相差不超过 5 个自然日，或交易日落在付款区间内。越靠近该日或区间中心越靠前。</p>
+          <p>按建单日判断，C 为交易日及往前两个工作日，D 为交易后一个工作日内，E 为更早的订单。工作日按周一至周五计算。</p>
+          <p>应收、待收、项目计费、付款计划或人工登记任一项同币种同金额均可列入。实际待收同额指尚未收取的余额也等于进账金额。排序仅供人工参考。</p>
+        </details>
+        <p v-if="data.saved&&data.ranked.some(i=>!i.schedule_dates)">旧核对记录未保存付款计划日期，B 规则需再次核对后才能判断。</p>
+        <button v-if="['exact','eligible'].includes(active)&&filterKind" type="button" @click="filterKind=''">当前筛选 · {{titles[filterKind]}}（清除筛选）</button>
+      </template>
+    </template>
+    <details v-else-if="active==='payments'||active==='net'" :key="active" class="explanation">
       <summary>{{titles[active]}}与同额单元有什么区别？</summary>
       <p>同额单元按未结清的结算单元计数。应收、待收、项目计费或付款计划等任一金额与进账同币种、同金额，就计入一次。</p>
       <template v-if="active==='payments'">
@@ -20,23 +46,30 @@
       <p v-else>实际待收同额只保留其中剩余待收金额与进账相同的单元。例如，合并单中一张订单计费 300 元，整组仍待收 800 元，进账 300 元时只计入同额单元。</p>
     </details>
     <p v-else>同额按应收、待收、项目计费、付款计划等依据统计。同一单元只计一次。交叉匹配要求同一个结算单元同时符合所选条件。</p>
+    <p v-if="rankedComparison&&data.saved&&!data.report.rank_counts">列表保留原核对统计，本窗口按新日期规则分组，数量可能不同。</p>
     <div v-if="active==='projects'">候选客户名 {{Object.values(data.names).join('、')||'无'}} · 含已结清项目</div>
-    <div v-if="!groups[active].length" class="empty">{{data.restricted?'当前权限范围内没有相应明细':'没有符合条件的记录'}}</div>
-    <article v-for="(item,index) in entries" :key="active+'-'+(offset+index)">
-      <details v-if="item.grouped" class="orders">
-        <summary><b>{{offset+index+1}}. {{item.clientName}} · {{item.heading}}</b></summary>
-        <div v-if="item.projectName">项目名称 {{item.projectName}}</div>
-        <div v-if="item.numbers.length">订单 {{item.numbers.join('、')}}</div>
-      </details>
-      <template v-else>
+    <div v-if="!groups[active].length" class="empty">{{applied?'没有符合搜索条件的记录':data.restricted?'当前权限范围内没有相应明细':'没有符合条件的记录'}}</div>
+    <article v-for="(item,index) in entries" :key="[active,item.key,item.payment_id,offset+index].join('-')">
+      <div class="unit-title">
         <b>{{offset+index+1}}. {{item.clientName}} · {{item.heading}}</b>
-        <div v-if="item.projectName&&!item.heading.includes(item.projectName)">{{item.projectName}}</div>
-      </template>
+        <button v-if="item.grouped" class="group-number" type="button" :aria-expanded="expanded.has(item)"
+          @click="toggle(item)">{{item.groupTitle}}</button>
+        <template v-for="number in item.inline" :key="number">
+          <span> · </span>
+          <IncomingOrderNumber :number="number" :order="orderFor(item,number)" @expand="resolveOrder(item,number)" @price="openPrice(item,number)"/>
+        </template>
+      </div>
+      <div v-if="item.grouped&&expanded.has(item)" class="orders">
+        <div v-for="number in item.numbers" :key="number">
+          <IncomingOrderNumber :number="number" :order="orderFor(item,number)" @expand="resolveOrder(item,number)" @price="openPrice(item,number)"/>
+        </div>
+      </div>
       <div v-if="item.names.length" class="ok">候选客户名 {{item.names.join('、')}}</div>
       <div>账期 {{item.period||'—'}} · 来单 {{item.date||'—'}} · 建单 {{item.created?formatBusinessDateTime(item.created):'—'}}</div>
-      <template v-if="item.date_status">
+      <template v-if="item.date_status&&!item.registration_only">
         <div>{{item.method||'未填收款账户'}} · {{item.stage_label}} · {{data.currency}} {{item.amount}}</div>
         <div>登记日期 {{item.start_date||'—'}}{{item.end_date&&item.start_date!==item.end_date?' 至 '+item.end_date:''}} · {{titles[item.date_status]}}</div>
+        <div v-if="item.date_hint">{{item.distance!=null?'A · ':''}}{{item.date_hint}}</div>
       </template>
       <template v-else-if="item.balances">
         <div v-for="balance in item.balances" :key="balance.currency">
@@ -44,13 +77,25 @@
           {{item.full||Number(balance.remaining)===0&&balance.remaining!=null?'（已结清）':''}}
         </div>
       </template>
-      <template v-else>
+      <template v-else-if="!item.registration_only">
         <div>比对依据 {{item.basis}} · {{data.currency}} {{item.reference}} · 相差 {{item.gap}}</div>
         <div :class="item.net_exact?'ok':'warn'">实际待收 {{data.currency}} {{item.remaining}} · {{item.net_exact?'待收同额':'待收不同额'}}</div>
-        <div v-if="data.report.dates">截止 {{data.report.dates.cutoff}} · {{item.eligible==null?'日期待核实':item.eligible?'来单及建单日期符合':'来单或建单日期过晚'}}</div>
+        <div v-if="!rankedComparison&&data.report.dates">截止 {{data.report.dates.cutoff}} · {{item.eligible==null?'日期待核实':item.eligible?'来单及建单日期符合':'来单或建单日期过晚'}}</div>
       </template>
-      <div v-if="onCandidate" class="match-action">
+      <template v-if="item.registrations">
+        <div v-if="item.registration_only">比对依据 · 同额付款登记 {{data.currency}} {{item.amount}}（{{item.full?'已结清':'无同额未结清应收'}}）</div>
+        <div><strong>{{item.rule?'日期符合 '+item.rule:'日期未符合或待核实'}}</strong> · {{item.difference}}</div>
+        <div v-if="!item.registrations.length">未找到同额付款登记，支付方式待核实</div>
+        <div v-for="p in item.registrations" :key="p.payment_id">
+          <span :class="p.method_same?'ok':'warn'">{{p.method_hint}}</span> · {{p.stage_label}} · {{p.distance!=null?'A · ':''}}{{p.date_hint}}
+          <el-button v-if="onCandidate" link @click.stop="onCandidate(p)">匹配此登记</el-button>
+          <small v-if="onCandidate">（暂停使用）</small>
+        </div>
+        <div v-for="hint in item.plan_hints" :key="hint">{{hint}}</div>
+      </template>
+      <div v-if="onCandidate&&!item.registration_only" class="match-action">
         <el-button type="primary" size="small" @click.stop="onCandidate(item)">匹配</el-button>
+        <small>（暂停使用）</small>
       </div>
     </article>
     <el-pagination v-if="total" v-model:current-page="page" v-model:page-size="pageSize"
@@ -59,27 +104,98 @@
   </div>
 </template>
 <script setup>
-import {computed,ref,watch} from 'vue'
+import {computed,ref,watch,reactive,onBeforeUnmount} from 'vue'
+import {ElMessage} from 'element-plus'
+import IncomingOrderNumber from './IncomingOrderNumber.vue'
 import {formatBusinessDateTime} from '@/utils/dateTime'
 import IncomingOriginal from './IncomingOriginal.vue'
-defineEmits(['viewing'])
-const props=defineProps({data:{type:Object,required:true},row:Object,kind:{type:String,required:true},onCandidate:Function})
-const active=ref(props.kind)
-watch(()=>props.kind,v=>active.value=v)
-const titles={exact:'同额单元',net:'实际待收同额',payments:'同额付款登记',near:'近似金额',projects:'客户名候选项目',
+import {matchesComparison,rankedComparisonGroups,rankedComparisonTabs} from '@/utils/incomingComparisonGroups.js'
+import {accountsWithoutPayerName} from '@/utils/incomingAccounts'
+const emit=defineEmits(['viewing','price'])
+const props=defineProps({data:{type:Object,required:true},row:Object,kind:{type:String,required:true},onCandidate:Function,loadOrders:Function})
+const rankedComparison=computed(()=>Array.isArray(props.data.ranked))
+const withoutPayerName=computed(()=>accountsWithoutPayerName.includes(props.row?.account))
+const disabledTab=key=>withoutPayerName.value&&['combined_date','combined','projects'].includes(key)
+const active=ref(props.kind),filterKind=ref('')
+watch([()=>props.kind,rankedComparison,withoutPayerName],([kind,enabled])=>{
+  if(disabledTab(kind))kind='eligible'
+  filterKind.value=enabled&&!rankedComparisonTabs.includes(kind)?kind:''
+  active.value=filterKind.value?'exact':kind
+},{immediate:true})
+function tabTitle(key){
+  return (rankedComparison.value&&({combined_date:'客户名＋同额＋日期',combined:'客户名＋同额',
+    eligible:'同额＋日期',exact:'同额'})[key])||titles[key]
+}
+const titles={exact:'同额单元',net:'实际待收同额',payments:'同额付款登记',near:'近似金额',projects:'客户名候选项目',project_dates:'来单及建单日期符合',
   combined:'客户名＋金额',combined_date:'客户名＋金额＋日期',eligible:'金额＋项目日期符合',late:'项目日期过晚',missing_unit:'项目日期待核实',
   payment_dates:'同日或区间内',same_day:'同日',in_range:'付款区间内',within_five:'相差 1 至 5 天',overdue:'相差超过 5 天',
   outside_range:'付款区间外',missing:'登记日期待核实',unknown:'交易日期待核实'}
+const keyword=ref(''),applied=ref(''),extraOrders=ref(null)
+let timer,searchSeq=0
+function scheduleSearch(value){
+  clearTimeout(timer)
+  searchSeq++
+  if(!value)return search()
+  timer=setTimeout(search,400)
+}
+async function search(){
+  clearTimeout(timer)
+  const seq=++searchSeq
+  const value=keyword.value.trim()
+  if(value&&props.data.saved&&props.loadOrders&&!extraOrders.value){
+    const incomplete=['exact','near','projects','payments'].some(key=>props.data[key].some(item=>
+      [item.orderNo,...(item.orders||[])].some(n=>n&&!props.data.order_details?.[item.module]?.[item.client]?.[n]?.date)))
+    if(incomplete){
+      try{
+        const orders=await props.loadOrders()
+        if(seq!==searchSeq)return
+        extraOrders.value=orders
+      }catch{
+        if(seq!==searchSeq)return
+        ElMessage.warning('部分旧订单资料未加载，仅搜索已保存的字段')
+      }
+    }
+  }
+  applied.value=value
+  page.value=1
+  if(panel.value)panel.value.scrollTop=0
+}
+onBeforeUnmount(()=>{clearTimeout(timer);searchSeq++})
 const groups=computed(()=>{
-  const {exact,payments,near,projects}=props.data
+  const result=allGroups.value
+  if(!applied.value)return result
+  const orders=extraOrders.value||props.data.order_details
+  return Object.fromEntries(Object.entries(result).map(([key,list])=>
+    [key,list.filter(item=>matchesComparison(item,orders,applied.value))]))
+})
+const allGroups=computed(()=>{
+  if(rankedComparison.value){
+    const result=rankedComparisonGroups(props.data)
+    const kind=filterKind.value
+    if(kind)for(const tab of ['exact','eligible'])result[tab]=result[tab].filter(i=>{
+      if(kind==='net')return i.net_exact
+      if(kind==='project_dates')return i.eligible===true
+      if(kind==='late')return i.eligible===false
+      if(kind==='missing_unit')return i.eligible==null&&!i.registration_only
+      return i.registrations.some(p=>kind==='payments'||(kind==='payment_dates'
+        ?['same_day','in_range'].includes(p.date_status):p.date_status===kind))
+    })
+    return result
+  }
+  const {payments,near,projects}=props.data
+  const net=props.data.exact.filter(i=>i.net_exact)
+  const exact=net.concat(props.data.exact.filter(i=>!i.net_exact))
   const combined=exact.filter(i=>i.names.length)
   const result={exact,payments,near,projects,combined,combined_date:combined.filter(i=>i.eligible),
-    net:exact.filter(i=>i.net_exact),eligible:exact.filter(i=>i.eligible),late:exact.filter(i=>i.eligible===false),
+    net,eligible:exact.filter(i=>i.eligible),late:exact.filter(i=>i.eligible===false),
     missing_unit:exact.filter(i=>i.eligible==null),payment_dates:payments.filter(i=>['same_day','in_range'].includes(i.date_status))}
   for(const key of ['within_five','overdue','outside_range','missing'])result[key]=payments.filter(i=>i.date_status===key)
   return result
 })
-const tabs=computed(()=>[...new Set([
+watch(filterKind,kind=>{
+  if(kind&&!allGroups.value.exact.length&&allGroups.value.eligible.length)active.value='eligible'
+},{immediate:true})
+const tabs=computed(()=>rankedComparison.value?rankedComparisonTabs:[...new Set([
   ...(props.data.report.dates?['combined_date','combined','eligible']:['combined']),
   'exact','net','payments','near','projects',props.kind])])
 const page=ref(1)
@@ -88,35 +204,82 @@ const pageSize=ref(10)
 watch([page,pageSize,active],()=>{if(panel.value)panel.value.scrollTop=0},{flush:'post'})
 const total=computed(()=>groups.value[active.value].length)
 const offset=computed(()=>(page.value-1)*pageSize.value)
-watch([active,()=>props.data],()=>page.value=1)
-const entries=computed(()=>groups.value[active.value].slice(offset.value,offset.value+pageSize.value).map(item=>{
+watch([active,filterKind,()=>props.data],()=>page.value=1)
+const expanded=reactive(new Set())
+function toggle(item){if(!expanded.delete(item))expanded.add(item)}
+function orderFor(item,number){
+  return (extraOrders.value||props.data.order_details)?.[item.module]?.[item.client]?.[number]||
+    (!item.grouped&&number===item.orderNo?{name:item.projectName}:null)
+}
+async function resolveOrder(item,number,price=false){
+  const order=orderFor(item,number)
+  if((price?order?.id:order?.name)||!props.data.saved||!props.loadOrders)return order
+  try{
+    extraOrders.value=await props.loadOrders()
+    return orderFor(item,number)
+  }catch(e){
+    if(!price)ElMessage.warning('订单资料加载失败，请刷新后重试')
+  }
+}
+async function openPrice(item,number){
+  const order=await resolveOrder(item,number,true)
+  if(!order?.id)return ElMessage.warning('未找到该订单的价格资料，请刷新后重试')
+  emit('price',{id:order.id,module:item.module,order_no:number})
+}
+function describe(item){
   // 历史明细的标题由项目类型、结算名称和代表订单号拼成。
   const label=item.label||''
   const number=item.orderNo
   const suffix=' · '+number
   const title=number&&label.endsWith(suffix)?label.slice(0,-suffix.length):label
   const numbers=[...new Set([...(item.orders||[]),number].filter(Boolean))]
-  const grouped=/(^| · )多单合并\s/.test(title)||numbers.length>1
-  let heading=title||label||number||'—'
-  if(!grouped&&number&&!/ · (对账单|特殊结算)/.test(title)){
-    const type=title.split(' · ')[0]
-    heading=title.includes(' · ')?type+suffix:number
+  const [type,...rest]=title.split(' · ')
+  const grouped=/^(多单合并|对账单|特殊结算)/.test(rest[0]||title)||numbers.length>1
+  const heading=grouped||numbers.length?type:label
+  const groupTitle=rest.join(' · ')||'订单明细'
+  return {...item,heading,groupTitle,grouped,numbers,inline:grouped?[]:numbers}
+}
+const rows=computed(()=>{
+  const list=groups.value[active.value].map(describe)
+  const singles=new Map()
+  const scope=item=>JSON.stringify([item.client,item.module])
+  for(const item of list){
+    if(item.grouped||!item.client||!item.module)continue
+    const key=scope(item)
+    if(!singles.has(key))singles.set(key,new Set())
+    for(const n of item.numbers)singles.get(key).add(n)
   }
-  return {...item,heading,grouped,numbers}
-}))
+  for(const item of list){
+    if(item.grouped&&item.groupTitle.startsWith('多单合并'))
+      item.inline=[...(singles.get(scope(item))||[])].filter(n=>!item.numbers.includes(n))
+  }
+  return list
+})
+watch([rows,page,pageSize],()=>expanded.clear())
+const entries=computed(()=>rows.value.slice(offset.value,offset.value+pageSize.value))
 </script>
 <style scoped>
-.comparison{max-height:min(560px,65vh);overflow:auto;overflow-wrap:anywhere;line-height:1.6}
+.comparison{height:100%;overflow:auto;overflow-wrap:anywhere;line-height:1.6}
+.comparison-search{display:flex;align-items:center;gap:8px;margin:8px 0}
 .comparison-heading{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
 nav{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
 summary{cursor:pointer;color:var(--el-color-primary)}
-.orders[open],.explanation{margin-bottom:8px}
-.orders[open] div{padding-left:1.2em}
+.unit-title{font-weight:600}
+.group-number{border:0;background:none;font:inherit;color:inherit;cursor:pointer;padding:0}
+.group-number::before{content:' · ▸ '}
+.group-number[aria-expanded=true]::before{content:' · ▾ '}
+.group-number:hover{text-decoration:underline}
+.orders,.explanation{margin-bottom:8px}
+.orders{padding-left:1.2em}
 .explanation p{margin:6px 0}
 .match-action{text-align:right}
 .el-pagination{position:sticky;bottom:0;flex-wrap:wrap;gap:4px;background:var(--el-bg-color);padding:8px 0}
-button{cursor:pointer;border:1px solid var(--el-border-color);background:white;color:inherit;padding:5px 8px;border-radius:4px}
-button[aria-pressed=true]{background:var(--el-color-primary);color:white}
+nav button{cursor:pointer;border:1px solid var(--el-border-color);background:white;color:inherit;padding:5px 8px;border-radius:4px}
+nav button[aria-pressed=true]{background:var(--el-color-primary);color:white}
+nav button:disabled{cursor:not-allowed;background:#f1f5f9;color:#64748b;border-color:#e2e8f0}
+.match-action .el-button{color:#fff;background:#334155;border-color:#334155}
+.match-action .el-button:hover,.match-action .el-button:focus-visible{background:#1e3a5f;border-color:#1e3a5f}
+.match-action .el-button:active{background:#0f172a;border-color:#0f172a}
 article,.empty{padding:10px 0;border-top:1px solid var(--el-border-color-lighter)}
 .ok{color:var(--el-color-success)}.warn{color:var(--el-color-warning)}
 </style>

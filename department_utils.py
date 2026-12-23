@@ -2,8 +2,11 @@
 
 from typing import Optional
 
+ADMIN_DEPARTMENT_NAMES = ("行政与财务部", "行政部", "行政部门")
 
 DEPARTMENT_ALIASES = {
+    "行政部": ADMIN_DEPARTMENT_NAMES[0],
+    "行政部门": ADMIN_DEPARTMENT_NAMES[0],
     "招聘项目": "其他",
     "翻译部": "IT部",
 }

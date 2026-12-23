@@ -1105,6 +1105,15 @@ def merged_pricing(unit, roots, projects):
     return money_sum(known), missing
 
 
+def incoming_search_date(project, fallback=None):
+    from annotation_progress_time import business_datetime
+    stamp = (getattr(project,'customer_reception_time',None) or
+             getattr(project,'customer_confirmation_time',None) or getattr(project,'customer_consultation_time',None))
+    if stamp:
+        return business_datetime(stamp).date().isoformat()
+    return fallback.isoformat() if fallback else None
+
+
 def candidates(db,user,client_id=None,details=False,*,summary=False,on_unit=None,layered=False):
     from incoming_statement_amounts import prepare_amounts
     from incoming_special_units import linked_payment
@@ -1296,6 +1305,9 @@ def candidates(db,user,client_id=None,details=False,*,summary=False,on_unit=None
                         target['references'] = refs
                     if layered:
                         target['_pricing'] = pricing(unit, sources, code, bases, projects)
+                        target['_pricing']['orders']=[projects[k].order_no for k in roots]
+                        target['_pricing']['order_info']={projects[k].order_no:dict(id=str(k),name=projects[k].project_name,date=incoming_search_date(projects[k],d))
+                                                          for k,d in zip(roots,dates) if projects[k].order_no}
                         if schedule:
                             target['_pricing']['schedule'] = schedule
             if on_unit:

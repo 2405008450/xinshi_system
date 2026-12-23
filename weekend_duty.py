@@ -1,4 +1,4 @@
-"""行政部门管理的月度周末值班安排；同人可在不同周末日期重复安排。"""
+"""行政与财务部管理的月度周末值班安排；同人可在不同周末日期重复安排。"""
 import calendar
 from datetime import date,datetime
 from uuid import UUID

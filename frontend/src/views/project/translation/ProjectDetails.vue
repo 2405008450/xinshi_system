@@ -1227,7 +1227,7 @@ import {customerStatementContext} from '@/utils/customerStatementContext'
 import {applyStatementRequirementResult} from '@/utils/statementRequirementSync'
 const SUB_ORDER_PREVIEW_LIMIT = 10
 const canWriteProjects = hasPermission('projects:write')
-// 客户联系方式的部门范围同为销售部、客户部、行政部，包含兼任部门。
+// 客户联系方式的部门范围同为销售部、客户部、行政与财务部，包含兼任部门。
 const { canViewClientContacts } = useClientContactAccess()
 const canOpenRowPricing = computed(() => canWriteProjects && (
   canViewClientContacts.value || localStorage.getItem('user_name')?.toLowerCase() === 'williamzhao'

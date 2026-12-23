@@ -37,7 +37,7 @@ def save_project_contact_details(db,data):
     if expected!=(before['version'] if before else 'new') and not (expected=='new' and before and not any(before.get(field) for field in ('contact_method','description',*CONTACT_PROFILE_FIELDS))):raise HTTPException(409,'客户联系人资料已更新，请重新选择联系人后再保存')
     visible=db.info.get('client_contacts_visible',False)
     incoming=supplied['client_contact_method']
-    if not visible and incoming is not None:raise HTTPException(403,'仅客户部、销售部和行政部可维护客户联系方式')
+    if not visible and incoming is not None:raise HTTPException(403,'仅客户部、销售部和行政与财务部可维护客户联系方式')
     has_titles = inspect(db.connection()).has_table(ClientContactPersonJobTitle.__tablename__)
     has_affiliations = inspect(db.connection()).has_table(ClientContactPersonAffiliation.__tablename__)
     if supplied['client_contact_job_title'] and not has_titles:raise ValueError('客户联系人职位表尚未初始化')

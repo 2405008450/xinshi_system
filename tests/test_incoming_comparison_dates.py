@@ -1,0 +1,69 @@
+from datetime import date
+
+import pytest
+
+from incoming_comparison_dates import ranked_details, project_date, timing
+
+
+@pytest.mark.parametrize('created,rule', [
+    ('2026-12-09', 'E'), ('2026-12-10', 'C'), ('2026-12-14','C'),
+    ('2026-12-14T16:00:00Z','D'), ('2026-12-16', None), (None, None)])
+def test_business_window(created,rule):
+    assert project_date(date(2026,12,14),created)[0] == rule
+
+
+@pytest.mark.parametrize('account',['gz_gf','sh_gf','sz_pa_web','sz_pa_mobile'])
+def test_company_payment_dates(account):
+    def entry(start, end=None):
+        return dict(key='1',start_date=start,end_date=end or start,method='广州公司公账')
+    payments=[entry('2026-12-03'),entry('2026-12-04'),entry('2026-12-07','2026-12-10'),
+              entry('2026-12-08','2026-12-10')]
+    result=ranked_details(dict(account=account,at='2026-12-08T18:00:00Z'),dict(payments=payments,exact=[],projects=[]))
+    item,=result['ranked']
+    assert item['rule']=='A' and item['method_same']==(account=='gz_gf')
+    assert [p['distance'] for p in item['registrations']]==[0,1,10,None]
+    assert '0.5 天' in item['registrations'][1]['date_hint']
+    assert timing(date(2026,12,9),'2026-12-10','2026-12-11',True)[0] is None
+
+
+@pytest.mark.parametrize('account,method,other',[('alipay','公司（赵震锋）支付宝','LULU微信'),
+                                              ('lulu','LULU微信','公司（赵震锋）支付宝')])
+def test_wallet_dates_and_payment_only(account,method,other):
+    row=dict(account=account,at='2026-12-09',payer='甲',amount='300')
+    unit=dict(key='1',created='2026-12-10',schedule_dates=[dict(label='付款计划',date='2026-12-14')])
+    plan=dict(key='2',schedule_dates=[dict(label='付款计划',start='2026-12-08',end='2026-12-10')])
+    payment=dict(key='1',method=method,start_date='2026-12-05',end_date='2026-12-05')
+    ranked=ranked_details(row,dict(exact=[unit,plan],payments=[payment,dict(payment,key='3',method=other)],
+        projects=[],currency='CNY'))['ranked']
+    assert [item['rule'] for item in ranked]==['A','B','A']
+    assert ranked[0]['method_same'] and not ranked[2]['method_same']
+    assert ranked[2]['registration_only'] and ranked[1]['distance']==0
+
+
+@pytest.mark.parametrize('account,method',[('shop','店铺公司微信'),('zzf_icbc','赵震锋工行')])
+def test_amount_and_date_without_payer(account,method):
+    from incoming_receivable_hints import compare_amount
+    row=dict(account=account,at='2026-12-09',amount='300')
+    unit=dict(key='shop1',client='a',amount='300',received='0',remaining='300',
+              created='2026-12-08T09:00:00+08:00',date='2026-12-08')
+    payment=dict(unit=unit,payment_id='p',currency='CNY',amount='300',method=method,
+                 start_date='2026-12-09',end_date='2026-12-09',is_range=False)
+    details={}
+    report=compare_amount(None,None,row,dict(units=[unit],plans=[payment]),details=details)
+    assert report['rank_counts']==dict(exact=1,eligible=1,combined_date=0,combined=0)
+    assert not details['projects'] and not details['names']
+    item, = ranked_details(row,details)['ranked']
+    assert item['rule']=='A' and item['method_same']
+@pytest.mark.parametrize('tabs,chosen',[
+    (['abbcd','ef','g','h'],'abc'),
+    (['ba','abcde','fg','h'],'bacde'),
+    (['ba','acd','bfge','abchij'],'bacdfgeh'),
+    (['','abc','de','fg'],'all'),
+    (['','','abcdefgh','i'],'abcdefgh'),
+])
+def test_thread_selection_preserves_tab_order_and_distinct_people(tabs,chosen):
+    from incoming_thread_ranking import choose_people
+    staff={key:key for key in 'abcdefghij'}
+    selected,scope=choose_people(tabs,lambda key:[key],staff)
+    assert ''.join(selected)==('abcdefghij' if chosen=='all' else chosen)
+    assert scope==('all' if chosen=='all' else str(len(chosen)))

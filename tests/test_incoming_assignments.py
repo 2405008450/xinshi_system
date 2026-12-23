@@ -45,16 +45,49 @@ def test_saved_masked_assignment_resolves_only_saved_id(context,monkeypatch):
     monkeypatch.setattr(work,'recipients',lambda *args:pytest.fail('打开列表不重新分派'))
     work.decorate_rows(db,[row],actor,saved_only=True)
     assert row['assigned_client']==clients[0].client_name and row['payer']=='*春'
+    assert not row['primary_managers'] and row['can_designate']
+
+
+def test_mask_and_refund_notification(context,monkeypatch):
+    _,db,clients,_,boss=context
+    boss.username='williamzhao'
+    boss.department='行政与财务部'
+    manager=db.query(AppUser).filter(AppUser.id!=boss.id).first()
+    manager.department='客户部'
+    db.add(ClientPrimaryManagerChange(owner_type='client',owner_id=clients[0].id,revision=1,action='adjust',
+            actor_id=boss.id,actor_name='行政',reason='测试',new_managers=[
+            dict(key=str(manager.id),id=str(manager.id),name=manager.username)]))
+    image=uuid4()
+    base=dict(image=str(image),line=1,amount='300.00',payer=clients[0].client_name,
+              at='2026-12-01T09:30:01+08:00',fingerprint='f',target=dict(client=str(clients[0].id),
+              key='translation:test',label='测试',possible_deposit_refund=True,deposit_amount='100.00'))
+    masked=dict(base,line=2,fingerprint='m',payer='＊春',match_name=base['payer'])
+    receipt=Receipt(account='gz_gf',content='test',created_by=boss.id,results={payments.KEY:[base,masked]})
+    db.add(receipt)
+    db.commit()
+    monkeypatch.setattr(work,'broadcast_to_users',lambda *a:None)
+    monkeypatch.setattr(work,'dispatch_personal_message',lambda *a:None)
+    work.commit_image(db,receipt,image)
+    notices=db.query(AppNotification).all()
+    assert len(notices)==2 and all('请核实是否需要退回定金' in n.content and '1 笔' in n.content for n in notices)
+    assert not receipt.results[payments.KEY][1]['delivery']['managers']
+    assert not work.pending(dict(base,reviewer='人工'))
+    assert not work.pending(dict(base,target=dict(base['target'],possible_deposit_refund=False)))
+    row,=work.inbox(db,manager)['items']
+    assert row['refund_review']
+    work.finish(receipt.id,image,1,work.Note(text='不需要退回',fingerprint='f'),manager.id,db,manager)
+    assert not work.inbox(db,manager)['items']
+    assert receipt.results[payments.KEY][0]['target']==base['target']
 
 
 def test_grouped_delivery_and_delegation(context, monkeypatch):
     _, db, clients, _, boss = context
     boss.username = 'williamzhao'
-    boss.department = '行政部'
+    boss.department = '行政与财务部'
     manager, sales = db.query(AppUser).filter(AppUser.id != boss.id).all()
     manager.department = '客户部'
     sales.department = '销售部'
-    ethan = AppUser(id=uuid4(), username='ethan', full_name='Ethan', is_active=True, password_hash='disabled', department='行政部')
+    ethan = AppUser(id=uuid4(), username='ethan', full_name='Ethan', is_active=True, password_hash='disabled', department='行政与财务部')
     db.add(ethan)
     db.commit()
     order = project(db, clients[0], '1', '2026-10', True)
@@ -167,7 +200,7 @@ def test_grouped_delivery_and_delegation(context, monkeypatch):
 
 def test_no_project_confirmation(context, monkeypatch):
     _, db, clients, _, boss = context
-    boss.username, boss.department = 'williamzhao', '行政部'
+    boss.username, boss.department = 'williamzhao', '行政与财务部'
     manager, other = db.query(AppUser).filter(AppUser.id != boss.id).all()
     manager.department, other.department = '客户部', '销售部'
     db.add(ClientPrimaryManagerChange(owner_type='client', owner_id=clients[0].id, revision=1,
@@ -187,7 +220,7 @@ def test_no_project_confirmation(context, monkeypatch):
     assert row['status'] == '客户无项目'
     def confirm(actor, text='原总表第8行，已核实并登记'):
         return work.confirm_legacy(receipt.id, image, row['line'],
-            work.Note(text=text, fingerprint=row['fingerprint']), manager.id, db, actor)
+            work.LegacyNote(project_month='2026-08',text=text, fingerprint=row['fingerprint']), manager.id, db, actor)
     for actor, text, code in [(other, '测试', 403), (manager, '   ', 422)]:
         with pytest.raises(HTTPException) as exc:
             confirm(actor, text)
@@ -203,7 +236,7 @@ def test_no_project_confirmation(context, monkeypatch):
         snapshot = work.inbox(db, actor)
         assert not snapshot['items']
         result, = snapshot['matched']
-        assert result['match_note'] == '原总表第8行，已核实并登记'
+        assert result['match_note'] == '2026年8月的项目款 · 原总表第8行，已核实并登记'
         assert result['reviewer'] == (boss.full_name or boss.username)
         assert result['matched_at'].endswith('+08:00')
 
@@ -215,7 +248,7 @@ def test_no_project_confirmation(context, monkeypatch):
     (dict(target={'key':'a'},reason='存疑'),'已匹配但存在疑点',True),
     (dict(sub_client_review=True),'二级子客户',True),
     (dict(progress_review=True),'已有进度款',True),
-    (dict(payer_review=True,similar=[dict(name='甲')]),'户名识别不一致',False),
+    (dict(payer_review=True,similar=[dict(name='甲')]),'户名识别不一致',True),
     (dict(unverified_amount=True,fingerprint=None),'收入或金额存疑',True),
     (dict(account='zzf_icbc'),'个人账户未匹配',True),
     (dict(recheck_conflict=True,progress_review=True),'再次提取结果冲突',False),
@@ -230,7 +263,7 @@ def test_assignment_kinds(flags,label,send):
 
 def test_mixed_review_assignment(context, monkeypatch):
     _, db, clients, _, boss = context
-    boss.username, boss.department = 'williamzhao', '行政部'
+    boss.username, boss.department = 'williamzhao', '行政与财务部'
     manager, other = db.query(AppUser).filter(AppUser.id != boss.id).all()
     manager.department, other.department = '客户部', '销售部'
     db.add(ClientPrimaryManagerChange(owner_type='client', owner_id=clients[0].id, revision=1,
@@ -256,8 +289,9 @@ def test_mixed_review_assignment(context, monkeypatch):
     db.add(receipt)
     work.commit_image(db,receipt,image)
     notices = db.query(AppNotification).all()
-    assert len(notices)==2
-    assert all('已有进度款' in n.content and '收入或金额存疑' in n.content for n in notices)
+    assert len(notices)==3
+    assert sum('已有进度款' in n.content and '收入或金额存疑' in n.content for n in notices)==2
+    assert [n.recipient_user_id for n in notices if '户名识别不一致' in n.content]==[boss.id]
     assert {r['line'] for r in work.inbox(db,manager)['items']}=={1,2,6,7}
     assert not work.inbox(db,other)['items']
     row = next(r for r in work.inbox(db,manager)['items'] if r['line']==2)
@@ -272,8 +306,8 @@ def test_mixed_review_assignment(context, monkeypatch):
     assert {r['line'] for r in work.inbox(db,manager)['items']}=={1,2,5,6,7}
     rows = [dict(r) for r in payments.incoming_display_rows(db)]
     work.decorate_rows(db,rows,None)
-    assert {r['line'] for r in rows if r['notified']}=={1,2,5,6,7}
-    assert db.query(AppNotification).count()==2
+    assert {r['line'] for r in rows if r['notified']}=={1,2,3,5,6,7}
+    assert db.query(AppNotification).count()==3
     assert work.dispatch_pending(db,boss)['updated']==0
 
 
@@ -282,7 +316,7 @@ def test_personal_registration_delivery_and_review(context, monkeypatch, mode):
     import icbc_matching as bank
     from tests.test_icbc_matching import registered
     _, db, clients, _, boss = context
-    boss.username, boss.department = 'williamzhao', '行政部'
+    boss.username, boss.department = 'williamzhao', '行政与财务部'
     manager, other = db.query(AppUser).filter(AppUser.id != boss.id).all()
     manager.department, other.department = '客户部', '销售部'
     for client, person in zip(clients, (manager, other)):

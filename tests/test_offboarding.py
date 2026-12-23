@@ -131,7 +131,7 @@ def test_env():
     pw = hash_password('Password123!')
     hr_user = AppUser(
         id=uuid4(), username='hr_admin', password_hash=pw,
-        full_name='行政专员', email='hr@example.com', department='行政部', is_active=True,
+        full_name='行政专员', email='hr@example.com', department='行政与财务部', is_active=True,
     )
     manager_user = AppUser(
         id=uuid4(), username='dept_mgr', password_hash=pw,

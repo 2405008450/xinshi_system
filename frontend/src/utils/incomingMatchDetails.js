@@ -1,4 +1,4 @@
-import { icbc, shop } from './incomingAccounts.js'
+import { icbc, shop, accountsWithoutPayerName } from './incomingAccounts.js'
 import { recognitionIssue } from './incomingHistory.js'
 
 const hasPayerLabel = text => /^客户名[：:]/.test(text)
@@ -60,7 +60,7 @@ function dateSummary(report, add) {
   }
   if (receivables) {
     const late = receivables - dates.eligible - dates.missing_unit
-    add('日期',`跨客户同额应收 ${receivables} 个，${dates.eligible} 个符合来单及建单日期要求（最晚 ${dates.cutoff}，交易后首个工作日）`,false,'eligible')
+    add('日期',`跨客户同额应收 ${receivables} 个，${dates.eligible} 个符合来单及建单日期要求（最晚 ${dates.cutoff}，交易后首个工作日）`,false,report.rank_counts?'project_dates':'eligible')
     if (late) add('日期',`${late} 个结算单元的来单或建单日期晚于截止日`,true,'late')
     if (dates.missing_unit) add('日期',`${dates.missing_unit} 个结算单元的日期缺失或无效`,true,'missing_unit')
   } else add('日期','没有同额未结清应收可比对项目日期')
@@ -97,7 +97,18 @@ export function incomingBreakdown(row, transactionTime = '') {
     if (near) items.push({text:`近似金额取最近 ${near} 个结算单元，最近 ${currency} ${closest}，相差 ${gap}`, near:true,detail:'near'})
     else add('金额','没有其他可比较的未结清单元')
   }
-  if (report?.payer_count!=null) {
+  if (report && accountsWithoutPayerName.includes(row.account)) {
+    const counts=report.rank_counts
+    add('交叉匹配',counts?`同额和日期符合 ${counts.eligible} 个`:'查看同额和日期符合的结算单元',false,'eligible')
+    add('交叉匹配',counts?`同额结算单元（含付款登记，已去重）${counts.exact} 个`:'查看同额结算单元（含付款登记）',false,'exact')
+  } else if (report?.rank_counts) {
+    const counts=report.rank_counts
+    add('交叉匹配',`客户名符合 ${report.payer_count} 个客户`,false,'projects')
+    add('交叉匹配',`客户名、金额和日期同时符合 ${counts.combined_date} 个`,!counts.combined_date,'combined_date')
+    add('交叉匹配',`客户名和金额符合，日期未符合或待核实 ${counts.combined} 个`,!counts.combined,'combined')
+    add('交叉匹配',`金额和日期符合，客户名未符合 ${counts.eligible} 个`,!counts.eligible,'eligible')
+    add('交叉匹配',`同额结算单元（含付款登记，已去重）${counts.exact} 个`,false,'exact')
+  } else if (report?.payer_count!=null) {
     add('交叉匹配',`客户名符合 ${report.payer_count} 个客户`,false,'projects')
     add('交叉匹配',`金额符合 ${report.receivables} 个结算单元`,false,'exact')
     add('交叉匹配',`客户名和金额同时符合 ${report.combined} 个`,!report.combined,'combined')
@@ -149,7 +160,7 @@ export function incomingBreakdown(row, transactionTime = '') {
     : skipped ? '本次未继续比对' : /同额 0 条|没有同金额的付款登记/.test(evidence)
       ? '无同额付款登记可比对日期' : '已识别交易日期，这条记录未保存日期比对明细')
   if (transactionTime) groups.get('日期').unshift({text:transactionTime})
-  if (report && (row.mask_priority || row.masked_payer || row.payer?.includes('*'))) {
+  if (report && !accountsWithoutPayerName.includes(row.account) && (row.mask_priority || row.masked_payer || row.payer?.includes('*'))) {
     const group=groups.get('客户名')
     const item=group.find(i=>i.text.includes('可见字符'))||group[0]
     item.detail='projects'

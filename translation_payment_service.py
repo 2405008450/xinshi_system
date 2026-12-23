@@ -65,7 +65,7 @@ class PaymentConfirm(BaseModel):
 def confirm(db, project, payload, actor):
     from hr_access import can_manage_hr
     if not can_manage_hr(db,actor):
-        raise HTTPException(403,'仅行政部人员可确认付款')
+        raise HTTPException(403,'仅行政与财务部人员可确认付款')
     current=read(db,project)
     if (current['confirmation'].get('incoming_matched') if payload.payment_id is None else
         any(p.get('incoming_matched') and str(p.get('id'))==str(payload.payment_id) for p in current['payments'])):
