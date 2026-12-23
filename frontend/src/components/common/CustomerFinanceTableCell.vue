@@ -17,26 +17,25 @@
     <template v-else-if="field==='unitPrice'">
       <AdditionalFeesPopover v-if="pricingMode==='fixed'" :row="row" module="translation" :disabled="!billingEditable" :prepare="prepare" @saved="emit('saved',$event)"/><select v-if="pricingMode==='fixed'" v-model="draft.currency" :disabled="readonly" aria-label="固定收费货币" @change="commit('currency')"><option v-for="currency in currencies" :key="currency">{{currency}}</option></select>
       <template v-else>
+        <small v-if="row.previousPriceDirections?.length" class="direction-warning">
+          原方向 {{ row.previousPriceDirections.join('、') }} 的单价未沿用，请核对新方向和金额。
+        </small>
         <div v-for="(price,index) in draft.prices" :key="index" class="sheet-price">
-          <div class="sheet-price-heading"><small v-if="new Set(draft.prices.map(item=>item.languagePair).filter(Boolean)).size>1">{{certificateDirection(price.languagePair,isCertificateClient(row))||'请选择方向'}}</small><button type="button" :aria-label="`减少单价 ${index+1}`" title="移除此单价" @click="removePrice(index)">－</button></div>
+          <div class="sheet-price-heading"><small>{{certificateDirection(price.languagePair,isCertificateClient(row))||'请选择方向'}}</small><button type="button" :aria-label="`减少单价 ${index+1}`" title="移除此单价" @click="removePrice(index)">－</button></div>
           <small v-if="price.certificateAuto">{{price.amount == null ? '请选择流水版本' : '自动匹配 · 含税 '+formatFinanceUnitPrice(price.amount)+' 元/'+certificateUnit(price)}}</small>
           <small v-if="showCertificateField(row) && price.amount != null && missingCertificateQuantity(row,price)" class="missing-certificate-quantity">{{ missingCertificateQuantity(row,price) }}，暂不计算总价</small>
           <CustomerRateStatus :price="price" :references="row.priceReferences" :matrix="row.wordCountMatrix"
             :disabled="readonly||state.saving" @choose="priceActions?.adopt($event,price,index)" />
           <small v-if="price.referenceId"><button type="button" @click="useManualPrice(price,$event)">改用人工单价</button></small>
           <label class="sheet-settings-field"><span>项目子类型</span><DeferredFinanceSelect v-model="price.projectSubtype" :defer-editor="deferEditor" :display-label="price.projectSubtype" clearable :disabled="readonly" aria-label="单价项目子类型" @change="priceChanged(price)"><el-option v-for="kind in (row.projectSubtypes?.length?row.projectSubtypes:TRANSLATION_SERVICE_CONTENT_OPTIONS)" :key="kind" :label="kind" :value="kind"/></DeferredFinanceSelect></label>
-          <div v-if="deferEditor && !editingUnits" class="sheet-price-tax-fields">
-            <button type="button" class="sheet-edit-preview" :aria-label="`编辑不含税单价 ${index+1}`" @click="activateUnits($event,0)">未税 {{unitInput(price.taxPrices?.unitPriceExclTax,index+'-excl') || '待填写'}}</button>
-            <button type="button" class="sheet-edit-preview" :aria-label="`编辑含税单价 ${index+1}`" @click="activateUnits($event,1)">含税 {{unitInput(price.taxPrices?.unitPriceInclTax,index+'-incl') || '待填写'}}</button>
-          </div>
-          <div v-else class="sheet-price-tax-fields">
-            <label>未税<input :value="unitInput(price.taxPrices?.unitPriceExclTax,index+'-excl')" @focus="editingNumber=index+'-excl'" type="number" min="0" step="0.0001" :aria-label="`不含税单价 ${index+1}`" @input="setPrice(price,'unitPriceExclTax',$event.target.value)" @blur="commitNumber($event,'prices')" @keydown.enter.prevent="$event.target.blur()" /></label>
-            <label>含税<input :value="unitInput(price.taxPrices?.unitPriceInclTax,index+'-incl')" @focus="editingNumber=index+'-incl'" type="number" min="0" step="0.0001" :aria-label="`含税单价 ${index+1}`" @input="setPrice(price,'unitPriceInclTax',$event.target.value)" @blur="commitNumber($event,'prices')" @keydown.enter.prevent="$event.target.blur()" /></label>
+          <div class="sheet-price-tax-fields">
+            <label>未税<input :readonly="readonly" placeholder="待填写" :value="unitInput(price.taxPrices?.unitPriceExclTax,index+'-excl')" @focus="editingNumber=index+'-excl'" type="number" min="0" step="0.0001" :aria-label="`不含税单价 ${index+1}`" @input="setPrice(price,'unitPriceExclTax',$event.target.value)" @blur="commitNumber($event,'prices')" @keydown.enter.prevent="$event.target.blur()" /></label>
+            <label>含税<input :readonly="readonly" placeholder="待填写" :value="unitInput(price.taxPrices?.unitPriceInclTax,index+'-incl')" @focus="editingNumber=index+'-incl'" type="number" min="0" step="0.0001" :aria-label="`含税单价 ${index+1}`" @input="setPrice(price,'unitPriceInclTax',$event.target.value)" @blur="commitNumber($event,'prices')" @keydown.enter.prevent="$event.target.blur()" /></label>
           </div>
           <el-popover v-model:visible="price._config" :title="`单价 ${index+1} 设置`" trigger="click" placement="left-start" :width="420" :persistent="false" popper-class="finance-price-settings-popper">
             <template #reference><button type="button" class="sheet-config-toggle" :aria-label="`单价设置 ${index+1}`">{{`${price.currency}/${Number(price.unitSize||1)} · 设置`}}</button></template>
             <div v-if="price._config" class="sheet-price-config">
-              <label class="sheet-settings-field"><span>语种方向</span><LanguagePairSelect :certificate-client="isCertificateClient(row)" v-model="price.languagePair" single :show-hint="false" :dropdown-width="360" placeholder="搜索并选择语种方向" @update:model-value="priceChanged(price)" /></label>
+              <label class="sheet-settings-field"><span>语种方向</span><LanguagePairSelect :certificate-client="isCertificateClient(row)" v-model="price.languagePair" single :show-hint="false" :dropdown-width="360" placeholder="搜索并选择语种方向" @update:model-value="priceChanged(price,true)" /></label>
               <label class="sheet-settings-field"><span>货币</span><el-select v-model="price.currency" aria-label="单价货币" @change="priceChanged(price)"><el-option v-for="currency in currencies" :key="currency" :value="currency" /></el-select></label>
               <label class="sheet-settings-field"><span>统计口径</span><CustomerQuantityBasisSelect v-model="price.metric" :matrix="row.wordCountMatrix" @update:model-value="priceChanged(price)" /></label>
               <CollapsibleHint><small class="sheet-settings-help">选择后自动保存，与编辑收费窗口同步。</small></CollapsibleHint>
@@ -132,7 +131,6 @@ import {calculateTaxOrderPriceTree,projectQuantityChoices} from '@/utils/transla
 const {formatFinanceAmount,formatFinanceUnitPrice}=financeFormatter(()=>props.row)
 const props=defineProps({field:String,row:{type:Object,required:true},state:{type:Object,required:true},prepare:Function,readonly:Boolean,billingEditable:Boolean,billingLoading:Boolean,deferEditor:Boolean})
 // 每个单元格只在首次操作时创建对应编辑器。后续保留已激活控件，避免失焦保存和截图上传中断。
-const editingUnits=ref(false)
 const editingNotes=ref({})
 async function activateNote(event,key){
   const container=event.currentTarget.parentElement
@@ -142,7 +140,6 @@ async function activateNote(event,key){
 }
 async function activateUnits(event,position){
   const container=event.currentTarget.closest('.sheet-price')
-  editingUnits.value=true
   await nextTick()
   container?.querySelectorAll('.sheet-price-tax-fields input')[position]?.focus()
 }
@@ -226,13 +223,13 @@ function setPrice(price,key,value){
   if(price.amount!=null || price.id){price.referenceId=null;price.referenceRevision=null}
 }
 function useManualPrice(price,event){
-  activateUnits(event,0)
+  activateUnits(event,price.taxPrices?.unitPriceInclTax!=null?1:0)
   price.referenceId=null
   price.referenceRevision=null
   commit('prices')
 }
-function priceChanged(price){
-  if(price.referenceId){
+function priceChanged(price,directionChanged=false){
+  if(directionChanged||price.referenceId){
     price.amount=null
     price.taxPrices={}
   }
@@ -242,7 +239,6 @@ function priceChanged(price){
   commit('prices')
 }
 function addPrice(){
-  editingUnits.value=true
   const direction=nextCustomerRateDirection(props.row.languagePair,draft.value.prices)
   const price={...newCustomerRate(direction),_config:!direction}
   fillCertificatePrice(props.row, price)
@@ -253,6 +249,8 @@ function removePrice(index){draft.value.prices.splice(index,1);commit('prices')}
 </script>
 
 <style scoped>
+.direction-warning{display:block;color:var(--el-color-warning-dark-2);white-space:normal}
+.sheet-price-heading small{overflow-wrap:anywhere;white-space:normal}
 .sheet-price-tax-fields {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

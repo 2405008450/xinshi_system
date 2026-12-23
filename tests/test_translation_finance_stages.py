@@ -85,6 +85,67 @@ def test_only_same_period_and_settlement_group_are_hydrated(context):
     assert loaded=={first.id,peer.id}
 
 
+@pytest.mark.parametrize('skip,count,expand', [(0, True, True), (4, False, True),
+                                               (1, True, False), (100, True, True)])
+def test_structure_pagination_matches_full_page(environment, monkeypatch, skip, count, expand):
+    db, (owner, *_) = environment
+    root = orders(db, owner)
+    filters = dict(skip=skip, limit=3, paginate_children=True, count_parent_orders=count,
+                   expand_all_orders=expand, order_expansion_ids=[root.id], sort='client_short_name_desc')
+    full = read_page(db, owner, **filters)
+    db.info.clear()
+    db.expunge_all()
+    original = finance.tree
+    def tracked(project, *args, **kwargs):
+        # 允许同月税价组重算，禁止逐个生成跨页摘要。
+        if kwargs.get('summary_only') and not kwargs.get('amounts_only'):
+            pytest.fail('普通明细分页不应先生成全部摘要')
+        return original(project, *args, **kwargs)
+    monkeypatch.setattr(finance, 'tree', tracked)
+    details = read_page(db, owner, 'details', **filters)
+    assert details == {**full, 'client_subtotals': []}
+    assert read_page(db, owner, 'subtotals', **filters)['client_subtotals'] == full['client_subtotals']
+
+
+def test_structure_keeps_split_orders_expanded(context):
+    from tests.test_translation_page_split_finance import make_split
+    _, db, clients, _, actor = context
+    root, *_ = make_split(db, clients[0], actor)
+    filters = dict(keyword=root.order_no, paginate_children=True, expand_all_orders=False,
+                   count_parent_orders=True, limit=10)
+    full = read_page(db, actor, **filters)
+    details = read_page(db, actor, 'details', **filters)
+    assert details['total'] == full['total'] == 4
+    assert details['items'] == full['items']
+    assert len(details['items'][0]['children'][0]['children']) == 2
+
+
+def test_disappearing_child_is_not_returned_under_old_parent():
+    node = dict(id='p', children=[dict(id='new', children=[])])
+    selected = dict(id='p', page_index=1, children=[dict(id='old', page_index=2, children=[])])
+    assert finance.apply_order_page(node, selected)['children'] == []
+
+
+def test_list_log_phases(environment, monkeypatch):
+    import performance_monitoring as perf
+    from starlette.requests import Request
+    db, (owner, *_) = environment
+    orders(db, owner)
+    lines = []
+    monkeypatch.setattr(perf, 'LOG_ALL_REQUESTS', True)
+    monkeypatch.setattr(perf.logger, 'info', lambda template, *args: lines.append(template % args))
+    metrics, token = perf.begin_request('page-test')
+    try:
+        read_page(db, owner, 'details', paginate_children=True)
+        perf.finish_request_log(Request({'type':'http','method':'GET','path':'/page','headers':[]}), metrics, 200)
+    finally:
+        perf.end_request(token)
+    assert '+08:00 request_id=page-test ' in lines[0]
+    assert 'finance_stage=details' in lines[0]
+    for phase in ('filters', 'structure', 'projects', 'prepare', 'settlement', 'calculate', 'enrich'):
+        assert f'finance_{phase}_ms=' in lines[0]
+
+
 @pytest.mark.parametrize('filters', [
     {}, {'keyword':'测试项目'}, {'payment_status':'unpaid'},
     {'client_order_count':'multiple'}, {'paginate_children':True, 'count_parent_orders':True},

@@ -84,6 +84,8 @@ class RequestPerformance:
     pool_acquire_ms: float = 0.0
     loop_lag_ms: float = 0.0
     chat_timings: dict[str, float] = field(default_factory=dict)
+    finance_stage: str = ''
+    finance_timings: dict[str, float] = field(default_factory=dict)
     _query_starts: list[float] = field(default_factory=list)
 
 
@@ -157,8 +159,12 @@ def finish_request_log(request: Request, metrics: RequestPerformance, status_cod
     route = request.scope.get("route")
     route_path = getattr(route, "path", request.url.path)
     log_method = logger.info if LOG_ALL_REQUESTS or total_ms >= REQUEST_SLOW_MS else logger.debug
+    finance = ''
+    if metrics.finance_stage:
+        finance = ' finance_stage=' + metrics.finance_stage + ''.join(
+            f' finance_{name}_ms={elapsed:.2f}' for name, elapsed in metrics.finance_timings.items())
     log_method(
-        "request at=%s request_id=%s method=%s route=%s status=%s duration_ms=%.2f db_ms=%.2f sql_count=%s capacity_wait_ms=%.2f pool_acquire_ms=%.2f loop_lag_ms=%.2f",
+        "request at=%s request_id=%s method=%s route=%s status=%s duration_ms=%.2f db_ms=%.2f sql_count=%s capacity_wait_ms=%.2f pool_acquire_ms=%.2f loop_lag_ms=%.2f%s",
         log_time(),
         metrics.request_id,
         request.method,
@@ -170,5 +176,6 @@ def finish_request_log(request: Request, metrics: RequestPerformance, status_cod
         metrics.capacity_wait_ms,
         metrics.pool_acquire_ms,
         max(metrics.loop_lag_ms, _loop_lag_ms),
+        finance,
     )
     return total_ms

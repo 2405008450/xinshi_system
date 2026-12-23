@@ -45,11 +45,12 @@ export function createFinanceOrderViews() {
     generation++
     scope = undefined
   }
-  function begin(query, reuse) {
+  function begin(query, reuse, pageChanged = false) {
     const { paginate_children, count_parent_orders, expand_all_orders, order_expansion_ids, skip, ...filters } = query
     const next = JSON.stringify([['user_id', 'user_permissions', 'user_roles'].map(k => localStorage.getItem(k)), filters])
-    const same = reuse && next === scope
-    if (!same) reset()
+    // 翻页仍取最新明细，筛选范围未变时保留已加载或正在请求的跨页小计。
+    const same = (reuse || pageChanged) && next === scope
+    if (!same || pageChanged) reset()
     scope = next
     const version = generation
     const key = JSON.stringify([skip, paginate_children, count_parent_orders, expand_all_orders,

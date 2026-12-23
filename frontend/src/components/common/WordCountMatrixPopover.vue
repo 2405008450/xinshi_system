@@ -4,6 +4,8 @@
     :persistent="opened"
     v-model:visible="visible"
     trigger="click"
+    :virtual-triggering="!!anchor"
+    :virtual-ref="anchor"
     placement="bottom-end"
     width="min(960px, calc(100vw - 32px))"
     popper-class="word-count-matrix-popper"
@@ -11,8 +13,9 @@
     :popper-options="popperOptions"
     @show="loadMatrix"
     @hide="suspendDraft"
+    @after-leave="dismissIfClosed"
   >
-    <template #reference>
+    <template v-if="!anchor" #reference>
       <slot name="reference" :summary="summary">
         <el-button type="primary" link>工作量统计</el-button>
       </slot>
@@ -133,7 +136,7 @@
 <script setup>
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, reactive, ref, shallowRef, toRef, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, toRef, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import ReadonlyField from './ReadonlyField.vue'
 import DocumentWordCounter from './DocumentWordCounter.vue'
@@ -159,6 +162,7 @@ import {
 } from '@/utils/wordCountMatrix'
 
 const props = defineProps({
+  anchor: Object,
   sourcePath: String,
   canSyncSourcePath: Boolean,
   sourceIsSummary: Boolean,
@@ -206,7 +210,7 @@ function clearPendingSplit() {
   certificateDraft.value = certificateSelection(savedOrder.value?.certificate)
   delete draft.value.pendingSplit
 }
-const emit = defineEmits(['update:modelValue', 'update:translators', 'saved', 'update:pendingDraft','certificate','bank-variant','update:sourcePath','clear-split'])
+const emit = defineEmits(['update:modelValue', 'update:translators', 'saved', 'update:pendingDraft','certificate','bank-variant','update:sourcePath','clear-split','dismiss'])
 const visible = ref(false)
 // 首次点击前不创建整张统计矩阵。关闭时保留已挂载的控件及进行中的文件统计。
 const opened = ref(false)
@@ -216,6 +220,11 @@ const draftState = reactive({ matrix: null, baseline: null })
 const draft = toRef(draftState, 'matrix')
 const PageSplitDialog = defineAsyncComponent(() => import('@/views/project/translation/components/PageSplitDialog.vue'))
 const pagesOpen = ref(false)
+onMounted(() => { if (props.anchor) visible.value = true })
+function dismissIfClosed() {
+  if (props.anchor && !visible.value && !pagesOpen.value) emit('dismiss')
+}
+watch(pagesOpen, dismissIfClosed)
 const pageRow = shallowRef(null)
 const splitLocked = computed(() => ['source', 'child'].includes(draft.value?.pageSplit?.role))
 const aggregated = computed(() => props.sourceIsSummary || draft.value?.sourceIsSummary || draft.value?.source === 'suborder_aggregate')

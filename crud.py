@@ -2551,6 +2551,8 @@ def get_translation_projects(
     finance_only: bool = False,
     list_fields: Optional[set[str]] = None,
     finance_overview: bool = False,
+    finance_structure: bool = False,
+    finance_page_ids: Optional[list[UUID]] = None,
 ) -> List[TranslationProject]:
     loaders = [
         joinedload(TranslationProject.client), joinedload(TranslationProject.sub_client),
@@ -2673,6 +2675,11 @@ def get_translation_projects(
             TranslationProject.created_at.desc(),
             TranslationProject.id.desc(),
         )
+    if finance_page_ids is not None:
+        query = query.filter(TranslationProject.id.in_(finance_page_ids))
+    if finance_structure:
+        # 展开子单的列表按行分页。复用完整的筛选、排序，只读构造层级需要的列。
+        return query.with_entities(TranslationProject.id, TranslationProject.order_no).order_by(*ordering).all()
     if finance_overview:
         # 与完整财务页共用筛选、排序和分页。首屏不计总数，也不触发 ORM 关系加载。
         return query.with_entities(

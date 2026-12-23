@@ -171,3 +171,26 @@ test('a corrected unit price replaces the intermediate amount before the deadlin
   await advance(1)
   assert.deepEqual(calls.writes.map(p=>p.prices[0].amount),[0.09])
 })
+
+test('已刷新的订单也不能把金额保存到旧语种方向',async t=>{
+  const {rows,editor,edit,calls,state}=setup(t,1)
+  rows[0].languagePair='英语→简中'
+  edit(0,[{languagePair:'简中→英语',amount:0.08,metric:'customer_auto',currency:'CNY',unitSize:1}],'prices')
+  assert.equal(await editor.flush(),false)
+  assert.equal(calls.writes.length,0)
+  assert.match(state(0).error,/英语→简中/)
+  edit(0,[{languagePair:'英语→简中',amount:0.07,metric:'customer_auto',currency:'CNY',unitSize:1}],'prices')
+  assert.equal(await editor.flush(),true)
+  assert.equal(calls.writes[0].prices[0].language_pair,'英语→简中')
+})
+
+test('唯一方向无报价时可直接编辑且首次失焦不产生空白保存',async t=>{
+  const {rows,editor,calls,state}=setup(t,1)
+  rows[0]={...rows[0],pricingMode:'metric',languagePair:'英语→简中'}
+  editor.syncRows(rows)
+  assert.equal(state(0).draft.prices[0].languagePair,'英语→简中')
+  assert.equal(state(0).draft.prices[0].amount,null)
+  editor.commit(rows[0],'prices')
+  assert.equal(await editor.flush(),true)
+  assert.equal(calls.writes.length,0)
+})

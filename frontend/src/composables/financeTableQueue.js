@@ -13,8 +13,8 @@ function checkPriceDirections(prices,previous,current){
     if(!price.languagePair&&!price.referenceId&&prices.length===1&&choices.size===1){
       return {...price,languagePair:[...choices][0]}
     }
-    if(old.has(price.languagePair)&&!choices.has(price.languagePair)){
-      throw new Error('订单翻译方向已变更，请核对单价设置中的语种方向后重新保存')
+    if((choices.size||old.has(price.languagePair))&&!choices.has(price.languagePair)){
+      throw new Error('订单翻译方向已变更，当前方向为'+([...choices].join('、')||'未设置')+'。原单价未提交，请重新加载后核对。')
     }
     return price
   })

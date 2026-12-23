@@ -184,9 +184,7 @@
           <FinanceAmountCell :defer-editor="progressive" :client-id="row.clientId||clientId" v-else-if="column.key==='totalPrice'" :excl="pricingAmounts(row).totalsExclTax" :incl="pricingAmounts(row).totalsInclTax" :project="pricingAmounts(row).billingTotals"><template #default="{camelField}"><CustomerFinanceTableCell :defer-editor="progressive" :key="camelField" :field="camelField" :row="row" :state="tableEditing.stateFor(row)" :readonly="!canWrite" @commit="tableEditing.commit(row,$event)" @saved="onTablePriceSaved" /></template></FinanceAmountCell>
           <FinanceManagerRolesCell v-else-if="column.key==='clientManager'" :row="row"/><CustomerFinanceTableCell :defer-editor="progressive" v-else-if="!specialSettlementView&&tableFields.includes(column.key)&&(canWrite||['totalPrice','totalInclTax','explanation'].includes(column.key)||column.key==='unitPrice'&&row.priceAggregate)" :field="column.key" :row="row" :billing-editable="canWrite" :billing-loading="tableBillingPeriodLoading===row.id" @billing-period="openTableBillingPeriod(row)" @retry-certificate="retryCertificate" :state="tableEditing.stateFor(row)" :prepare="tableEditing.flush" :readonly="!canWrite || (!!row.fixedPricingFrom && !['totalPrice','totalInclTax','adjustedTotal'].includes(column.key))" @edit-order="openAggregateOrder(row.rootId,$event)" @saved="onTablePriceSaved" @commit="tableEditing.commit(row,$event)" />
           <FinanceOrderNumbers v-else-if="column.key==='orderNo'" :row="row" :visible-order-ids="visibleOrderIds" />
-          <WordCountMatrixPopover v-else-if="column.key==='wordCount'" :bank-order="canSelectBankVariant && showCertificateField(row) ? row : null" :model-value="row.wordCountMatrix||{}" :entity-type="row.id===row.rootId?'project':'suborder'" :entity-id="row.id" title="项目工作量统计" :read-only="!canWrite || statementClientView || row.wordCountMatrixSource === 'suborder_aggregate'">
-          <template #reference><el-button link type="primary" :aria-label="`${row.orderNo} 工作量统计`" :title="getWordCountSummary(row).title"><span>{{getWordCountSummary(row).primary}}</span><el-tag v-if="getWordCountSummary(row).extraCount" size="small" type="info" class="finance-word-count-extra">+{{getWordCountSummary(row).extraCount}}</el-tag><el-tag v-if="getWordCountSummary(row).sourceLabel" size="small" type="info">子订单累计</el-tag></el-button></template>
-        </WordCountMatrixPopover>
+          <el-button v-else-if="column.key==='wordCount'" @click.stop="openWordCount(row, $event)" link type="primary" :aria-label="`${row.orderNo} 工作量统计`" :title="getWordCountSummary(row).title"><span>{{getWordCountSummary(row).primary}}</span><el-tag v-if="getWordCountSummary(row).extraCount" size="small" type="info" class="finance-word-count-extra">+{{getWordCountSummary(row).extraCount}}</el-tag><el-tag v-if="getWordCountSummary(row).sourceLabel" size="small" type="info">子订单累计</el-tag></el-button>
           <div v-else-if="column.key==='languagePair'" class="finance-language-directions">
             <span class="finance-direction-text" :title="certificateDirection(row.languagePair,isCertificateClient(row))">{{languageDirections(certificateDirection(row.languagePair,isCertificateClient(row)))[0]||'—'}}</span>
             <template v-if="languageDirections(certificateDirection(row.languagePair,isCertificateClient(row))).length>1">
@@ -222,6 +220,10 @@
     </el-table>
 
     </AppForm>
+    <WordCountMatrixPopover v-if="wordCountTarget" :key="wordCountTarget.key"
+      :anchor="wordCountTarget.anchor" :entity-type="wordCountTarget.type" :entity-id="wordCountTarget.id"
+      :model-value="wordCountTarget.matrix" :bank-order="wordCountTarget.bankOrder"
+      title="项目工作量统计" :read-only="wordCountTarget.readOnly" @dismiss="wordCountTarget=null" />
     <el-pagination v-show="!overviewRows" :disabled="editorLoading" :current-page="page" :page-size="listPageSize" :page-sizes="[10, 20, 50]" @update:page-size="changeTablePage(1,$event)" :total="total" layout="slot, sizes, prev, pager, next, jumper" @update:current-page="changeTablePage($event)"><span v-if="!statementClientView">{{appliedBillingMonth||'全部月份'}} · </span><span>{{filters.clientOrderCount==='multiple'?`共 ${total} 个客户（${groupOrderTotal} 个母订单）`:`共 ${total} 条`}}</span></el-pagination>
     <section v-if="statementClientView&&projectPreview" class="finance-project-preview">
       <h3>对账单预览</h3>
@@ -713,6 +715,7 @@ import {saveCustomerFinanceTable} from '@/api/translationCustomerFinance'
 import {useFinanceTableEditing} from '@/composables/useFinanceTableEditing'
 import {createFinanceOrderViews} from '@/utils/financeOrderViews'
 import {onPageInvalidated} from '@/utils/sharedPageReads'
+import {onFinanceDirection} from '@/utils/financeDirectionSync'
 import {financeDisplayIndexes,financeOrderPageRows,financeParentOrderRows,indexFinanceClientOrders,sliceFinanceClientOrders} from '@/utils/financeClientOrderPagination'
 import TableExpandButton from '@/components/common/TableExpandButton.vue'
 import WordCountMatrixPopover from '@/components/common/WordCountMatrixPopover.vue'
@@ -734,7 +737,7 @@ import {documentNotesForm,invoiceRequirement,documentConsistencyRows,documentCon
 import CustomerStatementDialog from '@/components/common/CustomerStatementDialog.vue'
 import {taxPriceForm,taxPriceSummary} from '@/utils/taxPrices'
 import {copySavedValue} from '@/utils/savedDataMerge'
-import { computed, onMounted, onBeforeUnmount, reactive, ref, watch, nextTick } from 'vue'
+import { computed, onMounted, onBeforeUnmount, reactive, ref, shallowRef, watch, nextTick } from 'vue'
 import { useManagerFilterDraft } from '@/composables/useManagerFilterDraft'
 import { isBlankFilter } from '@/utils/listFieldFilters'
 import { loadedStatementOrderIds } from '@/utils/statementLoadedSelection'
@@ -820,6 +823,18 @@ function toggleFixedColumn(key){fixedColumns.value=fixedColumns.value.includes(k
 const statuses=getProjectStatusOptions('translation'),canWrite=hasPermission('projects:write'),canWriteClients=hasPermission('clients:write')
 const canSelectBankVariant = canWrite && hasPermission('project_files:read') && hasPermission('project_files:write')
 const emit=defineEmits(['saved','editor-closed','document-requirements-saved','special-payment-saved','statement-selection-change','statement-preview-change'])
+// 财务列表刷新可能移除当前行，统计任务和保存目标应独立于单元格的生命周期。
+const wordCountTarget = shallowRef(null)
+function openWordCount(row, event) {
+  const rect = event.currentTarget.getBoundingClientRect()
+  wordCountTarget.value = {
+    key: Symbol(), anchor: { getBoundingClientRect: () => rect },
+    type: row.id === row.rootId ? 'project' : 'suborder', id: row.id,
+    matrix: row.wordCountMatrix || {},
+    bankOrder: canSelectBankVariant && showCertificateField(row) ? row : null,
+    readOnly: !canWrite || props.statementClientView || row.wordCountMatrixSource === 'suborder_aggregate',
+  }
+}
 const props=defineProps({progressive:Boolean,statementRootFilter:Array,embeddedProjects:Boolean,hideSpecialPayment:Boolean,clientId:{type:[String,Number],default:''},subClientId:String,clientIds:{type:Array,default:()=>[]},statementPreview:Function,readOnlyPreview:Boolean,editorOnly:Boolean,clientScope:Boolean,collapsible:Boolean,statementClientView:Boolean,hideStatementPreview:Boolean,periodNumber:Number,settlementScope:String,requireStatementForSelection:Boolean,previewMode:String,previewMonths:Array,initialMonth:String,managerQuery:{type:Object,default:()=>({})}})
 const statementTableRef=ref(),statementSelected=ref([]),projectPreview=ref(null),previewLoading=ref(false)
 const statementDisplay=useStatementDisplayOptions('translation',()=>props.clientId)
@@ -1052,12 +1067,31 @@ async function changeTablePage(nextPage,nextSize=listPageSize.value){
   if(!await tableEditing.flush())return
   page.value=nextPage
   listPageSize.value=nextSize
-  await load()
+  await load({pageChanged:true})
 }
-watch(rows,values=>tableEditing.syncRows(values),{flush:'sync'})
+// 保存同步也会原地替换订单或子订单，渲染新行前必须准备好单元格编辑状态。
+function financeRowIdentities(items) {
+  return items.map(row => [row, row.id, financeRowIdentities(row.children || [])])
+}
+watch(() => financeRowIdentities(rows.value), () => tableEditing.syncRows(rows.value), {flush:'sync'})
 const clientGroups=ref([]),groupOrderTotal=ref(0),collapsedClients=ref([]),childPagination=ref(false)
 const orderDisplayOffset = ref(0)
 const orderViews=createFinanceOrderViews()
+let directionTimer
+const stopDirectionSync=props.editorOnly?null:onFinanceDirection(({id,languagePair})=>{
+  orderViews.reset()
+  const row=rows.value.map(root=>findFinanceOrder(root,id)).find(Boolean)?.order
+  if(!row||row.languagePair===languagePair)return
+  clearTimeout(directionTimer)
+  directionTimer=setTimeout(()=>{
+    if(tableEditing.hasChanges()||document.activeElement?.closest('.sheet-price')||editorVisible.value){
+      ElMessage.warning('翻译方向已变更，当前输入已保留，请核对后重新加载。')
+      return
+    }
+    void load({fromTable:true})
+  },150)
+})
+onBeforeUnmount(()=>{stopDirectionSync?.();clearTimeout(directionTimer)})
 const stopViewInvalidation=onPageInvalidated(orderViews.reset)
 window.addEventListener('finance-page-invalidated',orderViews.reset)
 document.addEventListener('visibilitychange',orderViews.reset)
@@ -1335,7 +1369,8 @@ async function load(options={}){
   finally{if(financeLoadTask===task)financeLoadTask=null}
 }
 async function loadRows(options={}){
-  if(editorLoading.value)return
+  // 项目页仅借用编辑弹窗。保存、付款同步等事件无需刷新隐藏的财务列表。
+  if(props.editorOnly||editorLoading.value)return
   // 列表查询只读取数据；编辑草稿由各单元格自己的保存动作提交。
   const current=++sequence;controller?.abort();controller=new AbortController();if(!options?.fromTable)loading.value=true;error.value='';loadedSelectionQuery=null
   overviewRows.value=null
@@ -1347,7 +1382,7 @@ async function loadRows(options={}){
       expand_all_orders:paginateChildren?childOrdersExpanded.value:undefined,
       order_expansion_ids:paginateChildren?[...orderExpansionOverrides.value]:undefined,
       skip:(page.value-1)*listPageSize.value,limit:listPageSize.value}
-    const view=props.progressive?orderViews.begin(query,!!options?.switchOrders):null
+    const view=props.progressive?orderViews.begin(query,!!options?.switchOrders,!!options?.pageChanged):null
     if(props.progressive&&!view.same)resetSubtotals()
     // 与详情并行，只预览可直接在 SQL 中确定的母单。详情先到或查询失效时丢弃预览。
     if(props.progressive&&!view.data&&!options?.fromTable&&!paginateChildren&&canPreviewParents(params)){

@@ -10,6 +10,17 @@ import { getCachedOptions, invalidateOptionCache } from '../src/utils/optionCach
 const source = file => readFileSync(new URL('../src/' + file, import.meta.url), 'utf8')
   .replace(/^import .*$/gm, '').replace(/^export /gm, '')
 
+test('项目页仅编辑模式跳过隐藏列表，普通财务页仍执行刷新', async () => {
+  const code = source('views/project/translation/CustomerFinance.vue')
+  const start = code.indexOf('async function loadRows(')
+  const end = code.indexOf('const current=++sequence', start)
+  assert.ok(start > 0 && end > start)
+  const refresh = new Function('props', 'editorLoading',
+    code.slice(start, end) + 'return true } return loadRows({fromTable:true})')
+  assert.equal(await refresh({ editorOnly: true }, vue.ref(false)), undefined)
+  assert.equal(await refresh({ editorOnly: false }, vue.ref(false)), true)
+})
+
 function financeApi(get) {
   const code = source('api/translationCustomerFinance.js')
   return new Function('api', 'getCachedOptions', 'invalidateOptionCache', 'createFinanceWriteGuard', code + '\nreturn { getFinanceRowFilterOptions, getCustomerFinancePage }')({ get }, getCachedOptions, invalidateOptionCache, createFinanceWriteGuard)

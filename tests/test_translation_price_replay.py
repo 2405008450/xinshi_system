@@ -84,11 +84,11 @@ def test_four_price_edits(environment):
     uid = user.id
     db.close()
     previous = set()
-    for method, position, value, expected, affected in [
-        ('PATCH', 0, '9', ('9', '.12'), 11),
-        ('PATCH', 1, None, ('9', None), 1),
-        ('PUT', 0, '.09', ('.09', None), 11),
-        ('PUT', 1, '.09', ('.09', '.09'), 1),
+    for method, position, value, expected in [
+        ('PATCH', 0, '9', ('9', '.12')),
+        ('PATCH', 1, None, ('9', None)),
+        ('PUT', 0, '.09', ('.09', None)),
+        ('PUT', 1, '.09', ('.09', '.09')),
     ]:
         with Session(engine, autoflush=False) as reader:
             version = finance.read(reader, roots[0])['version']
@@ -135,8 +135,9 @@ def test_four_price_edits(environment):
                 cleared = next(c for c in result['item']['children'] if c['id'] == str(orders[1]))
                 assert cleared['prices'][0]['amount'] is None
                 assert cleared['incomplete']
-            assert changed == set(roots[:affected])
+            # 回写参考价与确认同步项目已分开，未确认时不得改动其他已关联项目。
+            assert changed == {roots[0]}
             assert [values[c] for c in charges[:2]] == [Decimal(v) if v else None for v in expected]
-            assert all(values[c] == Decimal(expected[0]) for c in linked)
+            assert all(values[c] == Decimal('.12') for c in linked - {charges[0]})
             assert all(values[c] == Decimal('.12') for c in set(charges[2:]) - linked)
 

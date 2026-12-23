@@ -1153,6 +1153,7 @@ import OriginalProjectInformation from './components/OriginalProjectInformation.
 import ReuseTranslationProjectDialog from './components/ReuseTranslationProjectDialog.vue'
 import {reusableTranslationValues} from '@/utils/translationProjectReuse'
 import TranslationCustomerFinance from './CustomerFinance.vue'
+import {notifyFinanceDirection} from '@/utils/financeDirectionSync'
 import {projectFinanceFields} from '@/utils/projectFinanceFields'
 import { hasPermission } from '@/utils/permission'
 import { useClientContactAccess } from '@/composables/useClientContactAccess'
@@ -2965,6 +2966,7 @@ const handleSubmit = async (sendAfterSave = false, emergency = false, sendChat =
       clearSearch()
     } else {
       savedProject = await updateProject(payload.id, payload)
+      notifyFinanceDirection(savedProject)
     }
     projectSaved = true
     if (payload.identityCertificate) {
@@ -3133,6 +3135,7 @@ const deletePendingChild=async(row)=>{
 }
 const handleSubmitSubOrder = async () => { if (!subOrderFormRef.value) return; const valid = await subOrderFormRef.value.validate().catch(() => false); if (!valid) return; try { if(!form.id){savePendingChild();return} const payload = projectFinanceFields(buildSubOrderPayload(subOrderForm),!!subOrderForm.id); let savedSubOrder; if (subOrderDialogTitle.value === '小量新增') { savedSubOrder=await createSubOrder({...payload,preserveOriginalFile:true});subOrderForm.id=savedSubOrder.id;subOrderDialogTitle.value='编辑子订单'; ElMessage.success('子订单创建成功') } else { editedCertificate.omitUnchanged(payload); savedSubOrder=await updateSubOrder(subOrderForm.id, payload); ElMessage.success('子订单更新成功') }
   editedCertificate.acceptSaved(subOrderForm, payload, savedSubOrder)
+  notifyFinanceDirection(savedSubOrder)
   if (identitySplit(payload.certificate)) ElMessage.success('已按证件类型拆页，生成的下级子订单可在子订单管理中查看')
   else if (savedSubOrder?.autoCreatedChildCount) ElMessage.success(`已按翻译方向自动生成 ${savedSubOrder.autoCreatedChildCount} 个子订单`)
   await customerFinanceEditorRef.value?.persistForForm(subOrderForm,savedSubOrder,form); subOrderDialogVisible.value = false; await refreshProjectSubOrders(form.id); if(savedSubOrder?.motherSplitReview?.required){await editMotherAfterSplit()} await fetchData() } catch (error) {
