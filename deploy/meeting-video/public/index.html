@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-CN">
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>信实 · 音视频会议</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#101925;color:#ecf4ff;font:15px/1.6 system-ui;display:flex;flex-direction:column;height:100dvh}
@@ -12,12 +12,44 @@ article{display:flex;flex-direction:column;justify-content:center;background:#21
 nav{justify-content:center;margin:8px;overflow-wrap:anywhere}video{width:100%;max-height:62vh;border-radius:8px}article:has(.screen){grid-column:1/-1;order:-1}
 button{background:#344a66;color:white;padding:10px 15px;font:inherit;border:none;border-radius:9px;cursor:pointer}
 button:hover,button.active,#join{background:#1664d6}#leave{background:#be3948}button:disabled{opacity:.55}
+article:has(.screen){min-width:0;position:relative}
+video.screen{height:68dvh;max-height:none;object-fit:contain;cursor:zoom-in;order:-1;background:#101925}
+article:has(.screen) video:not(.screen){position:absolute;right:18px;bottom:12px;width:60px;max-height:44px}
+.expand-screen{padding:5px 12px}
+article.expanded{position:fixed;inset:0;z-index:5;border-radius:0;background:#101925;padding:0}
+article.expanded video.screen{height:100%;cursor:zoom-out}
+article.expanded video:not(.screen){display:none}
+article.expanded nav{position:absolute;top:0;right:0;background:#101925dd;border-radius:8px;padding:4px 8px;opacity:.25}
+article.expanded nav:hover,article.expanded nav:focus-within{opacity:1}
+@media(max-width:700px){article:has(.screen) video:not(.screen){display:none}video.screen{height:auto;max-height:65dvh}article.expanded video.screen{max-height:none}}
 #message{text-align:center;color:#f8d7a2;padding:6px}#message:empty{display:none}small{color:#b3c4dc}
+body{margin:0;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+main{min-height:0}
+header strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
+#fullscreen,.full-screen{padding:7px 14px;background:#1764c4;min-height:44px}
+#fullscreen::before,.full-screen::before{content:'⛶';font-size:18px;margin-right:6px}
+article.expanded nav{opacity:.85;max-width:calc(100% - 16px)}
+body.immersive header,body.immersive footer,body.immersive #message,article.presenting nav{display:none}
+body.immersive main{padding:0}
+body.immersive video{max-height:100dvh;object-fit:contain}
+body.immersive article.presenting video.screen{height:100%;max-height:100%;border-radius:0}
+#exitFull{position:fixed;z-index:10;top:calc(env(safe-area-inset-top) + 8px);right:calc(env(safe-area-inset-right) + 8px);min-height:44px;background:#101925ca;border:1px solid #ffffff66}
+@media(max-width:760px),(max-height:510px){
+  header,footer{padding:6px 10px;gap:6px}header strong{font-size:15px}
+  main{padding:6px;gap:6px;grid-template-columns:minmax(0,1fr)}
+  nav{margin:4px;gap:6px}button,.expand-screen{font-size:14px;padding:7px 10px;min-height:44px}
+  footer{max-height:32dvh;overflow:auto}#bar{min-width:0}
+  article:has(.screen){padding:4px;min-height:min-content}
+  article.expanded{padding:0;min-height:0}
+  article.expanded nav{top:env(safe-area-inset-top);right:env(safe-area-inset-right)}
+}
+@media(max-height:510px){footer nav{flex-wrap:nowrap;justify-content:flex-start;overflow:auto}footer button{flex:none}}
 </style>
-<header><strong id="topic">信实 · 音视频会议</strong><span id="status">准备入会</span></header>
+<header><strong id="topic">信实 · 音视频会议</strong><span id="status">准备入会</span><button id="fullscreen" hidden>全屏</button></header>
+<button id="exitFull" hidden>退出全屏</button>
 <div role="status" id="message"></div>
 <main id="people"><nav>入会时麦克风和摄像头默认关闭，可在加入后开启。</nav></main>
-<footer><button id="join">加入会议</button><div id="bar" hidden><nav>
+<footer><button id="join">加入会议</button><button id="testCopy" hidden>复制免登录测试链接</button><div id="bar" hidden><nav>
 <button id="mic">开启麦克风</button><button id="cam">开启摄像头</button>
 <button id="share">共享屏幕</button><button id="audio" hidden>允许播放声音</button>
 <button id="copy">复制邀请链接</button><button id="record">本机录屏</button><button id="leave">离开会议</button>

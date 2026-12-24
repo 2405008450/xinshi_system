@@ -52,3 +52,24 @@ def test_scoped(client,uid):
     assert claims['exp']-claims['nbf'] <= 95
     assert not claims['video'].get('roomAdmin')
     assert info['room'].endswith('-3')
+
+
+def test_temporary_multi_device(client,tmp_path):
+    grant = tmp_path/'test-link'
+    room = uuid4()
+    headers = {'X-Test-Link':'x'*48}
+    grant.write_text(f"{'x'*48} {room} 4102444800")
+    path = '/meeting-video/test/'
+    assert client.post(path+'join').status_code == 403
+    assert client.post(path+'remove',headers=headers).status_code == 404
+    assert client.post(f'/meeting-video/{room}/join',headers=headers).status_code == 401
+    identities = set()
+    for _ in range(2):
+        data = client.post(path+'join',headers=headers).json()
+        claims = jwt.decode(data['token'],'test-only-'*6,algorithms=['HS256'])
+        assert claims['video']['room'] == f'test-{room}' and not data['host']
+        identities.add(claims['sub'])
+    assert len(identities)==2
+    grant.write_text(f"{'x'*48} {room} 1")
+    for action in ['join','check']:
+        assert client.post(path+action,headers=headers).status_code == 410

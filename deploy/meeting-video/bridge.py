@@ -1,7 +1,8 @@
 """Isolated LiveKit token broker. No database or OA signing key access."""
+import secrets
 import time
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 from fastapi import FastAPI, Header, HTTPException, Response
@@ -46,6 +47,28 @@ async def read(client, path, auth):
     if r.status_code != 200:
         raise HTTPException(r.status_code if r.status_code in (401,403,404) else 503)
     return r.json()
+
+
+@app.post('/meeting-video/test/{action}')
+async def test_room(action: str, response: Response, x_test_link: str = Header(default='')):
+    # A temporary link grants access to one isolated room, never an OA meeting.
+    grant = root / 'test-link'
+    if action not in ('join', 'check') or not grant.is_file() or not (root / 'enabled').is_file():
+        raise HTTPException(404)
+    code, room_id, expiry = grant.read_text().split()
+    if not secrets.compare_digest(x_test_link.encode(), code.encode()):
+        raise HTTPException(403)
+    if time.time() >= int(expiry):
+        raise HTTPException(410)
+    response.headers['Cache-Control'] = 'no-store'
+    room = 'test-' + str(UUID(room_id))
+    if action == 'check':
+        return {'room': room}
+    uid = str(uuid4())
+    token = sign(dict(sub=uid, name='测试设备 ' + uid[:5], video=dict(
+        roomJoin=True, room=room, canPublish=True, canSubscribe=True,
+        canPublishData=False, canUpdateOwnMetadata=False)))
+    return dict(token=token, room=room, host=False, topic='多设备连通测试')
 
 
 @app.post('/meeting-video/{meeting_id}/{action}')
