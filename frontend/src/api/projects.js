@@ -61,19 +61,26 @@ export async function findCreatedProject(key) {
 }
 
 export async function createWithRecovery(payload, key, onChecking) {
+    // 请求拦截器可能调整预留单号等参数，核对时始终使用提交前的业务内容。
+    const submitted = convertKeys(payload, toSnakeCase)
     try {
         return await createProject(payload, key)
     } catch (error) {
         const status = error?.response?.status
         if (status && status < 500 && status !== 408) throw error
         onChecking()
-        // 只读核对。请求断开时原事务仍可能执行，不能自动再发一次 POST。
+        // 只读核对，不能再次调用创建接口，也不能仅凭旧标识继续写路径和发信。
         for (const delay of [0, 2000, 5000]) {
             if (delay) await new Promise(resolve => setTimeout(resolve, delay))
-            const saved = await findCreatedProject(key).catch(() => null)
-            if (saved) {
+            const saved = await api.post('/projects/translation/creation-result', submitted, {
+                headers: { 'X-Idempotency-Key': key }, timeout: 5000,
+            }).catch(checkError => {
+                if (checkError?.response?.status === 409) throw checkError
+                return null
+            })
+            if (saved?.id) {
                 invalidateOptionCache('source-projects:translation:')
-                return saved
+                return convertKeys(saved, toCamelCase)
             }
         }
         throw error

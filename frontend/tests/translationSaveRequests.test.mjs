@@ -1,6 +1,17 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
+import {translationCreationKeys} from '../src/utils/translationCreation.js'
+
+test('普通草稿和被云端清空的草稿都不能复用旧单标识，待核对的请求保留标识',()=>{
+  const old={creationKey:'used-request-key',pendingCreation:false}
+  const first=translationCreationKeys(old)
+  assert.notEqual(first.key,old.creationKey)
+  assert.equal(first.pending,'')
+  assert.notEqual(translationCreationKeys(old).key,first.key)
+  assert.equal(translationCreationKeys({}).pending,'')
+  assert.deepEqual(translationCreationKeys({...old,pendingCreation:true}),{key:old.creationKey,pending:old.creationKey})
+})
 
 test('笔译保存独立等待120秒；创建超时重试沿用同一个幂等标识',async()=>{
  const calls=[];let fail=true
@@ -24,9 +35,10 @@ test('笔译保存独立等待120秒；创建超时重试沿用同一个幂等�
   for (const failure of [{code:'ECONNABORTED'}, {response:{status:504}}]) {
     let writes=0, checks=0
     const key='restored-creation-key'
-    harness.api.post=async()=>{writes++;throw failure}
-    harness.api.get=async(url,config)=>{
+    harness.api.post=async(url,data,config)=>{
+      if(url==='/projects/translation/'){writes++;throw failure}
       checks++
+      assert.equal(data.project_name,payload.projectName)
       assert.equal(url,'/projects/translation/creation-result')
       assert.equal(config.headers['X-Idempotency-Key'],key)
       return {id:'original', order_no:'TP-261217-017'}
@@ -37,6 +49,11 @@ test('笔译保存独立等待120秒；创建超时重试沿用同一个幂等�
     assert.equal(checking,true)
     assert.equal(writes,1)
     assert.equal(checks,1)
+    harness.api.post=async url=>{
+      if(url==='/projects/translation/')throw failure
+      throw {response:{status:409}}
+    }
+    await assert.rejects(api.createWithRecovery(payload,key,()=>{}),error=>error.response?.status===409)
   }
  }finally{delete globalThis.__translationSaveHarness}
 })

@@ -65,6 +65,20 @@ def test_manual_punch_only_and_committed_checkout(arranged,monkeypatch):
     with pytest.raises(HTTPException):service.check_out(db,other,request(),data)
 
 
+def test_2027_leave_preview_after_new_year(environment):
+    db, users = environment
+    setup(db, users)
+    admin, person, _ = users
+    plan = weekly_shift.WeeklyPlanWrite(revision=0, assignments=payload(person, shift='late_late').assignments)
+    weekly_shift.save_plan(db, admin, '2027-01-04', plan)
+    sync(db, admin, '2027-01-04')
+    data = service.LeaveWrite(client_id=uuid4(), start_at=at('2027-01-04T13:30'),
+                              end_at=at('2027-01-05T21:30'), reason='隔离测试请假')
+    preview = service.preview_leave(db, person, data)
+    assert [row['minutes'] for row in preview['days']] == [480, 480]
+    assert preview['minutes'] == 960
+
+
 def test_leave_preview_save_notify_idempotency_and_stats(arranged,monkeypatch):
     db,(admin,person,other)=arranged
     events=[]

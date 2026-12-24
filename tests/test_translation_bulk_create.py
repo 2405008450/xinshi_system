@@ -57,6 +57,39 @@ def test_bulk_create(case):
     assert {lease.number for lease in leases} == set(rows)
 
 
+def test_stale_creation_key_cannot_attach_a_new_draft_to_an_old_order(case):
+    from fastapi import HTTPException
+    from models import TranslationProject
+    from project_audit_models import ProjectOperationAudit
+    from routers.translation_projects import create_project_endpoint, verify_creation_result
+    from schemas import TranslationProjectCreate
+
+    db, user, _ = case
+    key = str(uuid4())
+    original = TranslationProjectCreate(project_name='旧项目', initial_sub_order_names=['old.pdf'])
+    saved = create_project_endpoint(original, db, user, key)
+    saved.project_name = '后来改名'
+    db.commit()
+    assert verify_creation_result(original, key, db, user).id == saved.id
+    assert create_project_endpoint(original, db, user, key).id == saved.id
+    for changed in (original.model_copy(update={'project_name': '新项目'}),
+                    original.model_copy(update={'initial_sub_order_names': ['new.pdf']})):
+        with pytest.raises(HTTPException) as error:
+            create_project_endpoint(changed, db, user, key)
+        assert error.value.status_code == 409
+        with pytest.raises(HTTPException) as error:
+            verify_creation_result(changed, key, db, user)
+        assert error.value.status_code == 409
+    assert db.query(TranslationProject).count() == 1
+    assert saved.project_name == '后来改名'
+    audit = db.query(ProjectOperationAudit).filter_by(project_id=saved.id, operation_type='create').one()
+    audit.project_snapshot = {'work_report_required': True}
+    db.commit()
+    with pytest.raises(HTTPException) as error:
+        create_project_endpoint(original, db, user, key)
+    assert error.value.status_code == 409
+
+
 def test_recover_after_response_loss(case):
     from fastapi import HTTPException
     from models import TranslationProject, TranslationSubOrder

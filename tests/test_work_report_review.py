@@ -22,8 +22,19 @@ def test_workday_calendar_includes_makeup_and_excludes_holidays():
     assert not is_workday(date(2026,10,24))
     assert is_workday(date(2026,9,20))
     assert not is_workday(date(2025,1,29))
-    with pytest.raises(HTTPException):is_workday(date(2027,1,1))
+    with pytest.raises(HTTPException):is_workday(date(2028,1,1))
     assert period_bounds(date(2026,10,24),'week')==(date(2026,10,19),date(2026,10,25))
+
+
+def test_2027_workday_exceptions():
+    from datetime import timedelta
+    from work_report_calendar import is_workday
+    days = [date(2027, 1, 1) + timedelta(days=i) for i in range(365)]
+    assert [d.strftime('%m-%d') for d in days if is_workday(d) != (d.weekday() < 5)] == [
+        '01-01', '01-31', '02-05', '02-08', '02-09', '02-10', '02-11', '02-12', '02-14',
+        '04-05', '05-03', '05-04', '05-05', '05-08', '06-09', '09-15', '09-26',
+        '10-01', '10-04', '10-05', '10-06', '10-07', '10-09',
+    ]
 
 
 def test_feedback_multiple_replies_author_and_lulu_oversight(environment):

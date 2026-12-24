@@ -599,15 +599,14 @@ def get_talents(
     query = _talent_query(db, **filters)
     if person_ids is not None:
         query = query.filter(ResourcePerson.id.in_(person_ids))
-    rows = (
-        query
-        .add_columns(func.count(ResourcePerson.id).over().label("_page_total"))
-        .options(*_person_options(), *archive_options(db))
-        .order_by(*_talent_ordering(sort))
-        .offset(skip)
-        .limit(limit)
-        .all()
-    )
+    # 只在主键和排序列上统计、分页，避免窗口函数暂存所有匹配档案的长文本和 JSON。
+    ordering = _talent_ordering(sort)
+    page = (query.with_entities(ResourcePerson.id, func.count().over().label("_page_total"))
+            .order_by(*ordering).offset(skip).limit(limit).subquery())
+    rows = (db.query(ResourcePerson, page.c._page_total)
+            .join(page, page.c.id == ResourcePerson.id)
+            .options(*_person_options(), *archive_options(db))
+            .order_by(*ordering).all())
     people = []
     for person, page_total in rows:
         prepare_person(db, person)

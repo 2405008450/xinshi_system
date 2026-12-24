@@ -8,7 +8,10 @@ from business_time import business_now
 
 
 def contact_data(db, record_id, allowed=True):
-    row = db.get(Contact, record_id)
+    return format_contact(db.get(Contact, record_id), allowed)
+
+
+def format_contact(row, allowed):
     whatsapp = row.whatsapp if row else ""
     accounts = [dict(item) for item in (row.custom_accounts or [])] if row else []
     if not allowed:
@@ -23,7 +26,7 @@ def save_contacts(db, user, record_id, payload):
     if not fields:
         return
     row = db.get(Contact, record_id)
-    before = contact_data(db, record_id)
+    before = format_contact(row, allowed=True)
     values = {"whatsapp": before["whatsapp"], "custom_accounts": before["custom_accounts"]}
     if "whatsapp" in fields:
         values["whatsapp"] = payload.whatsapp

@@ -1200,7 +1200,7 @@ import { resolvePreferredProjectPath } from '@/utils/projectPath'
 import { getProjectStatusOptions, filterTranslationSubOrdersByStatus, normalizeProjectStatus } from '@/utils/projectStatus'
 import { CUSTOMER_TYPES } from '@/utils/customerTypes'
 import { getTranslationClientDetailItems } from '@/utils/translationClientLabels'
-import { createIdempotencyKey } from '@/utils/idempotency'
+import { translationCreationKeys } from '@/utils/translationCreation'
 import {
   formatBusinessDateTime as formatDateTime,
 } from '@/utils/deadlineDisplay'
@@ -1418,6 +1418,11 @@ let submitLocked = false
 const projectCreateIdempotencyKey = ref('')
 const creationProgress = ref('')
 const pendingCreationKey = ref('')
+function resetCreationKeys(context) {
+  const { key, pending } = translationCreationKeys(context)
+  projectCreateIdempotencyKey.value = key
+  pendingCreationKey.value = pending
+}
 const clearedCreateFingerprint=ref('')
 const createClearGeneration=ref(0)
 const createContentFingerprint=()=>draftStringify(withoutBusinessNumbers(form,{...form},true))
@@ -1838,7 +1843,7 @@ const { beginDraft, pauseDraft, clearDraft, startFreshDraft, persistDraft } = us
   canRestoreCloud:()=>!submitLocked && !contractBusy.value && (!pendingCreationKey.value || pendingCreationKey.value !== projectCreateIdempotencyKey.value),
   captureContext:()=>({tab:projectDialogTab.value,folderCreationFlow:folderCreationFlow.value,
     contractDefaultsFor:form.id ? undefined : contractDefaultsFor.value,
-    creationKey:form.id ? undefined : projectCreateIdempotencyKey.value,
+    creationKey:!form.id && pendingCreationKey.value === projectCreateIdempotencyKey.value ? pendingCreationKey.value : undefined,
     pendingCreation:!form.id && pendingCreationKey.value === projectCreateIdempotencyKey.value}),
   restoreContext:(context,key)=>{folderCreationFlow.value=Boolean(context.folderCreationFlow);if(String(key).startsWith('edit:'))projectDialogTab.value='basic';else if(['basic','parentchildren','suborders','files','progress'].includes(context.tab))projectDialogTab.value=context.tab},
   form,
@@ -1858,10 +1863,7 @@ const { beginDraft, pauseDraft, clearDraft, startFreshDraft, persistDraft } = us
     // 新增草稿只恢复录入内容，不能把旧记录 ID 恢复成编辑态。
     if (key === 'create') {
       contractDefaultsFor.value = context?.contractDefaultsFor || ''
-      if (context?.creationKey) {
-        projectCreateIdempotencyKey.value = context.creationKey
-        pendingCreationKey.value = context.pendingCreation ? context.creationKey : ''
-      }
+      resetCreationKeys(context)
       draft = { ...draft, id: '', orderNo: form.orderNo, updatedAt: null }
       quotationDraftDirty.value = Boolean(draft.quotationDraft)
       documentNotesDirty.value = Boolean(draft.documentNotes)
@@ -2661,7 +2663,7 @@ async function clearNewProject(){
   createClearGeneration.value++
   projectFilesTabRef.value?.resetPathGroup?.()
   clientManagerBaseline.value=localStorage.getItem('user_id')||''
-  projectCreateIdempotencyKey.value=createIdempotencyKey()
+  resetCreationKeys()
   await nextTick()
   formRef.value?.clearValidate()
   clearedCreateFingerprint.value=createContentFingerprint()
@@ -2678,7 +2680,7 @@ const handleAdd = async () => {
   dialogTitle.value = '新增项目'
   resetProjectForm()
   clientManagerBaseline.value = localStorage.getItem('user_id') || ''
-  projectCreateIdempotencyKey.value = createIdempotencyKey()
+  resetCreationKeys()
   currentProjectSubOrders.value = []
   void loadProjectEditorOptions()
   dialogVisible.value = true

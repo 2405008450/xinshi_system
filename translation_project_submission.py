@@ -1,8 +1,17 @@
 """正常提交的子订单资料检查，以及明确标识的紧急项目预告知。"""
+import hashlib
+import json
 from uuid import UUID
 from sqlalchemy import Boolean, ForeignKey, Uuid, inspect
 from sqlalchemy.orm import Mapped, mapped_column
 from models import Base, TranslationProject, TranslationSubOrder
+
+
+def creation_fingerprint(project):
+    """按原始提交内容核对重试，避免后续编辑、自动命名等改变核对结果。"""
+    data = project.model_dump(mode='json', exclude={'created_by'}, exclude_unset=True)
+    canonical = json.dumps(data, sort_keys=True, ensure_ascii=False, separators=(',', ':'))
+    return hashlib.sha256(canonical.encode('utf-8')).hexdigest()
 
 
 class TranslationProjectSubmission(Base):

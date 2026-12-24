@@ -22,7 +22,7 @@ def daily(environment, monkeypatch):
     from routers.auth import get_current_user
     from routers.resource_development import router
     monkeypatch.setattr(service, 'lock_writes', lambda db: None)
-    monkeypatch.setattr(service, 'refresh_draft', lambda *args: None)
+    monkeypatch.setattr(service, 'refresh_draft', lambda *args, **kwargs: None)
     monkeypatch.setattr(service, 'can_delegate', lambda *args: False)
     monkeypatch.setattr(service, 'is_admin', lambda *args: False)
     monkeypatch.setattr(arrangements, 'lock_writes', lambda db: None)
@@ -160,7 +160,12 @@ def test_arrangements_open_to_zero_permission_users_with_conflict_protection(dai
     assert result.status_code == 200, result.text
     assert result.json()['can_manage'] and result.json()['cells'][0]['can_edit']
     revision = result.json()['revision']
-    complete = client.patch(path + f'/cells/{platform.id}/completion', json=dict(revision=revision, completed=True))
+    from routers.auth import get_current_user
+    endpoint = path + f'/cells/{platform.id}/completion'
+    assert client.patch(endpoint, json=dict(revision=revision, completed=True)).status_code == 403
+    app.dependency_overrides[get_current_user] = lambda: owner
+    complete = client.patch(endpoint, json=dict(revision=revision, completed=True))
+    app.dependency_overrides[get_current_user] = lambda: editor
     assert complete.status_code == 200, complete.text
     assert complete.json()['cells'][0]['completed']
     assert client.put(path, json=payload).status_code == 409

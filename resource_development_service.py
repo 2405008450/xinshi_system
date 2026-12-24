@@ -1,5 +1,7 @@
 """开拓记录保存、权限、查重、统计及日报来源。事务由 API 统一提交。"""
 import re
+from collections import defaultdict
+from dataclasses import dataclass
 
 from search_matching import keyword_ilike, keyword_or
 from datetime import date, datetime, timedelta, timezone
@@ -23,8 +25,9 @@ from resource_development_models import (
     DevelopmentResourceContact as ResourceContact,
 )
 from talent_privacy import can_view_talent_contacts
-from resource_development_contacts import contact_data, save_contacts
-from resource_development_custom_fields import serialize_custom_fields, save_custom_fields, account_value_match
+from resource_development_contacts import contact_data, save_contacts, format_contact
+from resource_development_custom_fields import (serialize_custom_fields, save_custom_fields, account_value_match,
+                                                custom_rows, format_custom_fields, values_ready)
 from permission_service import user_has_permission
 from talent_wechat_accounts import lock_account_writes, merge_development_accounts, sync_development_channels
 from business_time import business_now, business_iso
@@ -161,12 +164,18 @@ def record_name_duplicates(db, user, name, skip=0, limit=20):
     query = db.query(Record).filter(func.lower(func.trim(Record.full_name)) == name)
     total = query.count()
     items = []
-    for row in query.order_by(Record.work_date.desc(), Record.updated_at.desc(), Record.id.desc()).offset(skip).limit(limit):
-        allowed = owns(db, user, row.owner_id)
+    rows = query.order_by(Record.work_date.desc(), Record.updated_at.desc(), Record.id.desc()).offset(skip).limit(limit).all()
+    if not rows:
+        return {"items": [], "total": total}
+    names = _page_names(db, {row.owner_id for row in rows})
+    options = _page_options(db, rows)
+    delegate = any(row.owner_id != user.id for row in rows) and can_delegate(db, user)
+    for row in rows:
+        allowed = user.id == row.owner_id or delegate
         items.append({
             "id": str(row.id), "full_name": row.full_name, "greeting_no": row.greeting_no,
-            "work_date": row.work_date, "owner_name": user_name(db, row.owner_id),
-            "platform_name": option(db, row.platform_id, "platform").name,
+            "work_date": row.work_date, "owner_name": names.get(row.owner_id, "-"),
+            "platform_name": options(row.platform_id, "platform").name,
             "phone": row.phone if allowed else "", "wechat": row.wechat if allowed else "",
             "contact_restricted": not allowed,
         })
@@ -190,7 +199,9 @@ def duplicates(db, name, phone, wechat):
             conditions.append(ResourcePerson.secondary_phone.is_not(None))
     result = []
     from talent_duplicate_service import active_query
-    for person in active_query(db, db.query(ResourcePerson)).filter(or_(*conditions)).all():
+    candidates = db.query(ResourcePerson.id, ResourcePerson.full_name, ResourcePerson.resource_code,
+                          ResourcePerson.primary_phone, ResourcePerson.secondary_phone, ResourcePerson.wechat)
+    for person in active_query(db, candidates).filter(or_(*conditions)):
         matches = []
         if (person.full_name or "").strip().casefold() == name:
             matches.append("name")
@@ -332,12 +343,15 @@ def save_record(db, user, payload, *, historical_markers=None, defer_refresh=Fal
     row.revision += 1
     # flush 前先填满记录的所有必填字段。
     db.flush()
-    db.query(Language).filter_by(record_id=row.id).delete(synchronize_session=False)
+    if before is not None:
+        db.query(Language).filter_by(record_id=row.id).delete(synchronize_session=False)
     if not restricted:
         save_contacts(db, user, row.id, payload)
         save_custom_fields(db, user, row.id, payload)
     db.add_all([Language(record_id=row.id, language_id=lang.id) for lang in languages])
-    last_follow_up_time = db.query(func.max(FollowUp.created_at)).filter(FollowUp.record_id == row.id).scalar()
+    last_follow_up_time = None
+    if before is not None and payload.follow_ups:
+        last_follow_up_time = db.query(func.max(FollowUp.created_at)).filter(FollowUp.record_id == row.id).scalar()
     for entry in payload.follow_ups:
         saved = db.get(FollowUp, entry.id)
         if saved:
@@ -353,7 +367,7 @@ def save_record(db, user, payload, *, historical_markers=None, defer_refresh=Fal
                              operator_id=user.id, created_at=created_at)
         db.add(follow_up)
         audit(db, user, follow_up, "create")
-    existing = {a.id: a for a in db.query(Action).filter_by(record_id=row.id).all()}
+    existing = {a.id: a for a in db.query(Action).filter_by(record_id=row.id)} if before is not None else {}
     previous_states = {a.id: (a.channel, a.status) for a in existing.values()}
     if not set(existing).issubset({a.id for a in payload.actions}):
         raise HTTPException(422, "已保存的操作历史不能删除，可修正日期、人员或状态")
@@ -391,7 +405,8 @@ def save_record(db, user, payload, *, historical_markers=None, defer_refresh=Fal
         audit(db, user, action, "update" if action_before else "create", action_before)
     db.flush()
     # 按录入顺序而非可修改的业务日期确定次数，历史修正不会重排其他申请。
-    actions = db.query(Action).filter_by(record_id=row.id).order_by(Action.created_at, Action.id).all()
+    actions = (db.query(Action).filter_by(record_id=row.id).order_by(Action.created_at, Action.id).all()
+               if payload.actions else [])
     for action in actions:
         action.request_number = 0
     for channel, field in [("wechat", "wechat_status"), ("enterprise", "enterprise_status")]:
@@ -463,16 +478,109 @@ def development_extension_ready(db, model):
     return cache[table]
 
 
-def serialize_record(db, user, row, detail=False, *, delegate=None, admin=None, name_lookup=None, option_lookup=None):
+def _page_names(db, ids):
+    return {uid: full_name or username for uid, full_name, username in
+            db.query(AppUser.id, AppUser.full_name, AppUser.username).filter(AppUser.id.in_(ids))}
+
+
+def _page_options(db, rows):
+    ids = {key for row in rows for key in (row.platform_id, row.account_id) if key}
+    options = {(o.id, o.kind): o for o in db.query(Option.id, Option.kind, Option.name).filter(Option.id.in_(ids))}
+
+    def lookup(key, kind):
+        if (key, kind) not in options:
+            raise HTTPException(422, "平台或交换账号无效")
+        return options[key, kind]
+    return lookup
+
+
+@dataclass(frozen=True, kw_only=True)
+class _RecordRelated:
+    contact: ResourceContact | None
+    resume_path: str | None
+    fields: list
+    languages: list
+    resource_code: str | None
+    actions: list[Action]
+    follow_up: tuple[FollowUp | None, int]
+
+
+def serialize_record_page(db, user, rows, *, delegate, admin):
+    """仅预取本页关联数据，权限判断和脱敏仍由单条序列化逻辑负责。"""
+    if not rows:
+        return []
+    from workflow_extension_models import ResumeProcessing
+    ids = [row.id for row in rows]
+    allowed_ids = [row.id for row in rows if delegate or row.owner_id == user.id]
+    contacts = {c.record_id: c for c in db.query(ResourceContact).filter(ResourceContact.record_id.in_(ids))}
+    resumes = {}
+    if allowed_ids and development_extension_ready(db, ResumeProcessing):
+        resumes = dict(db.query(ResumeProcessing.source_id, ResumeProcessing.resume_path).filter(
+            ResumeProcessing.source_kind == '每日资源开拓', ResumeProcessing.source_id.in_(allowed_ids)).all())
+    custom = defaultdict(list)
+    if values_ready(db):
+        for value, name in custom_rows(db, ids):
+            custom[value.record_id].append((value, name))
+    langs = defaultdict(list)
+    for lang in (db.query(Language.record_id, InterpretationLanguage.id, InterpretationLanguage.label)
+                 .join(InterpretationLanguage, InterpretationLanguage.id == Language.language_id)
+                 .filter(Language.record_id.in_(ids))):
+        langs[lang.record_id].append(lang)
+    people = {row.person_id for row in rows if row.person_id}
+    codes = dict(db.query(ResourcePerson.id, ResourcePerson.resource_code)
+                 .filter(ResourcePerson.id.in_(people)).all()) if people else {}
+    users = {row.owner_id for row in rows}
+    actions = defaultdict(list)
+    for action in db.query(Action).filter(Action.record_id.in_(ids)).order_by(Action.created_at, Action.id):
+        actions[action.record_id].append(action)
+        users.add(action.operator_id)
+    # 窗口只处理键，避免对所有历史跟进正文做排序或传输。
+    ranked = db.query(
+        FollowUp.id, func.count().over(partition_by=FollowUp.record_id).label('total'),
+        func.row_number().over(partition_by=FollowUp.record_id,
+                               order_by=(FollowUp.created_at.desc(), FollowUp.id.desc())).label('rn')
+    ).filter(FollowUp.record_id.in_(ids)).subquery()
+    latest = {}
+    for entry, total in db.query(FollowUp, ranked.c.total).join(ranked, ranked.c.id == FollowUp.id).filter(ranked.c.rn == 1):
+        latest[entry.record_id] = (entry, total)
+        users.add(entry.operator_id)
+    names = _page_names(db, users)
+    options = _page_options(db, rows)
+    items = []
+    for row in rows:
+        related = _RecordRelated(
+            contact=contacts.get(row.id), resume_path=resumes.get(row.id), fields=custom[row.id],
+            languages=langs[row.id], resource_code=codes.get(row.person_id), actions=actions[row.id],
+            follow_up=latest.get(row.id, (None, 0)),
+        )
+        items.append(serialize_record(db, user, row, delegate=delegate, admin=admin,
+                                      name_lookup=lambda uid: names.get(uid, "-"),
+                                      option_lookup=options, related=related))
+    return items
+
+
+def serialize_record(db, user, row, detail=False, *, delegate=None, admin=None, name_lookup=None, option_lookup=None, related=None):
     allowed = user.id == row.owner_id or (can_delegate(db, user) if delegate is None else delegate)
     name_lookup = name_lookup or (lambda user_id: user_name(db, user_id))
     option_lookup = option_lookup or (lambda option_id, kind: option(db, option_id, kind))
     result = snapshot(row)
-    result.update(contact_data(db, row.id, allowed))
-    from workflow_extension_models import ResumeProcessing
-    resume = db.query(ResumeProcessing).filter_by(source_kind='每日资源开拓', source_id=row.id).first() if allowed and development_extension_ready(db, ResumeProcessing) else None
-    result['resume_path'] = (resume.resume_path if resume and allowed else '')
-    result.update(serialize_custom_fields(db, row.id, allowed))
+    if detail or related is None:
+        result.update(contact_data(db, row.id, allowed))
+        from workflow_extension_models import ResumeProcessing
+        resume = db.query(ResumeProcessing).filter_by(source_kind='每日资源开拓', source_id=row.id).first() if allowed and development_extension_ready(db, ResumeProcessing) else None
+        result['resume_path'] = (resume.resume_path if resume and allowed else '')
+        result.update(serialize_custom_fields(db, row.id, allowed))
+        langs = db.query(InterpretationLanguage).join(Language, Language.language_id == InterpretationLanguage.id).filter(Language.record_id == row.id).all()
+        person = db.get(ResourcePerson, row.person_id) if row.person_id else None
+        result["resource_code"] = person.resource_code if person else None
+        actions = db.query(Action).filter_by(record_id=row.id).order_by(Action.created_at, Action.id).all()
+    else:
+        langs, actions = related.languages, related.actions
+        latest, count = related.follow_up
+        result.update(format_contact(related.contact, allowed))
+        result.update(format_custom_fields(related.fields, allowed))
+        result["resume_path"] = (related.resume_path or "") if allowed else ""
+        result["resource_code"] = related.resource_code
     for key in ["wechat_status", "enterprise_status"]:
         result[key] = progress_status(result[key], key.removesuffix("_status"))
         if not allowed and result[key] not in FRIEND_STATUSES:
@@ -488,12 +596,8 @@ def serialize_record(db, user, row, detail=False, *, delegate=None, admin=None, 
     result.update(can_edit=bool(user.is_active), can_delete=can_delete, contact_restricted=not allowed,
                   owner_name=name_lookup(row.owner_id), platform_name=option_lookup(row.platform_id, "platform").name,
                   account_name=option_lookup(row.account_id, "account").name if row.account_id else "")
-    langs = db.query(InterpretationLanguage).join(Language, Language.language_id == InterpretationLanguage.id).filter(Language.record_id == row.id).all()
     result["language_ids"] = [str(lang.id) for lang in langs]
     result["language_names"] = "、".join(lang.label for lang in langs)
-    person = db.get(ResourcePerson, row.person_id) if row.person_id else None
-    result["resource_code"] = person.resource_code if person else None
-    actions = db.query(Action).filter_by(record_id=row.id).order_by(Action.created_at, Action.id).all()
     # 历史导入会在此字段保留原表的自由文本标记（仅有 raw）；它们不是渠道进展。
     result["progress"] = {key: {"status": progress_status(value["status"], key) if allowed or value["status"] in STANDARD_PROGRESS_STATUSES else "自定义状态", "action_date": value.get("action_date"),
                                "operator_name": value.get("operator_name") or "原表未填写", "request_number": 0}
@@ -524,17 +628,23 @@ def serialize_record(db, user, row, detail=False, *, delegate=None, admin=None, 
     result['add_friend_follow_up'] = (f'{progress_status(friend_latest.status, friend_latest.channel)} · {friend_latest.action_date:%Y-%m-%d} · {name_lookup(friend_latest.operator_id)} · {labels[friend_latest.channel]}' if friend_latest else '')
     if friend_latest and not allowed and progress_status(friend_latest.status, friend_latest.channel) not in FRIEND_STATUSES:
         result['add_friend_follow_up'] = f'自定义状态 · {friend_latest.action_date:%Y-%m-%d} · {name_lookup(friend_latest.operator_id)} · {labels[friend_latest.channel]}'
-    follow_ups = db.query(FollowUp).filter_by(record_id=row.id).order_by(FollowUp.created_at.desc(), FollowUp.id.desc())
-    latest = follow_ups.first()
+    if detail or related is None:
+        follow_ups = db.query(FollowUp).filter_by(record_id=row.id).order_by(FollowUp.created_at.desc(), FollowUp.id.desc())
+        if detail:
+            entries = follow_ups.all()
+            latest, count = (entries[0] if entries else None), len(entries)
+        else:
+            latest, count = follow_ups.first(), follow_ups.order_by(None).count()
+
     def follow_up_result(entry):
         return {"id": str(entry.id), "content": entry.content if allowed else "受限内容",
                 "operator_name": name_lookup(entry.operator_id),
                 "created_at": entry.created_at.replace(tzinfo=timezone(timedelta(hours=8))).isoformat()}
     result["latest_follow_up"] = (latest.content if allowed else "受限内容") if latest else result["follow_up"]
     result["latest_follow_up_entry"] = follow_up_result(latest) if latest else None
-    result["follow_up_count"] = follow_ups.count()
+    result["follow_up_count"] = count
     if detail:
-        result["follow_ups"] = [follow_up_result(entry) for entry in follow_ups.all()]
+        result["follow_ups"] = [follow_up_result(entry) for entry in entries]
         result["actions"] = [{**snapshot(a), "status": progress_status(a.status, a.channel), "operator_name": name_lookup(a.operator_id),
                               "created_by_name": name_lookup(a.created_by), "updated_by_name": name_lookup(a.updated_by)}
                              for a in actions]
@@ -637,22 +747,49 @@ def filtered_records(db, user, start, end, keyword=None, owner_id=None, platform
     return q
 
 
+def work_page(db, user, counts, work_rows, *, delegate):
+    from workflow_extension_models import DevelopmentWorkProjects, DevelopmentWorkCompletion
+    names = _page_names(db, {owner for owners in counts.values() for owner in owners})
+    ids = [row.id for row in work_rows.values()]
+    projects, statuses = {}, {}
+    if ids and development_extension_ready(db, DevelopmentWorkProjects):
+        projects = {row.work_id: row.projects for row in db.query(DevelopmentWorkProjects)
+                    .filter(DevelopmentWorkProjects.work_id.in_(ids))}
+    if ids and development_extension_ready(db, DevelopmentWorkCompletion):
+        statuses = {row.work_id: row.status for row in db.query(DevelopmentWorkCompletion)
+                    .filter(DevelopmentWorkCompletion.work_id.in_(ids))}
+    screenshots = defaultdict(list)
+    allowed_ids = [row.id for row in work_rows.values() if delegate or row.owner_id == user.id]
+    if allowed_ids:
+        for shot in db.query(Screenshot.work_id, Screenshot.id, Screenshot.name).filter(Screenshot.work_id.in_(allowed_ids)):
+            screenshots[shot.work_id].append({"id": str(shot.id), "name": shot.name})
+    people = defaultdict(list)
+    for day, owners in counts.items():
+        for owner, count in owners.items():
+            row = work_rows.get((day, owner))
+            key = row.id if row else None
+            result = snapshot(row) if row else dict(work_date=day.isoformat(), owner_id=str(owner), periods=[], deduction=0,
+                                                   completed=None, explanation="", duration_minutes=0, revision=0)
+            restricted = user.id != owner and not delegate
+            default_status = 'unset' if not row or row.completed is None else 'complete' if row.completed else 'no'
+            result.update(projects=projects.get(key, []), completion_status=statuses.get(key, default_status),
+                          owner_name=names.get(owner, "-"), can_edit=bool(user.is_active), contact_restricted=restricted,
+                          screenshots=screenshots.get(key, []), count=count)
+            if restricted and result["explanation"]:
+                result["explanation"] = "受限内容"
+            people[day].append(result)
+    return people
+
+
 def work_result(db, user, work_date, owner_id, *, delegate=None, name_lookup=None):
     row = db.query(Work).filter_by(work_date=work_date, owner_id=owner_id).first()
-    allowed = user.id == owner_id or (can_delegate(db, user) if delegate is None else delegate)
-    result = snapshot(row) if row else dict(work_date=work_date.isoformat(), owner_id=str(owner_id), periods=[], deduction=0,
-                                           completed=None, explanation="", duration_minutes=0, revision=0)
-    from workflow_extension_models import DevelopmentWorkProjects
-    linked = db.get(DevelopmentWorkProjects,row.id) if row and development_extension_ready(db, DevelopmentWorkProjects) else None
-    result['projects'] = linked.projects if linked else []
-    from workflow_extension_models import DevelopmentWorkCompletion
-    completion = db.get(DevelopmentWorkCompletion, row.id) if row and development_extension_ready(db, DevelopmentWorkCompletion) else None
-    result['completion_status'] = completion.status if completion else ('unset' if not row or row.completed is None else 'complete' if row.completed else 'no')
-    result.update(owner_name=name_lookup(owner_id) if name_lookup else user_name(db, owner_id), can_edit=bool(user.is_active), contact_restricted=not allowed, screenshots=[])
-    if row and allowed:
-        result["screenshots"] = [{"id": str(s.id), "name": s.name} for s in db.query(Screenshot.id, Screenshot.name).filter_by(work_id=row.id)]
-    if not allowed:
-        result["explanation"] = "受限内容" if result["explanation"] else ""
+    rows = {(work_date, owner_id): row} if row else {}
+    if delegate is None:
+        delegate = user.id == owner_id or can_delegate(db, user)
+    result = work_page(db, user, {work_date: {owner_id: 0}}, rows, delegate=delegate)[work_date][0]
+    result.pop("count")
+    if name_lookup:
+        result["owner_name"] = name_lookup(owner_id)
     return result
 
 

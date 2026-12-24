@@ -13,7 +13,16 @@ def values_ready(db):
 def serialize_custom_fields(db, record_id, allowed):
     if not values_ready(db):
         return {'custom_fields': {}, 'custom_field_items': []}
-    rows = db.query(Value, Option.name).join(Option, Option.id == Value.field_id).filter(Value.record_id == record_id, Option.kind == 'custom_field').order_by(Option.name, Option.id).all()
+    return format_custom_fields(custom_rows(db, [record_id]), allowed)
+
+
+def custom_rows(db, record_ids):
+    return (db.query(Value, Option.name).join(Option, Option.id == Value.field_id)
+            .filter(Value.record_id.in_(record_ids), Option.kind == 'custom_field')
+            .order_by(Option.name, Option.id))
+
+
+def format_custom_fields(rows, allowed):
     items = [{'id': str(row.field_id), 'name': name, 'value': row.value if allowed or not row.value else '受限内容'} for row, name in rows]
     return {'custom_fields': {item['id']: item['value'] for item in items}, 'custom_field_items': items}
 

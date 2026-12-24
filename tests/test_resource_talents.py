@@ -391,8 +391,8 @@ def test_contact_identifiers_are_normalized_for_duplicate_detection():
 
 def test_recruitment_candidate_can_reuse_one_person_in_multiple_projects():
     person_id = uuid4()
-    first = RecruitmentCandidateCreate(person_id=person_id, candidate_name="候选人")
-    second = RecruitmentCandidateCreate(person_id=person_id, candidate_name="候选人")
+    first = RecruitmentCandidateCreate(person_id=person_id, candidate_name="候选人", contact_info="测试", resume_path="test.pdf")
+    second = RecruitmentCandidateCreate(person_id=person_id, candidate_name="候选人", contact_info="测试", resume_path="test.pdf")
 
     assert first.person_id == second.person_id == person_id
 

@@ -2828,7 +2828,12 @@ def create_translation_project(
     operation_source: str = "project_form",
     folder_root: bool = False,
 ) -> TranslationProject:
-    from translation_project_submission import validate_initial_details
+    from translation_project_submission import creation_fingerprint, validate_initial_details
+    snapshot_extra = {}
+    if operation_source == 'project_form':
+        snapshot_extra['work_report_required'] = True
+        if idempotency_key:
+            snapshot_extra['creation_fingerprint'] = creation_fingerprint(project)
     initial_details = validate_initial_details(project.initial_sub_order_details)
     order_no = order_no or generate_order_no(db)
     role_assignments = project.role_assignments
@@ -2987,7 +2992,7 @@ def create_translation_project(
         project=db_project,
         actor_user_id=project.created_by,
         operation_source=operation_source,
-        snapshot_extra={'work_report_required': True} if operation_source == 'project_form' else None,
+        snapshot_extra=snapshot_extra,
     )
     if commit:
         db.commit()

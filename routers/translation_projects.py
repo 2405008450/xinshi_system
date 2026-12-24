@@ -246,12 +246,22 @@ def get_language_variants():
     return get_searchable_language_variants()
 
 
-def _creation_result(db, user_id, key):
+def _creation_result(db, user_id, key, project=None):
     existing = db.query(TranslationProject).filter_by(idempotency_key=key).first()
     if not existing:
         return None
     if existing.created_by != user_id:
         raise HTTPException(409, '该创建请求不属于当前账号')
+    if project is not None:
+        from project_audit_models import ProjectOperationAudit
+        from translation_project_submission import creation_fingerprint
+        audit = db.query(ProjectOperationAudit).filter_by(
+            project_type='translation', project_id=existing.id,
+            operation_type='create', operation_source='project_form',
+        ).first()
+        original = (audit.project_snapshot or {}).get('creation_fingerprint') if audit else None
+        if not original or original != creation_fingerprint(project):
+            raise HTTPException(409, f'创建标识已用于订单 {existing.order_no}，无法确认提交内容一致。请保留草稿并核对原订单。')
     return get_translation_project(db, existing.id)
 
 
@@ -262,6 +272,17 @@ def creation_result(
     current_user: AppUser = Depends(get_current_user),
 ):
     return _creation_result(db, current_user.id, idempotency_key)
+
+
+@router.post('/creation-result', response_model=Optional[TranslationProjectResponse])
+def verify_creation_result(
+    project: TranslationProjectCreate,
+    idempotency_key: str = Header(..., alias='X-Idempotency-Key', min_length=8, max_length=128),
+    db: Session = Depends(get_db),
+    current_user: AppUser = Depends(get_current_user),
+):
+    """仅核对超时的请求，禁止在此重发创建或写入项目。"""
+    return _creation_result(db, current_user.id, idempotency_key, project)
 
 
 @router.post("/", response_model=TranslationProjectResponse, status_code=status.HTTP_201_CREATED)
@@ -281,7 +302,7 @@ def create_project_endpoint(
                                      {'key': 'translation-create:' + idempotency_key})
                 if not acquired:
                     raise HTTPException(409, '同一次项目创建仍在处理中，请保留草稿稍后核对')
-            existing = _creation_result(db, current_user.id, idempotency_key)
+            existing = _creation_result(db, current_user.id, idempotency_key, project)
             if existing:
                 return existing
         project_to_create = project.model_copy(update={"created_by": current_user.id})
@@ -294,7 +315,7 @@ def create_project_endpoint(
     except IntegrityError as e:
         db.rollback()
         if idempotency_key:
-            existing = _creation_result(db, current_user.id, idempotency_key)
+            existing = _creation_result(db, current_user.id, idempotency_key, project)
             if existing:
                 return existing
         logger.exception("创建笔译项目时触发数据库约束")
