@@ -759,3 +759,51 @@ def test_quoted_reply_clears_single_mention_red_dot_in_discussion_and_project_ch
     dm_stats = summaries(db, ChatProjectMessage.direct_conversation_id, [pair.id], {pair.id: 0}, receiver.id)[pair.id]
     assert dm_stats['mention_unread'] == 0 and dm_stats['unread'] == 0
     assert db.query(AppNotification).filter_by(recipient_user_id=receiver.id, related_entity_id=pair.id, is_read=False).count() == 0
+
+
+@pytest.mark.parametrize('username', ['williamzhao', 'LuLu'])
+def test_read_all_only_own_conversations_and_notifications(chat_env, username, monkeypatch):
+    db, (sender, receiver, other) = chat_env
+    from routers import chat_sessions
+    from routers.discussion_chat import MessageCreate
+    from discussion_chat_models import DiscussionMember
+    import discussion_chat_service as discussion
+    import annotation_chat_service as annotation
+    import direct_chat_service as direct
+    import project_chat_crud
+    from annotation_models import AnnotationProject
+    from models import (AnnotationChatMember, AppNotification, ChatDirectConversation, ChatDirectMember,
+                        ChatProjectMemberPref, TranslationProject, ChatProjectEnabled)
+    from schemas import AnnotationProjectChatMessageCreate
+    receiver.username = username
+    other.full_name = '赵震锋'
+    monkeypatch.setattr(chat_sessions, 'broadcast_to_users', lambda *_: None)
+    room = setup_discussion(db, [sender, receiver])
+    discussion.send(db, sender, room, MessageCreate(content='请查看', mentioned_user_ids=[receiver.id], client_message_id=uuid4()))
+    group = AnnotationProject(id=uuid4(), order_no='AP-TEST.001', project_name='子订单')
+    project = TranslationProject(id=uuid4(), order_no='TP-TEST', project_name='笔译')
+    pair = ChatDirectConversation(id=uuid4(), user_low_id=min(sender.id, receiver.id), user_high_id=max(sender.id, receiver.id))
+    db.add_all([group, project, pair, ChatProjectEnabled(id=uuid4(), project_id=project.id, enabled=True)])
+    for person in (sender, receiver, other):
+        db.add(AnnotationChatMember(project_id=group.id, user_id=person.id, following=True, last_read_sequence=0))
+        db.add(ChatProjectMemberPref(project_id=project.id, user_id=person.id, last_read_sequence=0))
+    for person in (sender, receiver):
+        db.add(ChatDirectMember(conversation_id=pair.id, user_id=person.id, last_read_sequence=0))
+    db.commit()
+    def payload():
+        return AnnotationProjectChatMessageCreate(content='请查收', mentioned_user_ids=[receiver.id], client_message_id=uuid4())
+    direct.send_message(db, pair.id, sender, payload())
+    annotation.send_message(db, group.id, sender, payload())
+    project_chat_crud.create_project_chat_message(db, project.id, sender, '笔译', mentioned_user_ids=[receiver.id], client_message_id=uuid4())
+    with pytest.raises(HTTPException) as denied:
+        chat_sessions.read_all_sessions(db, other)
+    assert denied.value.status_code == 403
+    assert chat_sessions.read_all_sessions(db, receiver)['updated'] == 4
+    assert db.get(DiscussionMember, (room, receiver.id)).last_read_id > 0
+    for model, cid in [(AnnotationChatMember, group.id), (ChatProjectMemberPref, project.id), (ChatDirectMember, pair.id)]:
+        assert db.get(model, (cid, receiver.id)).last_read_sequence > 0
+    assert db.get(AnnotationChatMember, (group.id, other.id)).last_read_sequence == 0
+    assert db.query(AppNotification).filter_by(recipient_user_id=receiver.id, is_read=False).count() == 0
+    assert chat_sessions.read_all_sessions(db, receiver)['updated'] == 0
+    later = annotation.send_message(db, group.id, sender, payload())
+    assert db.get(AnnotationChatMember, (group.id, receiver.id)).last_read_sequence < later.sequence_no

@@ -100,6 +100,71 @@ def masked_clients(db, row, cache):
     return masked_name_clients(db,wallet_mask(row),cache)
 
 
+def manual_payer(row):
+    # 临时查询副本。不能把 OCR 暂存文字写回正式户名、指纹或绑定。
+    if row.get('payer') or not row.get('ocr_payer_text') or row['account'] in (ACCOUNT, SHOP):
+        return row
+    return dict(row, payer=row['ocr_payer_text'])
+
+
+def masked_aliases(directory, mask, cache):
+    from incoming_payments import client_full_name
+    from receipt_payer import client_key
+    mask = client_key(mask)
+    if '*' not in mask or not any(c.isalnum() for c in mask):
+        return {}
+    if 'short_by_length' not in cache:
+        index = {}
+        for key, clients in getattr(directory, 'short_names', {}).items():
+            if '*' not in key:
+                index.setdefault(len(key), []).append((key, clients))
+        cache['short_by_length'] = index
+    return {str(uid):client_full_name(directory,uid,alias)
+            for key,clients in cache['short_by_length'].get(len(mask), ())
+            if all(a=='*' or a==b for a,b in zip(mask,key))
+            for uid,alias in clients.items()}
+
+
+def contact_clients(db, row, cache):
+    # 联系人只作人工线索。按档案 ID 去重，绝不把姓名写入全称索引或返回联系方式。
+    from incoming_payments import client_directory
+    from receipt_payer import client_key
+    key = client_key(row.get('payer'))
+    if (row.get('account') not in PERSONAL or row['account'] in (ACCOUNT, SHOP)
+            or not key or not any(c.isalnum() for c in key)):
+        return {}
+    if 'clients' not in cache:
+        cache['clients'] = client_directory(db)
+    directory = cache['clients']
+    if 'contact_index' not in cache:
+        from client_contact_people import ClientContactPerson as Person, ready
+        index = {}
+        if db is not None and ready(db):
+            for root, child, name in db.query(Person.client_id, Person.sub_client_id, Person.contact_name).filter(
+                    Person.is_active.is_(True)):
+                uid = str(child or root)
+                label = getattr(directory,'full_names',{}).get(uid)
+                name = client_key(name)
+                if label and name and '*' not in name:
+                    index.setdefault(len(name),{}).setdefault(name,{})[uid] = label
+        cache['contact_index'] = index
+    group = cache['contact_index'].get(len(key),{})
+    if '*' not in key:
+        return group.get(key,{})
+    if not wallet_mask(row):
+        return {}
+    return {uid:label for name,owners in group.items()
+            if all(a=='*' or a==b for a,b in zip(key,name)) for uid,label in owners.items()}
+
+
+def manual_masked_clients(db, row, cache):
+    mask = wallet_mask(row)
+    full = masked_clients(db,row,cache)
+    if not mask:
+        return full
+    return {**contact_clients(db,row,cache), **masked_aliases(cache.get('clients',{}),mask,cache), **full}
+
+
 def masked_name_clients(db, mask, cache):
     """每颗星只代替一个字符。不能靠总长度推断全星号户名，也不做子串匹配。"""
     from incoming_payments import clean, client_directory, client_full_name
@@ -186,20 +251,31 @@ def _direct_steps(row, options, settled, outstanding, matches, possible):
         yield '付款计划：' + ('、'.join(warnings) or '未按计划期次自动入账')
 
 
+def registration_signature(row, unit, fields):
+    """核对付款登记与进账的关联，fields 仅含登记字段，不含旧签名。"""
+    identity = (row['fingerprint'], unit['key'], unit['client'], sorted(unit['roots']),
+                unit['period'], sorted(fields.items()))
+    return sha256(str(identity).encode()).hexdigest()
+
+
 def _direct(db, user, row, previous, cache, *, manual=False, details=None):
     """核对原币应收，允许实际定金后收到全额，进度款须人工核实。"""
     from incoming_payments import family_payer
+    if manual:
+        row = manual_payer(row)
     if row['account'] in (ACCOUNT, SHOP) or not row.get('payer'):
         return [], False
     mask = wallet_mask(row)
     if mask:
-        owners = masked_clients(db, row, cache) if manual else {}
+        owners = manual_masked_clients(db, row, cache) if manual else {}
     elif row['account']==WECHAT and any(mark in row['payer'] for mark in ('•','…','●')) and not payer_prefix(row['payer']):
         if details is not None:
             details.append('微信户名不完整，未按客户核对应收')
         return [], False
     else:
         owners = _owners(db, row, cache)
+        if manual:
+            owners = {**contact_clients(db,row,cache), **owners}
     if not owners:
         if details is not None:
             details.append('户名未能确定客户，未核对应收金额')
@@ -262,14 +338,18 @@ def _date_issue(days, plan):
 def _plans(db, user, row, previous, cache, *, manual=False, other_currencies=None, client=None):
     from incoming_payments import client_level, family_payer
     # 自动关联及其快速确认都须核实子客户。人工选单保留其他候选，供核实代付。
+    if manual:
+        row = manual_payer(row)
     owners = _owners(db, row, cache)
-    masked = masked_clients(db, row, cache)
+    masked = manual_masked_clients(db,row,cache) if manual else masked_clients(db,row,cache)
     if not manual and (masked or len(owners)>1 or any(client_level(cache['clients'],uid)==2 for uid in owners)):
         return
     preferred = masked or {uid:name for uid,name in owners.items() if client_level(cache['clients'],uid)}
     if not masked and (row.get('_bound_client') or row['account'] in COMPANY or family_payer(cache.get('clients'), row.get('payer'))):
         # 付款登记回退也只能自动关联该母客户，不能因合并同名项扩大到其他客户。
         preferred = owners
+    if manual and not client:
+        preferred = {**contact_clients(db,row,cache), **preferred}
     if 'plans' not in cache:
         cache['plans'] = payment_plans(db, _units(db,user,cache))
     used = {p['registered_link']['payment_id'] for p in previous if p.get('target') and p.get('registered_link')}
@@ -333,12 +413,10 @@ def _plans(db, user, row, previous, cache, *, manual=False, other_currencies=Non
             issues.append(ROUND_REVIEW)
         if row.get('manual_input') or row.get('recheck_conflict'):
             issues.append('请人工核实原图')
-        identity = (row['fingerprint'], unit['key'], unit['client'], sorted(unit['roots']),
-                    unit['period'], sorted(fields.items()))
         yield dict(unit=currency_unit(unit,plan['currency']) or unit, owner=owner,
                    payment=fields, gap=format(gap,'.2f'), days=days,
                    occupied=plan['payment_id'] in used, issues=issues,
-                   signature=sha256(str(identity).encode()).hexdigest())
+                   signature=registration_signature(row, unit, fields))
 
 
 def round_registration_clients(db, user, row, previous, cache):
@@ -670,9 +748,13 @@ def registration_options(db, user, row, previous, *, client=None, registration_o
     if client:
         from incoming_payments import client_directory
         cache['clients'] = client_directory(db)
-    masked = {} if client else masked_clients(db, row, cache)
+    if not client:
+        row = manual_payer(row)
+    masked = {} if client else manual_masked_clients(db, row, cache)
     owners = masked or {uid:name for uid,name in _owners(db,row,cache).items()
                         if client_level(cache['clients'],uid)}
+    contacts = {} if client else contact_clients(db,row,cache)
+    owners = {**contacts, **owners}
     items = _plans(db, user, row, previous, cache, manual=True, client=client)
     options = []
     foreign = []
@@ -680,6 +762,8 @@ def registration_options(db, user, row, previous, *, client=None, registration_o
         unit = {k:v for k,v in item['unit'].items() if k not in ('balances','_pricing')}
         if item['owner'] is not None:
             unit['mask_priority' if masked else 'sub_client_priority'] = True
+        if item['owner'] in contacts:
+            unit['contact_match'] = True
         payment = item['payment']
         balance = next((b for b in item['unit'].get('balances',[])
                         if b['currency']==payment.get('currency') and b.get('amount') is not None),None)
@@ -708,6 +792,7 @@ def registration_options(db, user, row, previous, *, client=None, registration_o
     priority_names = [o['clientName'] for o in direct + options + unpaid if o.get('clientName') in masked.values()]
     return dict(registration_mode=True, options=options, paid=[], unpaid=unpaid, direct=direct,receivable_hints=hints,
                 masked_names=list(dict.fromkeys([*priority_names, *sorted(set(masked.values()))])),
+                contact_names=sorted(set(contacts.values())),
                 foreign=foreign, missing_rates=sorted(cache.get('missing_rates',[])))
 
 

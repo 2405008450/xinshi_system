@@ -181,7 +181,7 @@ test('消息数字入口跳到全局 @我，清除旧分组和搜索并展开窄
 
 
 test('消息导航数字只统计未读提及，普通未读不会冒充 @我，读完提及后数字归零', () => {
-  const expression=source.slice(source.indexOf('const mentionTotal = computed'),source.indexOf('function showMentionInbox'))
+  const expression=source.slice(source.indexOf('const mentionTotal = computed'),source.indexOf('const directUnreadTotal='))
   const total=sessions=>runInNewContext(expression+';messageBadgeTotal.value',{props:{sessions},allMentionSessions:{value:sessions},mentionUnreadCount,computed:fn=>({get value(){return fn()}})})
   assert.equal(total([{unread:1,mentionUnread:0}]),0)
   assert.equal(total([{unread:5,mentionUnread:2},{unread:3,mentionUnread:1}]),3)

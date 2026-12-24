@@ -24,7 +24,7 @@
       @close="popoverRef?.close({ preserveDraft: true })"
       @cancel="popoverRef?.close()"
     />
-    <div v-else-if="usesConfirmedSelection" class="confirmed-header-filter">
+    <div v-else-if="usesConfirmedSelection" class="confirmed-header-filter" @keydown="confirmOnEnter">
       <div class="confirmed-header-filter__body">
         <div class="confirmed-header-filter__toolbar">
           <span class="confirmed-header-filter__meta">
@@ -111,6 +111,13 @@
 </template>
 
 <script setup>
+function confirmOnEnter(event) {
+  if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229) return
+  if (event.target.closest('button')) return
+  event.preventDefault()
+  event.stopPropagation()
+  confirm()
+}
 import { Search } from '@element-plus/icons-vue'
 import { matchesSearch } from '@/utils/searchMatching'
 

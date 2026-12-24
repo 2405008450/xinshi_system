@@ -1,5 +1,6 @@
 import { businessDateTimeInputValue } from './dateTime.js'
 import { sourceAmount } from './incomingHistory.js'
+import { displayRow } from './incomingOcr.js'
 
 const collator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' })
 
@@ -28,8 +29,8 @@ function extractionTime(row) {
 export function sortIncomingEntries(rows, sort, category, states) {
   if (!sort) return rows
   const key = {
-    payer: row => row.payer?.trim() || null,
-    amount: entryAmount,
+    payer: row => displayRow(row).payer?.trim() || null,
+    amount: row => entryAmount(displayRow(row)),
     unit: row => (row.target || row.removed_target || row.duplicate_payment)?.label?.trim() || null,
     result: row => {
       const index = states.indexOf(category(row))

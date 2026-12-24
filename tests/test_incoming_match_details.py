@@ -277,6 +277,105 @@ def test_old_bank_warning_uses_raw_payer_and_current_directory_once(monkeypatch)
         assert '金额未匹配' in row['match_details'][-1] and 'target' not in row
 
 
+@pytest.mark.parametrize('account', sorted({*incoming.COMPANY, *incoming.PERSONAL}))
+def test_retry_recovers_from_each_account_saved_table(account):
+    from types import SimpleNamespace
+    from tests.test_mobile_receipt_matching import source, table
+    from tests.test_abc_receipt import receipt as abc
+    from tests.test_icbc_receipt import receipt as icbc
+    from tests.test_shop_receipt import receipt as shop
+    if account == 'sz_pa_web':
+        data = table(['交易时间','对方账号/户名','收入'],['2026-11-27 15:33:00','模拟客户','230.00'])
+        data['layout'] = 'pingan_web'
+    elif account in incoming.COMPANY:
+        data = web('模拟客户')
+        if account == 'sz_pa_mobile':
+            data['layout'] = 'pingan_mobile'
+    else:
+        data = {'zzf_abc':abc, 'zzf_icbc':icbc, 'shop':shop}.get(account,lambda:source(account))()
+    data['read_at']='2026-12-18T10:00:00+08:00'
+    owner = SimpleNamespace(account=account,results={'img':data})
+    expected, = incoming.parse_saved_table(account,data)
+    old = dict(image='img', line=expected['line'], payer='', recognition_issue='旧识别结果')
+    result = incoming.recover_retry_row(owner,old)
+    assert result['fingerprint'] == expected['fingerprint']
+    assert result['payer'] == expected['payer'] and 'recognition_issue' not in result
+    for changes in (dict(amount='999999.00'), dict(manual_edit=True), dict(source_event=0), dict(payer_review=True)):
+        protected = {**old, **changes}
+        assert incoming.recover_retry_row(owner,protected) is protected
+
+
+def test_retry_alipay_missing_marker_uses_original_line_only(ledger,monkeypatch):
+    from uuid import uuid4
+    import incoming_assignments as assignments
+    from tests.test_mobile_receipt_matching import table
+    db, actor, *_ = ledger
+    image = uuid4()
+    data = table(['收钱码收款-来自其他客户','+240.00'],['2026-12-09 12:00:00'],
+                 ['收钱码收款-来B.STANISLAV','+240.00'],['2026-12-0914:23:16','余额240.00元'])
+    old = dict(image=str(image),line=3,payer='',amount='240.00',currency='CNY',
+               at='2026-12-09T14:23:16+08:00',alipay_evidence=True,reason='户名未识别',ocr_payer_text='B.STANISLAV')
+    other = dict(image=str(image),line=1,payer='',reason='户名未识别')
+    owner = screens.Receipt(account='alipay',created_by=actor.id,content='test',
+                            results={str(image):data,incoming.KEY:[other,old]})
+    db.add(owner)
+    db.commit()
+    calls = []
+    monkeypatch.setattr(screens,'can_manage_hr',lambda *_:True)
+    monkeypatch.setattr(assignments,'commit_image',lambda *a,**kw:(calls.append(kw['only_line']),db.commit()))
+    result = screens.review_payment(owner.id,image,3,screens.Review(action='retry',retry_fingerprint=''),db,actor,'alipay')
+    assert result['payer']=='B.STANISLAV' and result['fingerprint'] and result['comparison_ref']
+    assert 'alipay_evidence' not in result and 'ocr_payer_text' not in result
+    assert result['history'][-1]==old and calls==[3]
+    db.expire_all()
+    assert owner.results[incoming.KEY]==[other,result] and owner.results[str(image)]==data
+
+
+def test_retry_shop_partial_only_refreshes_evidence_and_comparison(ledger):
+    from uuid import uuid4
+    from tests.test_shop_receipt import receipt
+    db,actor,*_ = ledger
+    image = uuid4()
+    source = receipt(payment='16.24', actual='16.24', stamp='2026-12-15 13:12:O8')
+    old = dict(image=str(image),line=3,reason='交易时间待核实',currency='CNY',shop_payment_amount='16.24')
+    owner = screens.Receipt(account='shop',created_by=actor.id,content='test',
+                            results={str(image):source,incoming.KEY:[old]})
+    db.add(owner)
+    db.commit()
+    result=incoming.review(db,actor,owner,image,3,None,'',action='retry')
+    saved,=owner.results[incoming.KEY]
+    assert result['retry_only'] and saved['ocr_income']==saved['amount_comparison']['amount']=='16.24'
+    assert saved['reason']==old['reason'] and not any(saved.get(k) for k in ('amount','at','target','fingerprint'))
+
+
+def test_display_snapshot_is_separate_and_expires_after_retry(ledger,monkeypatch):
+    from uuid import UUID
+    import incoming_assignments as assignments
+    from incoming_comparisons import display_update
+    from tests.test_mobile_receipt_matching import upload,source
+    db,actor,*_ = ledger
+    _, (original,) = upload(db,actor,'alipay',source('alipay'))
+    owner = db.query(screens.Receipt).filter_by(account='alipay').one()
+    key = f"{original['image']}:{original['line']}"
+    snapshots = deepcopy(owner.results['_comparison_details'])
+    fields = dict(comparison_ref='preview',payer='新识别户名',amount_comparison=original['amount_comparison'])
+    index = {key:dict(base=dict(comparison_ref=original['comparison_ref']),fields=fields)}
+    snapshots['_display'] = index
+    snapshots['display:'+key] = dict(ref='preview',details=snapshots[key]['details'])
+    owner.results = {**owner.results,'_comparison_details':snapshots}
+    db.commit()
+    monkeypatch.setattr(assignments,'can_manage_hr',lambda *_:True)
+    shown, = screens.incoming(db,actor,saved_only=True)
+    assert shown['display_update']==fields and shown['payer']==original['payer']
+    assert owner.results[incoming.KEY]==[original]
+    assert not display_update(dict(shown,archived_override=True),index)
+    assert not display_update(dict(shown,comparison_ref='new'),index)
+    monkeypatch.setattr(incoming,'candidates',lambda *a,**kw:pytest.fail('打开明细不能重新查询'))
+    for ref in ('preview',original['comparison_ref']):
+        result = assignments.comparison(owner.id,UUID(original['image']),original['line'],ref,db=db,user=actor)
+        assert result['saved'] and result['report']==original['amount_comparison']
+
+
 def test_retry_incomplete_wallet_and_protected_rows(ledger):
     db,actor,roots,order=ledger
     row=dict(next(incoming.parse(web(roots[0].client_name))),account='alipay',
@@ -304,7 +403,8 @@ def test_incomplete_wallet_retry_saves_candidates_without_booking(ledger,monkeyp
     db.expire_all()
     saved=receipt.results[incoming.KEY][0]
     assert result['retry_only'] and saved['comparison_ref']==result['comparison_ref']
-    assert {k:v for k,v in saved.items() if k not in ('comparison_ref','amount_comparison')}==row
+    assert saved['customer_hint']==dict(kind='masked',count=1)
+    assert {k:v for k,v in saved.items() if k not in ('comparison_ref','amount_comparison','customer_hint')}==row
     assert not saved['amount_comparison']['combined']
     data=assignments.comparison(receipt.id,image,8,result['comparison_ref'],db=db,user=actor)
     assert data['saved'] and data['projects'][0]['name_manual_only']

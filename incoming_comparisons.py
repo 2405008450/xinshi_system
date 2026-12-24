@@ -10,24 +10,46 @@ from incoming_comparison_dates import ranked_details, uses_ranked_dates, lacks_p
 
 
 def collect(db, row, cache, report, details, exact, nearest, payments):
-    from icbc_matching import _owners, masked_clients
-    from incoming_payments import unit_matches_client
-    from incoming_project_names import project_names
+    from icbc_matching import _owners, masked_clients, manual_payer, masked_aliases, wallet_mask
+    from incoming_payments import unit_matches_client, short_name_ids, client_full_name
+    from incoming_project_names import project_names, display_hits
+    from receipt_payer import client_key
 
     if 'clients' not in cache and None in cache:
         cache['clients'] = cache[None]
+    query = row if row.get('bound_client') else manual_payer(row)
+    evidence = query is not row
+    source = query.get('payer') or ''
+    alias_ids = set()
     if bound := row.get('bound_client'):
         from incoming_payments import client_directory
         if 'clients' not in cache:
             cache['clients'] = client_directory(db)
         owners = {bound:cache['clients'].full_names[bound]} if bound in cache['clients'].full_names else {}
+    elif lacks_payer_name(row):
+        owners = {}
+    elif mask := wallet_mask(query):
+        owners = masked_clients(db,query,cache)
+        aliases = masked_aliases(cache.get('clients',{}),mask,cache)
+        alias_ids = aliases.keys() - owners.keys()
+        owners = {**aliases, **owners}
     else:
-        owners = {} if lacks_payer_name(row) else masked_clients(db,row,cache) or _owners(db,row,cache)
-    # OCR 暂存的星号户名只加入人工候选，不能改变客户归属或交叉命中统计。
-    evidence = None
-    if not row.get('payer') and not owners and '*' in (row.get('ocr_payer_text') or ''):
-        evidence = dict(row,payer=row['ocr_payer_text'])
-        evidence_names = masked_clients(db,evidence,cache)
+        owners = _owners(db,query,cache)
+        directory = cache.get('clients',{})
+        if aliases := short_name_ids(directory,source):
+            owners = {str(uid):client_full_name(directory,uid,source) for uid in aliases}
+            alias_ids = set(owners)
+    from icbc_matching import contact_clients
+    contacts = contact_clients(db,query,cache)
+    name_ids = set(owners)
+    primary = getattr(cache.get('clients'),'primary_names',{})
+    primary_ids = {uid for uid in name_ids if client_key(primary.get(uid))==client_key(source)}
+    manual_basis = ''
+    if row.get('bound_client'):
+        manual_basis = '已绑定支付户名'
+    elif name_ids and not primary_ids and not wallet_mask(query) and not alias_ids:
+        manual_basis = '英文全称匹配' if client_key(source) in cache.get('clients',{}) else '前缀匹配'
+    owners = {**owners, **contacts}
     directory = cache.get('clients', {})
     value = Decimal(report['amount'])
     code = report['currency']
@@ -38,6 +60,17 @@ def collect(db, row, cache, report, details, exact, nearest, payments):
         item = {k:unit[k] for k in ('client','subClientId','subClientIds','clientName','module',
                 'key','label','period','date','created','projectName','orderNo','full') if k in unit}
         item['names'] = names
+        if names and any(unit_matches_client(directory,uid,unit) for uid in contacts):
+            item['contact_match'] = True
+            item['contact_only'] = not any(unit_matches_client(directory,uid,unit) for uid in name_ids)
+        if names and manual_basis and not item.get('contact_only'):
+            item['manual_basis'] = manual_basis
+        if names and evidence:
+            item['payer_unverified'] = True
+        if names and wallet_mask(query) and not row.get('bound_client'):
+            item['masked_match'] = True
+        if names and any(unit_matches_client(directory,uid,unit) for uid in alias_ids):
+            item['short_name_match'] = True
         pricing = unit.get('_pricing') or {}
         if ranked_dates:
             item['schedule_dates'] = [dict(plan['timing'], label=plan['label'])
@@ -74,8 +107,25 @@ def collect(db, row, cache, report, details, exact, nearest, payments):
             index[str(unit.get('client'))].append(unit)
         cache[('comparison_clients',)] = index
     projects = []
-    candidates = (project_names(evidence,directory,evidence_names,cache) if evidence
-                  else project_names(row,directory,owners,cache))
+    candidates = project_names(query,directory,{uid:owners[uid] for uid in name_ids},cache)
+    from incoming_payments import client_root
+    for uid in contacts.keys()-name_ids:
+        root = str(client_root(directory,uid))
+        candidates.setdefault(root,{})[uid]=(1,contacts[uid],'联系人星号位置匹配' if wallet_mask(query) else '联系人姓名一致')
+    if row.get('bound_client') and owners:
+        hint = dict(kind='bound', name=next(iter(owners.values())))
+    elif '*' in source or '＊' in source:
+        hint = dict(kind='masked', count=sum(map(len,candidates.values())))
+    elif contacts and (not name_ids or len(owners)>1):
+        hint = dict(kind='contact',count=len(owners))
+    elif evidence and owners:
+        hint = dict(kind='unverified', count=len(owners))
+    elif owners:
+        hint = dict(kind='matched', count=len(owners), name=next(iter(owners.values())))
+    else:
+        hits = display_hits(source,candidates)
+        hint = dict(kind='similar', count=len(hits), best=hits[0]) if hits else dict(kind='none')
+    report['customer_hint'] = hint
     for root, names in candidates.items():
         for unit in cache[('comparison_clients',)].get(root,()):
             best = max((hit for uid,hit in names.items() if unit_matches_client(directory,uid,unit)),
@@ -83,9 +133,16 @@ def collect(db, row, cache, report, details, exact, nearest, payments):
             if best:
                 item = describe(unit)
                 item.update(name_score=best[0], candidate_name=best[1], name_basis=best[2],
-                            name_manual_only=not item['names'])
+                            name_manual_only=not item['names'] or best[2]!='全称一致')
+                if item.get('short_name_match') and item.get('masked_match'):
+                    item['name_basis'] = '星号位置匹配（客户简称）'
+                if item.get('contact_match'):
+                    item['name_manual_only'] = item['name_manual_only'] or item['contact_only']
+                    if not item['contact_only']:
+                        item['name_basis'] += '、联系人匹配'
                 if evidence:
-                    item['name_basis'] = '户名待核实，星号位置匹配'
+                    item['name_manual_only'] = True
+                    item['name_basis'] = '户名待核实，'+item['name_basis']
                 item['balances'] = unit.get('balances') or [dict(currency=unit.get('currency',code),
                     amount=unit.get('amount'),remaining=unit.get('remaining'),received=unit.get('received'))]
                 projects.append(item)
@@ -146,9 +203,32 @@ def payment_review_states(db, details):
             item['review_status'] = '已人工登记付款（待流水进账核对）'
 
 
-def read_details(db,user,receipt,row,*,assigned=False,mode='saved'):
+def display_update(row, index):
+    """展示快照只适用于当时的有效行，后续编辑、核对、重提自动失效。"""
+    if any(row.get(k) for k in ('archived_override','excluded','duplicate_payment','duplicate_of','source_line')):
+        return None
+    patch = (index or {}).get(f"{row['image']}:{row['line']}")
+    if patch and all(row.get(k) == v for k,v in patch['base'].items()):
+        return patch['fields']
+
+
+def attach_display_updates(db, rows):
+    from finance_payment_screenshots import Receipt
+    from uuid import UUID
+    ids = {UUID(row['receipt']) for row in rows if row.get('receipt') and not row.get('archived_override')}
+    if not ids:
+        return
+    updates = {str(uid):index for uid,index in db.query(
+        Receipt.id,Receipt.results['_comparison_details']['_display']).filter(Receipt.id.in_(ids))}
+    for row in rows:
+        if fields := display_update(row, updates.get(row.get('receipt'))):
+            row['display_update'] = fields
+
+
+def read_details(db,user,receipt,row,*,assigned=False,mode='saved',display=False):
     from incoming_payments import client_directory, unit_matches_client
-    snapshot = receipt.results.get('_comparison_details',{}).get(f"{row['image']}:{row['line']}")
+    prefix = 'display:' if display else ''
+    snapshot = receipt.results.get('_comparison_details',{}).get(f"{prefix}{row['image']}:{row['line']}")
     saved = bool(snapshot and snapshot.get('ref') and snapshot['ref']==row.get('comparison_ref')
                  and snapshot.get('details') and row.get('amount_comparison'))
     if mode=='current':
@@ -164,6 +244,7 @@ def read_details(db,user,receipt,row,*,assigned=False,mode='saved'):
         if not report:
             raise HTTPException(422,'该流水缺少可比对的金额或币种')
     if assigned:
+        report = {k:v for k,v in report.items() if k!='customer_hint'}
         client = (row.get('delivery') or {}).get('client')
         directory = client_directory(db)
         # 未指定客户的多人通知也允许查看自己负责的候选。

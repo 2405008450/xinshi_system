@@ -37,14 +37,10 @@ def test_english_payer_keeps_ledger_name_and_ocr_text(ledger, account):
     payer = 'aＣME GLoBaL LTd'
     source = receipt(amount='500.00', payer=payer) if account == 'zzf_boc' else web(payer)
     counts, (row,) = upload(db, actor, account, source)
-    assert counts['booked'] == 1
-    assert row['target']['roots'] == [str(order.id)]
-    assert row['target']['clientName'] == clients[0].client_name
+    assert not counts['booked'] and not row.get('target') and row['name_review']
     assert incoming.clean(row['payer']) == incoming.clean(payer)
-    if account == 'gz_gf':
-        notices = incoming.paid_notices(db, actor, include_amount=True)
-        assert notices['paid'][row['payer']][0]['key'] == row['target']['key']
-        assert not notices['amount_matches']
+    assert row['amount_comparison']['payer_count']==1
+    assert '英文全称' in row['reason']
 
 
 def test_chinese_name_alone_suffices_even_with_a_different_english_name(ledger):
@@ -170,3 +166,29 @@ def test_client_form_create_update_and_clear_english_name(environment, monkeypat
                 assert directory['newnameltd'] == [uid]
             assert directory['测试母客户'] == [uid] and '' not in directory
             previous = value
+
+
+def test_contact_candidates_are_manual_and_ignore_company_accounts(ledger):
+    from client_contact_people import ClientContactPerson as Person
+    db,actor,clients,order=ledger
+    assert db.get_bind().dialect.name=='sqlite'
+    Person.__table__.create(db.connection(),checkfirst=True)
+    for client,active in [(clients[0],True),(clients[1],False)]:
+        db.add(Person(client_id=client.id,contact_name='测试小星',normalized_name='测试小星',is_active=active))
+    db.commit()
+    row=dict(account='alipay',payer='测试小星',amount='500.00',currency='CNY',
+             at='2026-12-15T09:01:00+08:00',fingerprint='contact')
+    cache={}
+    result=incoming.resolve(db,actor,row,[],cache)
+    assert result['name_review'] and not result.get('target')
+    assert not mobile.contact_clients(db,dict(row,account='gz_gf'),cache)
+    assert list(mobile.contact_clients(db,dict(row,payer='***星'),cache))==[str(clients[0].id)]
+    options=mobile.registration_options(db,actor,row,[])
+    assert options['contact_names']==[clients[0].client_name]
+    clients[0].client_name='测试小星'
+    db.add(Person(client_id=clients[1].id,contact_name='测试小星二',normalized_name='测试小星二',is_active=True))
+    db.flush()
+    db.query(Person).filter(Person.client_id==clients[1].id).update({Person.is_active:True})
+    db.commit()
+    outcome=incoming.resolve(db,actor,row,[],{})
+    assert outcome['target']['roots']==[str(order.id)]

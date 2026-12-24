@@ -5,6 +5,7 @@
               <b :class="{warning:row.reason===reviewPending||row.recheck_conflict}">{{status}}</b>
               <IncomingComparisonLink v-if="row.receipt && row.image && !row.archived_override && (row.amount_comparison || row.comparison_ref || onCandidate)" shortcut :item="manualEntry"/>
             </span>
+            <span v-if="row.display_update" :title="updateTip" style="color:#00695c;font-weight:600">新规则比对 · 原状态保留</span>
             <span class="payer-result">{{incomingPayerSummary(row)}}</span>
             <span v-if="reviewStateKeys(row,status,kind).has(registrationState)" class="registration-result">
               {{registrationState}} · {{row.registered_link?'已关联原付款，未重复入账':row.reason}}
@@ -49,6 +50,7 @@
   </details>
 </template>
 <script setup>
+import {updateTip} from '@/utils/incomingOcr'
 import {incomingPayerSummary} from '@/utils/incomingMatchDetails'
 import {registrationState,reviewStateKeys,assignmentHints} from '@/utils/incomingReviewKinds'
 import {formatBusinessDateTime} from '@/utils/dateTime'

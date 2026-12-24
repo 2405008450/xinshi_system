@@ -306,3 +306,48 @@ def test_department_thread_includes_admin_without_mention(context,chat_env,monke
     assert item['source_line']==3
     with pytest.raises(HTTPException):
         t.thread_source(room,UUID(item['client_id']),receipt.id,db,users[2])
+
+@pytest.mark.parametrize('legacy', [False, True])
+def test_same_image_and_fingerprint_keep_replies_separate(context, chat_env, monkeypatch, legacy):
+    _, db, clients, _, boss = context
+    _, users = chat_env
+    monkeypatch.setattr('project_chat_crud._dispatch_notifications', lambda *a, **kw: None)
+    monkeypatch.setattr(t, 'broadcast_to_users', lambda *a, **kw: None)
+    boss.department = '行政与财务部'
+    room = setup_discussion(db, users)
+    db.get(ChatSessionCategory, room).name = t.ROOM
+    staff = t.AppUser(id=uuid4(), username='sales-test', password_hash='disabled', is_active=True, department='客户部')
+    db.add(staff)
+    image = uuid4()
+    rows = [dict(image=str(image), line=line, payer=clients[0].client_name, amount='358.00',
+                 fingerprint='same', at='2026-12-01T09:30:01+08:00', progress_review=True) for line in (1, 2)]
+    receipt = t.Receipt(account='gz_gf', content=f'![截图]({t.screenshots.signed_reference(image)})',
+                        created_by=boss.id, results={t.payments.KEY:rows})
+    db.add(receipt)
+    db.commit()
+    def start_line(line):
+        data = t.Start(room=room, uid=receipt.id, image=image, line=line, token='same',
+                       all_staff=True, notify=False, invite=True)
+        return t._create_thread(db, boss, room, receipt, dict(rows[line-1], account=receipt.account), data)['message']
+    first = start_line(1)
+    if legacy:
+        item = next(iter(receipt.results[t.KEY].values()))
+        receipt.results = {**receipt.results, t.KEY:{f'{receipt.id}/{image}/same':item}}
+        db.commit()
+    second = start_line(2)
+    assert first != second
+    assert start_line(1) == first and start_line(2) == second
+    groups = {row['id']:row for row in t.threads(room, db, boss)}
+    refs = {mid:UUID(groups[mid]['client_id']) for mid in (first, second)}
+    for mid, text in [(first, '仅第一笔'), (second, '仅第二笔')]:
+        payload = t.Reply(client_id=uuid4(), receipt=receipt.id, root_id=mid, text=text)
+        t.reply(room, refs[mid], payload, db, boss)
+        t.reply(room, refs[mid], payload, db, boss)
+        with pytest.raises(HTTPException) as wrong:
+            t.reply(room, refs[second if mid == first else first], payload, db, boss)
+        assert wrong.value.status_code == 409
+    for mid, line, text in [(first, 1, '仅第一笔'), (second, 2, '仅第二笔')]:
+        thread, = t.threads(room, db, boss, receipt.id, refs[mid])
+        assert thread['id'] == mid
+        assert [m['text'] for m in thread['messages'][1:]] == [text]
+        assert t.thread_source(room, refs[mid], receipt.id, db, boss)['transaction_no'] == line

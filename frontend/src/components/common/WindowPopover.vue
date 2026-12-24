@@ -8,6 +8,7 @@
     :popper-class="normalizeClass([$attrs.popperClass || $attrs['popper-class'], title && 'app-window-popover', geometry.state.maximized && 'app-window-popover--maximized'])"
     :popper-style="[$attrs.popperStyle || $attrs['popper-style'], windowStyle]"
     :on-update:visible="minimized ? undefined : updateVisible"
+    @keydown="confirmOnEnter"
     @after-leave="reset"
     @after-enter="geometry.fit()"
   >
@@ -68,6 +69,14 @@ function confirmSelection() {
     !button.closest('.multi-select-summary') && button.getClientRects().length && /^(确定|确认|应用|保存|查询|完成|确认选择)$/.test(button.textContent.trim()))
   if (existing) { if (!existing.disabled) existing.click() }
   else if (!props.retainOnSelection) close()
+}
+function confirmOnEnter(event) {
+  if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229 || event.defaultPrevented) return
+  if (event.target.closest('button,textarea,[contenteditable="true"]')) return
+  if (!isFilter.value && !selectionGroups.size) return
+  event.preventDefault()
+  event.stopPropagation()
+  confirmSelection()
 }
 const popoverRef = ref(), content = ref(), minimized = ref(false), localVisible = ref(), locallyClosed = ref(false)
 // 兼容只传 :visible 的调用方：关闭按钮也必须即时关闭，而非等待外层状态回写。

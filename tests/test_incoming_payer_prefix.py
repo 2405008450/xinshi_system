@@ -51,8 +51,8 @@ def test_mobile_abbreviated_payer(ledger, account):
     else:
         source = receipt(amount='500.00', payer=payer)
     counts, (row,) = upload(db, actor, account, source)
-    assert counts['booked'] == 1, row.get('reason')
-    assert row['target']['roots'] == [str(order.id)]
+    assert not counts['booked'] and row['name_review'] and not row.get('target')
+    assert row['amount_comparison']['payer_count']==1
 
 
 @pytest.mark.parametrize('account', ['gz_gf', 'sh_gf', 'zzf_boc'])
@@ -64,12 +64,10 @@ def test_prefix_receipt_and_search(ledger, account, payer):
     db.commit()
     source = receipt(amount='500.00', payer=payer) if account == 'zzf_boc' else web(payer)
     counts, (row,) = upload(db, actor, account, source)
-    assert counts['booked'] == 1
-    assert row['target']['roots'] == [str(order.id)]
-    assert row['target']['clientName'] == roots[0].client_name
+    assert not counts['booked'] and row['name_review'] and not row.get('target')
+    assert row['amount_comparison']['payer_count']==1
     if account == 'gz_gf':
         assert not incoming._amount_lookup_allowed(row, incoming.client_directory(db))
-        assert incoming.paid_notices(db, actor, include_amount=True)['paid'][row['payer']]
 
 
 @pytest.mark.parametrize('account', ['gz_gf', 'zzf_boc'])
@@ -93,7 +91,7 @@ def test_prefix_respects_level_and_manual_candidates(clients, level):
     order, _ = orders(db, actor, root, owner, sibling)
     counts, row, _, _ = receive(db, actor, '客户名称前缀样例')
     if level == 1:
-        assert counts['booked'] == 1 and row['target']['roots'] == [str(order.id)]
+        assert not counts['booked'] and row['name_review']
     else:
         assert not counts['booked'] and row.get('sub_client_review')
         options = incoming.options_for(db, actor, row, [], include_paid=True)

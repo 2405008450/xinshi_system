@@ -56,8 +56,13 @@ def test_name_rules(monkeypatch):
     monkeypatch.setattr(incoming_payments,'client_directory',lambda db:SimpleNamespace(
         full_names={},english_names={'1':'abcdefghijkl Company'}))
     assert query([dict(client='1'),dict(client='2')],'name')['options']==[dict(client='1')]
+    child = dict(client='2',subClientIds=['1'])
+    assert query([child],'name')['options']==[child]
     assert similarity('甲乙丙丁戊','甲乙丙丁')==.8
-    assert similarity('甲乙丙丁戊','甲乙丙')==0
+    assert similarity('甲乙丙丁戊','甲乙丙')==.6
+    assert similarity('甲乙丙丁','甲乙戊己')==.5
+    assert similarity('甲乙丙丁戊','甲乙')==0
+    assert similarity('o.alexandra','alexandra(2)')==.9
     assert similarity('甲乙丙丁戊己庚辛北京','甲乙丙丁戊己庚辛深圳')>=.8
     assert similarity('张**明','张一二明')==1
     assert similarity('张**明','张一明二')==similarity('***','张一明')==0

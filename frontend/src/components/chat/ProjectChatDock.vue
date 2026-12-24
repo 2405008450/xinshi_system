@@ -13,6 +13,8 @@
           @annotation-filters="applyAnnotationFilters"
           :wide-header="contentRect.wideHeader"
           :sessions="sessions"
+          :can-read-all-sessions="canReadAllSessions"
+          @sessions-read="onSessionsRead"
           :search-sessions="followed.map(row => ({...row,projectType:row.kind}))"
           :recent-closed="state.recentClosedSessions"
           @restore-closed="restoreClosedSession"
@@ -297,7 +299,7 @@ const {
   restoreWorkspace,
   ensurePreferences,
 } = useProjectChatDock()
-const { sessions: followed, mentionTotal, mentionHistoryTotal, annotationMentionCounts, error: followedError, loading: followedLoading,
+const { sessions: followed, canReadAllSessions, mentionTotal, mentionHistoryTotal, annotationMentionCounts, error: followedError, loading: followedLoading,
   refresh: refreshFollowed, updatePreferences: updateSessionPreferences } = useAnnotationFollowed()
 watch(followed, syncClosedSessionCatalog, { immediate: true })
 
@@ -474,6 +476,11 @@ onBeforeUnmount(() => {
   window.removeEventListener('chat-conversation-access-granted', onChatAccessGranted)
   window.removeEventListener('chat-conversation-access-denied', onChatAccessDenied)
 })
+function onSessionsRead() {
+  const keys = state.manualUnreadKeys
+  if (keys.length) setManualUnread({ key: keys[0], catalogKeys: keys }, false)
+  void refreshFollowed({ immediate: true, force: true })
+}
 async function markSessionRead(session) {
   const userId = localStorage.getItem('user_id')
   const targets = session.variants?.length ? session.variants : [session]

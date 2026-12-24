@@ -297,6 +297,16 @@ def read_client_projects(
     return client_project_groups(db, client_id)
 
 
+@router.get("/{client_id}/split-references")
+def read_client_split_references(
+    client_id: UUID, db: Session = Depends(get_db), current_user=Depends(get_current_user),
+):
+    if not db.query(Client.id).filter(Client.id == client_id).first():
+        raise HTTPException(status_code=404, detail='客户不存在')
+    from client_cooperation_projects import client_split_references
+    return client_split_references(db, client_id, current_user.id)
+
+
 def _add_project_managers(db, clients, user_id):
     from client_project_managers import attach_client_project_managers
 

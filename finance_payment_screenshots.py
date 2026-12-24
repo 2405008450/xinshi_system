@@ -839,7 +839,7 @@ def _summary_status(row):
         return '已取消'
     if row.get('duplicate_payment'):
         return '重复流水'
-    if row.get('progress_review') or row.get('amount_review') or row.get('unverified_amount') or row.get('sub_client_review') or row.get('payer_review') or row.get('possible_income'):
+    if row.get('name_review') or row.get('short_name_review') or row.get('progress_review') or row.get('amount_review') or row.get('unverified_amount') or row.get('sub_client_review') or row.get('payer_review') or row.get('possible_income'):
         return '需人工核对'
     if row.get('account') in PERSONAL and (row.get('fingerprint') or
             any(v for k,v in row.items() if k.endswith('_evidence'))):
@@ -890,12 +890,16 @@ def _saved_incoming(db, user):
     from incoming_payments import KEY, numbered_entries
     from incoming_assignments import decorate_rows
     rows = []
-    for uid, account, content, entries, replaced in db.query(
-            Receipt.id, Receipt.account, Receipt.content, Receipt.results[KEY], Receipt.results['_replaced']):
+    from incoming_comparisons import display_update
+    for uid, account, content, entries, replaced, updates in db.query(
+            Receipt.id, Receipt.account, Receipt.content, Receipt.results[KEY], Receipt.results['_replaced'],
+            Receipt.results['_comparison_details']['_display']):
         receipt = str(uid)
         images = set()
         for entry in numbered_entries(entries,replaced):
             images.add(entry['image'])
+            if fields := display_update(entry,updates):
+                entry['display_update'] = fields
             rows.append(dict(entry, receipt=receipt, account=account))
         for image in screenshots.references(content):
             if str(image) not in images and str(image) not in (replaced or {}):
@@ -942,6 +946,8 @@ def incoming(db=Depends(get_db),user=Depends(read),extraction_day:date|None=None
     show_duplicate_payments(rows, records(db))
     from incoming_assignments import decorate_rows
     decorate_rows(db, rows, user)
+    from incoming_comparisons import attach_display_updates
+    attach_display_updates(db,rows)
     for row in rows:
         _summary_fields(row)
     if day or include_overwritten:

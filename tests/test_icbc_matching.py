@@ -138,8 +138,11 @@ def test_unreadable_or_conflicting_amounts_never_auto_link(environment,setup):
     setup.append(registered())
     owner,image,row = upload(db,actor,table(second='1,234.51',stamp='2026-11-27 12:00:00'))
     assert '金额不一致' in row['reason'] and not row.get('fingerprint') and not row.get('target')
-    with pytest.raises(HTTPException):
-        incoming.review(db,actor,owner,image,row['line'],None,'','retry')
+    # 流水信息不完整时允许重新比对，仍须保留原核对状态，不能自动登记付款。
+    retry = incoming.review(db,actor,owner,image,row['line'],None,'','retry')
+    assert retry['retry_only'] and '未新增入账' in retry['retry_summary']
+    original, = owner.results[incoming.KEY]
+    assert original['reason'] == row['reason'] and not original.get('target') and not original.get('registered_link')
     verified = dict(at='2026-11-27 12:00:00',amount='1234.50')
     option, = incoming.review(db,actor,owner,image,row['line'],None,'','options',**verified)['options']
     result = incoming.review(db,actor,owner,image,row['line'],option['key'],'','manual',

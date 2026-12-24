@@ -40,6 +40,8 @@ export function incomingReason(row) {
 // 展开时保留原有红色提示，同一说明只显示一次。
 export function incomingMatchWarnings(row) {
   const issue = recognitionIssue(row)
+  if (row.display_update && Object.hasOwn(row.display_update,'recognition_issue') && row.reason)
+    return ['原核对提示（未改状态）· '+row.reason,row.difference_reason].filter(Boolean)
   return [...new Set([issue === row.reason ? '' : issue, incomingReason(row), row.difference_reason]
     .filter(value => value && value !== '已系统自动匹配但存疑'))]
 }
@@ -48,6 +50,11 @@ export function incomingMatchSteps(row) {
   if (!Array.isArray(row.match_details)) return []
   const hidden = new Set([incomingPayerSummary(row), row.reason, ...incomingMatchWarnings(row)])
   const steps = row.match_details.filter(line => typeof line === 'string').map(line => line.trim())
+  const hint = row.customer_hint
+  if (hint) {
+    for (const line of steps) if (line.startsWith('近似户名：')) hidden.add(line)
+    if (hint.kind==='similar') steps.push(`近似户名：相似度达到 50% 的候选客户共 ${hint.count} 家，仅供人工核对`)
+  }
   return [...new Set(steps.filter(line => line && !hidden.has(line)))]
 }
 
@@ -165,7 +172,7 @@ export function incomingBreakdown(row, transactionTime = '', data = null) {
     add('金额','收支详情 '+(row.icbc_detail_amount||'待核实')+'，交易金额 '+(row.icbc_transaction_amount||'待核实'))
   if (row.account===shop && (row.shop_payment_amount || row.shop_actual_amount) && !evidence.includes('用户实付金额 '+row.shop_actual_amount))
     add('金额','支付金额 '+(row.shop_payment_amount||'待核实')+'，用户实付金额 '+(row.shop_actual_amount||'未提供'))
-  const amount = [row.currency,row.amount].filter(v=>v!=null&&v!=='').join(' ')
+  const amount = [row.currency,row.amount||row.display_update?.ocr_income].filter(v=>v!=null&&v!=='').join(' ')
   if (row.registered_link?.start_date) {
     const {start_date,end_date} = row.registered_link
     add('日期','付款登记 '+start_date+(end_date && start_date!==end_date?' 至 '+end_date:''))

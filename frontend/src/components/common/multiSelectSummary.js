@@ -30,7 +30,7 @@ export default defineComponent({
           style: { maxWidth: '100%', overflowWrap: 'anywhere', background: 'var(--color-surface, #ffffff)', color: 'var(--color-text-primary, #111827)', border: '1px solid var(--color-border, #e2e8f0)', borderRadius: '6px', padding: '1px 8px', fontSize: '12px', lineHeight: '20px' },
         }, String(label))) : h('span', { style: { color: 'var(--color-text-muted, #64748b)', fontSize: '12px' } }, '尚未选择')) : null,
       props.showConfirm ? h('div', { style: { display: 'flex', justifyContent: 'flex-end', paddingTop: showSelection ? '8px' : 0 } }, [
-        h(ElButton, { type: 'primary', size: 'small', style: { minHeight: '28px', height: '28px', padding: '4px 12px' }, onClick: event => { event.stopPropagation(); emit('confirm') } }, { default: () => '确认' }),
+        h(ElButton, { type: 'primary', size: 'small', title: '也可按 Enter 确认', style: { minHeight: '28px', height: '28px', padding: '4px 12px' }, onClick: event => { event.stopPropagation(); emit('confirm') } }, { default: () => '确认' }),
       ]) : null,
     ])
     }

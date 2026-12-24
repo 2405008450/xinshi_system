@@ -14,7 +14,7 @@ from uuid import UUID
 from fastapi import HTTPException
 from sqlalchemy import inspect, text
 from chat_time import api_time, now
-from icbc_matching import (BOC_ACCOUNTS, COMPANY, check_registration, compare_candidates, PERSONAL, SINGLE_RECEIPT, WALLETS, WECHAT, mobile_parser, masked_clients,
+from icbc_matching import (BOC_ACCOUNTS, COMPANY, check_registration, compare_candidates, PERSONAL, SINGLE_RECEIPT, WALLETS, WECHAT, mobile_parser,
                            confirm_registration, registration_options, resolve_personal, currency_unit)
 from icbc_receipt import _time as mobile_time
 from boc_receipt import boc_fingerprint, SUPPORTED_CURRENCIES, _income as mobile_amount
@@ -629,21 +629,35 @@ def payer_ids(directory, payer):
     return list(index.get(prefix, ()))
 
 
+def short_name_ids(directory, payer):
+    """简称仅用于人工核对，不能进入全称、前缀或绑定账户的自动入账索引。"""
+    key = client_key(payer)
+    if not key or key in directory or key.endswith(('...', '…')) or any(c in key for c in '*•●□█�×?'):
+        return []
+    return list(getattr(directory, 'short_names', {}).get(key, ()))
+
+
 class ClientDirectory(dict):
     """按全称与英文全称索引，同一客户的两个名称只算一份。"""
     def __init__(self, rows):
         super().__init__()
+        self.primary_names = {}
+        self.short_names = defaultdict(dict)
         self.full_names = {}
         self.english_names = {}
         self.family_names = {}
         self.roots = {}
         self.parents = {}
         self.children = defaultdict(set)
-        for uid, full, english in rows:
-            self.add(uid, full, english)
+        for uid, full, english, *aliases in rows:
+            self.add(uid, full, english, aliases=aliases)
 
-    def add(self, uid, full, english, root=None, parent=None):
+    def add(self, uid, full, english, root=None, parent=None, *, aliases=()):
+        for alias in aliases:
+            if alias and (key := client_key(alias)):
+                self.short_names[key][uid] = alias
         self.prefixes = None
+        self.primary_names[str(uid)] = full
         self.full_names[str(uid)] = full or english
         if english:
             self.english_names[str(uid)] = english
@@ -684,12 +698,14 @@ def client_full_name(directory, uid, default):
 def client_directory(db):
     from models import Client, SubClient
     from sub_client_hierarchy import SubClientHierarchy, ready
-    directory = ClientDirectory(db.query(Client.id, Client.client_name, Client.english_name))
+    directory = ClientDirectory(db.query(Client.id, Client.client_name, Client.english_name,
+                                         Client.client_short_name, Client.english_short_name))
     if ready(db):
         for row in db.query(SubClient.id, SubClient.client_name, SubClient.english_name,
-                            SubClient.parent_client_id, SubClientHierarchy.parent_sub_client_id
+                            SubClient.parent_client_id, SubClientHierarchy.parent_sub_client_id,
+                            SubClient.client_short_name, SubClient.english_short_name
                             ).outerjoin(SubClientHierarchy, SubClientHierarchy.sub_client_id == SubClient.id):
-            directory.add(*row)
+            directory.add(*row[:5], aliases=row[5:])
         directory.group_parent_names()
     return directory
 
@@ -707,6 +723,9 @@ def payer_match_details(directory, payer):
         return ['客户名：未提供', '流水未提供可核对的对方户名']
     if '*' in key:
         return ['客户名：需人工核实', '户名含星号，不能按完整名称自动核对']
+    if aliases := short_name_ids(directory, key):
+        names = '、'.join(client_full_name(directory, uid, payer) for uid in aliases)
+        return ['客户名：简称匹配，需人工核实', f'付款户名与 {len(aliases)} 个客户的简称一致：{names}。请核实客户及结算单元，未自动入账。']
     ids = payer_ids(directory, key)
     if not ids:
         return ['客户名：未匹配', '中英文全称及户名前缀均未命中']
@@ -743,7 +762,7 @@ def unit_matches_client(directory, uid, unit):
 
 
 def similar_names(payer, directory):
-    """按较长名称计，至少八成字符按原顺序匹配，每个位置只计一次。"""
+    """保留原核对状态和通知分派门槛。人工展示另用 incoming_project_names。"""
     name = client_key(payer)
     if not name or directory.get(name):
         return []
@@ -1539,9 +1558,11 @@ def _company_checks(row, units, result):
 def save_amount_check(db, user, row, cache, receipt=None):
     from incoming_receivable_hints import compare_amount
     row.pop('amount_comparison', None)
+    row.pop('customer_hint', None)
     details = {} if receipt is not None else None
     report = compare_amount(db, user, row, cache, details=details)
     if report:
+        row['customer_hint'] = report.pop('customer_hint', None)
         row['amount_comparison'] = report
         if receipt is not None:
             from incoming_comparisons import save_snapshot
@@ -1552,6 +1573,9 @@ def resolve(db,user,row,previous,cache,choice=None):
     from incoming_bindings import index, lookup
     if 'payer_bindings' not in cache:
         cache['payer_bindings'] = index(previous)
+    if not row.get('payer') and row.get('ocr_payer_text'):
+        return dict(name_review=True,reason='户名待核实，请人工确认客户及结算单元',options=[],
+                    match_details=['客户名：户名待核实，仅用于人工候选'])
     bound, warning = lookup(row,cache['payer_bindings'])
     if bound:
         directory = cache.get('clients') or cache.get(None)
@@ -1565,12 +1589,42 @@ def resolve(db,user,row,previous,cache,choice=None):
     if warning:
         return dict(reason=warning,options=[],match_details=['客户名：'+warning])
     if not bound:
+        from incoming_comparison_dates import lacks_payer_name
+        if row.get('payer') and not lacks_payer_name(row):
+            directory = cache.get('clients',cache.get(None))
+            if directory is None:
+                directory = client_directory(db)
+            cache['clients'] = cache[None] = directory
+            from icbc_matching import contact_clients, masked_aliases, wallet_mask
+            key = client_key(row['payer'])
+            ids = payer_ids(directory,key)
+            primary = getattr(directory,'primary_names',None)
+            exact = (len(ids)==1 and key in directory and
+                     (primary is None or client_key(primary.get(str(ids[0])))==key))
+            aliases = short_name_ids(directory,row['payer'])
+            if not exact and not aliases and len(ids)<=1:
+                reason = ''
+                if ids and client_level(directory,ids[0])!=2:
+                    reason = '英文全称匹配' if key in directory else '客户名称前缀匹配'
+                elif not ids and contact_clients(db,row,cache):
+                    reason = '联系人姓名匹配'
+                elif not ids and masked_aliases(directory,wallet_mask(row),cache):
+                    reason = '星号户名与客户简称匹配'
+                if reason:
+                    if already_booked(row,previous):
+                        return dict(reason='重复流水，未重复登记',options=[])
+                    return dict(name_review=True,reason=reason+'，请人工确认客户及结算单元',options=[],
+                                match_details=['客户名：'+reason+'，仅供人工核对','未按客户全称自动入账'])
+            if aliases:
+                if already_booked(row, previous):
+                    return dict(reason='重复流水，未重复登记',options=[])
+                return dict(reason='客户简称匹配，请人工确认客户及结算单元，未自动入账',
+                            short_name_review=True,matched_client=True,options=[],similar=[],suggestions=[],
+                            match_details=payer_match_details(directory,row['payer']))
         return _resolve(db,user,row,previous,cache,choice)
-    # 仅在核对期间使用当前全称，原始户名、指纹和交易信息不变。
-    result = _resolve(db,user,dict(row,payer=name,_bound_client=bound['client']),previous,cache,choice)
-    return dict(result, bound_client=bound['client'], matched_client=True,
-                match_details=['客户名：已匹配，绑定支付户名 '+bound['alias']+' → '+name,
-                               *result.get('match_details',[])])
+    return dict(bound_client=bound['client'], name_review=True, options=[],
+                reason='已绑定支付户名，请人工确认客户及结算单元',
+                match_details=['客户名：已绑定支付户名 '+bound['alias']+' → '+name+'，仅供人工核对'])
 
 
 def _resolve(db,user,row,previous,cache,choice=None):
@@ -1763,6 +1817,16 @@ def carry_forward(before, item, match_only):
     return not item.get('fingerprint') and keep_operation(before)
 
 
+def parse_saved_table(account, table, auto=True):
+    parser = mobile_parser(account) or parse
+    parsed = parser(table) if auto else (dict(line=i,reason='待人工录入流水') for i,cells in enumerate(table['rows'],1)
+              if any(clean(c.get('text')) for c in cells))
+    parsed = numbered_entries(parsed)
+    attach_remarks(table, parsed, auto=auto, account=account)
+    attach_accounts(table, parsed, auto=auto, account=account)
+    return parsed
+
+
 def process(db,user,receipt,image,table,auto=True,*,reextract=False,match_only=False,audit=None,old_table=None):
     lock(db)
     previous = list(records(db))
@@ -1785,12 +1849,7 @@ def process(db,user,receipt,image,table,auto=True,*,reextract=False,match_only=F
                 table['wechat_reference_at'] = anchor
         table['read_at']=now().isoformat()
     extracted_at=table.get('read_at')
-    parser = mobile_parser(receipt.account) or parse
-    parsed = parser(table) if auto else (dict(line=i,reason='待人工录入流水') for i,cells in enumerate(table['rows'],1)
-              if any(clean(c.get('text')) for c in cells))
-    parsed = numbered_entries(parsed)
-    attach_remarks(table, parsed, auto=auto, account=receipt.account)
-    attach_accounts(table, parsed, auto=auto, account=receipt.account)
+    parsed = parse_saved_table(receipt.account, table, auto)
     sources=replacement_sources(db,receipt,image,table,parsed)
     counts = dict(checked=0,booked=0,retained=0,conflicts=0)
     # 行号可能因识别结果变化而移动。先按交易身份定位已处理的行，再核对余下流水。
@@ -1985,12 +2044,23 @@ def options_for(db,user,row,previous,*,include_paid=False,offer_amount=False,dir
     payer = row.get('match_name') or row['payer']
     name = client_key(payer)
     if '*' in name and row.get('account') in WALLETS:
-        hits = masked_clients(db, dict(row,payer=payer), {'clients':directory})
+        from icbc_matching import manual_masked_clients
+        hits = manual_masked_clients(db, dict(row,payer=payer), {'clients':directory})
         if hits:
             return dict(masked_names=sorted(set(hits.values())),options=[],paid=[])
-    ids = payer_ids(directory, name)
+    aliases = short_name_ids(directory, name)
+    if len(aliases)>1:
+        return dict(reason='多个客户使用相同简称，请选择客户全称', options=[], paid=[],
+                    similar=[dict(name=client_full_name(directory,uid,payer), percent=100) for uid in aliases])
+    ids = aliases or payer_ids(directory, name)
     if len(ids)!=1:
         hints = unmatched_name(name,directory)
+        if offer_amount and not ids:
+            from incoming_project_names import display_hits, project_names
+            matches = project_names(dict(row,payer=payer),directory,{}, {})
+            hints['similar'] = display_hits(payer,matches)
+            if hints['similar']:
+                hints['reason'] = SIMILAR_NAME
         if (include_paid or offer_amount) and _amount_lookup_allowed(row,directory):
             from incoming_receivable_hints import suggestions
             units = candidates(db,user,summary=True,layered=True)
@@ -2063,6 +2133,54 @@ def clear_amount_selection(row):
     if row.pop('amount_only',None):
         row.pop('match_name',None)
         row['matched_client'] = False
+
+
+def recover_retry_row(receipt, row):
+    """复用存档原表的表头和相邻行，只接受本笔的唯一、完整解析结果。"""
+    from finance_payment_screenshots import can_auto_match
+    if (row.get('fingerprint') and row.get('payer') or row['line'] <= 0
+            or row.get('source_event') is not None or row.get('source_line')
+            or any(row.get(k) for k in ('manual_input','manual_edit','edited_at','payer_review','archived_override'))):
+        return row
+    table = receipt.results.get(row['image'])
+    if not isinstance(table, dict) or not table.get('rows') or not can_auto_match(receipt.account, table):
+        return row
+    if row.get('extracted_at') and table.get('read_at') and row['extracted_at'] != table['read_at']:
+        return row
+    if receipt.account == WECHAT and not (table.get('wechat_reference_at') or table.get('read_at')):
+        if not row.get('extracted_at'):
+            return row
+        table = {**table, 'read_at':row['extracted_at']}
+    matches = [item for item in parse_saved_table(receipt.account, table) if item['line'] == row['line']]
+    if len(matches) != 1:
+        return row
+    item = matches[0]
+    if not item.get('fingerprint'):
+        # 时间等仍有缺失，只补展示证据，不能把原文金额当成可入账金额。
+        if row.get('fingerprint') or any(row.get(k) and item.get(k) and row[k]!=item[k]
+                                         for k in ('payer','at','currency','serial','counterparty','shop_payment_amount','shop_actual_amount')):
+            return row
+        evidence = {k:item[k] for k in ('ocr_income','ocr_time_text','ocr_amount_text','ocr_payer_text')
+                    if item.get(k) and not row.get(k)}
+        if row.get('amount') or row.get('possible_income'):
+            evidence.pop('ocr_income',None)
+        return {**row,**evidence} if evidence else row
+    if row.get('fingerprint') and not item.get('payer'):
+        return row
+    for field in ('payer','at','currency','counterparty','serial','shop_payment_amount','shop_actual_amount'):
+        if row.get(field) and row[field] != item.get(field):
+            return row
+    for field in ('amount','ocr_income','possible_income'):
+        if row.get(field) and receipt_amount(str(row[field])) != item['amount']:
+            return row
+    recovered = {**row, **item, 'reason':''}
+    if row.get('fingerprint') and row['fingerprint'] != item['fingerprint']:
+        recovered['ocr_fingerprint'] = row['fingerprint']
+    for field in ('recognition_issue','ocr_time_text','ocr_amount_text','ocr_payer_text','ocr_income',
+                  'possible_income','alipay_evidence','wechat_evidence','unverified_amount'):
+        if field not in item:
+            recovered.pop(field, None)
+    return recovered
 
 
 def retry_comparison(db, user, row, previous, guard, *, details=None):
@@ -2147,13 +2265,21 @@ def review(db,user,receipt,image,line,choice,version,action='review',stage='full
         ) if condition),None)
         if guard:
             return retry_comparison(db,user,row,previous,guard)
+        recovered = recover_retry_row(receipt, row)
+        if recovered is not row and recovered.get('fingerprint') and booked_payment(recovered, previous):
+            return retry_comparison(db,user,recovered,previous,'原表重新解析后发现重复流水')
+        row = recovered
         if not row.get('fingerprint'):
             # 识别不完整时仅更新比对快照，不触发匹配、分派或通知。
             from incoming_comparisons import save_snapshot
             details = {}
             comparison = retry_comparison(db,user,row,previous,'流水识别不完整，请核实原图',details=details)
             if comparison['amount_comparison']:
-                updated = dict(before,amount_comparison=comparison['amount_comparison'])
+                report = comparison['amount_comparison']
+                updated = dict(before,amount_comparison=report,customer_hint=report.pop('customer_hint',None))
+                for field in ('ocr_income','ocr_time_text','ocr_amount_text','ocr_payer_text'):
+                    if row.get(field):
+                        updated[field] = row[field]
                 save_snapshot(receipt,updated,details)
                 entries[i] = updated
                 receipt.results = {**receipt.results,KEY:entries}
@@ -2164,6 +2290,8 @@ def review(db,user,receipt,image,line,choice,version,action='review',stage='full
     row.pop('progress_review', None)
     row.pop('amount_review', None)
     row.pop('sub_client_review', None)
+    row.pop('name_review', None)
+    row.pop('short_name_review', None)
     result = dict(target=None,reason='',options=[],resolution='已取消核对',stage=stage,difference_reason='')
     comparison_cache = {}
     if action=='cancel' or (action=='review' and not choice):

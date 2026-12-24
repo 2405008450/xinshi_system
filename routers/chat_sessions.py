@@ -443,6 +443,23 @@ def direct_sessions_query(db, user):
         or_(ChatDirectConversation.user_low_id == user.id, ChatDirectConversation.user_high_id == user.id))
 
 
+def can_read_all_sessions(user):
+    return bool(user.is_active and not user.is_deleted and
+                (user.username or '').casefold() in {'williamzhao', 'lulu'})
+
+
+@router.post('/sessions/read-all')
+def read_all_sessions(db: Session = Depends(get_db), user: AppUser = Depends(get_current_user)):
+    if not can_read_all_sessions(user):
+        raise HTTPException(403, '当前账号无权使用全部已读')
+    from chat_read_all import read_all
+    user_id = user.id
+    count = read_all(db, user)
+    db.commit()
+    broadcast_to_users([user_id], {'type': 'chat_sessions_changed', 'kind': 'read_all'})
+    return {'updated': count}
+
+
 @router.get('/sessions')
 def session_catalog(db: Session = Depends(get_db), user: AppUser = Depends(get_current_user)):
     return sessions(db, user, recent_only=True)
@@ -481,7 +498,8 @@ def sessions(db, user, *, recent_only=False):
     annotation_counts = [dict(project_id=UUID(pid), count=count) for (kind, pid), (count, _stamp) in mention_stats.items() if kind == 'annotation']
     rows = session_rows(db, user, ready, recent_only=recent_only)
     decorate_mention_sessions(db, user, rows, mention_stats)
-    return {'phase_one_enabled': ready, 'items': rows, 'session_categories': session_categories.catalog(db, user),
+    return {'phase_one_enabled': ready, 'can_read_all_sessions': can_read_all_sessions(user),
+            'items': rows, 'session_categories': session_categories.catalog(db, user),
             'total': sum(row['unread'] for row in rows), 'mention_history_total': history_total,
             'annotation_mention_counts': annotation_counts, 'mention_session_counts': mention_session_counts(mention_stats),
             'mention_total': sum(row['mention_unread'] for row in rows)}

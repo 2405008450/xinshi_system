@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {comparisonMatchTarget,matchesComparison,rankedComparisonGroups,firstComparisonTab} from '../src/utils/incomingComparisonGroups.js'
+import {candidateBasis,ownerHeading,customerTip,comparisonMatchTarget,matchesComparison,rankedComparisonGroups,firstComparisonTab} from '../src/utils/incomingComparisonGroups.js'
 
 test('人工进账核对入口优先打开非空结果，户名待核实仍展示同额和日期候选',()=>{
   const data={ranked:[],near:[{}],projects:[]}
@@ -44,4 +44,19 @@ test('右侧匹配区分未收项目和已有付款，存在多笔同额登记�
   assert.deepEqual(comparisonMatchTarget(item),{payment:true,paymentId:'p1'})
   assert.deepEqual(comparisonMatchTarget({...item,registrations:[p,{payment_id:'p2'}]}),{payment:true,paymentId:''})
   assert.deepEqual(comparisonMatchTarget(p),{payment:true,paymentId:'p1'})
+})
+
+test('星号位置不显示百分比，兼容旧快照和暂存户名',()=>{
+  const row={ocr_payer_text:'＊ * 星',customer_hint:{kind:'masked',count:1}}
+  assert.equal(candidateBasis(row,{name_basis:'户名待核实，星号位置匹配',name_score:1}),'户名待核实，星号位置匹配 · 共3个字符，已知1个，隐藏2个')
+  assert.equal(ownerHeading(row),'星号匹配 · 1个候选客户')
+  assert.equal(customerTip(row),'')
+  assert.equal(ownerHeading({...row,bound_client:'a',assigned_client:'一番星'}),'已绑定 · 一番星')
+})
+
+test('近似提示显示新候选数，不用旧分派名单推断归属',()=>{
+  const row={customer_hint:{kind:'similar',count:2,best:{name:'甲乙丙丁',percent:75}}}
+  assert.equal(ownerHeading(row),'近似匹配 · 2个候选客户')
+  assert.match(customerTip(row),/甲乙丙丁（75%）等 2 家/)
+  assert.equal(customerTip({...row,target:{}}),'')
 })

@@ -110,7 +110,8 @@ def test_bound_wallet_reuse(environment,ledger,monkeypatch,account):
     current=dict(payer='*安',account=account,counterparty='01',amount='230.00',currency='CNY',
                  at='2026-11-27T15:33:00+08:00',fingerprint='next')
     assert payments.resolve(db,actor,current,[],{})['mask_priority']
-    assert payments.resolve(db,actor,current,[old],{})['target']['key']=='next'
+    result=payments.resolve(db,actor,current,[old],{})
+    assert result['bound_client']=='a' and result['name_review'] and not result.get('target')
     conflict=payments.resolve(db,actor,dict(current,counterparty='02'),[old],{})
     assert '对方账号' in conflict['reason'] and not conflict.get('target')
     assert not bindings.preview(dict(current,payer='Li An'),old['target'],directory,[])

@@ -87,3 +87,37 @@ export function comparisonMatchTarget(item){
     : item.payment_id
   return {payment,paymentId:paymentId||''}
 }
+
+export function candidateBasis(row,item) {
+  const basis=item.name_basis||''
+  if (basis.includes('联系人')&&!basis.includes('星号位置匹配')) return basis
+  if (basis.includes('星号位置匹配')) {
+    const chars=Array.from((row?.payer||row?.ocr_payer_text||'').normalize('NFKC').replace(/\s/g,''))
+    const hidden=chars.filter(c=>c==='*').length
+    return hidden ? `${basis} · 共${chars.length}个字符，已知${chars.length-hidden}个，隐藏${hidden}个` : basis
+  }
+  if (['已绑定支付户名','前缀匹配','客户简称一致'].includes(basis)||item.name_score==null) return basis
+  return `${basis} · 相似度 ${Number((item.name_score*100).toFixed(2))}%`
+}
+
+export function ownerHeading(row) {
+  const hint=row.customer_hint
+  const client=row.assigned_client||row.target?.clientName
+  if (client) return (row.bound_client?'已绑定 · ':'')+client
+  if (hint?.kind==='bound') return '已绑定 · '+hint.name
+  if (hint?.kind==='matched') return hint.count===1 ? hint.name : `匹配到${hint.count}个客户，需指定`
+  if (hint?.kind==='contact') return `含联系人匹配 · ${hint.count}个候选客户`
+  if (hint?.kind==='unverified') return `户名待核实 · ${hint.count}个候选客户`
+  if (hint?.kind==='masked' && hint.count) return `星号匹配 · ${hint.count}个候选客户`
+  if (hint?.kind==='similar') return `近似匹配 · ${hint.count}个候选客户`
+  if (!hint && row.similar?.length) return `近似匹配 · ${row.similar.length}个候选客户`
+  return row.matched_client ? '' : '未匹配客户'
+}
+
+export function customerTip(row) {
+  if (row.target||row.excluded) return ''
+  const hint=row.customer_hint
+  const best=hint ? hint.best : row.similar?.[0]
+  const count=hint?.count??row.similar?.length
+  return best ? `候选客户 ${best.name}（${best.percent}%）${count>1?'等 '+count+' 家':''} · 仅供人工核对` : ''
+}

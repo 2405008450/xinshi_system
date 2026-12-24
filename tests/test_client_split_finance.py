@@ -165,6 +165,118 @@ def test_contract_and_invoice_independent_of_project_and_subject(setup):
     assert db.get(split.ClientInvoiceProfile, target.id).data['_parties'][1]['title'] == '乙'
 
 
+def test_both_customers_keep_settings_terms_invoice_and_contract_without_revising_original(setup):
+    from customer_finance_settings import read_shared
+    db, user, source, target, _ = setup
+    now = business_now()
+    preferences = dict(revision=2, statement_subject_key='guangzhou', invoice_subject_key='shenzhen',
+        _subjects_independent=True, _subject_leader='statement_subject_key',
+        _manual={'quotation_required': dict(kind='manual', actor_name='原登记人', at=now.isoformat())},
+        quotation_required=False, document_notes={'quotation': '免报价'})
+    oral = split.oral.InterpretationCustomerFinance(client_id=source.id, revision=3, payload={
+        '_all_settlement_settings': {'customer': preferences},
+        '_oral_settlement_settings': {'customer': dict(collection_terms='季结', quotation_required=False,
+            _shared_fields=['quotation_required'], revision=2)},
+        '_oral_workspace': {'boards': [{'id': '原单'}]}})
+    ws = split.statements.StatementWorkspace(client_id=source.id, revision=4, payload={
+        **split.statements.empty_payload(), 'boards': [{'id': '原单'}],
+        'collection_terms': {'value': '月结', 'revision': 2},
+        'statement_subject_defaults': {'client': 'guangzhou', 'child': 'shanghai'}})
+    invoice = split.ClientInvoiceProfile(client_id=source.id, revision=5, subject_key='shenzhen',
+        invoice_kind='special', data={'title': '甲', '_parties': [{'title': '甲'}, {'title': '乙'}],
+                                      '_subject_keys': ['shenzhen'], '_invoice_type': 'paper_special'})
+    contract = split.CustomerContract(client_id=source.id, revision=6, module='translation',
+                                      path='合同路径', files=['ref&name=a.pdf', 'ref&name=b.pdf'])
+    tax = split.CustomerStatementPreference(client_id=source.id, revision=7, tax_included=True)
+    db.add_all([oral, ws, invoice, contract, tax,
+        split.CustomerStatementDefault(client_id=source.id, choice='required'),
+        split.CustomerTranslationFinanceDefault(client_id=source.id, payment_method='monthly',
+            quotation_required=False, invoice_required=True)])
+    db.commit()
+    before = split.items(db, source, user)
+    keys = {e['key'] for e in before}
+    assert {'finance:setting:statement_required', 'finance:setting:tax_mode', 'finance:buyer',
+            'finance:setting:statement_subject_key', 'finance:contract:translation'} <= keys
+    split.transfer(db, source, target, keys, user, now, shared_keys=keys)
+    db.expire_all()
+    assert split.items(db, source, user) == before
+    assert [r.revision for r in (oral, ws, invoice, contract, tax)] == [3, 4, 5, 6, 7]
+    assert db.query(split.statements.StatementWorkspaceHistory).count() == 1
+    assert db.query(split.oral.InterpretationCustomerFinanceHistory).count() == 1
+    for client in (source, target):
+        settings = read_shared(db, client.id)
+        assert settings['statement_subject_key'] == 'guangzhou' and settings['invoice_subject_key'] == 'shenzhen'
+        assert settings['choice_sources']['quotation_required']['actor_name'] == '原登记人'
+        assert settings['document_notes']['quotation'] == '免报价'
+        assert settings['quotation_required'] is False and settings['invoice_required'] is True
+        assert settings['statement_required'] is True and settings['tax_mode'] == 'incl_tax'
+        assert settings['payment_method'] == 'monthly'
+    copied = db.query(type(contract)).filter_by(client_id=target.id).one()
+    assert copied.id != contract.id and copied.path == contract.path and copied.files == contract.files
+    assert db.get(type(invoice), target.id).data == invoice.data
+    workspace = db.get(type(ws), target.id).payload
+    assert workspace['boards'] == [] and workspace['statement_subject_defaults'] == {'client': 'guangzhou'}
+    assert workspace['collection_terms'] == {'value': '月结', 'revision': 1}
+    payload = db.query(type(oral)).filter_by(client_id=target.id).one().payload
+    assert '_oral_workspace' not in payload
+    assert payload['_oral_settlement_settings']['customer']['collection_terms'] == '季结'
+
+
+def test_copy_and_move_different_parts_of_same_invoice_and_preference(setup):
+    db, user, source, target, _ = setup
+    invoice = split.ClientInvoiceProfile(client_id=source.id, revision=5, subject_key='shenzhen',
+        invoice_kind='special', data={'title': '甲', '_subject_keys': ['shenzhen']})
+    finance = split.oral.InterpretationCustomerFinance(client_id=source.id, payload={
+        '_oral_settlement_settings': {'customer': dict(revision=2, payment_method='monthly',
+            _shared_fields=['payment_method', 'quotation_required'], quotation_required=False,
+            document_notes={'quotation': '免报价'})}})
+    db.add_all([invoice, finance])
+    db.commit()
+    keys = {e['key'] for e in split.items(db, source, user)}
+    split.transfer(db, source, target, keys, user, business_now(),
+                   shared_keys={'finance:buyer', 'finance:setting:quotation_required'})
+    db.expire_all()
+    assert invoice.data == {'title': '甲'} and invoice.invoice_kind == 'special' and invoice.subject_key is None
+    assert invoice.revision == 6 and db.get(type(invoice), target.id).data == {'title': '甲', '_subject_keys': ['shenzhen']}
+    a = finance.payload['_oral_settlement_settings']['customer']
+    b = db.query(type(finance)).filter_by(client_id=target.id).one().payload['_oral_settlement_settings']['customer']
+    assert a['_shared_fields'] == ['quotation_required'] and 'payment_method' not in a
+    assert b['payment_method'] == 'monthly' and a['quotation_required'] is b['quotation_required'] is False
+    assert a['document_notes'] == b['document_notes'] == {'quotation': '免报价'}
+
+
+def test_both_customers_have_independent_reference_prices(setup):
+    db, user, source, target, _ = setup
+    now = business_now()
+    rate = split.translation.CustomerTranslationRate(id=uuid4(), client_id=source.id, revision=3, active=True,
+        rate_key='a', language_pair='中英', amount=Decimal('100'), currency='CNY', metric='documents',
+        unit_size=1, updated_by=user.id, updated_at=now, tax_prices={'unit_price_excl_tax': '100'})
+    annotation = split.annotation.CustomerAnnotationRate(id=uuid4(), client_id=source.id, project_type='text',
+        currency='CNY', unit='item', amount=Decimal('12'), updated_at=now)
+    finance = split.oral.InterpretationCustomerFinance(client_id=source.id, revision=3, payload={
+        'rates': [dict(direction='中英', amount='100')], 'explanation': '说明',
+        'has_overtime': True, 'overtime': {'base_rate_index': 0, 'multiplier': '1.5'},
+        split._RECRUIT: dict(version=2, items=[dict(direction='工程师', amount='800'),
+                                               dict(direction='翻译', amount='600')])})
+    db.add_all([rate, annotation, finance])
+    db.commit()
+    keys = {e['key'] for e in split.items(db, source, user)}
+    assert 'finance:interpretation:group' in keys
+    split.transfer(db, source, target, keys, user, now, shared_keys=keys - {'finance:recruitment:1'})
+    db.expire_all()
+    assert rate.active and rate.revision == 3
+    assert db.query(split.translation.CustomerTranslationRateHistory).one().client_id == target.id
+    clone = db.query(type(rate)).filter_by(client_id=target.id).one()
+    assert clone.id != rate.id and clone.active and clone.metric == 'documents' and clone.tax_prices == rate.tax_prices
+    assert split.scoped.rows(db, source.id)[0].id == annotation.id
+    assert split.scoped.rows(db, target.id)[0].id != annotation.id
+    payload = db.query(type(finance)).filter_by(client_id=target.id).one().payload
+    for field in ('rates', 'has_overtime', 'overtime', 'explanation'):
+        assert finance.payload[field] == payload[field]
+    assert [r['direction'] for r in finance.payload[split._RECRUIT]['items']] == ['工程师']
+    assert [r['direction'] for r in payload[split._RECRUIT]['items']] == ['工程师', '翻译']
+
+
 def test_selected_reference_prices_keep_sub_prices_references_and_deleted_overrides(setup):
     db, user, source, target, allowed = setup
     now = business_now()
@@ -244,23 +356,20 @@ def test_automatic_legacy_shadows_do_not_appear_as_customer_entries(setup):
     assert split.items(db, source, user) == []
 
 
-def test_suborder_receipt_and_group_invoice_cross_customer_block_transfer(setup):
-    from finance_payment_screenshots import Receipt
+def test_group_invoice_cross_customer_blocks_transfer_of_root_and_suborder(setup):
     from invoice_workflow import InvoiceRequest
     from models import TranslationSubOrder
     from sqlalchemy import insert
     db, user, source, target, allowed = setup
     root, child, another = uuid4(), uuid4(), uuid4()
     db.execute(insert(TranslationSubOrder.__table__).values(id=child, parent_project_id=root))
-    db.add(Receipt(account='test', content='demo', created_by=user.id,
-                   results={'_incoming': [{'target': {'roots': [str(child)]}}]}))
     db.add(InvoiceRequest(idempotency_key='test', project_id=uuid4(), client_id=target.id, subject_key='shenzhen',
-                          recipients=[], snapshot={'projects': [{'project_id': str(another)}]}, created_by=user.id))
+        recipients=[], snapshot={'projects': [{'project_id': str(another)}, {'task_id': str(child)}]}, created_by=user.id))
     db.commit()
-    for uid, description in ((root, '进账匹配记录'), (another, '开票申请')):
+    for uid in (root, another):
         with pytest.raises(HTTPException) as exc:
             split.check_project_finance(db, source, {'translation': {uid: None}})
-        assert exc.value.status_code == 422 and description in exc.value.detail
+        assert exc.value.status_code == 422 and '开票申请' in exc.value.detail
     split.check_project_finance(db, source, {'translation': {uuid4(): None}})
 
 
@@ -282,19 +391,125 @@ def test_project_finance_live_vs_archived(setup):
     split.check_project_finance(db, source, {'translation': {uuid4(): None}})
 
 
+def _project(db, source, module, number):
+    from client_consolidation_projects import TYPES
+    uid = uuid4()
+    db.execute(TYPES[module][1].__table__.insert().values(id=uid, client_id=source.id, order_no=number))
+    return uid
+
+
 @pytest.mark.parametrize('module', ['annotation', 'interpretation', 'recruitment'])
-def test_current_ledger_payment_blocks_transfer(setup, module):
+def test_current_ledger_payment_follows_project_but_invoice_still_blocks(setup, module):
+    from client_consolidation_projects import TYPES
     from project_customer_finance import ProjectCustomerFinanceHistory
     db, user, source, target, allowed = setup
-    uid = uuid4()
+    allowed.update({'projects:read', 'projects:write'})
+    uid = _project(db, source, module, 'ORDER')
     moving = {module: {uid: None}}
-    payload = {'payment_registration': {'confirmation': {'is_paid': True}}}
+    payload = {'payment_registration': {'confirmation': {'is_paid': True, 'receipt_proofs': '原凭证'},
+                                         'payments': [{'actual_amount': '123.45'}]}}
     if module == 'interpretation':
-        db.add(split.oral.InterpretationCustomerFinance(project_id=uid, payload=payload))
+        record = split.oral.InterpretationCustomerFinance(project_id=uid, payload=payload)
     else:
-        db.add(ProjectCustomerFinanceHistory(module=module, project_id=uid, order_no='ORDER', before={},
-            after={'_ledger': payload}, actor_name='经办人', created_at=business_now()))
+        record = ProjectCustomerFinanceHistory(module=module, project_id=uid, order_no='ORDER', before={},
+            after={'_ledger': payload}, actor_name='经办人', created_at=business_now())
+    db.add(record)
+    db.commit()
+    preview = split.check_project_finance(db, source, moving, user=user)
+    assert preview['items'] == [dict(label=f'{split.MODULES[module]} · ORDER', detail='付款确认、付款明细、收付款凭证')]
+    assert '原凭证' not in str(preview) and '123.45' not in str(preview)
+    assert split.check_project_finance(db, source, moving, user=user, lock=True) == preview
+    changed = {**payload, 'invoice': {'invoice_status': 'issued'}}
+    if module == 'interpretation':
+        record.payload = changed
+    else:
+        record.after = {'_ledger': changed}
+    db.flush()
+    with pytest.raises(HTTPException, match='开票记录'):
+        split.check_project_finance(db, source, moving, user=user)
+    db.rollback()
+    model = TYPES[module][1]
+    db.execute(model.__table__.update().where(model.id == uid).values(client_id=target.id))
+    audit = split.transfer_project_finance(db, source, target, preview, user, business_now())
+    assert audit[0]['before'] == source.client_code and audit[0]['after'] == target.client_code
+    assert (record.payload if module == 'interpretation' else record.after['_ledger']) == payload
+    assert db.query(type(record)).count() == 1
+
+
+def test_translation_payment_follows_project_without_copy_and_detects_changes(setup):
+    from models import FinancePayment, FinanceRecord, TranslationProject
+    from translation_payment_confirmation import TranslationPaymentConfirmation
+    db, user, source, target, allowed = setup
+    uid = _project(db, source, 'translation', 'TP1')
+    moving = {'translation': {uid: None}}
+    finance = FinanceRecord(id=uuid4(), project_id=uid)
+    detail = FinancePayment(id=uuid4(), finance_id=finance.id, stage_type='deposit',
+                            actual_amount=Decimal('123.45'), confirmed_by=user.id)
+    confirmation = TranslationPaymentConfirmation(project_id=uid, proofs='原始凭证', is_paid=True, revision=3)
+    db.add_all([finance, detail, confirmation])
     db.commit()
     with pytest.raises(HTTPException) as exc:
-        split.check_project_finance(db, source, moving)
-    assert exc.value.status_code == 422
+        split.check_project_finance(db, source, moving, user=user)
+    assert exc.value.status_code == 403
+    allowed.update({'projects:read', 'projects:write'})
+    preview = split.check_project_finance(db, source, moving, user=user)
+    assert preview['items'] == [dict(label='笔译 · TP1', detail='付款确认、付款明细、收付款凭证')]
+    assert '原始凭证' not in str(preview) and '123.45' not in str(preview)
+    detail.actual_amount = Decimal('67.89')
+    db.flush()
+    changed = split.check_project_finance(db, source, moving, user=user, lock=True)
+    assert changed['fingerprint'] != preview['fingerprint']
+    with pytest.raises(HTTPException) as exc:
+        split.transfer_project_finance(db, source, target, changed, user, business_now())
+    assert exc.value.status_code == 409
+    db.execute(TranslationProject.__table__.update().where(TranslationProject.id == uid).values(client_id=target.id))
+    changes = split.transfer_project_finance(db, source, target, changed, user, business_now())
+    assert changes == [dict(section='项目收款', label='笔译 · TP1 · 付款确认、付款明细、收付款凭证',
+                            before='SOURCE', after='TARGET', source_code='SOURCE')]
+    db.expire_all()
+    assert db.query(FinancePayment).one().finance_record.project.client_id == target.id
+    assert detail.confirmed_by == user.id and confirmation.proofs == '原始凭证' and confirmation.revision == 3
+
+
+def test_translation_payment_matched_orders_must_stay_together(setup):
+    from translation_payment_confirmation import TranslationPaymentConfirmation
+    from models import TranslationSubOrder
+    db, user, source, target, allowed = setup
+    allowed.update({'projects:read', 'projects:write'})
+    first = _project(db, source, 'translation', 'TP1')
+    second = _project(db, source, 'translation', 'TP2')
+    child = uuid4()
+    db.execute(TranslationSubOrder.__table__.insert().values(id=child, parent_project_id=second))
+    option = json.dumps({'full_payment': {'matched_order_ids': [str(child)]}, 'receipt_proofs': '凭证'})
+    db.add(TranslationPaymentConfirmation(project_id=first, payment_option=option))
+    db.commit()
+    for uid in (first, second):
+        with pytest.raises(HTTPException, match='跨订单付款'):
+            split.check_project_finance(db, source, {'translation': {uid: None}}, user=user)
+    moving = {'translation': {first: None, second: None}}
+    preview = split.check_project_finance(db, source, moving, user=user)
+    assert preview['items'] == [dict(label='笔译 · TP1', detail='收付款凭证')]
+    allowed.remove('projects:write')
+    with pytest.raises(HTTPException) as exc:
+        split.check_project_finance(db, source, moving, user=user, lock=True)
+    assert exc.value.status_code == 403
+
+
+def test_translation_shared_plan_cannot_be_split_from_other_monthly_projects(setup):
+    from translation_document_requirements import TranslationProjectDocuments
+    from translation_payment_confirmation import TranslationPaymentConfirmation
+    db, user, source, _, allowed = setup
+    allowed.update({'projects:read', 'projects:write'})
+    first = _project(db, source, 'translation', 'TP-261201-001')
+    second = _project(db, source, 'translation', 'TP-261202-001')
+    for uid in (first, second):
+        db.add(TranslationProjectDocuments(project_id=uid, quotation_data={'_payment_method': 'monthly'}))
+    db.add(TranslationPaymentConfirmation(project_id=first, payment_option=json.dumps({
+        'payment_plan': {'currency': 'CNY', 'total': '500'}, 'detail_proofs': {'old': ''}})))
+    db.commit()
+    for uid in (first, second):
+        with pytest.raises(HTTPException, match='合并付款'):
+            split.check_project_finance(db, source, {'translation': {uid: None}}, user=user)
+    moving = {'translation': {first: None, second: None}}
+    preview = split.check_project_finance(db, source, moving, user=user, lock=True)
+    assert preview['items'] == [dict(label='笔译 · TP-261201-001', detail='付款计划')]

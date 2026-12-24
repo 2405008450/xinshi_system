@@ -28,6 +28,7 @@ export function accountChecks(account, evidence) {
   money('取值位置 · '+p.amount)
   date('取值位置 · '+p.date)
   date('交易日期缺失或无效，需核对原图',/交易时间未通过|交易时间缺失|交易日期无效/)
+  if (!p.registrationOnly) name('客户简称一致，仅供人工核对',/客户的简称一致|简称匹配/)
   if (p.registrationOnly) {
     name('本账户按付款登记核对，不按户名直接登记应收',/按付款登记核对/)
     name('原图未提供付款方户名',/未提供/)

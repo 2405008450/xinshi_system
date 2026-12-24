@@ -38,17 +38,20 @@
             <span v-else-if="row.readonly||(boss&&!row.own_assignment)">接收人未签收</span>
             <el-button v-else link type="primary" :disabled="signing" @click="sign(row)">确认收到整图</el-button>
           </template></el-table-column>
-          <el-table-column label="交易时间" min-width="155"><template #default="{row}">{{formatBusinessDateTime(row.at)}}</template></el-table-column>
+          <el-table-column label="交易时间" min-width="155"><template #default="{row}"><span v-if="row.display_update?.at" :title="updateTip" style="color:#00695c">{{formatBusinessDateTime(row.display_update.at)}}</span><span v-else>{{formatBusinessDateTime(row.at)}}</span></template></el-table-column>
           <el-table-column label="付款户名 / 客户" min-width="165"><template #default="{row}">
-            {{row.payer||'户名未提供'}}<IncomingPayerCandidate :row="row"/>
+            <span v-if="row.display_update?.payer" :title="updateTip" style="color:#00695c">{{row.display_update.payer}}</span>
+            <span v-else>{{row.payer||'户名未提供'}}</span><IncomingPayerCandidate :row="displayRow(row)"/>
             <div>{{row.dispatch_reason}}</div>
           </template></el-table-column>
           <el-table-column v-if="!showMatched" label="结算单元 / 核对结果" min-width="244"><template #default="{row}">
-            <IncomingResult :key="rowKey(row)" :row="row" :kind="row.review_kind||row.status"
+            <IncomingResult :key="rowKey(row)" :row="displayRow(row)" :kind="row.review_kind||row.status"
               :on-candidate="canPick(row)?item=>matcher.start(row,null,item):undefined"
               :status="row.status==='仅金额匹配'?'需人工核对':row.match_status||row.status"/>
           </template></el-table-column>
-          <el-table-column label="进账金额" min-width="120"><template #default="{row}">{{row.currency||'CNY'}} {{row.amount||row.possible_income||'待核实'}}<div v-if="!row.fingerprint">待核实</div></template></el-table-column>
+          <el-table-column label="进账金额" min-width="120"><template #default="{row}">
+            <span v-if="row.display_update?.amount||row.display_update?.ocr_income" :title="updateTip" style="color:#00695c">{{displayRow(row).currency||'CNY'}} {{row.display_update.amount||row.display_update.ocr_income}}</span>
+            <span v-else>{{row.currency||'CNY'}} {{row.amount||row.possible_income||'待核实'}}</span><div v-if="!row.fingerprint">待核实</div></template></el-table-column>
           <el-table-column v-if="showMatched" label="核对结果" min-width="260"><template #default="{row}">
             <div v-if="row.match_status"><el-tag size="small" :type="row.match_status==='人工已核对'?'success':'info'">{{row.match_status}}</el-tag></div>
             <strong v-if="row.filled_only">{{row.final.actor}} 已填写 · 待核对入账</strong>
@@ -71,7 +74,7 @@
               <b>{{move.from_name}} 转交给 {{move.to_name}}</b> · {{formatBusinessDateTime(move.at)}}<br/>{{move.note}}
             </div>
             <div v-if="row.final" class="note"><b>{{row.final.actor}} 已填写</b> · {{formatBusinessDateTime(row.final.at)}}<br/>{{row.final.text}}</div>
-            <el-button v-if="row.thread_ref" link type="primary" @click="openThread(row)">打开子会话</el-button>
+            <el-button v-if="row.thread_ref" link type="primary" @click="threadDialog.open(row)">打开子会话</el-button>
             <div v-for="reply in row.replies" :key="reply.at" class="note">{{reply.actor}} · {{formatBusinessDateTime(reply.at)}}<br/>{{reply.result}}</div>
             <template v-if="!showMatched&&!row.readonly">
               <el-input v-model="drafts[rowKey(row)]" type="textarea" :rows="2" maxlength="1000" show-word-limit placeholder="填写核实情况或待确认的问题" :disabled="sending.has(rowKey(row))"/>
@@ -97,7 +100,7 @@
                   <el-button type="primary" :disabled="!handoff.recipient" :loading="sending.has(rowKey(row))" @click="transfer(row)">确认转交</el-button>
                 </div>
               </el-popover>
-              <IncomingThreadStart assigned :key="rowKey(row)" :row="row" @sent="saved"/>
+              <IncomingThreadStart assigned :key="rowKey(row)" :row="row" @open-thread="threadDialog.show($event)" @sent="saved"/>
             </div>
             <span v-if="row.readonly">仅查看</span>
             <template v-else>
@@ -120,24 +123,18 @@
     </component>
     </div>
     <IncomingReview ref="matcher" assigned :assigned-rows="items" :entries="empty" :accounts="accounts" :keys="empty" @saved="saved" @refresh="load"/>
-    <DraggableFormDialog v-model="threadVisible" title="进账子会话" width="min(600px, calc(100vw - 32px))"
-      top="5vh" append-to-body destroy-on-close help-scope="none" :close-on-click-modal="false">
-      <div v-if="threadVisible" class="single-thread">
-        <FinanceThreadPane :key="thread.ref" active :room="thread.room" :target="thread.message"
-          :standalone="thread" @open-group="openGroup" @close="threadVisible=false"/>
-      </div>
-    </DraggableFormDialog>
+    <IncomingThreadDialog ref="threadDialog"/>
   </section>
 </template>
 <script setup>
-import {h,computed,defineAsyncComponent,onBeforeUnmount,onMounted,reactive,ref} from 'vue'
-import DraggableFormDialog from './DraggableFormDialog.vue'
+import {displayRow,updateTip} from '@/utils/incomingOcr'
+import {h,computed,onBeforeUnmount,onMounted,reactive,ref} from 'vue'
+import IncomingThreadDialog from './IncomingThreadDialog.vue'
 import api from '@/api'
 import {ElMessage,ElMessageBox} from 'element-plus'
 import IncomingOriginal from './IncomingOriginal.vue'
 import IncomingResult from './IncomingResult.vue'
 import IncomingPayerCandidate from './IncomingPayerCandidate.vue'
-import {openFinanceThread} from '@/utils/financeThreads'
 import {reviewVersion} from '@/utils/incomingAccounts'
 import {useIncomingSync} from '@/composables/useIncomingSync'
 import {formatBusinessDateTime} from '@/utils/dateTime'
@@ -200,25 +197,7 @@ async function transfer(row){
   }catch(e){ElMessage.error(getLocalizedErrorMessage(e,'转交失败'))}
   finally{sending.delete(key)}
 }
-const FinanceThreadPane=defineAsyncComponent(()=>import('../chat/FinanceThreadPane.vue'))
-const threadVisible=ref(false),thread=ref(null)
-let locating
-async function openThread(row){
-  locating?.abort()
-  const controller=locating=new AbortController()
-  try{
-    const result=await api.get('/incoming-threads/locate/'+row.thread_ref,{params:{uid:row.receipt},signal:controller.signal})
-    if(controller.signal.aborted)return
-    thread.value={...result,ref:row.thread_ref,uid:row.receipt}
-    threadVisible.value=true
-  }catch(e){if(!controller.signal.aborted)ElMessage.error(getLocalizedErrorMessage(e,'无法打开子会话'))}
-}
-async function openGroup(){
-  try{
-    await openFinanceThread(thread.value)
-    threadVisible.value=false
-  }catch(e){ElMessage.error(getLocalizedErrorMessage(e,'无法打开内部财务群'))}
-}
+const threadDialog=ref()
 async function replyTo(row,final=false){
   const key=rowKey(row),text=drafts[key]?.trim()
   if(!text||sending.has(key))return
@@ -300,10 +279,9 @@ async function load(){
 function saved(){void load();emit('saved')}
 onMounted(load)
 useIncomingSync(load)
-onBeforeUnmount(()=>{request?.abort();locating?.abort()})
+onBeforeUnmount(()=>{request?.abort()})
 </script>
 <style scoped>
-.single-thread{display:flex;height:min(720px,calc(85vh - 96px));min-height:0}
 .handoff{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:6px}
 .handoff-form{display:grid;gap:10px;max-width:100%}
 .heading{display:flex;gap:16px;align-items:center}

@@ -6,7 +6,7 @@
       :aria-valuenow="Math.round(width)" aria-valuemin="15" aria-valuemax="85" title="拖动调整宽度，双击恢复默认宽度"
       @pointerdown.prevent.stop="beginResize" @pointermove="resize" @dblclick="resetWidth"
       @keydown.left.prevent="setWidth(width+2)" @keydown.right.prevent="setWidth(width-2)" @keydown.home.prevent="resetWidth" />
-    <div class="thread-tools">
+    <div class="thread-tools" :class="{'standalone-tools':standalone}">
       <el-button v-if="standalone" size="small" @click="emit('open-group')">打开内部财务群</el-button>
       <template v-else>
         <b>进账子会话</b>
@@ -25,7 +25,7 @@
             <span class="thread-state" role="status" :class="{confirmed:threadStatus(t)==='人工已核对'}">{{threadStatus(t)}}</span>
             <span v-if="t.messages.some(m=>m.mentioned)" class="mention">@我</span>
           </span>
-          <span class="meta">{{t.at?.slice(0,10)||'日期待核实'}} · {{t.currency}} {{t.amount||'金额待核实'}}</span>
+          <span class="meta">{{t.at?.slice(0,10)||'日期待核实'}} · {{t.currency}} {{t.amount||'金额待核实'}}{{t.transaction_no?' · 第'+t.transaction_no+'笔':''}}</span>
         </button>
         <el-popover trigger="click" placement="bottom-end" :width="190" popper-class="thread-more-popper"
           :persistent="false" @hide="hideParticipants(t)">
@@ -54,12 +54,11 @@
     </nav>
     <template v-if="current">
       <header>
-        <small>{{current.bank}} {{current.uncertain?'· 金额待核实':''}}</small>
-        <div class="thread-source">
-          <span v-if="current.candidate_names?.length" class="thread-candidates" :title="'候选客户（待核实） · '+current.candidate_names.join('、')"><span class="source-label">候选客户（待核实） · </span><span class="source-short">待核实 · </span>{{current.candidate_names.join('、')}}</span>
+        <div class="thread-source" :title="sourceSummary">
+          <span class="thread-source-summary">{{ sourceSummary }}</span>
           <el-popover title="流水截图（只读）" :key="current.client_id" trigger="click" placement="bottom" :width="540" :popper-style="{maxWidth:'calc(100vw - 32px)'}" @show="loadSource(current)">
             <template #reference>
-              <el-button link type="primary" title="查看流水截图（只读）"><span class="source-label">查看流水截图（只读）</span><span class="source-short">流水截图</span>{{current.transaction_no?' · 第'+current.transaction_no+'笔':''}}</el-button>
+              <el-button link type="primary" :title="sourceAction" :aria-label="sourceAction"><span class="source-label">查看流水截图（只读）</span><span class="source-short">流水截图</span><span v-if="current.transaction_no" class="source-number"> · 第{{ current.transaction_no }}笔</span></el-button>
             </template>
             <div v-if="source?.ref===current.client_id">
               <div v-if="source.error">{{source.error}}</div>
@@ -74,7 +73,7 @@
         <details class="thread-review" :key="current.client_id">
           <summary>结算单元 / 核对结果</summary>
           <div v-if="!review">{{current.status}}</div>
-          <IncomingResult v-if="review" open :row="review" :status="review.match_status" :kind="review.review_kind"
+          <IncomingResult v-if="review" open :row="displayRow(review)" :status="review.match_status" :kind="review.review_kind"
             :on-candidate="review.can_match?pickCandidate:undefined"/>
           <div v-else-if="reviewError">{{reviewError}} <el-button link @click="loadReview">重试</el-button></div>
           <div v-else>正在读取核对结果…</div>
@@ -85,7 +84,7 @@
       <component v-if="matcherComponent&&review?.can_match" :is="matcherComponent" ref="matcher"
         assigned :thread-admin="!review.manager_id" :assigned-rows="[review]" :entries="[]" :keys="[]"
         :accounts="{[review.account]:{name:review.bank}}" @saved="loadReview" @refresh="loadReview"/>
-      <div ref="log" class="messages" :key="current.id">
+      <div ref="log" class="messages" :key="'log:'+current.client_id">
         <article v-for="m in current.messages" :key="m.id" :data-message="m.id" :class="{highlight:m.id===highlight}">
           <small>{{m.author}} · {{formatBusinessDateTime(m.at)}}</small>
           <blockquote v-if="m.reply_to" @click="focus(current,m.reply_to)">{{quoteLabel(m.reply_to)}}</blockquote>
@@ -98,15 +97,15 @@
             @reply="quote" @acknowledge="acknowledge" @references="id=>focus(current,id)" />
         </article>
       </div>
-      <footer :key="current.id">
+      <footer :key="'composer:'+current.client_id">
         <div v-if="draft.replyTo" class="quote-preview"><span>{{quoteLabel(draft.replyTo)}}</span>
           <button type="button" aria-label="取消引用" :disabled="sending.has(current.id)" @click="cancelQuote">×</button>
         </div>
-        <DiscussionMentionInput ref="editor" finance-thread :room-id="room" v-model="draft.text"
-          :users="participants(current)" :selected-users="draft.users" :disabled="sending.has(current.id)"
-          @mention-open="loadMembers" @selection="draft.users=$event.selectedUsers" @uploading-change="draft.uploading=$event" @send="send"/>
-        <div class="thread-send"><small>Enter 发送 · Shift+Enter 换行</small>
-          <el-button size="small" type="primary" :disabled="!draft.text.trim() || draft.uploading" :loading="sending.has(current.id)" @click="send">发送</el-button>
+        <DiscussionMentionInput ref="editor" :key="current.client_id" finance-thread :room-id="room" :model-value="draft.text"
+          :users="participants(current)" :selected-users="draft.users" :disabled="switching || sending.has(current.id)"
+          @mention-open="loadMembers" v-on="editorEvents"/>
+        <div class="thread-send"><small>{{switching?'正在切换子会话…':'Enter 发送 · Shift+Enter 换行'}}</small>
+          <el-button size="small" type="primary" :disabled="switching || !draft.text.trim() || draft.uploading" :loading="sending.has(current.id)" @click="editorEvents.send()">发送</el-button>
         </div>
       </footer>
     </template>
@@ -114,6 +113,7 @@
   </el-config-provider>
 </template>
 <script setup>
+import {displayRow} from '@/utils/incomingOcr'
 import {ref,shallowRef,reactive,computed,watch,onBeforeUnmount,nextTick} from 'vue'
 import {ElMessage} from 'element-plus'
 import {User} from '@element-plus/icons-vue'
@@ -158,6 +158,13 @@ async function loadSource(thread){
 }
 const opened=ref([]),selected=ref(''),highlight=ref(''),log=ref(),tabs=ref()
 const current=computed(()=>opened.value.find(t=>t.id===selected.value))
+const sourceSummary = computed(() => {
+  const row = current.value
+  return [row?.bank, row?.uncertain && '金额待核实',
+    row?.candidate_names?.length && '候选客户（待核实） · ' + row.candidate_names.join('、')
+  ].filter(Boolean).join(' · ')
+})
+const sourceAction = computed(() => '查看流水截图（只读）' + (current.value?.transaction_no ? ' · 第' + current.value.transaction_no + '笔' : ''))
 const review=ref(null),reviewError=ref('')
 const threadStatus=t=>(selected.value===t.id&&review.value?.match_status)||t.status||'待核对'
 const matcherComponent=shallowRef(null),matcher=ref()
@@ -196,7 +203,17 @@ watch([()=>current.value?.client_id,()=>props.room,()=>props.active],()=>{
 })
 const people=ref([]), drafts=reactive({}), sending=reactive(new Set()), ackPending=reactive(new Set())
 const emptyDraft=()=>({text:'',users:[],replyTo:'',automatic:null,uploading:false})
-const draft=computed(()=>drafts[current.value?.id])
+const draft=computed(()=>drafts[current.value?.client_id])
+// 每个编辑器只操作创建时绑定的子会话，上传或输入法回调不能写入刚切换的窗口。
+const editorEvents=computed(()=>{
+  const thread=current.value, owner=draft.value
+  return {
+    'update:modelValue': value=>{ owner.text=value },
+    selection: value=>{ owner.users=value.selectedUsers },
+    'uploading-change': value=>{ owner.uploading=value },
+    send: ()=>send(thread,owner),
+  }
+})
 const editor=ref(), width=ref(100/3)
 function setWidth(value){ width.value=Math.max(15,Math.min(85,value)) }
 function resetWidth(){ width.value=100/3 }
@@ -210,16 +227,24 @@ function resize(event){
 }
 const me=localStorage.getItem('user_id')
 const seen=new Set(),pending=new Map()
+const switching=ref(false)
 let request,lastTarget='',timer,refreshTimer,disposed=false
 function close(id){
   if(props.standalone)return emit('close')
+  cancelPendingFocus()
   opened.value=opened.value.filter(t=>t.id!==id)
   pending.delete(id)
   if(selected.value===id)focus(opened.value[0])
 }
 function toggle(t){
+  cancelPendingFocus()
   if(selected.value===t.id)focus(null)
   else focus(t,t.messages.findLast(m=>m.mentioned)?.id)
+}
+function cancelPendingFocus(){
+  // 手动切换优先于仍在等待列表返回的旧跳转。
+  switching.value=false
+  for(const [key,entry] of pending)if(!entry.automatic)pending.delete(key)
 }
 async function focus(t,message=''){
   selected.value=t?.id||''
@@ -236,6 +261,10 @@ async function focus(t,message=''){
 function enqueue(id='',noticeId='',automatic=false){
   if(id){
     const key=String(id)
+    if(!automatic){
+      cancelPendingFocus()
+      switching.value=key!==selected.value
+    }
     if(!automatic||!pending.has(key)){
       pending.delete(key)
       pending.set(key,{id:key,noticeId,automatic})
@@ -253,7 +282,8 @@ async function load(){
     const single=props.standalone
     const result=await api.get('/incoming-threads/'+props.room,{signal:q.signal,params:single?{uid:single.uid,ref:single.ref}:undefined})
     if(q.signal.aborted)return
-    const rows=single?result.filter(t=>t.client_id===single.ref&&t.receipt===single.uid):result
+    // 新建接口返回根消息 ID，列表刷新前还没有子会话 ref。
+    const rows=single?result.filter(t=>t.receipt===single.uid&&String(t.id)===String(single.message)&&(!single.ref||single.ref===t.client_id)):result
     if(single)standaloneError.value=rows.length?'':'子会话不存在或已撤回'
     for(const thread of rows){
       thread.messages=thread.messages.map(m=>({...m,content:m.text,senderUserId:m.author_id,
@@ -267,7 +297,7 @@ async function load(){
     const ids=new Set(keep.map(t=>t.id))
     function add(t){
       if(!ids.has(t.id)){ids.add(t.id);keep.push(t)}
-      drafts[t.id]??=emptyDraft()
+      drafts[t.client_id]??=emptyDraft()
     }
     let clicked,arrival
     for(const t of rows){
@@ -279,7 +309,7 @@ async function load(){
       if(mention)seen.add(mention.id)
     }
     for(const {id,noticeId,automatic} of pending.values()){
-      const t=byId.get(id)||rows.find(r=>r.client_id===id||r.messages.some(m=>m.id===id))
+      const t=byId.get(id)||rows.find(r=>r.client_id===id)||rows.find(r=>r.messages.some(m=>m.id===id))
       if(!t)continue
       const message=(noticeId&&t.messages.find(m=>m.notice_id===noticeId))||
         t.messages.find(m=>m.id===id)||(automatic&&t.messages.findLast(m=>m.mentioned))||t.messages[0]
@@ -289,6 +319,7 @@ async function load(){
       else arrival={t,message:message.id}
     }
     pending.clear()
+    switching.value=false
     opened.value=keep
     if(clicked)await focus(clicked.t,clicked.message)
     else if(!current.value&&arrival)await focus(arrival.t,arrival.message)
@@ -299,6 +330,7 @@ async function load(){
     }
   }catch(e){
     if(q.signal.aborted)return
+    cancelPendingFocus()
     if(props.standalone)standaloneError.value='读取子会话失败'
     if([403,404].includes(e.response?.status)){opened.value=[];pending.clear();selected.value=''}
     ElMessage.error(getLocalizedErrorMessage(e,'读取子会话失败'))
@@ -359,7 +391,7 @@ async function invite(t){
   inviting.value=true
   try{
     await api.post('/incoming-threads/'+props.room+'/'+t.client_id+'/reply',{
-      receipt:t.receipt,text:'请加入该子会话，协助核实这笔流水。',invite:true,owners:ids,client_id:newClientId()
+      receipt:t.receipt,root_id:String(t.id),text:'请加入该子会话，协助核实这笔流水。',invite:true,owners:ids,client_id:newClientId()
     },{retry:false})
     if(peopleThread.value===t.id){
       invitees.value=invitees.value.filter(p=>!ids.includes(p.id))
@@ -400,7 +432,7 @@ async function loadMembers(){
     .finally(()=>{memberRequest=null})
   return memberRequest
 }
-watch(()=>current.value?.id,(id,previous)=>{
+watch(()=>current.value?.client_id,(id,previous)=>{
   if(previous && drafts[previous])drafts[previous].uploading=false
   if(id)void loadMembers()
 })
@@ -442,13 +474,15 @@ async function acknowledge(message){
   }catch(e){ElMessage.error(getLocalizedErrorMessage(e,'更新收到状态失败'))}
   finally{ackPending.delete(message.id)}
 }
-async function send(){
-  const t=current.value,d=draft.value,text=d?.text.trim()
+async function send(t,d){
+  if(disposed||!props.active||switching.value||!t||t.client_id!==current.value?.client_id||t.id!==current.value?.id||
+    t.receipt!==current.value?.receipt||d!==draft.value)return
+  const text=d?.text.trim()
   if(!t||!text||d.uploading||sending.has(t.id))return
   if(text.length>2000)return ElMessage.warning('子会话消息最多2000字')
   if(d.replyTo&&!messageMap.value.has(d.replyTo))return ElMessage.warning('原消息已不可用，请取消引用')
   const selected=mentionSelection(d.users.filter(person=>hasSelectedMention(text,person.name)))
-  const payload={receipt:t.receipt,text,owners:selected.mentionedUserIds,inline_mentions:true,auto_quote:!!d.automatic,
+  const payload={receipt:t.receipt,root_id:String(t.id),text,owners:selected.mentionedUserIds,inline_mentions:true,auto_quote:!!d.automatic,
     mention_all:selected.mentionAll,mention_managers:selected.mentionManagers,
     mention_departments:selected.mentionDepartments||[],reply_to:d.replyTo||null}
   const signature=JSON.stringify(payload)
@@ -456,7 +490,7 @@ async function send(){
   sending.add(t.id)
   try{
     await api.post('/incoming-threads/'+props.room+'/'+t.client_id+'/reply',{...payload,client_id:d.clientId},{retry:false})
-    drafts[t.id]=emptyDraft()
+    if(drafts[t.client_id]===d)drafts[t.client_id]=emptyDraft()
     enqueue()
     await nextTick()
     if(current.value?.id===t.id)editor.value?.focus()
@@ -466,12 +500,13 @@ async function send(){
 </script>
 <style scoped>
 .thread-tools,.thread-send,.quote-preview{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px}
+.thread-tools.standalone-tools{justify-content:flex-end}
 .thread-tools{padding:4px 8px;background:#f2f8ff;flex:none}
 .thread-resizer{position:absolute;inset:0 auto 0 -4px;width:9px;cursor:col-resize;touch-action:none;z-index:18;user-select:none}
 .thread-resizer::before{content:"";position:absolute;inset:0 3px;background:#cad7e6}
 .thread-resizer:hover::before,.thread-resizer:focus-visible::before,.thread-resizer:active::before{background:#4386d5}
-.thread-source{display:flex;align-items:center;gap:8px;min-width:0;white-space:nowrap;overflow-x:auto;scrollbar-width:thin}
-.thread-candidates{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.thread-source{display:flex;align-items:center;gap:8px;min-width:0;white-space:nowrap}
+.thread-source-summary{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .thread-source .el-button{flex:none;font-size:inherit}
 .thread-people{overflow:auto;max-height:min(175px,24vh)}
 .thread-people>div{display:grid;padding:6px 0;border-top:1px solid #edf2f7}
@@ -500,7 +535,8 @@ nav:last-child{max-height:100%}
 header,footer{padding:8px;line-height:1.5;min-height:0}
 header{background:#f2f8ff;max-height:30%;overflow:auto}
 .source-short{display:none}
-@container(max-width:390px){.source-label{display:none}.source-short{display:inline}}
+@container(max-width:520px){.source-label{display:none}.source-short{display:inline}}
+@container(max-width:300px){.source-number{display:none}}
 .thread-review>summary{cursor:pointer;font-weight:600}
 .thread-review{margin-block:5px;border-block:1px solid #dae4f1;padding-block:5px}
 small{color:#536b83}.messages{position:relative;flex:1;min-height:60px;overflow:auto;padding:8px}

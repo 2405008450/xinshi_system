@@ -14,7 +14,7 @@
       <p v-else-if="!filtered.length&&!busy">暂无符合条件的子会话</p>
       <button v-for="t in filtered" :key="t.id" type="button" @click="select(t)">
         <strong><span v-if="t.messages.some(m=>m.mentioned)" class="mention">@我 · </span>{{t.payer}} · {{t.currency}} {{t.amount||'待核实'}}</strong>
-        <div>{{t.at?.slice(0,10)||'日期待核实'}} · {{t.bank}} · {{t.status}}</div>
+        <div>{{t.at?.slice(0,10)||'日期待核实'}} · {{t.bank}}{{t.transaction_no?' · 第'+t.transaction_no+'笔':''}} · {{t.status}}</div>
         <div>{{t.names.join('、')}} · {{t.messages.length-1}} 条回复</div>
       </button>
     </div>

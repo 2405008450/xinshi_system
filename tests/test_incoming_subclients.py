@@ -82,15 +82,24 @@ def test_directory_uses_real_hierarchy_and_only_full_names(clients):
     assert not incoming.unit_matches_client(directory, first.id, dict(single, client=str(uuid4())))
 
 
-@pytest.mark.parametrize('payer', ['甲地分公司', 'nOrTh　BrAnch LTD'])
-def test_first_level_books_only_its_own_unit_even_with_same_amount_sibling(clients, payer):
+def test_first_level_books_only_its_own_unit_even_with_same_amount_sibling(clients):
     db, actor, root, first, sibling, _ = clients
     correct, other = orders(db, actor, root, first, sibling)
-    counts, row, _, _ = receive(db, actor, payer)
+    counts, row, _, _ = receive(db, actor, first.client_name)
     assert counts['booked'] == 1
     assert row['target']['roots'] == [str(correct.id)]
     assert not row.get('reason')
     assert str(other.id) not in incoming.index(db)
+
+
+def test_first_level_english_alias_only_offers_its_own_unit(clients):
+    db, actor, root, first, sibling, _ = clients
+    correct, other = orders(db, actor, root, first, sibling)
+    counts, row, _, _ = receive(db, actor, 'nOrTh　BrAnch LTD')
+    assert not counts['booked'] and row['name_review'] and '英文全称' in row['reason']
+    assert not incoming.index(db)
+    choices = incoming.options_for(db, actor, row, [], include_paid=True)
+    assert {o['id'] for o in choices['options']} == {str(correct.id)}
 
 
 def test_only_sibling_has_an_order_never_credits_it(clients):
@@ -183,7 +192,7 @@ def test_same_english_name_and_multiple_units_require_choice(clients, mobile):
     else:
         counts, row, _, _ = receive(db, actor, root.english_name)
     assert not counts['booked'] and not row.get('target') and not incoming.index(db)
-    assert row['amount_review'] and '人工选择' in row['reason']
+    assert row['name_review'] and '英文全称' in row['reason']
     choices = incoming.options_for(db, actor, row, [], include_paid=True)
     assert not choices.get('amount_only')
     assert {o['id'] for o in choices['options']} == {str(one.id),str(two.id)}
