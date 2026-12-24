@@ -7,7 +7,7 @@
         <span>{{ uploading ? '正在上传…' : allowInvoiceFiles ? '上传截图或发票文件' : '导入截图文件' }}</span>
         <input type="file" :accept="allowInvoiceFiles ? 'image/*,.pdf,application/pdf,.ofd,application/ofd' : 'image/*'" :multiple="!singleUpload" :disabled="uploading" @change="choose" />
       </label>
-      <label v-if="!imagesOnly" :title="editorAttachmentHint"><span>上传附件</span><input type="file" :accept="editorAttachmentAccept" multiple :disabled="uploading" aria-label="上传附件" @change="choose" /></label>
+      <label v-if="!imagesOnly" :title="chatAttachments ? '单个文件最多20MB，禁止程序、脚本等高风险附件' : editorAttachmentHint"><span>上传附件</span><input type="file" :accept="chatAttachments ? undefined : editorAttachmentAccept" multiple :disabled="uploading" aria-label="上传附件" @change="choose" /></label>
       <component :is="collapseScreenshotHint ? CollapsibleHint : 'div'" :style="collapseScreenshotHint ? undefined : {display:'contents'}" title="截图／附件提示">
       <small>{{ allowInvoiceFiles ? '支持拖入截图、PDF 或 OFD，发票文件最大 10 MB' : chat ? '在输入框按 Ctrl+V 粘贴截图；聊天截图保留90天' : '在输入框按 Ctrl+V 粘贴截图，长期保存' }}</small>
       <small v-if="uploadHelp" class="app-screenshot-upload-help">{{ uploadHelp }}</small>
@@ -39,6 +39,7 @@ const emit=defineEmits(['update:modelValue','input','change','uploading-change',
 const attrs=useAttrs(),control=ref(),root=ref(),enabled=ref(true),chat=ref(false),uploading=ref(false),error=ref('')
 const ownEditor=computed(()=>attrs['data-screenshot-editor']==='own' && !props.allowScreenshots)
 const parentForm=inject(formContextKey,undefined)
+const chatAttachments = computed(() => chat.value || props.chatEmojis)
 const ids=computed(()=>screenshotIds(props.modelValue)),editorText=computed(()=>screenshotEditorText(props.modelValue, props.chatEmojis)),readonly=computed(()=>parentForm?.disabled||attrs.disabled!==undefined&&attrs.disabled!==false||attrs.readonly!==undefined&&attrs.readonly!==false)
 const effectiveMax=computed(()=>enabled.value&&(ids.value.length||props.chatEmojis)&&attrs.maxlength?Math.max(1,Number(attrs.maxlength)-(String(props.modelValue).length-editorText.value.length)):attrs.maxlength)
 let disposed=false
@@ -98,7 +99,7 @@ async function add(files) {
       const extension = invoiceFileExtension(file)
       const currentValue = props.modelValue
       const attachment = extension ? await uploadInvoiceFile(file, extension, props.invoiceRequestId)
-        : isEditorAttachment(file) ? await uploadEditorFile(file,chat.value?'chat':'business')
+        : isEditorAttachment(file) ? await uploadEditorFile(file,chat.value?'chat':'business',{chatAttachment:chatAttachments.value})
         : await uploadEditorScreenshot(file, chat.value ? 'chat' : 'business')
       if (disposed || props.modelValue !== currentValue) return
       if (ids.value.length >= props.screenshotLimit) throw new Error(limitMessage)

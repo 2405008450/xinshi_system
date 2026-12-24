@@ -676,6 +676,7 @@ import ChatImageAttachments from '@/components/chat/ChatImageAttachments.vue'
 import ChatHistorySearchPanel from '@/components/chat/ChatHistorySearchPanel.vue'
 import { createChatImageQueue } from '@/utils/chatImageQueue'
 import ChatFileDropOverlay from './chat/ChatFileDropOverlay.vue'
+import {isEditorImage} from '@/utils/editorAttachmentFiles'
 import {createChatFileDrop} from '@/utils/chatFileDrop'
 import RichTextComposer from '@/components/RichTextComposer.vue'
 import RichTextContent from '@/components/RichTextContent.vue'
@@ -748,8 +749,8 @@ const clearComposerImages = () => {
 let selectedScreenshots = []
 const addComposerImages = files => {
   if (sending.value || !attachmentsEnabled.value) return
-  const screenshots = files.filter(file => file.type.startsWith('image/'))
-  const documents = files.filter(file => !file.type.startsWith('image/'))
+  const screenshots = files.filter(isEditorImage)
+  const documents = files.filter(file => !isEditorImage(file))
   if (documents.length) imageQueue.add(documents)
   if (!screenshots.length) return
   const schedule = !selectedScreenshots.length

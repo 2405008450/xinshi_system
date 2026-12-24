@@ -198,7 +198,8 @@ def test_group_thread_mentions_replies_and_permissions(context,chat_env,monkeypa
         t.thread_review(room,uuid4(),receipt.id,db,one)
     source=t.thread_source(room,ref,receipt.id,db,one)
     assert source['source_line']==4 and source['screenshot']==receipt.content
-    assert '原表第 4 行' in row['messages'][0]['text']
+    assert source['transaction_no']==review['transaction_no']==1
+    assert '流水截图 · 第1笔' in row['messages'][0]['text']
     with pytest.raises(HTTPException):
         t.thread_source(room,uuid4(),receipt.id,db,one)
     assert t.locate(ref,db,one)==opened

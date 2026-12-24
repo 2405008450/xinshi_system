@@ -154,7 +154,7 @@ def fresh_file_numbers(db, owner, prefix, count):
     return numbers
 
 
-def allocate(db, scope, prefix, minimum=1, width=3):
+def allocate(db, scope, prefix, minimum=1, width=3, *, preview_only=False):
     """先回收未落库的已释放/过期编号，再追加流水；每次占用使用新凭证。"""
     if scope in ('translation', 'interpretation', 'annotation', 'recruitment') and not getattr(db, 'info', {}).get('number_reserve'):
         changes = getattr(db, 'info', {}).get('project_date_adjustments', '[]')
@@ -175,9 +175,10 @@ def allocate(db, scope, prefix, minimum=1, width=3):
         number = f'{prefix}{minimum:0{width}d}'
         check_number_length(scope, number)
         return number
-    lock_scope(db, scope)
-    if not db.info.get('number_reserve'):
-        validate_tokens(db)
+    if not preview_only:
+        lock_scope(db, scope)
+        if not db.info.get('number_reserve'):
+            validate_tokens(db)
     # 统一按整数比较流水，覆盖超过999、批量导入及无窗口的后台创建。
     kind = scope.split(':', 1)[0]
     source = SPECS.get(kind)
@@ -207,7 +208,7 @@ def allocate(db, scope, prefix, minimum=1, width=3):
             stored_numbers.update(db.execute(select(table.c[column]).where(table.c[column].startswith(prefix, autoescape=True))).scalars())
     if kind != 'talent':
         minimum = max([minimum, *(int(match[1]) + 1 for value in stored_numbers if (match := pattern.fullmatch(value or '')))])
-    supplied = tokens(db)
+    supplied = [] if preview_only else tokens(db)
     if supplied and not db.info.get('number_reserve'):
         rows = db.query(BusinessNumberLease).filter(BusinessNumberLease.id.in_(supplied), BusinessNumberLease.scope == scope).with_for_update().all()
         for row in rows:
@@ -220,7 +221,8 @@ def allocate(db, scope, prefix, minimum=1, width=3):
                 row.state = 'used'
                 db.info.setdefault('number_consumed', set()).add(row.id)
                 return row.number
-    leases = db.query(BusinessNumberLease).filter(BusinessNumberLease.scope == scope, BusinessNumberLease.number.startswith(prefix, autoescape=True)).with_for_update().all()
+    query = db.query(BusinessNumberLease).filter(BusinessNumberLease.scope == scope, BusinessNumberLease.number.startswith(prefix, autoescape=True))
+    leases = (query if preview_only else query.with_for_update()).all()
     excluded = db.info.get('number_excluded', set())
     recycled = sorted((row for row in leases if (row.state in ('released', 'skipped') or row.state == 'active' and not live(row)) and row.number not in stored_numbers and row.number not in excluded and pattern.fullmatch(row.number)), key=lambda row:int(pattern.fullmatch(row.number)[1]))
     known = {row.number for row in leases}
@@ -231,6 +233,8 @@ def allocate(db, scope, prefix, minimum=1, width=3):
     if available:
         number = min(available,key=lambda value:int(pattern.fullmatch(value)[1]))
         check_number_length(scope, number)
+        if preview_only:
+            return number
         row = next((item for item in recycled if item.number == number),None)
         reserve = db.info.get('number_reserve')
         if row is None:
@@ -260,7 +264,7 @@ def allocate(db, scope, prefix, minimum=1, width=3):
     number = f'{prefix}{sequence:0{width}d}'
     check_number_length(scope, number)
     actor = db.info.get('number_actor')
-    if actor:
+    if actor and not preview_only:
         reserve = db.info.get('number_reserve')
         row = BusinessNumberLease(id=uuid4(), owner_id=actor, window_id=reserve or uuid4(), scope=scope, number=number,
                                   state='active' if reserve else 'used', expires_at=now() + timedelta(minutes=15))

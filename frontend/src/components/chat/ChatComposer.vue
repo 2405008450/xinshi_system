@@ -6,7 +6,7 @@
         <el-button text size="small" aria-label="提及用户" title="提及用户" :disabled="sending || !!retryPayload" @click="insertMention">@</el-button>
         <ChatEmojiPicker :input="input" :draft="content" :disabled="sending || !!retryPayload" />
         <el-upload :show-file-list="false" :auto-upload="false" multiple :disabled="sending || !!retryPayload" accept=".jpg,.jpeg,.png,.gif,.webp" :on-change="chooseFile"><el-button text size="small" :icon="Picture" :disabled="sending || !!retryPayload" aria-label="发送图片" title="发送图片：单张20MB，10MB以内保留原图，聊天截图保留90天" /></el-upload>
-        <el-upload :show-file-list="false" :auto-upload="false" multiple :disabled="sending || !!retryPayload" :accept="chatFileAccept" :on-change="chooseFile"><el-button text size="small" :icon="Paperclip" :disabled="sending || !!retryPayload" aria-label="发送文件" :title="`发送文件：${chatFileHint}`" /></el-upload>
+        <el-upload :show-file-list="false" :auto-upload="false" multiple :disabled="sending || !!retryPayload" :on-change="chooseFile"><el-button text size="small" :icon="Paperclip" :disabled="sending || !!retryPayload" aria-label="发送文件" :title="`发送文件：${chatFileHint}`" /></el-upload>
       <ChatFormattingToolbar v-model="contentJson" :text="content" :input="input" :disabled="sending || !!retryPayload" />
       </div>
       <div v-if="files.length" class="group-file-queue"><div v-for="file in files" :key="file.key">{{ file.file.name }} · {{ file.status === 'uploading' ? `上传中 ${file.progress || 0}%`  : file.status === 'failed' ? '上传失败' : '待发送' }}<el-button v-if="file.status==='failed'" link @click="uploadFile(file)">重试</el-button><el-button link :disabled="sending || !!retryPayload" @click="removeFile(file)">移除</el-button><span v-if="file.error" class="group-error">{{ file.error }}</span></div></div>
@@ -52,7 +52,7 @@
 <script setup>
 import DepartmentMentionSelection from './DepartmentMentionSelection.vue'
 import DepartmentMentionToggle from '@/components/chat/DepartmentMentionToggle.vue'
-import { chatFileAccept, chatFileHint } from '@/utils/chatFileTypes'
+import { chatFileHint } from '@/utils/chatFileTypes'
 import { hasSelectedMention } from '@/utils/chatMentionInput'
 import { screenshotIds, screenshotText, screenshotValue, screenshotPreview, screenshotEditorText, updateScreenshotText, editorSelection } from '@/utils/screenshotReferences'
 import { computed, inject, nextTick } from 'vue'

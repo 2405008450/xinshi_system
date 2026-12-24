@@ -1,3 +1,4 @@
+import { chatFileSupported } from './chatFileTypes.js'
 import { getLocalizedErrorMessage } from './errorMessages.js'
 
 export const CHAT_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp']
@@ -27,6 +28,7 @@ export function createChatImageQueue(items, { upload, createUrl, revokeUrl, warn
   }
   function add(files) {
     for (const file of files) {
+      if (allowFiles && !chatFileSupported(file.name)) { warn('附件名称无效或为高风险文件，无法发送'); continue }
       if (!allowFiles && !CHAT_IMAGE_TYPES.includes(file.type)) { warn('仅支持 JPEG、PNG、GIF、WebP 图片'); continue }
       if (!file.size || file.size > CHAT_IMAGE_MAX_BYTES) { warn('文件不能为空，图片最多20MB（10MB以内保留原图），其他文件最多20MB'); continue }
       if (items.length >= limit()) { warn('每条留言最多添加 9 个附件'); break }

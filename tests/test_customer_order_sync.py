@@ -104,6 +104,28 @@ def test_reprice_after_direction_and_hold_unknown_price(environment):
     assert not rates.order_rates(db,leaf)[0].get('needs_price_review')
 
 
+def test_confirmed_price_direction_sync(environment):
+    import translation_customer_finance as finance
+    from translation_order_inheritance import TranslationOrderInheritance
+    db,(user,_,_)=environment
+    TranslationOrderInheritance.__table__.create(db.get_bind(),checkfirst=True)
+    _,root,branch,leaf=context(db,user)
+    write(db,user,root,leaf,[item()])
+    old=rates.order_rates(db,leaf)[0]
+    draft=finance.TableRateDraft(id=old['id'],language_pair='日语→简中',amount='.25',
+        metric='foreign_words',sync_direction_from='英语→简中',review_confirmed=True)
+    write(db,user,root,leaf,[draft])
+    db.expire_all()
+    assert leaf.language_pair==rates.order_rates(db,leaf)[0]['language_pair']=='日语→简中'
+    assert branch.language_pair==root.language_pair=='英语→简中'
+    draft.language_pair='简中→英语'
+    with pytest.raises(HTTPException) as failed:
+        write(db,user,root,leaf,[draft])
+    assert failed.value.status_code==409
+    db.rollback()
+    assert leaf.language_pair=='日语→简中'
+
+
 def test_auto_basis_switch_from_workload_patch(environment,monkeypatch):
     import word_count_service as workload
     from word_count_schemas import WordCountMatrixPatch

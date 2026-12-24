@@ -73,6 +73,7 @@ class OrderTotalAdjustment(BaseModel):
 
 
 class TableRateDraft(rates.RateInput):
+    sync_direction_from: str | None = Field(default=None,max_length=255)
     review_confirmed: bool = False
     amount: Decimal | None = Field(default=None,ge=0,max_digits=14,decimal_places=4)
 
@@ -887,10 +888,12 @@ def tree(project, billing_month=None, *, summary_only=False, include_billing_tax
             ]
         use_defaults = references and allow_inheritance
         if not node['prices'] and use_defaults:
+            types=node.get('project_subtypes') or []
+            matches=rate_matching.references_for_new_prices(references,(node['language_pair'] or '').split('；')[0],node['word_count_matrix'],types)
             node['prices']=[
-                {**row,'id':None,'reference_id':row['id'],'reference_revision':row['revision'],'auto_reference':True,
+                {**row,'project_subtype':row.get('project_subtype') or (types[0] if len(types)==1 else None),'id':None,'reference_id':row['id'],'reference_revision':row['revision'],'auto_reference':True,
                  'tax_prices':reference_tax(row) or {'unit_price_excl_tax':row['amount']}}
-                for row in rate_matching.references_for_new_prices(references,(node['language_pair'] or '').split('；')[0],node['word_count_matrix'],node.get('project_subtypes'))[:1]
+                for row in matches if len(matches)==1
             ]
         elif use_defaults:
             for price in node['prices']:
@@ -1591,7 +1594,8 @@ def save_prices(db,user,project,owners,parents,key,payload):
     target=owners[key]
     from translation_direction_service import stored_directions
     directions = stored_directions(target.language_pair or project.language_pair)
-    if directions and any(item['language_pair'] not in directions for item in values):
+    # 仅显式确认联动的行可提交新方向，后续仍校验原单价版本及订单层级。
+    if directions and any(item['language_pair'] not in directions and item.get('sync_direction_from') is None for item in values):
         raise HTTPException(422, '单价语种与订单翻译方向不一致，请按当前方向重新填写：' + '；'.join(directions))
     from translation_service_content import project_subtypes
     allowed=project_subtypes(getattr(target,"service_content",None) or project.service_content)
@@ -1602,6 +1606,14 @@ def save_prices(db,user,project,owners,parents,key,payload):
     previous=rates.order_rates(db,target,target.language_pair or project.language_pair)
     from translation_price_review import mark
     old_by_id={row['id']:row for row in previous}
+    direction_changes=[]
+    for data in values:
+        source=data.pop('sync_direction_from',None)
+        if source is not None:
+            previous_rate=old_by_id.get(str(data.get('id')))
+            if previous_rate and source!=previous_rate['language_pair']:
+                raise HTTPException(409,'原单价方向已变化，请刷新后重新确认')
+            direction_changes.append((source,data['language_pair']))
     for data in values:
         confirmed=data.pop('review_confirmed',False)
         old=old_by_id.get(str(data.get('id')))
@@ -1761,6 +1773,9 @@ def save_prices(db,user,project,owners,parents,key,payload):
                 if meta:db.delete(meta)
                 owner.customer_charge_items.remove(row);db.delete(row)
         owner.updated_at=moment
+    if direction_changes:
+        from translation_price_review import sync_order_direction
+        sync_order_direction(db,project,target,direction_changes,values,user)
     write(target,values,True)
     from customer_finance_sync import tax_signature, number
     def signature(rows):
@@ -3279,8 +3294,9 @@ def save_table_cell(db,user,project_id,payload):
                 keys=set(TableRateDraft.model_fields)
                 existing_prices=[] if node.get('price_aggregate') else node['prices']
                 values['prices']=[{key:value for key,value in price.items() if key in keys} for price in existing_prices] or [
-                    dict(language_pair=direction,metric='customer_auto',amount=None)
-                    for direction in str(node['language_pair'] or '').split('；') if direction]
+                    dict(language_pair=direction,metric='customer_auto',amount=None,
+                         project_subtype=node['project_subtypes'][0] if len(node.get('project_subtypes') or [])==1 else None)
+                    for direction in str(node['language_pair'] or '').split('；')[:1] if direction]
             if not values['prices']:
                 if not requested_mode:raise HTTPException(422,'请先填写订单的翻译方向')
                 values.update(prices=None,clear_finance=True)

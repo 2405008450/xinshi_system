@@ -486,12 +486,19 @@ async def upload_attachment_endpoint(
     if os.getenv('CHAT_UPLOADS_PAUSED', '').lower() in ('1', 'true'):
         raise HTTPException(503, '图片服务维护中，请稍后重试')
     remote_url = remote_attachment_url()
-    from chat_file_types import FILE_TYPES, MEDIA_TYPES, MEDIA_MAX_BYTES, validate_media
+    from chat_file_types import (FILE_TYPES, MEDIA_TYPES, MEDIA_MAX_BYTES, validate_media,
+                                 BINARY_TYPE, validate_chat_filename, validate_chat_content)
     suffix = Path(file.filename or '').suffix.lower()
     is_design = suffix in FILE_TYPES
     content_type = (file.content_type or '').lower()
+    if retention == 'chat':
+        validate_chat_filename(file.filename)
+        image_types = {ext: mime for mime, ext in IMAGE_EXTENSIONS.items()}
+        image_types['.jpeg'] = 'image/jpeg'
+        content_type = image_types.get(suffix, content_type if not suffix else BINARY_TYPE)
+        is_design = content_type not in IMAGE_SIGNATURES
     if is_design:
-        content_type = FILE_TYPES[suffix]
+        content_type = FILE_TYPES.get(suffix, BINARY_TYPE)
     validator = IMAGE_SIGNATURES.get(content_type)
     if validator is None and not is_design:
         raise HTTPException(status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, detail='支持图片、Word、Excel、PDF、ZIP等常见附件')
@@ -499,6 +506,8 @@ async def upload_attachment_endpoint(
     from chat_image_policy import UPLOAD_MAX_BYTES, normalize_chat_image
     upload_limit = MEDIA_MAX_BYTES if suffix in MEDIA_TYPES else 20*1024*1024 if is_design else UPLOAD_MAX_BYTES if retention == 'chat' else MAX_IMAGE_BYTES
     content = await file.read(upload_limit + 1)
+    if retention == "chat":
+        validate_chat_content(content)
     if not content:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='附件内容为空' if is_design else '图片内容为空')
     if len(content) > upload_limit:
@@ -530,7 +539,8 @@ async def upload_attachment_endpoint(
         )
 
     def persist():
-        storage_name = f'{uuid.uuid4().hex}{suffix if is_design else IMAGE_EXTENSIONS[content_type]}'
+        storage_suffix = '.bin' if content_type == BINARY_TYPE else suffix if is_design else IMAGE_EXTENSIONS[content_type]
+        storage_name = f'{uuid.uuid4().hex}{storage_suffix}'
         destination = get_chat_upload_dir() / storage_name
         destination.write_bytes(content)
         attachment = ChatProjectAttachment(

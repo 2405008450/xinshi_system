@@ -68,6 +68,10 @@ def audience(db,room,user):
     return people(managers(db)),people(admins)
 
 
+def numbered_rows(results):
+    return payments.numbered_entries(results.get(payments.KEY, []),results.get('_replaced'))
+
+
 def source_line(row):
     number = row.get('source_line') or (row.get('boc_evidence') or {}).get('time_line') or row.get('line')
     return number if isinstance(number,int) and number>0 else None
@@ -312,7 +316,9 @@ def _create_thread(db,user,room,receipt,row,data,*,automatic=False):
         discussion_mentions.join_members(db,room,sorted(missing),last[0] if last else 0)
     ref = root.client_message_id if root else uuid4()
     names = [people[uid]['name'] for uid in owners]
-    item = dict(client_id=str(ref),sender=str(user.id),room=str(room),owners=owners,names=names,source_line=source_line(row),
+    number = row.get('transaction_no') or next((r.get('transaction_no') for r in numbered_rows(receipt.results)
+        if r['image']==row['image'] and r['line']==row['line']),None)
+    item = dict(client_id=str(ref),transaction_no=number,sender=str(user.id),room=str(room),owners=owners,names=names,source_line=source_line(row),
                 payer=row.get('payer') or '户名待核实',at=row.get('at'),bank=BANKS[row['account']],
                 amount=row.get('amount') or row.get('possible_income') or row.get('unverified_amount'),
                 currency=row.get('currency') or 'CNY',uncertain=not row.get('fingerprint'),status=kind(row))
@@ -340,7 +346,7 @@ def _create_thread(db,user,room,receipt,row,data,*,automatic=False):
         payloads = _notification_payloads(notifications(db,item,selected,user))
     receipt.results = {**receipt.results,KEY:links}
     mention = '@全体（销售部+客户部）' if data.all_staff else ' '.join('@'+name for name in names)
-    position = f"原表第 {item['source_line']} 行" if item['source_line'] else '原表行号待核实'
+    position = f"流水截图 · 第{number}笔" if number else '流水截图 · 笔次待核实'
     content = mention+' 【进账核对】'+position+' · '+item['status']+' · '+item['payer']+'\n'+(data.text.strip() or '请协助确认这笔进账归属。')+' 请在该子会话窗口沟通。'
     message = chat.send(db,user,room,ThreadMessage(client_message_id=uuid4() if root else ref,content=content,
                         reply_to_id=root.id if root else None,mentioned_user_ids=selected))
@@ -364,12 +370,12 @@ def thread_review(room:UUID,ref:UUID,uid:UUID,db=Depends(get_db),user=Depends(ac
     for key,item in (results.get(KEY) or {}).items():
         if item['room']!=str(room) or item['client_id']!=str(ref) or not root_message(db,room,item):
             continue
-        entry = next((r for r in results.get(payments.KEY,[]) if thread_key(uid,r)==key),None)
+        entry = next((r for r in numbered_rows(results) if thread_key(uid,r)==key),None)
         if not entry:
             break
         row = dict(entry,account=receipt.account,receipt=str(uid))
         result = dict(_result_fields(row),account=receipt.account,match_status=_summary_status(row),
-                      review_kind=kind(row),source_line=source_line(row),bank=item['bank'])
+                      review_kind=kind(row),source_line=source_line(row),transaction_no=row.get('transaction_no'),bank=item['bank'])
         result['candidate_names']=item.get('candidate_names',[])
         # 群内展示核对结论，只有原有核对权限的成员才能继续查询候选明细。
         admin = can_manage_hr(db,user)
@@ -381,8 +387,8 @@ def thread_review(room:UUID,ref:UUID,uid:UUID,db=Depends(get_db),user=Depends(ac
             result['comparison_restricted']=not admin and not supervisor(user)
             result.update(receipt=str(uid),image=row['image'],line=row['line'],comparison_ref=row.get('comparison_ref'))
             final=delivery.get('final') or {}
-            responsible=result.get('manager_id') and final.get('owner_id')==result['manager_id']
-            if pending(row) and not refund_review(row) and ((admin and supervisor(user)) or responsible) and (
+            responsible=result.get('manager_id') and (not final or final.get('owner_id')==result['manager_id'])
+            if pending(row) and not row.get('payer_review') and not refund_review(row) and ((admin and supervisor(user)) or responsible) and (
                     set(get_user_permission_codes(db,user.id)) & {'*','projects:write','finance:write'}):
                 result.update(can_match=True,fingerprint=row.get('fingerprint'),edited_at=row.get('edited_at'),
                               assignment_token=identity(row),status=kind(row),manager=user.full_name or user.username,
@@ -402,11 +408,9 @@ def thread_source(room:UUID,ref:UUID,uid:UUID,db=Depends(get_db),user=Depends(ac
         owner,image,token = key.split('/',2)
         if owner!=str(uid) or UUID(image) not in screenshots.valid_references(receipt.content):
             break
-        number = item.get('source_line')
-        if not number:
-            number = next((source_line(r) for r in results.get(payments.KEY,[])
-                           if r['image']==image and identity(r)==token),None)
-        return dict(source_line=number,screenshot=f'![截图]({screenshots.signed_reference(image)})')
+        entry = next((r for r in numbered_rows(results) if r['image']==image and identity(r)==token), {})
+        number = source_line(entry) or item.get('source_line')
+        return dict(source_line=number,transaction_no=entry.get('transaction_no') or item.get('transaction_no'),screenshot=f'![截图]({screenshots.signed_reference(image)})')
     raise HTTPException(404,'该流水截图已删除或关联已失效')
 
 

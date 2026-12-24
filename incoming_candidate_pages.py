@@ -37,8 +37,12 @@ def similarity(source, target):
     prefix = payer_prefix(source)
     if prefix and prefix==payer_prefix(target):
         return .99
+    return ordered_similarity(source, target, minimum=.8)
+
+
+def ordered_similarity(source, target, *, minimum):
     size = max(len(source),len(target))
-    if min(len(source),len(target))*5 < size*4:
+    if not size or min(len(source),len(target)) < size*minimum:
         return 0
     masks = {}
     for i,c in enumerate(source):
@@ -155,4 +159,10 @@ def paginate(db,row,result,page):
     output['candidate_page'] = dict(total=len(hits),revision=revision,offset=offset,
                                     options=sum(g=='options' for _,g,_ in hits),
                                     qualified=sum(g=='options' and not i.get('issues') and not i.get('occupied') for _,g,i in hits))
+    if output['options'] and db is not None and (page['unit'] or page.get('order_no')):
+        from incoming_bindings import preview
+        from incoming_payments import client_directory, records
+        clients = client_directory(db)
+        for item in output['options']:
+            item['binding_preview'] = preview(row,item,clients,records(db))
     return output

@@ -11,7 +11,7 @@
     <div class="start" v-loading="loading">
       <b>内部财务群 · 进账子会话</b>
       <div>{{row.payer||'户名待核实'}} · {{row.at?.slice(0,10)}} · {{row.currency||'CNY'}} {{row.amount||row.possible_income||row.unverified_amount||'金额待核实'}}</div>
-      <div>{{lineNumber>0?'流水截图 · 原表第 '+lineNumber+' 行':'原表行号待核实'}}</div>
+      <div>{{row.transaction_no?'流水截图 · 第'+row.transaction_no+'笔':'流水截图 · 笔次待核实'}}</div>
       <el-alert v-if="error" :title="error" type="error" :closable="false"/>
       <template v-else-if="options">
         <div v-if="options.candidate_names">候选客户（待核实） · {{options.candidate_names.join('、')||'暂无候选'}}。请手动选择通知对象。</div>
@@ -41,7 +41,6 @@ const props=defineProps({row:Object,assigned:Boolean})
 const threadLabel=computed(()=>props.row.delivery?.thread_ref?'打开子会话':'@主负责人并创建子会话')
 const emit=defineEmits(['sent'])
 const pop=ref(),owners=ref([]),text=ref(''),notify=ref(true),options=ref(),loading=ref(false),saving=ref(false),error=ref('')
-const lineNumber=computed(()=>props.row.source_line||props.row.boc_evidence?.time_line||props.row.line)
 const editor=ref()
 const defaultText='请协助确认这笔进账归属。'
 async function fillDefault(){

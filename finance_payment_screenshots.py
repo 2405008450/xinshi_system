@@ -627,7 +627,7 @@ def _overwritten_rows(db, day, *, current=None):
         yield dict(before, archived_override=True, account=account, receipt=owner, image=old_image,
                    line=line, source_event=source, extracted_at=extracted, overwritten_at=at,
                    overwritten_by=actor, replacement_receipt=uid, replacement_image=image,
-                   replacement_line=record.get('line'),
+                   replacement_line=record.get('line'),replacement_transaction_no=record.get('transaction_no'),
                    original_cells=[c.get('text','') for c in record.get('cells') or []])
     if current is None:
         return
@@ -887,14 +887,14 @@ def _unparsed_times(db, rows):
 
 def _saved_incoming(db, user):
     # 只投影存档流水和图片引用，避免读取整份 OCR 原表、事件历史或实时业务台账。
-    from incoming_payments import KEY
+    from incoming_payments import KEY, numbered_entries
     from incoming_assignments import decorate_rows
     rows = []
     for uid, account, content, entries, replaced in db.query(
             Receipt.id, Receipt.account, Receipt.content, Receipt.results[KEY], Receipt.results['_replaced']):
         receipt = str(uid)
         images = set()
-        for entry in entries or ():
+        for entry in numbered_entries(entries,replaced):
             images.add(entry['image'])
             rows.append(dict(entry, receipt=receipt, account=account))
         for image in screenshots.references(content):
@@ -1023,6 +1023,8 @@ def search_receipt_units(data:UnitSearch,db=Depends(get_db),user=Depends(write))
 
 
 class Review(BaseModel):
+    candidate_client: UUID | None = None
+    bind_payer: bool = False
     candidate_page: CandidatePage | None = None
     retry_fingerprint: str | None = None
     registration_only: bool = False

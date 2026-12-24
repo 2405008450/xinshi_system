@@ -21,15 +21,19 @@
     <p v-if="withoutPayerName">此账户未提供客户名，灰色选项卡不可用。</p>
     <template v-if="rankedComparison">
       <p v-if="active==='near'">按金额差额从小到大排列。</p>
-      <p v-else-if="active==='projects'">按客户名相似度排列，相同时优先显示待收金额最接近的项目。</p>
+      <p v-else-if="active==='projects'">
+        <template v-if="data.name_threshold">相似度 ≥ 50% 的近似名称仅供人工核对。按相似度从高到低排列，同分时待收金额更接近的优先。</template>
+        <template v-else>此记录保存于匹配规则更新前。</template>
+        <el-button v-if="data.saved" link type="primary" @click.stop="emit('current')">按当前台账查询</el-button>
+      </p>
       <template v-else>
         <p v-if="active==='exact'">已排除“同额＋日期”中的单元。同额应收和付款登记合并展示，实际待收同额优先，再按支付方式和日期排列。</p>
         <p v-else-if="active==='combined'">只列客户名和金额符合、日期未符合或待核实的单元。支付方式一致优先，再按建单日期与交易日期的差距排列。</p>
-        <p v-else>支付方式一致优先，再按 A 至 E 排列。{{active==='eligible'&&!withoutPayerName?'已排除客户名也符合的单元。':''}}</p>
+        <p v-else>支付方式一致优先，再按 A 至 F 排列。{{active==='eligible'&&!withoutPayerName?'已排除客户名也符合的单元。':''}}</p>
         <details class="explanation">
           <summary>查看日期规则及同额结算单元的统计范围</summary>
           <p>A 为同额付款登记，B 为同额付款计划。单日相差不超过 5 个自然日，或交易日落在付款区间内。越靠近该日或区间中心越靠前。</p>
-          <p>按建单日判断，C 为交易日及往前两个工作日，D 为交易后一个工作日内，E 为更早的订单。工作日按周一至周五计算。</p>
+          <p>按建单日判断，C 为交易当天，D 为交易日前两个工作日内（不含当天），E 为交易后一个工作日内，F 为早于交易前第二个工作日的订单。工作日按周一至周五计算，区间内的周末也计入。晚于交易后首个工作日的订单不符合建单日期条件。</p>
           <p>应收、待收、项目计费、付款计划或人工登记任一项同币种同金额均可列入。实际待收同额指尚未收取的余额也等于进账金额。排序仅供人工参考。</p>
         </details>
         <p v-if="data.saved&&data.ranked.some(i=>!i.schedule_dates)">旧核对记录未保存付款计划日期，B 规则需再次核对后才能判断。</p>
@@ -47,11 +51,14 @@
     </details>
     <p v-else>同额按应收、待收、项目计费、付款计划等依据统计。同一单元只计一次。交叉匹配要求同一个结算单元同时符合所选条件。</p>
     <p v-if="rankedComparison&&data.saved&&!data.report.rank_counts">已按当前日期规则对保存的明细重新分组。</p>
-    <div v-if="active==='projects'">候选客户名 {{Object.values(data.names||{}).join('、')||'无'}} · 含已结清项目</div>
+    <div v-if="active==='projects'">含已结清项目</div>
     <div v-if="!groups[active].length" class="empty">{{applied?'没有符合搜索条件的记录':data.restricted?'当前权限范围内没有相应明细':'没有符合条件的记录'}}</div>
     <article v-for="(item,index) in entries" :key="[active,item.key,item.payment_id,offset+index].join('-')">
       <div class="unit-title">
-        <b>{{offset+index+1}}. {{item.clientName}}<span class="primary-names">（主负责人：{{item.primary_names?.join('、') || '未确定'}}）</span> · {{item.heading}}</b>
+        <b>{{offset+index+1}}. {{item.clientName}}<span class="primary-names">（主负责人：<template v-for="(name,i) in item.primary_names" :key="i"><template v-if="i">、</template><span
+          :class="{'linked-primary':i<item.linked_primary_count}"
+          :title="i<item.linked_primary_count?'关联本订单或结算单元的主负责人':undefined"
+        >{{name}}</span></template>{{item.primary_names?.length?'':'未确定'}}）</span> · {{item.heading}}</b>
         <button v-if="item.grouped" class="group-number" type="button" :aria-expanded="expanded.has(item)"
           @click="toggle(item)">{{item.groupTitle}}</button>
         <template v-for="number in item.inline" :key="number">
@@ -64,7 +71,12 @@
           <IncomingOrderNumber :number="number" :order="orderFor(item,number)" @expand="resolveOrder(item,number)" @price="openPrice(item,number)"/>
         </div>
       </div>
-      <div v-if="item.names.length" class="ok">候选客户名 {{item.names.join('、')}}</div>
+      <div v-if="active==='projects'&&item.candidate_name" :class="item.name_manual_only?'warn':'ok'">
+        {{item.candidate_name}} · {{item.name_basis}}
+        <template v-if="!['星号位置匹配','已绑定支付户名','前缀匹配'].includes(item.name_basis)"> · 相似度 {{Number((item.name_score*100).toFixed(2))}}%</template>
+        <strong v-if="item.name_manual_only"> · 仅供人工核对</strong>
+      </div>
+      <div v-else-if="item.names.length" class="ok">候选客户名 {{item.names.join('、')}}</div>
       <div>账期 {{item.period||'—'}} · 来单 {{item.date||'—'}} · 建单 {{item.created?formatBusinessDateTime(item.created):'—'}}</div>
       <template v-if="item.date_status&&!item.registration_only">
         <div>{{item.method||'未填收款账户'}} · {{item.stage_label}} · {{data.currency}} {{item.amount}}</div>
@@ -108,7 +120,7 @@ import {formatBusinessDateTime} from '@/utils/dateTime'
 import IncomingOriginal from './IncomingOriginal.vue'
 import {matchesComparison,rankedComparisonGroups,rankedComparisonTabs,comparisonTitles,disabledComparisonTab} from '@/utils/incomingComparisonGroups.js'
 import {accountsWithoutPayerName} from '@/utils/incomingAccounts'
-const emit=defineEmits(['viewing','price'])
+const emit=defineEmits(['viewing','price','current'])
 const props=defineProps({data:{type:Object,required:true},row:Object,kind:{type:String,required:true},onCandidate:Function,loadOrders:Function})
 const rankedComparison=computed(()=>Array.isArray(props.data.ranked))
 const withoutPayerName=computed(()=>accountsWithoutPayerName.includes(props.row?.account))
@@ -265,6 +277,7 @@ const entries=computed(()=>rows.value.slice(offset.value,offset.value+pageSize.v
 nav{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
 summary{cursor:pointer;color:var(--el-color-primary)}
 .unit-title{font-weight:600}
+.linked-primary{color:#00695c;background:#e5f6f2;border-radius:3px;padding:1px 3px}
 .group-number{border:0;background:none;font:inherit;color:inherit;cursor:pointer;padding:0}
 .group-number::before{content:' · ▸ '}
 .group-number[aria-expanded=true]::before{content:' · ▾ '}

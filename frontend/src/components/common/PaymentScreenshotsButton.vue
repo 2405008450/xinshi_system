@@ -97,7 +97,7 @@
                   <details v-if="event.overwrites?.length" class="overwrites">
                     <summary>覆盖明细（{{event.overwrites.length}} 笔）</summary>
                     <div v-for="(record,i) in event.overwrites" :key="i">
-                      <div>{{record.line?'本次第 '+record.line+' 行覆盖':'本次未识别到'}}原文件 {{shortId(record.previous_image)}} 第 {{record.before?.source_line||record.previous_line}} 行
+                      <div>{{record.transaction_no?'本次第'+record.transaction_no+'笔覆盖':record.line?'本次覆盖':'本次未识别到'}}原文件 {{shortId(record.previous_image)}}{{record.before?.transaction_no?' · 第'+record.before.transaction_no+'笔':''}}
                         <span v-if="record.previous_receipt"> · 原存档 {{shortId(record.previous_receipt)}}</span>
                       </div>
                       <div>覆盖前 · <IncomingPartyDetails v-if="record.before" :row="record.before"/> {{previousText(record.before)}}</div>
@@ -107,6 +107,16 @@
                 </article>
                 <el-button v-if="a.more" link type="primary" :disabled="a.loadingFiles" @click="history(a,a.history.length)">加载更多</el-button>
               </div>
+              </details>
+              <details class="receipt-panel">
+                <summary>绑定支付账户名（{{bindings[a.key]?.length||0}}）</summary>
+                <p v-if="!bindings[a.key]?.length">暂无绑定</p>
+                <article v-for="b in bindings[a.key]" :key="b.receipt+b.image+':'+b.line">
+                  <strong>{{b.alias}} → {{b.name}}</strong> <span v-if="b.number">对方账号 {{b.number}}</span>
+                  <div>来源截图 {{shortId(b.image)}}<span v-if="b.transaction_no"> · 第{{b.transaction_no}}笔</span> · {{formatBusinessDateTime(b.at)}} · {{b.currency}} {{b.amount}}</div>
+                  <div>{{b.project}} · {{b.payment?'关联已有付款':'登记收款'}}</div>
+                  <div>{{b.actor}} · {{formatBusinessDateTime(b.confirmed_at)}} · {{b.note}}</div>
+                </article>
               </details>
               <details class="receipt-panel">
                 <summary>进账核对</summary>
@@ -166,6 +176,15 @@ import {sourceTableRequest} from '@/utils/incomingSourceRow'
 defineProps({assignmentsActive:{type:Boolean,default:true}})
 const change=ref(0),emit=defineEmits(['saved','statement','price'])
 const entries=ref([])
+const bindings=computed(()=>{
+  const groups={}
+  for(const row of entries.value){
+    const b=row.payer_binding
+    if(!b||row.archived_override||row.excluded||row.reason||row.target?.key!==b.unit)continue
+    ;(groups[row.account]??=[]).push(b)
+  }
+  return groups
+})
 const matchQueue=createIncomingMatchQueue((...args)=>api.post(...args))
 provide('incomingMatchQueue',matchQueue)
 const retryRunning=ref(false)
@@ -557,7 +576,7 @@ function transactionText(item,withName=true){
     item.amount!=null?`${item.currency||'CNY'} ${item.amount}`:'金额待核实'].join(' · ')
 }
 function duplicateText(item){
-  return [item.line&&'第 '+item.line+' 行',transactionText(item),'原账期 '+(item.period||'-'),'关联单号 '+(item.label||'-')].filter(Boolean).join(' · ')
+  return [item.transaction_no&&'第'+item.transaction_no+'笔',transactionText(item),'原账期 '+(item.period||'-'),'关联单号 '+(item.label||'-')].filter(Boolean).join(' · ')
 }
 function previousText(before){
   if(!before)return '无旧流水资料'

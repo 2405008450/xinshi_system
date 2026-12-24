@@ -19,7 +19,7 @@ export function retrySnapshot(rows) {
     if(!canRetry(row))continue
     const path=incomingUrl(row)
     if(!jobs.has(path))jobs.set(path,{path,payload:retryPayload(row),account:row.account,
-      label:[row.payer,row.at?.slice(0,10),row.currency||'CNY',row.amount,'原表第 '+row.line+' 行'].filter(Boolean).join(' · ')})
+      label:[row.payer,row.at?.slice(0,10),row.currency||'CNY',row.amount,row.transaction_no?'截图第'+row.transaction_no+'笔':''].filter(Boolean).join(' · ')})
   }
   return [...jobs.values()]
 }

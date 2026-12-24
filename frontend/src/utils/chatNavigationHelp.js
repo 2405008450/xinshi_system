@@ -141,8 +141,9 @@ chatNavigationHelpSections.push(mentionSenderWorkflowHelp,taskProgressWorkflowHe
 
 chatNavigationHelpSections.push(
  chatTaskbarHelp,chatFolderCollapseHelp,teamAttendanceHelp,chatLoadingHelp,chatProjectFieldsHelp,morningProjectContextHelp,
- {id:'chat-file-drop',group:'消息与检索',title:'拖入图片和文件到聊天窗口',images:[{src:'/help/20261202/chat-file-drop-target.jpg',alt:'拖入文件时显示接收提示',caption:'拖到会话后松开鼠标，添加图片或文件（当前组件，演示数据）'},{src:'/help/20261202/chat-file-drop-ready.jpg',alt:'拖入文件上传后等待发送',caption:'附件上传后可移除；点击发送才发送到会话（当前组件，演示数据）'}],steps:[
+ {id:'chat-file-drop',group:'消息与检索',title:'拖入图片和文件到聊天窗口',images:[shot23('file','点击回形针发送文件，发送前点 × 移除待发附件'),{src:'/help/20261202/chat-file-drop-target.jpg',alt:'拖入文件时显示接收提示',caption:'拖到会话后松开鼠标，添加图片或文件（当前组件，演示数据）'},{src:'/help/20261202/chat-file-drop-ready.jpg',alt:'拖入文件上传后等待发送',caption:'附件上传后可移除；点击发送才发送到会话（当前组件，演示数据）'}],steps:[
   '标注群、单聊、讨论群和笔译会话支持从电脑拖入图片及文件。可拖到聊天内容区、输入框或标题栏；小窗、最大化和桌面置顶窗口沿用相同入口。',
+  '普通会话、项目群、讨论群和进账子会话支持翻译文件、字幕、设计源文件及其他普通格式。点回形针“发送文件”或子会话的“上传附件”，核对待发文件名。可执行程序、安装包、脚本、快捷方式、含宏文档及部分高风险内容会被拦截。请核实文件来源，压缩包内部未进行病毒扫描。',
   '松开鼠标后复用现有附件上传与校验；一次可拖入多个文件。上传完成后可继续填写文字，点击发送才会发布消息；待发送附件可移除。',
   '发送中、发送失败等待重试或会话不可用时不接收新附件。普通文字、链接和会话条拖动不会被当作文件上传。',
  ]},

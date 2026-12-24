@@ -11,6 +11,26 @@ import incoming_payments as payments
 from tests.test_chat_participant_access import environment
 
 
+def test_transaction_numbers_ignore_alipay_heading_and_balance():
+    from alipay_receipt import parse_alipay
+    lines=['余额变动明细','全部 支出 收入','12月']
+    for i,amount in enumerate([230,240,300,12]):
+        lines.extend([f'收钱码收款-来自**春 +{amount}.00',f'2025-12-09 12:04:4{i} 余额 400.00元'])
+    parsed=list(parse_alipay({'rows':[[{'text':line}] for line in lines]}))
+    numbered=payments.numbered_entries(parsed)
+    assert [(r['line'],r['transaction_no']) for r in numbered]==[(4,1),(6,2),(8,3),(10,4)]
+    assert numbered[2]['amount']=='300.00'
+
+
+def test_old_transaction_numbers_before_filters_and_replacements():
+    entries=[dict(image='a',line=8),dict(image='a',line=6,excluded=True),
+             dict(image='b',line=8),dict(image='a',line=-1),dict(image='a',line=0)]
+    entries.append(dict(image='a',line=2,recognition_issue='缺少交易时间',payer='合计'))
+    rows=payments.numbered_entries(entries,{'a':{'4':{}}})
+    assert [r.get('transaction_no') for r in rows]==[3,2,1,None,None,None]
+    assert 'transaction_no' not in entries[0]
+
+
 def bank_table():
     rows = [['交易时间', '币种', '收入', '支出', '对方账号', '对方户名']]
     for i in range(1, 7):
@@ -69,6 +89,7 @@ def test_six_incomes_after_manual_exclusions(environment, monkeypatch, operation
     rows = receipts.incoming(db, actor)
     assert len(rows) == 6 and {r['receipt'] for r in rows} == {str(uid)}
     assert {r['image'] for r in rows} == {str(image)}
+    assert sorted((r['line'],r['transaction_no']) for r in rows)==[(i+1,i) for i in range(1,7)]
     if operation == 'match_only':
         assert checked == [name for name in names if name not in excluded]
         assert {r['payer'] for r in rows if payments.manual_exclusion(r)} == excluded

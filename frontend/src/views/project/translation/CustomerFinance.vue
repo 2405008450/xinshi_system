@@ -790,7 +790,7 @@ import { applyOrderCertificate, onOrderCertificateSaved, readCertificateRows } f
 import { syncStatementCertificates } from '@/utils/statementCertificates'
 import OrderCertificateField from '@/components/common/OrderCertificateField.vue'
 import {certificateQuote, certificateUnit, applyCertificateRate, fillCertificatePrice, newCertificatePrices, showCertificateField} from '@/utils/certificatePricing'
-import {newOrderRate,newCustomerRate,ratePayload,referenceDraft,defaultRateMetric} from '@/utils/customerTranslationRates'
+import {syncedOrderDirection,newOrderRate,newCustomerRate,ratePayload,referenceDraft,defaultRateMetric} from '@/utils/customerTranslationRates'
 
 const columns = [
   {key:'orderNo',label:'订单号',width:140,statementWidth:210},
@@ -2862,6 +2862,9 @@ async function saveLocalFinance(){
   localPaymentParent.value.paymentConfirmation=JSON.parse(JSON.stringify(editor.value.paymentConfirmation))
   localPaymentParent.value.paymentDraft=paymentDetailsPayload(editor.value.paymentDraft)
   localPaymentParent.value.paymentVersion=editor.value.paymentVersion
+  if(editor.value.pricingMode!=='fixed'&&editor.value.prices.some(row=>row.syncDirectionFrom!=null)){
+    localTarget.value.languagePair=syncedOrderDirection(editor.value.languagePair,editor.value.prices)
+  }
   const old=localTarget.value.customerChargeItems||[]
   if(editor.value.pricingMode==='fixed')localTarget.value.customerChargeItems=[{id:old.length===1&&old[0].pricingMode==='fixed'?old[0].id:null,sequenceNo:1,itemName:'翻译费',pricingMode:'fixed',currency:editor.value.currency||'CNY',totalExclTax:editor.value.adjustedTotal??null,totalInclTax:editor.value.adjustedTotalInclTax??null,unitPriceExclTax:null,unitPriceInclTax:null,unitSize:null,metricType:null,billingMonth:editor.value.billingMonth||null,remarks:editor.value.explanation||''}]
   else localTarget.value.customerChargeItems=editor.value.prices.map((price,index)=>({id:price.id||null,sequenceNo:index+1,itemName:'翻译费',pricingMode:'metric',metricType:resolveRateQuantity(editor.value.wordCountMatrix,price.metric).metric,quantityBasis:price.metric,languagePair:price.languagePair,projectSubtype:price.projectSubtype||null,unitSize:price.unitSize||1,unitPriceExclTax:price.taxPrices?.unitPriceExclTax??null,unitPriceInclTax:price.taxPrices?.unitPriceInclTax??null,currency:price.currency||'CNY',totalExclTax:index===0?editor.value.adjustedTotal??null:price.taxPrices?.totalExclTax??null,totalInclTax:index===0?editor.value.adjustedTotalInclTax??null:price.taxPrices?.totalInclTax??null,billingMonth:editor.value.billingMonth||null,remarks:editor.value.explanation||''}))

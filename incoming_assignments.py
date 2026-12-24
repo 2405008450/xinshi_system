@@ -85,7 +85,7 @@ def masked_payer(row):
 
 
 def manual_client(row):
-    return row.get('designated_client') if row.get('designated_token') == identity(row) else None
+    return (row.get('designated_client') if row.get('designated_token') == identity(row) else None) or row.get('bound_client')
 
 
 def refund_review(row):
@@ -191,7 +191,7 @@ def recipients(db, rows, *, directory=None):
             row['manager_reason']='星号户名，不自动指定主负责人'
             continue
         name = row.get('match_name') or row.get('payer') or ''
-        ids = payments.payer_ids(directory, name)
+        ids = [row['bound_client']] if row.get('bound_client') else payments.payer_ids(directory, name)
         route=special_route(row,directory,name,ids)
         if route:
             key=route_key(row)
@@ -880,10 +880,11 @@ def inbox(db=Depends(get_db), user=Depends(read)):
     # Duplicate detection needs payments outside the current user's assignments.
     payments.show_duplicate_payments(rows, previous)
     items, matched = [], []
+    binding_directory = None
     for owner, name, row in _visible_rows(db, user, rows, boss, observer, True, directory, inbox_results=True):
-        item = {k: row.get(k) for k in ('account','receipt','image','line','payer','amount','currency','at',
+        item = {k: row.get(k) for k in ('account','receipt','image','line','transaction_no','payer','amount','currency','at',
                                         'fingerprint','reviewed_at','edited_at','reason')}
-        item.update(status=kind(row), registration_review=registration_review(row), assignment_token=identity(row), assigned_client=row.get('assigned_client'),
+        item.update(status=kind(row), registration_review=registration_review(row), assignment_token=identity(row), assigned_client=row.get('assigned_client') or row.get('delivery',{}).get('client_name'),
                     possible_income=row.get('possible_income') or row.get('unverified_amount'), manager_id=owner, manager=name, bank=BANKS[row['account']],
                     notice_id=str(notice_id(row['image'], owner, user.id)))
         final = row['delivery'].get('final')
@@ -913,6 +914,11 @@ def inbox(db=Depends(get_db), user=Depends(read)):
                     comparison_ref=row.get('comparison_ref'),history=[_result_fields(h) for h in row.get('history',[])])
         if row.get('target'):
             item['current_label'] = row['target'].get('label')
+            if row.get('registered_link'):
+                from incoming_bindings import preview
+                if binding_directory is None:
+                    binding_directory = payments.client_directory(db)
+                item['binding_preview'] = preview(row,row['target'],binding_directory,payments.records(db))
         items.append(dict(item,
                           acknowledged=any(e['action']=='确认收到' and e['actor_id']==owner and
                                            (not row['delivery']['notes'] or e['at']>=row['delivery']['notes'][-1]['at'])
@@ -1079,10 +1085,10 @@ def confirm_link(uid: UUID, image: UUID, line: int, data: Review, fingerprint: s
     if refund_review(row) or not row.get('registered_link') or not row.get('target'):
         raise HTTPException(409,'当前关联已变化，请刷新')
     result = payments.review(db,user,receipt,image,line,row['target']['key'],data.version,action='review',
-                             match_note=data.match_note)
+                             match_note=data.match_note,bind_payer=data.bind_payer)
     record_event(receipt,row,user,manager,'确认关联',result['target']['label'],manager_id=manager_id)
     commit_confirmation(db,receipt,image,line,user)
-    return dict(saved=True)
+    return dict(saved=True,binding_warning=result.get('binding_warning'))
 
 
 @router.post('/{uid}/{image}/{line}/finish')
@@ -1186,14 +1192,56 @@ def match_assigned(db, user, receipt, assignment, image, line, data):
     row = assignment[2]
     if refund_review(row):
         raise HTTPException(409,REFUND_HINT+'，无需再次匹配')
-    if row['delivery'].get('thread_ref') and not row['delivery'].get('final') and not supervisor(user):
+    candidate = data.candidate_client
+    if not candidate and row['delivery'].get('thread_ref') and not row['delivery'].get('final') and not supervisor(user):
         raise HTTPException(409,'请先确认负责并填写核对说明')
     if data.action == 'options' and not (data.candidate_page and data.candidate_page.offset):
         record_event(receipt, row, user, assignment[1], '进入人工匹配')
     values = data.model_dump()
     directory = payments.client_directory(db)
     client = row['delivery']['client']
-    if data.registration_only or row.get('registered_link') or (row.get('reason') == ROUND_REVIEW and not data.match_name):
+    if candidate:
+        if row.get('payer_review'):
+            raise HTTPException(409,'请先对照原图核实户名')
+        from incoming_comparisons import read_details
+        from incoming_thread_ranking import primary_lookup
+        from incoming_bindings import customer
+        page = values.get('candidate_page') or {}
+        key = page.get('unit') if data.action=='options' else data.choice
+        if not key:
+            raise HTTPException(409,'请从核对明细重新选择项目')
+        for mode in ('saved','current'):
+            details = read_details(db,user,receipt,row,mode=mode)
+            unit = next((item for group in ('exact','near','payments','projects')
+                         for item in details.get(group,[]) if item.get('key')==key and str(item.get('client'))==str(candidate)),None)
+            if unit:
+                break
+        if not unit:
+            raise HTTPException(409,'候选已变化，请刷新核对明细')
+        client = customer(unit)
+        if client not in directory.full_names or str(payments.client_root(directory,client))!=str(candidate):
+            raise HTTPException(409,'客户归属发生变化，请刷新')
+        def responsible(target):
+            owners = {str(p['id']):p.get('name') for p in primary_lookup(db,[target])(target)}
+            if not owners:
+                raise HTTPException(409,'项目未设置客户主负责人，请联系行政与财务部核实')
+            for uid in (str(user.id),str(assignment[0])):
+                if uid in owners:
+                    return uid,owners[uid]
+            if supervisor(user):
+                return next(iter(owners.items()))
+            raise HTTPException(403,'请转交该客户的主负责人确认关联')
+        owner,manager = responsible(unit)
+        if not data.registration_only and any(p.get('key')==key and p.get('payment_id')
+                                              for p in details.get('payments',[])):
+            raise HTTPException(409,'已有同额付款登记，请直接关联该付款，避免重复入账')
+        if data.registration_only:
+            values.update(match_name='',registration_client=client)
+        else:
+            values.update(match_name=directory.full_names[client])
+            if [str(uid) for uid in payments.payer_ids(directory,values['match_name'])]!=[client]:
+                raise HTTPException(409,'客户全称存在歧义，请联系财务核实')
+    elif data.registration_only or row.get('registered_link') or (row.get('reason') == ROUND_REVIEW and not data.match_name):
         if not client or (row.get('target') and not payments.unit_matches_client(directory, client, row['target'])):
             raise HTTPException(409,'请由行政与财务部核实原付款登记的客户归属')
         # 只能改关联已有实收，不能借此重新登记收款。
@@ -1207,6 +1255,15 @@ def match_assigned(db, user, receipt, assignment, image, line, data):
     try:
         with db.begin_nested():
             result = payments.review(db, user, receipt, image, line, **values)
+            if candidate:
+                targets = result['options'] if data.action=='options' else [result['target']]
+                for target in targets:
+                    if (target['key']!=key or str(target.get('client'))!=str(candidate)
+                            or customer(target)!=client or responsible(target)[0]!=owner):
+                        raise HTTPException(409,'项目或负责人已变化，请重新选择')
+                if data.action=='options':
+                    result = dict(options=targets,candidate_page=result.get('candidate_page'),owner_name=manager,
+                                registration_mode=data.registration_only)
     except HTTPException as exc:
         record_event(receipt, row, user, assignment[1], '匹配未完成', str(exc.detail))
         commit_and_publish(db, [], [row])
@@ -1214,11 +1271,18 @@ def match_assigned(db, user, receipt, assignment, image, line, data):
     if data.action == 'options':
         commit_and_publish(db, [], [row])
         return result
-    if identity(result) != identity(row):
+    if candidate or identity(result) != identity(row):
         entries = list(receipt.results[payments.KEY])
         i = entries.index(result)
-        entries[i] = dict(result,delivery=dict(row['delivery'],fingerprint=identity(result)))
+        delivery = dict(row['delivery'],fingerprint=identity(result))
+        if candidate:
+            if delivery.get('final'):
+                delivery['prior_finals'] = [*delivery.get('prior_finals',[]), delivery.pop('final')]
+            delivery.update(client=client,client_name=directory.full_names[client],
+                            managers={**delivery['managers'],owner:manager})
+        entries[i] = dict(result,delivery=delivery)
         receipt.results = {**receipt.results,payments.KEY:entries}
-    record_event(receipt, row, user, assignment[1], '匹配成功', result['target']['label'], manager_id=assignment[0])
+    record_event(receipt,row,user,manager if candidate else assignment[1],
+                 '确认关联' if candidate else '匹配成功',result['target']['label'],manager_id=owner if candidate else assignment[0])
     commit_confirmation(db,receipt,image,line,user)
-    return dict(target=result['target'])
+    return dict(target=result['target'],binding_warning=result.get('binding_warning'))

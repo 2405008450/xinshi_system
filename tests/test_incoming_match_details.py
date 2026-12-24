@@ -11,6 +11,29 @@ from tests.test_incoming_english_names import ledger, web
 from tests.test_incoming_subclients import clients, receive
 
 
+def test_display_primaries_uses_latest_managers_of_each_unit(ledger):
+    from uuid import UUID, uuid4
+    from incoming_comparisons import display_primaries
+    from project_client_manager import ProjectClientManagerChange
+    from tests.test_customer_statements import project
+
+    db, _, roots, first = ledger
+    second = project(db, roots[0], '002')
+    people = [dict(id=str(uuid4()), name=n) for n in ['甲', '乙', '丙']]
+    for order, revision, person in [(first, 1, 0), (first, 2, 2), (second, 1, 1)]:
+        db.add(ProjectClientManagerChange(project_type='translation', project_id=order.id,
+            revision=revision, new_manager_id=UUID(people[person]['id']),
+            new_manager_name=people[person]['name'], reason='测试'))
+    db.flush()
+    single = dict(module='translation', client=str(roots[0].id), orderNo=first.order_no)
+    merged = dict(single, orders=[first.order_no, second.order_no])
+    unrelated = dict(single, client=str(uuid4()))
+    display_primaries(db, [single, merged, unrelated], lambda _: people + people)
+    assert single['primary_names'] == ['丙', '甲', '乙'] and single['linked_primary_count'] == 1
+    assert merged['primary_names'] == ['乙', '丙', '甲'] and merged['linked_primary_count'] == 2
+    assert unrelated['primary_names'] == ['甲', '乙', '丙'] and unrelated['linked_primary_count'] == 0
+
+
 @pytest.mark.parametrize('account', ['gz_gf', 'sh_gf', 'sz_pa_web', 'sz_pa_mobile'])
 def test_company_details_cover_time_amount_and_existing_payments(ledger, account):
     db, actor, roots, order = ledger

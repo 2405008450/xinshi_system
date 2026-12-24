@@ -724,6 +724,7 @@ const clientColumnOptions = [
 const operatorSourceText = (row) => {
   const labels = {
     client_create: '客户管理新增',
+    client_split: '客户拆分新增',
     consultation_create: '新咨询新增客户',
     consultation_edit_create: '咨询编辑时新增客户',
     consultation_editor_backfill: '历史咨询录入人回溯',

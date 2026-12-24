@@ -62,11 +62,13 @@ def project_date(day, created):
     delta = (created-day).days
     difference = '建单与交易同日' if not delta else f'建单比交易{"早" if delta < 0 else "晚"} {abs(delta)} 个自然日'
     if created < start:
-        return 'E', abs(delta), difference+'，早于交易前第 2 个工作日'
-    if created <= day:
-        return 'C', abs(delta), difference+'，交易当天或往前 2 个工作日内'
+        return 'F', abs(delta), difference+'，早于交易前第 2 个工作日'
+    if created == day:
+        return 'C', 0, difference
+    if created < day:
+        return 'D', abs(delta), difference+'，交易日前 2 个工作日内'
     if created <= end:
-        return 'D', delta, difference+'，交易后 1 个工作日内'
+        return 'E', delta, difference+'，交易后 1 个工作日内'
     return None, delta, difference+'，晚于交易后第 1 个工作日'
 
 
@@ -108,7 +110,9 @@ def ranked_details(row, details):
     source = client_key(row.get('payer'))
     def closeness(item):
         names = [item.get('clientName'), *item.get('names', [])]
-        score = max(similarity(source, client_key(n)) for n in names)
+        score = item.get('name_score')
+        if score is None:
+            score = max(similarity(source, client_key(n)) for n in names)
         gaps = [abs(Decimal(str(balance['remaining']))-Decimal(row['amount']))
                 for balance in item.get('balances', []) if balance.get('currency') == details['currency']
                 and balance.get('remaining') is not None and row.get('amount')]

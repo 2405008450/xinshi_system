@@ -269,14 +269,11 @@
         </template>
         <div v-if="summary">截图 {{row.screenshot_id||row.image?.slice(0,8)}} · {{modules[matchModule(row)]||'未关联项目'}}</div>
         <template v-if="row.archived_override">
-          <el-button v-if="row.source_event!=null" link type="primary" @click="emit('preview',row)">原提取表{{row.line>0?' · 第 '+row.line+' 行':''}}</el-button>
-          <span v-else>{{row.line>0?'原表第 '+row.line+' 行':'原表未提取到流水'}}</span>
+          <el-button v-if="row.source_event!=null" link type="primary" @click="emit('preview',row)">原提取表{{row.transaction_no?' · 第'+row.transaction_no+'笔':''}}</el-button>
+          <span v-else>{{row.transaction_no?'原表第'+row.transaction_no+'笔':row.line>0?'原表笔次待核实':'原表未提取到流水'}}</span>
           <details v-if="row.original_cells?.length"><summary>查看原行内容</summary>{{row.original_cells.map(c=>c||'—').join(' ｜ ')}}</details>
         </template>
-        <el-button v-else-if="row.boc_evidence" link type="primary" @click="emit('preview',row)">
-          {{row.boc_evidence.time_line?'原表 · 交易时间第 '+row.boc_evidence.time_line+' 行':'查看原表'}}
-        </el-button>
-        <el-button v-else link type="primary" @click="emit('preview',row)">原表{{row.source_line?' · 历史第 '+row.source_line+' 行':row.line>0?' · '+row.line+' 行':''}}</el-button>
+        <el-button v-else link type="primary" @click="emit('preview',row)">原表{{row.transaction_no?' · 第'+row.transaction_no+'笔':''}}</el-button>
       </template></el-table-column>
       <el-table-column label="对方户名 / 收入" min-width="226">
         <template #header><IncomingSortHeader v-model="entrySort" :fields="['payer','amount']"/> <el-button v-if="admin" link type="primary" @click="editMode=!editMode;editing=null">{{editMode?'结束编辑':'编辑'}}</el-button></template>
@@ -297,7 +294,6 @@
           <span v-for="field in amountEvidence(row)" :key="field.label" :class="field.warn?'warning':'party-income'">
             {{field.label}} {{field.text}} · {{field.warn?'待核实':'已识别'}}
           </span>
-          <span v-if="row.boc_evidence?.amount_line">金额第 {{row.boc_evidence.amount_line}} 行</span>
           <span v-if="row.icbc_evidence&&row.fingerprint" class="party-income">
             收支详情 {{row.icbc_detail_amount||'未识别'}}<br/>交易金额 {{row.icbc_transaction_amount||'未识别'}}
           </span>
@@ -379,7 +375,7 @@
           <el-tag type="warning">仅备查</el-tag>
           <div>覆盖前 · {{originalCategory(row)}}</div>
           <div>覆盖时间 {{formatBusinessDateTime(row.overwritten_at)}} · {{row.overwritten_by||'历史记录'}}</div>
-          <div v-if="row.replacement_line">新记录 · 文件 {{row.replacement_image?.slice(0,8)}} 第 {{row.replacement_line}} 行</div>
+          <div v-if="row.replacement_line">新记录 · 文件 {{row.replacement_image?.slice(0,8)}}{{row.replacement_transaction_no?' · 第'+row.replacement_transaction_no+'笔':''}}</div>
           <div v-else>重新提取后未识别到该行</div>
         </template>
         </template>
@@ -446,7 +442,7 @@
     <div v-if="active" ref="panel">
       <section v-if="candidateInfo" class="link-summary">
         <strong>是否将以下流水与所选{{candidateInfo.grouped?'结算单元':'项目'}}关联？</strong>
-        <div>流水 · {{accounts[active.account]?.name}} · {{active.screenshot_id||active.image?.slice(0,8)}} · 第 {{active.line}} 行</div>
+        <div>流水 · {{accounts[active.account]?.name}} · {{active.screenshot_id||active.image?.slice(0,8)}}{{active.transaction_no?' · 第'+active.transaction_no+'笔':''}}</div>
         <div>{{active.payer||'户名待核实'}} · {{formatBusinessDateTime(active.at)}} · <b>{{activeCurrency}} {{active.amount}}</b></div>
         <div>{{candidateInfo.clientName}} · {{candidateInfo.heading}}
           <details v-if="candidateInfo.grouped">
@@ -677,6 +673,14 @@
           </p>
           <p v-if="selected.possible_deposit_refund" class="warning">{{refundMessage(selected)}}。请核实原定金，系统不会自动退款。</p>
           <p v-if="selected.registration?.conversion" class="warning">{{conversionText(selected.registration,active,selected)}}。确认后保留原币实付，不新增收款。</p>
+          <div v-if="candidateInfo">
+            <p v-if="linkOwner">核对负责人 {{linkOwner}} · {{selected.registration?'仅关联已有付款，不重复入账':'确认后登记新付款'}}</p>
+            <template v-if="selected.binding_preview?.alias">
+              <p v-if="selected.binding_preview.warning" role="alert" style="color:var(--el-color-danger)">{{selected.binding_preview.warning}}</p>
+              <el-checkbox v-else v-model="draft.bind_payer">绑定支付账户名 {{selected.binding_preview.alias}} → {{selected.binding_preview.name}}</el-checkbox>
+              <p v-if="draft.bind_payer">同一收款账户以后收到相同户名（含星号）时按该客户核对，符合条件可自动入账。双方都有对方账号时须一致。</p>
+            </template>
+          </div>
           <el-form-item label="匹配说明" prop="match_note">
             <el-input v-model="draft.match_note" type="textarea" :rows="2" maxlength="1000" show-word-limit
               placeholder="请说明这笔进账与所选结算单元的对应依据" />
@@ -1079,7 +1083,7 @@ const notices=computed(()=>{
    if(r.excluded)continue
    const name=r.match_name||r.payer
    const amount=sourceAmount(r)
-   const label=[r.payer||r.target?.clientName||'原表第 '+r.line+' 行',r.at?.slice(0,10)||timeEvidence(r),amount?currency(r)+' '+amount:amountEvidence(r).map(f=>f.label+' '+f.text).join(' · ')].filter(Boolean).join(' · ')
+   const label=[r.payer||r.target?.clientName||(r.transaction_no?'第'+r.transaction_no+'笔':'流水'),r.at?.slice(0,10)||timeEvidence(r),amount?currency(r)+' '+amount:amountEvidence(r).map(f=>f.label+' '+f.text).join(' · ')].filter(Boolean).join(' · ')
    const issue=recognitionIssue(r)
    if(issue||r.reason)add(issue && issue!==r.reason ? issue : incomingReason(r),label)
    if(r.target?.possible_deposit_refund)add('可能需退定金',label+' · '+r.target.period+' · 已收定金 '+currency(r)+' '+displayMoney(r,r.target.deposit_amount))
@@ -1307,7 +1311,7 @@ async function addNote(row){
  }catch(e){if(e!=='cancel'&&e!=='close')ElMessage.error(getLocalizedErrorMessage(e,'发送失败'))}
 }
 defineExpose({start})
-const candidateInfo=ref(null),linkChoice=ref('')
+const candidateInfo=ref(null),linkChoice=ref(''),linkOwner=ref('')
 const linkChoices=computed(()=>{
  const item=candidateInfo.value
  if(!item)return []
@@ -1316,7 +1320,7 @@ const linkChoices=computed(()=>{
    item:{...item,registrations:[p],registration_only:true,payment_id:p.payment_id},
    text:['关联已有付款',p.method,p.stage_label,paymentDate(p),activeCurrency.value+' '+p.amount].filter(Boolean).join(' · ')
  }))
- if(!records.length||(!item.registration_only&&!active.value?.registered_link))
+ if(!records.length)
    records.push({id:'new',item,text:'登记新付款 · 待收 '+activeCurrency.value+' '+(item.remaining??'—')})
  return records
 })
@@ -1362,6 +1366,9 @@ async function pickCandidate(row,item){
  error.value=''
  const {payment,paymentId}=comparisonMatchTarget(item)
  linkChoice.value=paymentId||'new'
+ linkOwner.value=''
+ draft.value.bind_payer=false
+ draft.value.candidate_client=item.client
  if(row.registered_link&&!payment){
    error.value='本笔已关联付款，请返回明细选择有付款登记的项目。'
    return
@@ -1389,10 +1396,8 @@ async function pickCandidate(row,item){
  else if(matches[0].occupied)error.value='该付款已关联其他流水。'
  else {
    choose(matches[0])
-   const target=candidateInfo.value
-   const number=target.grouped?target.groupTitle:target.orderNo
-   draft.value.match_note=['进账核对明细',row.payer,activeCurrency.value+' '+(row.amount||draft.value.amount),
-     payment?'关联已有付款':'登记进账',matches[0].clientName,number||matches[0].label].filter(Boolean).join(' · ').slice(0,1000)
+   const info=matches[0].binding_preview
+   draft.value.bind_payer=!!info?.alias&&!info.warning
  }
 }
 watch(()=>draft.value.payer,()=>{if(!active.value?.fingerprint){similar.value=[];draft.value.match_name=''}})
@@ -1431,6 +1436,7 @@ async function lookup(manual=true,registrationOnly=false,unit='',target={}){
  try{
    const data=await api.post(matchUrl(r),{...draft.value,action:'options',registration_only:registrationOnly,include_paid:true,candidate_page:{mode:sort.value,unit,...target}},{timeout:120000,signal:controller.signal})
    if(pendingLookup!==controller)return
+   linkOwner.value=data.owner_name||''
    applyOptions(data)
    if(manual&&options.value)ElMessage.info('查询完成，可选结算单元 '+(pageInfo.value?.options??options.value.length)+' 个')
    return true
@@ -1524,8 +1530,7 @@ async function save(row,action){
      if(selected.value!==unit||active.value!==row||!amountOnly.value)return
      Object.assign(data,{confirm_amount_only:true,amount_client_id:unit.client,stage:'full'})
    }else if(!manual||!candidateInfo.value){
-     await ElMessageBox.confirm([row.payer||data.payer||'原表第 '+row.line+' 行',row.amount||data.amount?(data.currency||currency(row))+' '+(row.amount||data.amount):'',verifyName?'请人工核实匹配客户：'+data.match_name:'',text].filter(Boolean).join(' · '),
-       verifyName?'户名不同，请核实后登记':'确认核对结果',{modalClass:'incoming-review-confirm'})
+     await ElMessageBox.confirm([row.payer||data.payer||(row.transaction_no?'第'+row.transaction_no+'笔':'流水'),row.amount||data.amount?(data.currency||currency(row))+' '+(row.amount||data.amount):'',verifyName?'请人工核实匹配客户：'+data.match_name:'',text].filter(Boolean).join(' · '),verifyName?'户名不同，请核实后登记':'确认核对结果',{modalClass:'incoming-review-confirm'})
    }
  }catch{return}
  if(manual&&(active.value!==row||selected.value!==unit))return
@@ -1534,6 +1539,7 @@ async function save(row,action){
  if(action==='retry')retrying.value=url(row)
  try{
    const result=await api.post(matchUrl(row),action==='retry'?retryPayload(row):{...data,action},{timeout:120000,retry:false})
+   if(result.binding_warning)ElMessage.warning(result.binding_warning)
    if(action==='retry'&&result.retry_only){notifyRetry(result);return}
    closePanel()
    emit('saved',undefined,manual&&!row.target?unit.key:undefined)

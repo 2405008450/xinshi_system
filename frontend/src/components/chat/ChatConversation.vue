@@ -547,9 +547,9 @@ function chooseFile(file, uploadFiles) { addFiles([file.raw]); uploadFiles.splic
 function addFiles(chosen) {
   if (sending.value || retryPayload.value) return
   for (const file of chosen) {
+    if (!chatFileSupported(file.name)) { ElMessage.warning(`不支持此文件格式：${file.name}；${chatFileHint}`); continue }
     if (chatFileCategory(file.name) === 'image') { imageQueue.add([file]); continue }
     if (files.value.length >= 9) { ElMessage.warning('每条消息最多9个附件'); break }
-    if (!chatFileSupported(file.name)) { ElMessage.warning(`不支持此文件格式：${file.name}；${chatFileHint}`); continue }
     if (!file.size || file.size > chatFileMaxBytes(file.name)) { ElMessage.warning(`文件不能为空；${chatFileHint}：${file.name}`); continue }
     const row = reactive({ key: newMessageId(), file, status: 'uploading', progress: 0, data: null, error: '' }); files.value.push(row); uploadFile(row)
   }

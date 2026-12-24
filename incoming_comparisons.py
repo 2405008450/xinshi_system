@@ -11,11 +11,18 @@ from incoming_comparison_dates import ranked_details, uses_ranked_dates, lacks_p
 
 def collect(db, row, cache, report, details, exact, nearest, payments):
     from icbc_matching import _owners, masked_clients
-    from incoming_payments import client_root, unit_matches_client
+    from incoming_payments import unit_matches_client
+    from incoming_project_names import project_names
 
     if 'clients' not in cache and None in cache:
         cache['clients'] = cache[None]
-    owners = {} if lacks_payer_name(row) else masked_clients(db,row,cache) or _owners(db,row,cache)
+    if bound := row.get('bound_client'):
+        from incoming_payments import client_directory
+        if 'clients' not in cache:
+            cache['clients'] = client_directory(db)
+        owners = {bound:cache['clients'].full_names[bound]} if bound in cache['clients'].full_names else {}
+    else:
+        owners = {} if lacks_payer_name(row) else masked_clients(db,row,cache) or _owners(db,row,cache)
     directory = cache.get('clients', {})
     value = Decimal(report['amount'])
     code = report['currency']
@@ -56,20 +63,24 @@ def collect(db, row, cache, report, details, exact, nearest, payments):
                        if dates and dates[k]),'unknown')
         fields = {k:payment.get(k) for k in ('payment_id','start_date','end_date','amount','stage_label','method','is_range') if k in payment}
         details['payments'].append(dict(describe(payment['unit']),date_status=status,**fields))
-    if owners and ('comparison_clients',) not in cache:
+    if ('comparison_clients',) not in cache:
         index = defaultdict(list)
         for unit in cache['units']:
             index[str(unit.get('client'))].append(unit)
         cache[('comparison_clients',)] = index
     projects = []
-    for root in dict.fromkeys(str(client_root(directory,uid)) for uid in owners):
+    for root, names in project_names(row, directory, owners, cache).items():
         for unit in cache[('comparison_clients',)].get(root,()):
-            item = describe(unit)
-            if item['names']:
+            best = max((hit for uid,hit in names.items() if unit_matches_client(directory,uid,unit)),
+                       key=lambda hit:hit[0],default=None)
+            if best:
+                item = describe(unit)
+                item.update(name_score=best[0], candidate_name=best[1], name_basis=best[2],
+                            name_manual_only=not item['names'])
                 item['balances'] = unit.get('balances') or [dict(currency=unit.get('currency',code),
                     amount=unit.get('amount'),remaining=unit.get('remaining'),received=unit.get('received'))]
                 projects.append(item)
-    details.update(projects=projects, names=owners, currency=code)
+    details.update(projects=projects, names=owners, currency=code, name_threshold=.5)
     if ranked_dates:
         ranked = ranked_details(row, details)['ranked']
         report['project_count'] = len(projects)
@@ -97,6 +108,8 @@ def read_details(db,user,receipt,row,*,assigned=False,mode='saved'):
     snapshot = receipt.results.get('_comparison_details',{}).get(f"{row['image']}:{row['line']}")
     saved = bool(snapshot and snapshot.get('ref') and snapshot['ref']==row.get('comparison_ref')
                  and snapshot.get('details') and row.get('amount_comparison'))
+    if mode=='current':
+        saved = False
     if saved:
         details = snapshot['details']
         report = row['amount_comparison']
@@ -110,11 +123,17 @@ def read_details(db,user,receipt,row,*,assigned=False,mode='saved'):
     if assigned:
         client = (row.get('delivery') or {}).get('client')
         directory = client_directory(db)
-        # 保留通知中的统计，逐项明细只展示此次分派的客户。
+        # 未指定客户的多人通知也允许查看自己负责的候选。
+        from incoming_thread_ranking import primary_lookup
+        units = [item for group in ('exact','near','payments','projects') for item in details[group]]
+        lookup = primary_lookup(db,units) if db is not None else lambda unit: ()
+        def visible(item):
+            return (client and unit_matches_client(directory,client,item)) or any(
+                str(p['id'])==str(user.id) for p in lookup(item))
         details = {**details,'names':{k:v for k,v in details['names'].items() if str(k)==str(client)}}
         for group in ('exact','near','payments','projects'):
             details[group] = [dict(item,names=[n for n in item['names'] if n in details['names'].values()])
-                              for item in details[group] if client and unit_matches_client(directory,client,item)]
+                              for item in details[group] if visible(item)]
     if lacks_payer_name(row):
         # 已分派的客户不能当作截图中识别的付款人。旧快照也按此口径展示。
         details = dict(details, names={}, projects=[])
@@ -132,11 +151,54 @@ def read_details(db,user,receipt,row,*,assigned=False,mode='saved'):
     if db is not None:
         from incoming_thread_ranking import primary_lookup
         units=[item for group in ('exact','near','payments','projects') for item in details[group]]
-        lookup=primary_lookup(db,units)
-        for item in units:
-            item['primary_names']=list(dict.fromkeys(p['name'] for p in lookup(item) if p.get('name')))
+        display_primaries(db,units,lookup if assigned else primary_lookup(db,units))
     return dict(saved=saved,restricted=assigned,report=report,order_details=orders,
                 **{**details, **ranked_details(row, details)})
+
+
+def display_primaries(db, units, lookup):
+    """仅为可见候选排序，保留通知分派的原始负责人顺序。"""
+    from client_primary_managers import MODELS, project_query, identities, identity
+
+    pending = []
+    wanted = defaultdict(set)
+    for item in units:
+        people = {}
+        for person in lookup(item):
+            if person.get('name'):
+                key = str(person.get('id') or person.get('key') or 'name:'+person['name'])
+                people.setdefault(key, person['name'])
+        item['primary_names'] = list(people.values())
+        if len(people) < 2:
+            continue
+        numbers = set(item.get('orders') or [])
+        if item.get('orderNo'):
+            numbers.add(item['orderNo'])
+        module = item.get('module')
+        if numbers and module in MODELS:
+            wanted[module].update(numbers)
+            pending.append((item, people, numbers))
+
+    # 同一订单可能出现在多个选项卡，每类项目只批量读取一次。
+    managers = defaultdict(set)
+    aliases = None
+    for module, numbers in wanted.items():
+        model = MODELS[module]
+        query, parent, manager_id, name = project_query(db, module)
+        query = query.with_entities(parent, model.order_no, manager_id, name)
+        for client, number, uid, label in query.filter(model.order_no.in_(numbers)):
+            if not uid and label and aliases is None:
+                aliases = identities(db)[1]
+            key, _ = identity(uid, label, aliases or {})
+            if key:
+                managers[module, str(client), number].add(key)
+    for item, people, numbers in pending:
+        linked = set()
+        for number in numbers:
+            linked.update(managers.get((item['module'], str(item.get('client')), number), ()))
+        keys = sorted(people, key=lambda key: key not in linked)
+        item['primary_names'] = [people[key] for key in keys]
+        item['linked_primary_count'] = sum(key in linked for key in keys)
 
 
 def order_details(db, details):

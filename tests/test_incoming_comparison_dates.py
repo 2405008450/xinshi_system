@@ -6,10 +6,25 @@ from incoming_comparison_dates import ranked_details, project_date, timing
 
 
 @pytest.mark.parametrize('created,rule', [
-    ('2026-12-09', 'E'), ('2026-12-10', 'C'), ('2026-12-14','C'),
-    ('2026-12-14T16:00:00Z','D'), ('2026-12-16', None), (None, None)])
+    ('2026-12-09', 'F'), ('2026-12-10', 'D'), ('2026-12-11','D'),
+    ('2026-12-13', 'D'), ('2026-12-14','C'), ('2026-12-14T15:59:59Z','C'),
+    ('2026-12-14T16:00:00Z','E'), ('2026-12-16', None), (None, None)])
 def test_business_window(created,rule):
     assert project_date(date(2026,12,14),created)[0] == rule
+
+
+def test_saved_comparison_reclassifies_dates_without_changing_snapshot():
+    from types import SimpleNamespace
+    from incoming_comparisons import read_details
+    row = dict(account='alipay', at='2026-12-14T09:00:00+08:00', image='demo', line=1,
+               comparison_ref='old', amount_comparison={'amount':'300'})
+    exact = [dict(key=str(day), created=f'2026-12-{day:02d}', rule=old)
+             for day, old in [(14,'C'), (11,'C'), (15,'D'), (9,'E')]]
+    details = dict(exact=exact, payments=[], projects=[], near=[], names={})
+    receipt = SimpleNamespace(results={'_comparison_details':{'demo:1':dict(ref='old',details=details)}})
+    result = read_details(None,None,receipt,row)
+    assert result['saved'] and [i['rule'] for i in result['ranked']] == list('CDEF')
+    assert [i['rule'] for i in exact] == list('CCDE')
 
 
 @pytest.mark.parametrize('account',['gz_gf','sh_gf','sz_pa_web','sz_pa_mobile'])

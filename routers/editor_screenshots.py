@@ -61,11 +61,14 @@ async def upload_contract_file(file: UploadFile = File(...), db: Session = Depen
 
 
 @router.post('/file', status_code=201)
-async def upload_file(file: UploadFile = File(...), retention: str = Form('business'), db: Session = Depends(get_db), user: AppUser = Depends(get_current_user)):
+async def upload_file(file: UploadFile = File(...), retention: str = Form('business'),
+                      db: Session = Depends(get_db), user: AppUser = Depends(get_current_user),
+                      chat_attachment: bool = Form(False)):
     from editor_attachment_files import MAX_ATTACHMENT_BYTES
     try:
         content = await file.read(MAX_ATTACHMENT_BYTES + 1)
-        return await run_in_threadpool(service.save_file, db, user.id, content, file.filename, retention)
+        return await run_in_threadpool(service.save_file, db, user.id, content, file.filename, retention,
+                                       chat_attachment=chat_attachment is True)
     except ValueError as error:
         raise HTTPException(422, str(error)) from error
     finally:
