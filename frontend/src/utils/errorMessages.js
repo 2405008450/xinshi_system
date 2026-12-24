@@ -105,6 +105,15 @@ const hasTechnicalDetail = (value) => /(?:axios|pydantic|sqlalchemy|integrityerr
 export function fieldLabelFromLocation(location) {
   if (!Array.isArray(location)) return '相关字段'
   const parts = location.filter(part => !['body', 'query', 'path', 'header'].includes(part))
+  if (parts.includes('timing') && (parts.includes('payment_plan') || parts.includes('PaymentPeriod'))) {
+    const i = parts.indexOf('items')
+    return '付款计划' + (i >= 0 && Number.isInteger(parts[i+1]) ? '第' + (parts[i+1]+1) + '笔' : '') + '的付款时间'
+  }
+  if (parts.includes('payment_timing')) {
+    const i = parts.findIndex(key=>key==='payment_draft'||key==='payments')
+    const prefix = i >= 0 && Number.isInteger(parts[i+1]) ? '付款明细第' + (parts[i+1]+1) + '笔' : '实际付款'
+    return prefix + (parts.includes('transfer')?'的中转付款时间':'的付款时间')
+  }
   const resumeIndex = parts.indexOf('resume_profile')
   if (resumeIndex >= 0 && parts.includes('professional_domains')) {
     const domainIndex = parts.indexOf('professional_domains')

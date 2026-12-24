@@ -23,6 +23,11 @@ def collect(db, row, cache, report, details, exact, nearest, payments):
         owners = {bound:cache['clients'].full_names[bound]} if bound in cache['clients'].full_names else {}
     else:
         owners = {} if lacks_payer_name(row) else masked_clients(db,row,cache) or _owners(db,row,cache)
+    # OCR 暂存的星号户名只加入人工候选，不能改变客户归属或交叉命中统计。
+    evidence = None
+    if not row.get('payer') and not owners and '*' in (row.get('ocr_payer_text') or ''):
+        evidence = dict(row,payer=row['ocr_payer_text'])
+        evidence_names = masked_clients(db,evidence,cache)
     directory = cache.get('clients', {})
     value = Decimal(report['amount'])
     code = report['currency']
@@ -69,7 +74,9 @@ def collect(db, row, cache, report, details, exact, nearest, payments):
             index[str(unit.get('client'))].append(unit)
         cache[('comparison_clients',)] = index
     projects = []
-    for root, names in project_names(row, directory, owners, cache).items():
+    candidates = (project_names(evidence,directory,evidence_names,cache) if evidence
+                  else project_names(row,directory,owners,cache))
+    for root, names in candidates.items():
         for unit in cache[('comparison_clients',)].get(root,()):
             best = max((hit for uid,hit in names.items() if unit_matches_client(directory,uid,unit)),
                        key=lambda hit:hit[0],default=None)
@@ -77,6 +84,8 @@ def collect(db, row, cache, report, details, exact, nearest, payments):
                 item = describe(unit)
                 item.update(name_score=best[0], candidate_name=best[1], name_basis=best[2],
                             name_manual_only=not item['names'])
+                if evidence:
+                    item['name_basis'] = '户名待核实，星号位置匹配'
                 item['balances'] = unit.get('balances') or [dict(currency=unit.get('currency',code),
                     amount=unit.get('amount'),remaining=unit.get('remaining'),received=unit.get('received'))]
                 projects.append(item)
@@ -101,6 +110,40 @@ def save_snapshot(receipt,row,details):
     snapshots = dict(receipt.results.get('_comparison_details',{}))
     snapshots[f"{row['image']}:{row['line']}"] = dict(ref=ref,details=details)
     receipt.results = {**receipt.results,'_comparison_details':snapshots}
+
+
+def payment_review_states(db, details):
+    """只补充可见候选的当前核对状态，保留原比对快照及排序。"""
+    from incoming_payments import _translation_entries, payment_review_status
+
+    payments = details['payments']
+    projects = details['projects']
+    keys = {p['key'] for p in payments + projects if p.get('key')}
+    by_payment = {}
+    by_unit = defaultdict(list)
+    if keys and db is not None:
+        for _, entry in _translation_entries(db, (), keys):
+            if entry.get('excluded') or entry.get('archived_override') or not entry.get('target'):
+                continue
+            key = entry['target'].get('key')
+            uid = (entry.get('registered_link') or {}).get('payment_id')
+            status = payment_review_status(entry)
+            if uid:
+                by_payment[uid] = status
+            if entry.get('stage', 'full') in ('full', 'final'):
+                by_unit[key].append(status)
+    for payment in payments:
+        uid = payment.get('payment_id')
+        if uid:
+            payment['review_status'] = by_payment.get(uid, '已人工登记付款（待流水进账核对）')
+        else:
+            payment['review_status'] = '旧记录缺少付款编号，核对状态待核实'
+    for item in projects:
+        statuses = by_unit.get(item.get('key'), [])
+        if statuses:
+            item['review_status'] = '、'.join(dict.fromkeys(statuses))
+        elif item.get('full'):
+            item['review_status'] = '已人工登记付款（待流水进账核对）'
 
 
 def read_details(db,user,receipt,row,*,assigned=False,mode='saved'):
@@ -152,6 +195,7 @@ def read_details(db,user,receipt,row,*,assigned=False,mode='saved'):
         from incoming_thread_ranking import primary_lookup
         units=[item for group in ('exact','near','payments','projects') for item in details[group]]
         display_primaries(db,units,lookup if assigned else primary_lookup(db,units))
+    payment_review_states(db, details)
     return dict(saved=saved,restricted=assigned,report=report,order_details=orders,
                 **{**details, **ranked_details(row, details)})
 

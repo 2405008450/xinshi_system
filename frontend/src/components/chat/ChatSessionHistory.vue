@@ -43,16 +43,14 @@
         </span>
         <ChatSessionTags :session-key="session.key" />
         <span class="chat-history-session__preview-row">
-          <b v-if="personalUnread(session)" class="chat-history-session__mention-label">[@我]</b>
-          <b v-if="session.mentionAllUnread" class="chat-history-session__mention-broadcast">[@所有人]</b>
-          <small class="chat-history-session__preview">
+          <ChatUnreadMentionPreview v-if="session.mentionUnread && session.projectType !== 'direct'" :session="session" @locate="emit('unread-mention', session)" /><small v-else class="chat-history-session__preview">
             <template v-if="session.lastMessage">
-              <mark v-if="!session.mentionUnread && session.lastMessage.mentionsMe" class="chat-history-session__mention-preview" :class="{ 'chat-history-session__mention-broadcast': session.lastMessage.mentionAll }">{{ session.lastMessage.mentionAll ? '[@所有人]' : '[@我]' }}</mark>
+
               <span v-if="isUrgentPreview(session.lastMessage.preview)" class="chat-history-session__urgent">急</span>{{ `${session.lastMessage.senderName}：${cleanPreviewText(session.lastMessage.preview)}` }}
             </template>
             <template v-else>{{ session.subtitle && session.projectType !== 'direct' ? `${session.subtitle} · 点击查看聊天记录` : '点击查看聊天记录' }}</template>
           </small>
-          <ChatDirectUnreadBadge v-if="session.projectType==='direct'" :session="session"/><span v-else-if="session.mentionUnread" class="chat-history-session__unread" :aria-label="`${session.mentionUnread} 条未读提及`" title="未读提及">{{ session.mentionUnread > 99 ? '99+' : session.mentionUnread }}</span>
+          <ChatDirectUnreadBadge v-if="session.projectType==='direct'" :session="session"/><button type="button" @click.stop="emit('unread-mention', session)" v-else-if="session.mentionUnread" class="chat-history-session__unread" :aria-label="`${session.mentionUnread} 条未读提及，定位到消息`" title="定位到未读提及">{{ session.mentionUnread > 99 ? '99+' : session.mentionUnread }}</button>
           <span v-if="session.projectType!=='direct' && sessionUnreadSignal(session).ordinary" class="chat-history-session__unread-dot" :class="{ 'is-manual': session.manualUnread }" role="status" :aria-label="session.manualUnread ? '已标为未读' : '有普通未读消息'" :title="session.manualUnread ? '已标为未读' : '有普通未读消息'" />
         </span>
       </span>
@@ -77,6 +75,7 @@ import { useChatFolderPreferences } from '@/composables/useChatFolderPreferences
 import { mineStatusParams, normalizeMineStatuses } from '@/utils/chatMineStatuses'
 import ChatListPagination from './ChatListPagination.vue'
 import ChatOrderIdentity from './ChatOrderIdentity.vue'
+import ChatUnreadMentionPreview from './ChatUnreadMentionPreview.vue'
 import ChatDirectUnreadBadge from './ChatDirectUnreadBadge.vue'
 import { chatRequest } from '@/api/projectChat'
 import { chatAvatarText, chatDateLabel, isUrgentProjectNotice } from '@/utils/chatLayout'
@@ -94,7 +93,7 @@ const props = defineProps({
   sessions: { type: Array, default: () => [] },
   activeKey: { type: String, default: '' },
 })
-const emit = defineEmits(['open', 'select', 'locate', 'menu'])
+const emit = defineEmits(['open', 'select', 'locate', 'menu', 'unread-mention'])
 const items = ref([]), total = ref(0), page = ref(1), pageSize = ref(20), loading = ref(false), error = ref('')
 const { mineStatuses } = useChatFolderPreferences()
 const { selected: selectedTags, matchedKeys } = useSessionTagFilter()
@@ -113,7 +112,6 @@ let controller, generation = 0
 const typeLabel = type => type === 'discussion' ? '讨论' : type === 'direct' ? '私聊' : type === 'annotation' ? '标注' : '笔译'
 const isUrgentPreview = text => /^\s*\*\*急\*\*/.test(String(text || ''))
 const cleanPreviewText = text => screenshotPreview(String(text || '').replace(/^\s*\*\*急\*\*\s*/, ''))
-const personalUnread = session => (Number(session.mentionUnread) || 0) > (Number(session.mentionAllUnread) || 0)
 
 const liveByKey = computed(() => new Map(props.sessions.map(row => [row.key, row])))
 const displayItems = computed(() => items.value.map(item => {
@@ -193,7 +191,7 @@ onBeforeUnmount(() => { ++generation; controller?.abort() })
 .chat-history-session__mention-label{flex:none;font-size:11px;white-space:nowrap;color:#dc2626}
 .chat-history-session__mention-broadcast{flex:none;font-size:11px;white-space:nowrap;color:#9a3412;background:#ffedd5;border-radius:3px;padding:0 3px}
 .chat-history-session__mention-preview{margin-right:4px;padding:0 3px;border-radius:3px;background:#fef3c7;color:#92400e}
-.chat-history-session__unread{flex:none;min-width:16px;box-sizing:border-box;padding:1px 5px;border-radius:10px;background:#ef4444;color:#fff;font-size:10px;text-align:center}
+.chat-history-session__unread{cursor:pointer;border:0;line-height:1.4;flex:none;min-width:16px;box-sizing:border-box;padding:1px 5px;border-radius:10px;background:#ef4444;color:#fff;font-size:10px;text-align:center}
 .chat-history-session__unread-dot{display:inline-block;flex:none;width:6px;height:6px;border-radius:50%;background:var(--chat-text-faint);margin:0 2px}
 .chat-history-session__unread-dot.is-manual{width:8px;height:8px;background:#ef4444}
 .chat-history-session__pin{position:absolute;top:4px;left:5px;font-size:11px;color:#d97706}

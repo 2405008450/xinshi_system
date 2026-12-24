@@ -44,14 +44,14 @@
       <summary>{{titles[active]}}与同额单元有什么区别？</summary>
       <p>同额单元按未结清的结算单元计数。应收、待收、项目计费或付款计划等任一金额与进账同币种、同金额，就计入一次。</p>
       <template v-if="active==='payments'">
-        <p>同额付款登记按已人工登记的实付记录计数。实付币种和金额与进账一致就列出，已结清的项目也可能出现。还需核实客户、账户和付款日期。</p>
+        <p>同额付款登记按已人工登记的实付记录计数。实付币种和金额与进账一致就列出，已登记全款的项目也可能出现。核对状态按付款登记与流水的关联显示。还需核实客户、账户和付款日期。</p>
         <p>例如，进账 300 元，某项目应收 600 元，已登记实付 300 元，还待收 300 元。两边都会列出这笔业务，数量不能直接相加。</p>
       </template>
       <p v-else>实际待收同额只保留其中剩余待收金额与进账相同的单元。例如，合并单中一张订单计费 300 元，整组仍待收 800 元，进账 300 元时只计入同额单元。</p>
     </details>
     <p v-else>同额按应收、待收、项目计费、付款计划等依据统计。同一单元只计一次。交叉匹配要求同一个结算单元同时符合所选条件。</p>
     <p v-if="rankedComparison&&data.saved&&!data.report.rank_counts">已按当前日期规则对保存的明细重新分组。</p>
-    <div v-if="active==='projects'">含已结清项目</div>
+    <div v-if="active==='projects'">含已登记全款的项目</div>
     <div v-if="!groups[active].length" class="empty">{{applied?'没有符合搜索条件的记录':data.restricted?'当前权限范围内没有相应明细':'没有符合条件的记录'}}</div>
     <article v-for="(item,index) in entries" :key="[active,item.key,item.payment_id,offset+index].join('-')">
       <div class="unit-title">
@@ -86,7 +86,6 @@
       <template v-else-if="item.balances">
         <div v-for="balance in item.balances" :key="balance.currency">
           {{balance.currency}} · 应收 {{balance.amount??'—'}} · 已收 {{balance.received??'—'}} · 待收 {{balance.remaining??'—'}}
-          {{item.full||Number(balance.remaining)===0&&balance.remaining!=null?'（已结清）':''}}
         </div>
       </template>
       <template v-else-if="!item.registration_only">
@@ -94,11 +93,13 @@
         <div :class="item.net_exact?'ok':'warn'">实际待收 {{data.currency}} {{item.remaining}} · {{item.net_exact?'待收同额':'待收不同额'}}</div>
         <div v-if="!rankedComparison&&data.report.dates">截止 {{data.report.dates.cutoff}} · {{item.eligible==null?'日期待核实':item.eligible?'来单及建单日期符合':'来单或建单日期过晚'}}</div>
       </template>
+      <div v-if="item.review_status&&!item.registrations" :class="reviewClass(item.review_status)">{{item.review_status}}</div>
       <template v-if="item.registrations">
-        <div v-if="item.registration_only">比对依据 · 同额付款登记 {{data.currency}} {{item.amount}}（{{item.full?'已结清':'无同额未结清应收'}}）</div>
+        <div v-if="item.registration_only">比对依据 · 同额付款登记 {{data.currency}} {{item.amount}}</div>
         <div><strong>{{item.rule?'日期符合 '+item.rule:'日期未符合或待核实'}}</strong> · {{item.difference}}</div>
         <div v-if="!item.registrations.length">未找到同额付款登记，支付方式待核实</div>
         <div v-for="p in item.registrations" :key="p.payment_id">
+          <span v-if="p.review_status" :class="reviewClass(p.review_status)">{{p.review_status}}</span>
           <span :class="p.method_same?'ok':'warn'">{{p.method_hint}}</span> · {{p.stage_label}} · {{p.distance!=null?'A · ':''}}{{p.date_hint}}
         </div>
         <div v-for="hint in item.plan_hints" :key="hint">{{hint}}</div>
@@ -133,6 +134,10 @@ watch([()=>props.kind,rankedComparison,withoutPayerName],([kind,enabled])=>{
 },{immediate:true})
 function tabTitle(key){
   return (rankedComparison.value&&comparisonTitles[key])||titles[key]
+}
+function reviewClass(status){
+  if(status.includes('存疑'))return 'review-doubt'
+  return status.includes('待')?'warn':'ok'
 }
 const titles={exact:'同额单元',net:'实际待收同额',payments:'同额付款登记',near:'近似金额',projects:'客户名候选项目',project_dates:'来单及建单日期符合',
   combined:'客户名＋金额',combined_date:'客户名＋金额＋日期',eligible:'金额＋项目日期符合',late:'项目日期过晚',missing_unit:'项目日期待核实',
@@ -294,5 +299,5 @@ nav button:disabled{cursor:not-allowed;background:#f1f5f9;color:#64748b;border-c
 .match-action .el-button:hover,.match-action .el-button:focus-visible{background:#1e3a5f;border-color:#1e3a5f}
 .match-action .el-button:active{background:#0f172a;border-color:#0f172a}
 article,.empty{padding:10px 0;border-top:1px solid var(--el-border-color-lighter)}
-.ok{color:var(--el-color-success)}.warn{color:var(--el-color-warning)}
+.review-doubt{color:var(--el-color-danger)}.ok{color:var(--el-color-success)}.warn{color:var(--el-color-warning)}
 </style>

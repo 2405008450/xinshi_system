@@ -1,3 +1,4 @@
+import { reviewDec24 } from './dec24OperationsHelp.js'
 import {priceDec23,clientPriceDec23,pictureDec23} from './dec23OperationsHelp.js'
 import {chatDec22,financeDec22,reviewDec22} from './dec22OperationsHelp.js'
 import {departmentHelp,incomingStatusHelp,projectChatFinanceHelp} from './dec21OperationsHelp.js'
@@ -94,6 +95,7 @@ export function buildModuleHelp(path,title,context={}){
  if(/recruitment/.test(path)||/招聘/.test(currentTitle))sections.push(...(/finance|invoice|statement|对账|发票|价格与付/.test(path+currentTitle)?[]:[recruitmentSalaryHelpSection]),recruitmentSourceHelp)
  if(/会话|消息|沟通/.test(currentTitle)||/chat/.test(path))sections.push(translationDeadlineHelpSection)
  const allSections=[
+ ...(/finance|incoming|chat|财务|进账|查账|聊天|会话/.test(path+currentTitle)?[reviewDec24]:[]),
  ...(/chat|聊天|会话|translation|annotation|interpretation|recruitment|笔译项目|口译项目|标注项目|招聘项目/.test(path+currentTitle)?[projectChatFinanceHelp]:[]),
  ...(/attendance|schedule|leave|report|chat|考勤|请假|工作报告|会话|聊天/.test(path+currentTitle)?[pictureDec23]:[]),
  ...(/finance|财务|查账|进账|invoice|发票/.test(path+currentTitle)?[...financeDec22,incomingStatusHelp]:/chat|聊天|会话/.test(path+currentTitle)?[reviewDec22]:/translation|笔译项目/.test(path+currentTitle)?[priceDec23]:/clients|客户管理|编辑客户/.test(path+currentTitle)?[clientPriceDec23]:[]),

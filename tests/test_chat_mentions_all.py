@@ -523,6 +523,23 @@ def test_project_send_explicitly_invites_outsider_with_message(kind, mention_all
     assert {person.mentioned_user_id for person in message.mentions} == ({outsider.id, receiver.id} if mention_all else {outsider.id})
 
 
+def test_unread_preview_prioritizes_personal_mention(chat_env):
+    db, (sender, receiver, outsider) = chat_env
+    import discussion_chat_service as service
+    from routers.discussion_chat import MessageCreate
+    room = setup_discussion(db, [sender, receiver, outsider])
+    def send(text, **kwargs):
+        return service.send(db, sender, room, MessageCreate(content=text, client_message_id=uuid4(), **kwargs))['id']
+    broadcast = send('@所有人 通知', mention_all=True)
+    personal = send('请核对', mentioned_user_ids=[receiver.id])
+    send('其他消息', mentioned_user_ids=[outsider.id])
+    row = next(row for row in service.catalog(db, receiver) if row['project_id'] == str(room))
+    assert row['mention_message_ids'] == [str(broadcast), str(personal)]
+    assert row['first_personal_mention_id'] == row['unread_mention_preview']['id'] == str(personal)
+    assert row['unread_mention_preview']['preview'] == '请核对'
+    assert row['last_message']['preview'] == '其他消息'
+
+
 def test_receipt_clears_only_own_single_discussion_mention(chat_env):
     db, (sender, receiver, outsider) = chat_env
     import discussion_chat_service as service
@@ -566,6 +583,9 @@ def test_project_receipt_clears_only_matching_mention(chat_env):
         acknowledge_chat_message(db,messages[1],receiver)
         stats=summaries(db,ChatProjectMessage.annotation_project_id,[project.id],{project.id:0},receiver.id)[project.id]
         assert stats['mention_message_ids']==[messages[0].id]
+        assert stats['first_personal_mention_id'] == messages[0].id
+        assert stats['unread_mention_preview']['id'] == str(messages[0].id)
+        assert stats['unread_mention_preview']['preview'] == 'Confirm'
         rows={str(row['message_id']):row for row in list_mentions(db,receiver,project_type='annotation')['items']}
         assert rows[str(messages[0].id)]['unread'] and not rows[str(messages[1].id)]['unread']
         unacknowledge_chat_message(db,messages[1],receiver)

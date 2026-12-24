@@ -201,7 +201,7 @@ test('群聊搜索在近期、收藏、最近关闭各自的列表中取交集�
   const favorites = source.slice(source.indexOf('const favoriteSessions ='),source.indexOf('const pagedFavoriteSessions'))
   const closed = source.slice(source.indexOf('const recentInFolder ='),source.indexOf('const pagedRecentClosed'))
   const code = expression.replace("sessionScope = {value:'all'}","sessionScope = {value:'recent'}") +
-    favorites + closed + ';[visibleSessions,favoriteSessions,recentInFolder].map(list=>list.value.map(row=>row.key).sort())'
+    ';\n' + favorites + closed + ';[visibleSessions,favoriteSessions,recentInFolder].map(list=>list.value.map(row=>row.key).sort())'
   const result = () => JSON.parse(JSON.stringify(runInNewContext(code,{ ...ctx })))
   assert.deepEqual(result(), [['a','b'],['a'],['e']])
   ctx.appliedKeyword.value=''

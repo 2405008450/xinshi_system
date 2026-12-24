@@ -7,6 +7,28 @@ from translation_payment_confirmation import PaymentConfirmationWrite
 from routers.translation_payments import write
 
 
+@pytest.mark.parametrize('clock', ['14:15:00', '14:45:45', None])
+def test_plan_and_full_payment_clocks_are_independent(clock):
+    planned = dict(date='2026-12-24', time='14:15:00')
+    actual = dict(date='2026-12-24', time=clock, start=None, end=None)
+    data = PaymentConfirmationWrite(is_paid=True, payment_option='full', payment_account='LULU微信',
+        payment_timing=actual, full_payment_amount='400',
+        payment_plan=dict(mode='once', currency='CNY', total='400',
+                          items=[dict(stage='full', amount='400', timing=planned)]))
+    assert data.payment_plan.items[0].timing.time == '14:15:00'
+    assert data.payment_timing.time == clock
+
+
+@pytest.mark.parametrize('timing,message', [
+    (dict(date='2026-12-24', time='24:60:01'), '时分秒'),
+    (dict(date='2026-12-24', end='2026-12-22'), '同时存在'),
+    (dict(start='2026-12-24', end='2026-12-22'), '不能早于'),
+])
+def test_payment_error_explains_actual_problem(timing,message):
+    with pytest.raises(ValidationError, match=message):
+        PaymentConfirmationWrite(payment_timing=timing)
+
+
 def test_payment_timing_roundtrip(environment):
     db, (actor, recipient, _) = environment
     order = project(db, actor)

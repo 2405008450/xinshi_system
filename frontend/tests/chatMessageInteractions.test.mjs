@@ -5,7 +5,7 @@ import { runInNewContext } from 'node:vm'
 import { createCoalescedRefresh } from '../src/utils/coalescedRefresh.js'
 
 const source=readFileSync(new URL('../src/composables/useChatMessageInteractions.js',import.meta.url),'utf8').replace(/^import .*\r?\n/gm,'').replace('export function','function')
-function harness({available=true,failViews=false}={}){
+function harness({available=true,failViews=false,waitForView}={}){
   const settled=[],calls=[],timers=new Map(),mounted=[],disposed=[],active={value:true}
   let observer,sequence=0,focused=true
   const document={visibilityState:'visible',hasFocus:()=>focused,addEventListener(){},removeEventListener(){}}
@@ -22,7 +22,7 @@ function harness({available=true,failViews=false}={}){
     }),
     IntersectionObserver:class{constructor(callback,options){observer={callback,options}}observe(){}unobserve(){}disconnect(){}},
     settleViewedMessages:(kind,id,rows)=>settled.push({kind,id,rows}),
-    chatRequest:async(path,options)=>{calls.push({path,options});if(failViews&&path.endsWith('message-views'))throw Error('failed');return path.endsWith('message-stats')?{viewsAvailable:available,items:[]}:{}},
+    chatRequest:async(path,options)=>{calls.push({path,options});if(waitForView&&path.endsWith('message-views'))await waitForView();if(failViews&&path.endsWith('message-views'))throw Error('failed');return path.endsWith('message-stats')?{viewsAvailable:available,items:[]}:{}},
   })
   mounted.forEach(fn=>fn())
   const run=async name=>{for(const [id,fn] of timers){if(fn.name===name){timers.delete(id);await fn();return}}}
@@ -76,4 +76,38 @@ test('回执保存成功才立即清除已读消息对应的红色提醒，失�
   if(!failViews){assert.equal(h.settled[0].kind,'annotation');assert.deepEqual(Array.from(h.settled[0].rows,row=>row.id),['visible'])}
   h.dispose()
  }
+})
+
+test('回执返回前关闭会话，成功后仍清除原会话对应提醒',async()=>{
+ let finish
+ const h=harness({waitForView:()=>new Promise(resolve=>{finish=resolve})})
+ h.expose('visible',1);await h.run('refresh')
+ const pending=h.run('flush')
+ h.dispose();finish();await pending
+ assert.equal(h.settled[0].id,'project')
+ assert.deepEqual(Array.from(h.settled[0].rows,row=>row.id),['visible'])
+})
+
+test('提交期间新进入视口的提及在上一次回执完成后补报',async()=>{
+ let finish
+ const h=harness({waitForView:()=>finish?null:new Promise(resolve=>{finish=resolve})})
+ h.expose('visible',1);await h.run('refresh')
+ const pending=h.run('flush')
+ h.expose('hidden',1);await h.run('flush')
+ finish();await pending;await h.run('flush')
+ assert.deepEqual(h.settled.map(item=>item.rows[0].id),['visible','hidden'])
+ h.dispose()
+})
+
+test('长消息占满聊天区可记录回执，只露出边缘的长消息不算已读',async()=>{
+ const h=harness()
+ const entry=(id,height)=>({
+  target:{dataset:{interactionMessageId:id},closest:()=>({clientHeight:400})},
+  isIntersecting:true,intersectionRatio:height/1500,
+  boundingClientRect:{height:1500,width:500},intersectionRect:{height,width:500}
+ })
+ h.observer.callback([entry('visible',400),entry('hidden',65)])
+ await h.run('refresh');await h.run('flush')
+ assert.deepEqual(Array.from(h.settled[0].rows,row=>row.id),['visible'])
+ h.dispose()
 })

@@ -18,23 +18,33 @@ class PaymentPeriod(BaseModel):
     @model_validator(mode='after')
     def validate_dates(self):
         from datetime import date, time
-        try:
-            if self.date and not self.start and not self.end:
+        if self.start or self.end:
+            if self.date or self.time:
+                raise ValueError('付款日期和付款区间同时存在，请重新选择当前日期或区间')
+            if not self.start or not self.end:
+                raise ValueError('付款区间需同时填写开始日期和结束日期')
+            try:
+                self.start = date.fromisoformat(self.start).isoformat()
+                self.end = date.fromisoformat(self.end).isoformat()
+            except ValueError:
+                raise ValueError('付款区间的日期无效，请重新选择') from None
+            if self.start > self.end:
+                raise ValueError('付款区间的结束日期不能早于开始日期')
+        else:
+            if not self.date:
+                raise ValueError('请选择付款日期或完整的付款区间')
+            try:
                 self.date = date.fromisoformat(self.date).isoformat()
-                if self.time:
+            except ValueError:
+                raise ValueError('付款日期无效，请重新选择') from None
+            if self.time:
+                try:
                     clock = time.fromisoformat(self.time)
                     if clock.tzinfo is not None:
                         raise ValueError()
                     self.time = clock.isoformat()
-            elif self.start and self.end and not self.date and not self.time:
-                self.start = date.fromisoformat(self.start).isoformat()
-                self.end = date.fromisoformat(self.end).isoformat()
-                if self.start > self.end:
-                    raise ValueError()
-            else:
-                raise ValueError()
-        except ValueError:
-            raise ValueError('请选择付款日期或完整的付款区间，结束日期不能早于开始日期') from None
+                except ValueError:
+                    raise ValueError('时分秒格式不正确，请重新选择时间或清空选填时间') from None
         return self
 
 

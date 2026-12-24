@@ -984,7 +984,7 @@ def payment_status(db=Depends(get_db),user=Depends(read)):
         if uid in linked or uid in seen:
             continue
         seen.add(uid)
-        result.append(dict(fields(unit),status='已人工登记（待进账核对）',
+        result.append(dict(fields(unit),status='已人工登记付款（待流水进账核对）',
                            **{k:payment.get(k) for k in ('stage','stage_label','method','currency','amount','start_date','end_date')}))
     for unit in units:
         if unit['key'] not in booked and not unit['full'] and not any(
@@ -1095,6 +1095,8 @@ def review_payment(uid:UUID,image:UUID,line:int,data:Review,db=Depends(get_db),u
     receipt=_review_receipt(db,user,uid,key,writing=writing)
     result=review(db,user,receipt,image,line,**data.model_dump())
     if data.action=='retry' and result.get('retry_only'):
+        if result.get('comparison_ref'):
+            db.commit()
         return result
     if data.action in ('manual','review') and result.get('target') and not result.get('reason'):
         from incoming_assignments import commit_confirmation

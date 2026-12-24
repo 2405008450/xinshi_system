@@ -90,7 +90,7 @@ class ImportRequest(BaseModel):
     client_name_mode:Literal['full','short','hidden']='full'
     sub_client_display:Literal['hidden','header','column']='header'
     amount_decimals:int=Field(default=2,ge=0,le=6)
-    hidden_columns:list[Literal['sequence','received_date','project_name','language_pair','workload','unit_price','subtotal','remarks','statement_number','billing_month','tax_label','issue_date','account_information']]=Field(default_factory=list,max_length=13)
+    hidden_columns:list[Literal['sequence','received_date','project_name','language_pair','workload','unit_price','subtotal','remarks','statement_number','billing_month','tax_label','issue_date','account_information','parent_unit_price']]=Field(default_factory=list,max_length=14)
     unit_price_decimals:int=Field(default=4,ge=0,le=6)
     subtotal_decimals:int|None=Field(default=None,ge=0,le=6)
     total_decimals:int|None=Field(default=None,ge=0,le=6)

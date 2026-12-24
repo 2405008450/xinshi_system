@@ -1,3 +1,4 @@
+import { shot24 } from './dec24OperationsHelp.js'
 const shot = (name, caption) => ({ src: `/help/20261215/${name}.png`, alt: caption, caption: caption + '（真实组件、隔离演示数据，点击放大）' })
 
 export const bidQualificationHelp = {
@@ -46,8 +47,9 @@ export const weeklyShiftOrderHelp = {
   id: 'chat-weekly-shift-order', group: '排班与考勤', title: '本周班次安排按早早、早、晚、晚晚排序',
   steps: [
     '会话 → 排班与考勤 → 团队概览 → 本周班次安排。各部门内部默认按早早班、早班、晚班、晚晚班、其他班次排列，同班次按姓名排序。',
+    '切换到「按班次」后，每个班次内先按部门、再按姓名排序。切换时保留筛选条件并返回第一页。',
     '可按部门、人员或班次查询。先合并同一人员同一班次的适用日期、排序后再分页；筛选与翻页保持相同排序规则。重置恢复完整范围，不改变实际排班。',
-  ], images: [shot('chat-weekly-shift-order', '本周班次安排：同部门按早早班、早班、晚班和晚晚班排列')],
+  ], images: [shot24('department', '按部门查看本周班次和适用日期'), shot24('shift', '切换到按班次，查看同一班次的不同部门人员')],
 }
 
 export const catWorkflowHelp = {

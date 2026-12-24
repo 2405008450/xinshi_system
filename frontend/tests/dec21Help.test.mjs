@@ -13,7 +13,7 @@ test('12月21日操作入口及演示截图可从对应帮助访问', () => {
     [buildModuleHelp('/interpretation-details','口译项目'), '确认调整'],
     [chatNavigationHelpSections, '@部门', '项目计费金额', '仅本会话成员'],
     [customerPrimaryManagerHelp, '新咨询带入', '历史姓名'],
-    [financeWorkflowSections, '查已有付款登记', '代为匹配', '查看排队截图', '客户名最接近', '再加载 10 条', '客户经理支付截图及备注', '已人工登记（待进账核对）'],
+    [financeWorkflowSections, '查已有付款登记', '代为匹配', '查看排队截图', '客户名最接近', '再加载 10 条', '客户经理支付截图及备注', '已人工登记付款（待流水进账核对）'],
     [invoiceLifecycleHelp, '需求收到回执', '确认已红冲']
   ]
   for (const [page,...buttons] of pages) {

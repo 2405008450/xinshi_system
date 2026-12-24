@@ -38,7 +38,7 @@ def test_payment_status_without_receipts_and_after_link(context, monkeypatch):
     monkeypatch.setattr(incoming_payments,'candidates',lambda *args,**kwargs: units)
     rows = payment_status(db, actor)
     assert {r['orderNo'] for r in rows if r['status']=='未登记付款'} == {second.order_no}
-    assert sorted(r['amount'] for r in rows if r['status']=='已人工登记（待进账核对）') == ['100.00','50.00']
+    assert sorted(r['amount'] for r in rows if r['status']=='已人工登记付款（待流水进账核对）') == ['100.00','50.00']
     deposit = next(p for p in payment_plans(db,units) if p['stage']=='deposit')
     monkeypatch.setattr(incoming_payments,'records',lambda db: [
         dict(target=deposit['unit'],registered_link={'payment_id':deposit['payment_id']})])

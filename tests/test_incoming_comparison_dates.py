@@ -82,3 +82,16 @@ def test_thread_selection_preserves_tab_order_and_distinct_people(tabs,chosen):
     selected,scope=choose_people(tabs,lambda key:[key],staff)
     assert ''.join(selected)==('abcdefghij' if chosen=='all' else chosen)
     assert scope==('all' if chosen=='all' else str(len(chosen)))
+
+
+def test_payment_states_are_per_registration_and_skip_removed_links(monkeypatch):
+    import incoming_payments
+    from incoming_comparisons import payment_review_states
+    rows = [dict(target={'key':'k'}, registered_link={'payment_id':str(i)}, **fields)
+            for i, fields in enumerate([{}, {'reviewer':'核对人'}, {'reason':'存疑'},
+                                        {'excluded':True}, {'archived_override':True}])]
+    monkeypatch.setattr(incoming_payments, '_translation_entries', lambda *args: enumerate(rows))
+    details = dict(projects=[], payments=[dict(key='k', payment_id=str(i)) for i in range(6)])
+    payment_review_states(object(), details)
+    assert [p['review_status'] for p in details['payments']] == [
+        '系统已成功核对','人工已核对','已系统自动匹配但存疑', *['已人工登记付款（待流水进账核对）']*3]

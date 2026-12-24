@@ -1,24 +1,29 @@
 """客户拆分只迁移当前档案的设置。单据、项目价格、收款和历史快照不随设置改写。"""
+from collections import defaultdict
 from copy import deepcopy
+from decimal import Decimal
 from urllib.parse import unquote
 from uuid import uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import func, inspect
+from sqlalchemy import func, inspect, or_, select, union_all
 
 import annotation_scoped_rates as scoped
 import customer_annotation_rates as annotation
 import customer_translation_rates as translation
 import customer_statement_workspace as statements
 import interpretation_customer_finance as oral
+import translation_quantity_basis as basis
 from customer_contracts import CustomerContract
 from customer_finance_settings import MODULES, INVOICE, STATEMENT, SUBJECTS
 from customer_finance_sync import store_oral
 from customer_statement_defaults import CustomerStatementDefault, CustomerTranslationFinanceDefault
 from customer_statements import CustomerStatementPreference
 from invoice_parties import ClientInvoiceProfile, InvoiceParty, INVOICE_TYPES, SUBJECTS as COMPANIES
+from routers import auth
 from routers.auth import require_permission
 from statement_subject_sync import KEY as SUBJECT_DEFAULTS
+from translation_rate_matching import unit as metric_unit
 
 
 _PROFILES = {'all': '_all_settlement_settings', 'interpretation': '_oral_settlement_settings',
@@ -39,7 +44,9 @@ _LABELS = {'individual': '逐笔独立结算', 'monthly': '多单合并结算', 
 _UNITS = {'word': '字词', 'thousand_words': '千字', 'hour': '小时', 'work_hour': '工时',
           'effective_hour': '有效小时', 'day': '天', 'occurrence': '次', 'item': '个',
           'second': '秒', 'minute': '分钟', 'page': '页', 'image': '张', 'project': '项',
-          'pages': '页', 'words': '单词', 'characters_no_spaces': '字符（不计空格）'}
+          'pages': '页', 'documents': '份', 'words': '字', 'characters_no_spaces': '字符（不计空格）',
+          'foreign_words': '外文单词', 'cjk_chars_korean_words': '中文字符和朝鲜语单词',
+          'minutes': '分钟', 'hours': '小时'}
 
 
 def _filled(value):
@@ -50,18 +57,97 @@ def _join(*values):
     return ' · '.join(str(v).strip() for v in values if _filled(v))
 
 
-def _price(row):
+def _unit_text(row, project_units=()):
+    metric = row.get('unit') or row.get('metric')
+    if not metric:
+        return ''
+    if metric == 'customer_auto':
+        units = sorted(project_units) or [row.get('quantity_metric')]
+    else:
+        units = [metric_unit(metric)]
+    size = row.get('unit_size')
+    prefix = format(Decimal(str(size)).normalize(), 'f') + ' ' if size else ''
+    names = [prefix + _UNITS.get(unit, unit) for unit in units if unit]
+    if len(names) > 1:
+        return '项目单位不同（' + '、'.join(names) + '）'
+    return names[0] if names else ''
+
+
+def _price(row, project_units=()):
     prices = row.get('tax_prices') or {}
     parts = [f'{label} {prices[k]}' for k, label in (('unit_price_excl_tax', '不含税'),
              ('unit_price_incl_tax', '含税')) if _filled(prices.get(k))]
     if row.get('salary_pricing') and _filled(row.get('salary_multiplier')):
         parts.append(('年薪' if row.get('salary_period') == 'annual' else '月薪') + ' × ' + str(row['salary_multiplier']))
-    unit = row.get('unit') or row.get('metric') or ''
-    unit = _UNITS.get(unit.removeprefix('company_'), unit)
     return _join(row.get('project_subtype'), row.get('direction') or row.get('language_pair') or row.get('project_type'),
                  row.get('language_display'), '、'.join(parts) or row.get('amount'), row.get('currency'),
-                 f"{float(row['unit_size']):g} {unit}" if row.get('unit_size') else unit,
+                 _unit_text(row, project_units),
                  f"{row['hours']} 小时" if row.get('hours') else None)
+
+
+def _project_units(db, client_id, rates):
+    """旧参考价只有自动口径。用当前同一客户、方向及单价的订单核对单位，不写回参考价。"""
+    from models import TranslationProject as Project, TranslationSubOrder as SubOrder, TranslationSubOrderChargeItem as Charge
+    from pricing_scope_metadata import read_many
+    from translation_duration_metrics import TranslationDurationMetric
+    from word_count_models import WordCountMetric
+
+    def signature(direction, currency, size, amount):
+        return ((direction or '').strip().casefold(), currency, size or 1, amount)
+
+    by_price = defaultdict(list)
+    for rate in rates:
+        if rate.metric == 'customer_auto':
+            by_price[signature(rate.language_pair, rate.currency, rate.unit_size, rate.amount)].append(rate)
+    if not by_price:
+        return {}
+    charges = db.query(Charge, SubOrder.language_pair, Project.language_pair).select_from(Charge).outerjoin(
+        SubOrder, Charge.sub_order_id == SubOrder.id
+    ).join(Project, Project.id == func.coalesce(Charge.translation_project_id, SubOrder.parent_project_id)).filter(
+        Project.client_id == client_id, Project.sub_client_id.is_(None), Project.annotation_migrated_at.is_(None),
+        Charge.pricing_mode == 'metric', Charge.item_name != '财务信息',
+    ).all()
+    ids = [c.id for c, _, _ in charges]
+    metadata = translation.metadata(db, ids)
+    scopes = read_many(db, 'translation_charge', ids)
+    modes = basis.metadata(db, ids)
+    matrices = defaultdict(lambda: defaultdict(dict))
+    automatic = [c for c, _, _ in charges if modes.get(c.id) == 'customer_auto']
+    if automatic:
+        project_ids = {c.translation_project_id for c in automatic if c.translation_project_id}
+        sub_ids = {c.sub_order_id for c in automatic if c.sub_order_id}
+        def counts(model):
+            return select(model.project_id, model.sub_order_id, model.dimension, model.metric_type,
+                          model.count_value).where(model.dimension.in_(('customer', 'company')),
+                or_(model.project_id.in_(project_ids), model.sub_order_id.in_(sub_ids)))
+        query = counts(WordCountMetric)
+        if inspect(db.connection()).has_table(TranslationDurationMetric.__tablename__):
+            query = union_all(query, counts(TranslationDurationMetric))
+        for pid, sid, dimension, metric, count in db.execute(query):
+            matrices[pid or sid][dimension][metric] = count
+    result = defaultdict(set)
+    for charge, sub_pair, parent_pair in charges:
+        link = metadata.get(charge.id)
+        direction = (link.language_pair if link else None) or sub_pair or parent_pair
+        key = signature(direction, charge.currency, charge.unit_size, translation.order_unit_amount(charge))
+        scope = scopes.get(charge.id) or {}
+        if scope.get('needs_price_review') or key not in by_price:
+            continue
+        unit = metric_unit(modes.get(charge.id, charge.metric_type),
+                           matrices.get(charge.translation_project_id or charge.sub_order_id))
+        if not unit:
+            continue
+        for rate in by_price[key]:
+            if link and link.reference_id and link.reference_id != rate.id:
+                continue
+            if rate.project_subtype and rate.project_subtype != scope.get('project_subtype'):
+                continue
+            if any(rate.tax_prices and rate.tax_prices.get(field) is not None
+                   and Decimal(rate.tax_prices[field]) != getattr(charge, field)
+                   for field in ('unit_price_excl_tax', 'unit_price_incl_tax')):
+                continue
+            result[rate.id].add(unit)
+    return result
 
 
 class _Profile:
@@ -146,7 +232,7 @@ class _Profile:
             if result:
                 yield field, result
 
-    def entries(self):
+    def entries(self, units=None):
         result = []
 
         def add(key, section, label, value, raw):
@@ -197,7 +283,7 @@ class _Profile:
                 dict(path=row.path, files=row.files, revision=row.revision, id=str(row.id)))
         for row in self.translation:
             data = translation.serialize(row)
-            add('translation:' + str(row.id), '客户单价', '笔译', _price(data), data)
+            add('translation:' + str(row.id), '客户单价', '笔译', _price(data, (units or {}).get(row.id, ())), data)
         for row in self.annotation:
             data = {**annotation.serialize(row), **scoped.language_fields(self.db, row)}
             add('annotation:' + str(row.id), '客户单价', '标注', _price(data), data)
@@ -217,7 +303,11 @@ class _Profile:
 
 def items(db, client, user, *, lock=False):
     require_permission('clients:read')(user, db)
-    return _Profile(db, client.id, lock, set(inspect(db.connection()).get_table_names())).entries()
+    profile = _Profile(db, client.id, lock, set(inspect(db.connection()).get_table_names()))
+    units = {}
+    if any(r.metric == 'customer_auto' for r in profile.translation) and auth.user_has_permission(db, user.id, 'projects:read'):
+        units = _project_units(db, client.id, profile.translation)
+    return profile.entries(units)
 
 
 def _move_settings(old, new, keys, user, stamp):

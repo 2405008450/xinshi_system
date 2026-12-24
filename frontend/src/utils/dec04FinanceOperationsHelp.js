@@ -1,3 +1,4 @@
+import { shot24 } from './dec24OperationsHelp.js'
 const shot=(name,caption)=>({src:`/help/20261204/${name}.png`,alt:caption,caption:`${caption}（演示数据，点击放大）`})
 export const dec04FinanceOperationsHelp=[
  {id:'collection-account-groups',group:'财务设置',title:'公司账户、个人银行与微信／支付宝资料',images:[shot('collection-account-groups','公司账户信息下分别展开三家公司，无需下拉切换'),shot('collection-company-editor','公司账户独立维护开户资料、备注及附件'),shot('collection-personal-bank','新增银行形式的个人账户'),shot('collection-personal-wallet','微信／支付宝使用截图、附件与备注')],steps:[
@@ -13,11 +14,12 @@ export const dec04FinanceOperationsHelp=[
   '公司Logo、公司账户信息及公司公章分别维护，仍按同一公司主体绑定。保存印章不覆盖开户资料，保存账户不覆盖印章或Logo。四类项目及对账单、特殊结算、发票相关对账单窗口共用这套资料。',
   '对账单设置这个一级入口继续保留，下面暂时没有内容。Logo在公司Logo维护，账户在收款账户管理维护，公章在公司印章管理维护。',
  ]},
- {id:'statement-information-visibility',group:'对账与结算',title:'独立显示客户名称、编号、月份、税口径、日期与收款账户',images:[shot('statement-information-display-settings','客户名称下拉末项为不显示；五项信息可独立勾选')],steps:[
+ {id:'statement-information-visibility',group:'对账与结算',title:'独立显示客户名称、编号、月份、税口径、日期与收款账户',images:[shot24('columns','笔译对账单显示设置中的单价栏目和母订单选项'),shot24('hidden','只隐藏有子订单的母订单单价')],steps:[
   '打开当前客户的显示设置。客户名称显示依次为全称、简称、不显示，默认全称；选择不显示仅隐藏客户名称，不联动子客户的显示方式。',
   '显示信息中的对账单编号、账单月份、含税／不含税、账单日期、收款账户信息默认全选，每项可单独取消。下方序号、来稿日期、项目名称、方向、工作量、单价、小计、备注仍各自控制。',
-  '笔译对账单中，发生折扣或调价的项目会在明细下列出原价合计。打折时显示减免金额和折后金额。金额调整显示最终收费与折后金额的差额，未打折时按原价计算差额。',
-  '例如原价 1,768.31 元，打 9 折减去 176.83 元，折后为 1,591.48 元。若手工调至 1,600.00 元，金额调整显示 +8.52 元，表尾合计按 1,600.00 元计入这笔费用。隐藏小计列时，价格说明也会隐藏。',
+  '笔译选择“只显示母订单”时，默认勾选“显示有子订单的母订单单价”。多个方向按序号对应各自的单价。取消勾选后，有子订单的母订单单价显示为短横线，无子订单的项目仍显示自己的单价。若整个单价列消失，请先勾选“显示栏目”中的“单价”。',
+  '对账单只列出折扣和折后金额，不再单列原价合计和金额调整。编辑时核对计费明细，保存后从预览查看最终合计。',
+  '例如原价 1,768.31 元，打 9 折减去 176.83 元，折后为 1,591.48 元。若手工调至 1,600.00 元，差额已计入最终收费，表尾合计按 1,600.00 元计入这笔费用。隐藏小计列时，价格说明也会隐藏。',
   '设置按当前账号、项目类型及客户隔离；同客户相关窗口即时同步，刷新后保留。预览、PDF、Excel和打印使用相同设置，四类项目与特殊结算均适用；隐藏只影响输出，不改变项目、客户、原始金额和合计。',
  ]},
  {id:'untaxed-personal-collection',group:'对账与结算',title:'不含税对账单选择个人银行、微信／支付宝或现金',images:[shot('statement-personal-bank','不含税对账单带入选定个人银行的开户资料'),shot('statement-personal-wallet','微信／支付宝仅显示对应收款截图'),shot('statement-personal-cash','现金收款单独显示')],steps:[

@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {runInNewContext} from 'node:vm'
-import {firstUnreadMentionSession} from '../src/utils/chatSessionList.js'
+import {firstUnreadMentionSession,unreadMentionPreview} from '../src/utils/chatSessionList.js'
 import {compareMentionSessions} from '../src/utils/chatMentionSort.js'
 const workspace=readFileSync(new URL('../src/components/chat/ChatWorkspace.vue',import.meta.url),'utf8')
 const tree=readFileSync(new URL('../src/components/chat/ChatSessionFolderTree.vue',import.meta.url),'utf8')
@@ -68,4 +68,68 @@ test('分组数字忽略列表筛选，直达最近被提及的群，无消息�
   assert.deepEqual(h.events.map(([name,row])=>[name,row.key]),[['open','new'],['select','other']])
   assert.equal(h.context.keyword.value,'')
   assert.equal(h.context.annotationMode.value,'group')
+})
+
+test('点击会话红色数字或提及预览优先打开有个人提及的子订单，不显示无关最新消息',()=>{
+ const parent={key:'annotation:parent',mentionUnread:1,mentionAllUnread:1,mentionMessageIds:['broadcast']}
+ const preview={id:'personal',senderName:'甲',preview:'请确认'}
+ const child={key:'annotation:child',projectId:'child',subtitle:'AP-001.1',mentionUnread:2,mentionAllUnread:1,
+   firstPersonalMentionId:'personal',mentionMessageIds:['all','personal'],unreadMentionPreview:preview,lastMessage:{id:'later',preview:'@其他人'}}
+ const session={...parent,mentionUnread:3,variants:[parent,child]}
+ const events=[]
+ const open=runInNewContext(workspace.match(/function openSessionMention\(session\) \{[\s\S]*?\n\}/)[0]+';openSessionMention',
+   {firstUnreadMentionSession,emit:(...args)=>events.push(args)})
+ open(session)
+ assert.equal(events[0][0],'locate-mention')
+ assert.equal(events[0][1].projectId,'child')
+ assert.equal(events[0][1].messageId,'personal')
+ assert.deepEqual(unreadMentionPreview(session),{order:'AP-001.1',message:preview,personal:true})
+ child.mentionMessageIds=['all'];child.mentionUnread=1
+ assert.equal(unreadMentionPreview(session).message,undefined)
+ assert.equal(unreadMentionPreview(session).personal,false)
+ open({mentionUnread:1,opened:true})
+ assert.equal(events[1][0],'select')
+})
+
+test('近期、收藏、全部和我的项目仅在未读时显示提及入口，已读后不额外拼接标签',()=>{
+ const history=readFileSync(new URL('../src/components/chat/ChatSessionHistory.vue',import.meta.url),'utf8')
+ for(const [source,count] of [[workspace,2],[history,1]]){
+  assert.equal(source.match(/<ChatUnreadMentionPreview v-if="session.mentionUnread/g)?.length,count)
+  assert.equal(source.match(/<button type="button" @click.stop="[^"]+" v-else-if="session.mentionUnread"/g)?.length,count)
+  assert.doesNotMatch(source,/!session\.mentionUnread && session\.lastMessage\??\.mentionsMe/)
+ }
+ const read={key:'a',mentionUnread:0,mentionMessageIds:[],lastMessage:{id:'m',mentionsMe:true}}
+ assert.equal(unreadMentionPreview(read).message,undefined)
+})
+
+test('合并订单的标为已读按实际订单提交，失败保留提醒，成功立即更新且不影响新消息',async()=>{
+ const dock=readFileSync(new URL('../src/components/chat/ProjectChatDock.vue',import.meta.url),'utf8')
+ const store=readFileSync(new URL('../src/composables/useAnnotationFollowed.js',import.meta.url),'utf8')
+ const {settleMentionReply}=await import('../src/utils/chatMentionReply.js')
+ const row=(id,ids)=>({key:'annotation:'+id,projectId:id,projectType:'annotation',subtitle:id,
+   mentionMessageIds:ids,mentionUnread:ids.length,unread:ids.length,lastMessage:{id:ids[0]}})
+ const parent=row('parent',[]),child=row('child',['old']),failed=row('fail',['failed']),pending=row('pending',['before'])
+ const sessions={value:[parent,child,failed,row('pending',['new','before'])]}
+ const calls=[],errors=[],manual=[]
+ const ctx={sessions,mentionTotal:{value:4},total:{value:4},followed:sessions,
+   catalogUserId:'me',localStorage:{getItem:()=>'me'},settledReplies:new Map(),settleMentionReply,
+   useProjectChatDock:()=>({state:{windows:[]}}),refresh(){},
+   chatRequest:async(path,options)=>{
+     calls.push(path)
+     assert.equal(options.data.markRead,true)
+     if(path.includes('/fail/'))throw Error('保存失败')
+     return {}
+   },
+   setManualUnread:(target,flag)=>manual.push([target.key,flag]),
+   ElMessage:{success:()=>assert.fail('不能提示全部成功'),error:message=>errors.push(message)}}
+ const code=store.match(/function applySessions\([\s\S]*?\n\}/)[0]+'\n'+store.match(/function updatePreferences\([\s\S]*?\n\}/)[0]+
+   '\nconst updateSessionPreferences=updatePreferences\n'+dock.match(/async function markSessionRead\([\s\S]*?\n\}/)[0]
+ const mark=runInNewContext(code+'\nmarkSessionRead',ctx)
+ await mark({...parent,mentionUnread:3,variants:[parent,child,failed,pending]})
+ assert.deepEqual(calls,['child','fail','pending'].map(id=>'sessions/annotation/'+id+'/preferences'))
+ assert.deepEqual(Array.from(sessions.value,r=>r.mentionUnread),[0,0,1,1])
+ assert.deepEqual(Array.from(sessions.value[3].mentionMessageIds),['new'])
+ assert.equal(ctx.mentionTotal.value,2)
+ assert.match(errors[0],/fail.*保存失败/)
+ assert.equal(manual.some(([key])=>key===failed.key),false)
 })

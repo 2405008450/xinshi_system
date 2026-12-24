@@ -8,6 +8,9 @@
         </div>
         <el-form-item label="显示信息"><div class="column-options"><el-checkbox v-for="(label,key) in metadataLabels" :key="key" :model-value="!(modelValue.hiddenColumns||[]).includes(key)" @change="toggle(key,$event)">{{label}}</el-checkbox></div></el-form-item>
         <el-form-item label="显示栏目"><div class="column-options"><el-checkbox v-for="(label,key) in labels" :key="key" :model-value="!(modelValue.hiddenColumns||[]).includes(key)" @change="toggle(key,$event)">{{label}}</el-checkbox></div></el-form-item>
+        <el-form-item v-if="module==='translation'" label="只显示母订单模式">
+          <el-checkbox :model-value="!(modelValue.hiddenColumns||[]).includes('parent_unit_price')" @change="toggle('parent_unit_price',$event)">显示有子订单的母订单单价</el-checkbox>
+        </el-form-item>
       </AppForm>
       <p>以上设置按当前浏览器、账号和客户保存，预览、PDF、Excel 和打印同步使用。金额小数位数请在客户档案的「财务信息 → 客户财务设置」中调整。</p>
       <el-button link @click="update('hiddenColumns',[])">显示全部栏目</el-button>
