@@ -233,9 +233,10 @@ def catalog(db, user, *, recent_only=False, room_ids=None):
     from discussion_chat_models import DiscussionMention
     mentioned = {}
     broadcast_unread = {}
+    first_personal = {}
     latest_mentions = {}
     if mentions_ready(db):
-        for mid,room_id,is_all,is_read in db.query(DiscussionMention.message_id,Message.room_id,DiscussionMention.is_all,received(db,Message,user.id,discussion=True)).join(Message,Message.id==DiscussionMention.message_id).filter(DiscussionMention.user_id==user.id,Message.room_id.in_([UUID(room['id']) for room in rooms]),Message.recalled_at.is_(None)):
+        for mid,room_id,is_all,is_read in db.query(DiscussionMention.message_id,Message.room_id,DiscussionMention.is_all,received(db,Message,user.id,discussion=True)).join(Message,Message.id==DiscussionMention.message_id).filter(DiscussionMention.user_id==user.id,Message.room_id.in_([UUID(room['id']) for room in rooms]),Message.recalled_at.is_(None)).order_by(Message.id):
             room_key = str(room_id)
             if latest.get(room_key) and latest[room_key].id == mid:
                 latest_mentions[room_key] = bool(is_all)
@@ -243,6 +244,8 @@ def catalog(db, user, *, recent_only=False, room_ids=None):
                 mentioned.setdefault(room_key, []).append(str(mid))
                 if is_all:
                     broadcast_unread[room_key] = broadcast_unread.get(room_key, 0) + 1
+                else:
+                    first_personal.setdefault(room_key, str(mid))
     rows = []
     for room in rooms:
         mid = room['id']; member = members.get(mid); last = latest.get(mid)
@@ -252,8 +255,11 @@ def catalog(db, user, *, recent_only=False, room_ids=None):
             subtitle='资源开拓讨论' if room.get('parent_key', RESOURCE_ROOT) == RESOURCE_ROOT else '群聊',
             category_ids=[mid], storage_ready=ready, pinned=bool(member and member.pinned),
             starred=bool(member and member.starred), unread=unread.get(mid, 0), mention_unread=len(mentioned.get(mid,[])),mention_message_ids=mentioned.get(mid,[]), mention_all_unread=broadcast_unread.get(mid, 0),
+            first_personal_mention_id=first_personal.get(mid),
             last_message=dict(id=str(last.id), sender_name=last.sender_name, preview='消息已撤回' if last.recalled_at else last.content[:140],
                               created_at=business_iso(last.created_at),mentions_me=mid in latest_mentions, mention_all=latest_mentions.get(mid, False)) if last else None))
+    from chat_mention_history import attach_unread_previews
+    attach_unread_previews(db, rows, Message, int)
     return rows
 
 

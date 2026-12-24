@@ -190,8 +190,8 @@ provide('incomingMatchQueue',matchQueue)
 const retryRunning=ref(false)
 provide('incomingRetryRunning',retryRunning)
 onBeforeUnmount(matchQueue.reset)
-const paidNotices=ref({}),amountMatches=ref({}),paidLoading=ref(false),paidError=ref('')
-const shared=computed(()=>({entries:entries.value,paidNotices:paidNotices.value,amountMatches:amountMatches.value,accounts:accounts.value,admin:config.value.can_confirm,canReviewLine:config.value.can_review_line===true,revision:change.value}))
+const amountMatches=ref({}),paidLoading=ref(false),paidError=ref('')
+const shared=computed(()=>({entries:entries.value,amountMatches:amountMatches.value,accounts:accounts.value,admin:config.value.can_confirm,canReviewLine:config.value.can_review_line===true,revision:change.value}))
 const events={preview:showSource,statement:r=>emit('statement',r),price:r=>emit('price',r),refresh:loadEntries,saved:(batch,changedUnit)=>{
   change.value++
   emit('saved')
@@ -217,7 +217,6 @@ async function loadPaid(){
   try{
     const result=await api.get(base+'/reconciliation/paid-notices',{params:{include_amount:true},signal:request.signal,timeout:120000})
     if(!request.signal.aborted&&noticeRequest===request){
-      paidNotices.value=result.paid??result
       amountMatches.value=result.amount_matches??{}
     }
   }catch(e){if(!request.signal.aborted&&noticeRequest===request)paidError.value=getLocalizedErrorMessage(e,'已付全款记录和同额候选查询失败，请刷新')}
@@ -229,7 +228,6 @@ function refreshPayments(){
   change.value++
   noticeRequest?.abort()
   paidLoading.value=false
-  paidNotices.value={}
   amountMatches.value={}
   liveResults.value=false
 }
@@ -242,7 +240,6 @@ async function loadEntries(changedUnit,{background=false,live=false}={}){
   if(!background){
     error.value=''
     noticeRequest?.abort()
-    paidNotices.value={}
     amountMatches.value={}
     paidLoading.value=false
     paidError.value=''
@@ -261,7 +258,6 @@ async function loadEntries(changedUnit,{background=false,live=false}={}){
       }else{
         noticeRequest?.abort()
         paidLoading.value=false
-        paidNotices.value={}
         amountMatches.value={}
       }
     }

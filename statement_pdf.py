@@ -258,7 +258,7 @@ def pdf_bytes(statements):
                 column=keys.index('language_pair')
                 available=document.width*weights[column]/sum(weights)-12
                 for row, cells_row in zip(data['rows'],cells[1:]):
-                    if row.get('price_summary'):
+                    if row.get('price_summary') or row.get('parent_rates'):
                         continue
                     direction=' '.join((row.get('language_pair') or '').splitlines())
                     size=9

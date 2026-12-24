@@ -79,8 +79,22 @@ export function firstUnreadMentionSession(sessions) {
   const first = sessions.find(row => Number(row.mentionUnread) > 0)
   if (!first) return null
   // 合并列表项可能选中主订单，实际未读提及来自子订单，必须打开准确订单。
-  const target = (first.variants || [first]).find(row => Number(row.mentionUnread) > 0)
-  return target ? { ...target, messageId: target.mentionMessageIds?.[0] || '' } : null
+  const unread = (first.variants?.length ? first.variants : [first]).filter(row => Number(row.mentionUnread) > 0)
+  const target = unread.find(row => Number(row.mentionUnread) > Number(row.mentionAllUnread || 0) && row.mentionMessageIds?.length)
+    || unread.find(row => row.mentionMessageIds?.length) || unread[0]
+  if (!target) return null
+  const ids = target.mentionMessageIds || []
+  const personal = ids.find(id => String(id) === String(target.firstPersonalMentionId))
+  return { ...target, messageId: personal || ids[0] || '' }
+}
+
+export function unreadMentionPreview(session) {
+  const target = firstUnreadMentionSession([session])
+  const order = target?.key !== session.key ? target?.subtitle : ''
+  const message = [target?.unreadMentionPreview, target?.lastMessage].find(row =>
+    row && target.messageId && String(row.id) === String(target.messageId))
+  const personal = Number(target?.mentionUnread) > Number(target?.mentionAllUnread || 0)
+  return { order, message, personal }
 }
 
 export function filterClosedSessions(sessions, closedKeys = []) {

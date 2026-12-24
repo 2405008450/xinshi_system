@@ -48,7 +48,7 @@ function render(rows, options = {}) {
   return renderToString(app)
 }
 
-test('按项目展示折扣和金额调整，保留方向合并方式、明细序号和整单合计', async () => {
+test('仅展示折扣和折后金额，保留方向合并方式、明细序号和整单合计', async () => {
   const html = await render([
     { ...fixed, direction_parent_summary: true, subtotal: null },
     { ...fixed, direction_detail: true, direction_parent_no: 'P1', direction_count: 2, language_pair: '中→英、中→法' },
@@ -59,20 +59,20 @@ test('按项目展示折扣和金额调整，保留方向合并方式、明细�
   assert.doesNotMatch(text, /待补|汇总参考|不计入合计/)
   assert.deepEqual(Array.from(html.matchAll(/statement-row-number"[^>]*>(\d+)/g), m => m[1]), ['1', '2', '3'])
   assert.deepEqual(Array.from(html.matchAll(/<tr class="statement-price-summary[^>]*>(.*?)<\/tr>/g), m => m[1].replace(/<[^>]+>/g, '')), [
-    '原价合计CNY 1,768.31', '折扣（9折）CNY -176.83', '折后金额CNY 1,591.48',
-    '金额调整CNY +8.52',
+    '折扣（9折）CNY -176.83', '折后金额CNY 1,591.48',
   ])
   assert.doesNotMatch(html, /本项目合计|statement-price-final/)
   assert.match(text, /合计CNY 1700\.00$/)
 })
 
-test('仅调价时保留原价合计、金额调整和表尾合计，最终收费只显示一次', async () => {
+test('仅调价时只显示表尾合计，最终收费只显示一次', async () => {
   const html = await render([
     fixed, summary[0], { ...summary[3], subtotal: '0.69' }, { ...summary[4], subtotal: '1769.00' },
   ], { totals: { CNY: '1769.00' } })
   const text = html.replace(/<[^>]+>/g, '')
-  assert.match(text, /原价合计CNY 1,768\.31金额调整CNY \+0\.69.*合计CNY 1769\.00$/)
-  assert.doesNotMatch(text, /本项目合计/)
+  assert.match(text, /合计CNY 1769\.00$/)
+  assert.doesNotMatch(text, /本项目合计|原价合计|金额调整/)
+  assert.doesNotMatch(html, /statement-price-summary/)
   assert.equal((text.match(/1,?769\.00/g) || []).length, 1)
 })
 
@@ -96,4 +96,17 @@ test('可编辑底稿和预览同步隐藏子客户名称、更新文件类型�
   assert.equal(result.rows[0].file_type_secondary, '学历证明')
   assert.equal(result.edit_rows[0].file_type_secondary, '学历证明')
   assert.equal(row.project_name, '小明 · 证明')
+})
+
+test('母订单方向与单价按序对应，隐藏母单价格不影响独立订单', async () => {
+  const rate = {currency:'CNY',unit_price:'0.59',unit_size:1}
+  const parent = {...normal, pricing_mode:'aggregate',language_pair:'1. 英→法\n2. 英→德',
+    parent_rates:[rate,{...rate,unit_price:'0.72'}]}
+  const single = {...normal, pricing_mode:'metric',unit_price:'0.28',order_no:'P3'}
+  const shown = await render([parent,single])
+  assert.match(shown,/1. CNY 0.59[0]*\n2. CNY 0.72/)
+  const hidden = await render([parent,single],{hidden_columns:['parent_unit_price']})
+  assert.doesNotMatch(hidden,/CNY 0.59|CNY 0.72/)
+  assert.match(hidden,/CNY 0.28/)
+  assert.match(hidden,/英→德/)
 })

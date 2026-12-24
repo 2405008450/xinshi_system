@@ -1,3 +1,4 @@
+import { reviewDec24 } from './dec24OperationsHelp.js'
 import {financeDec22} from './dec22OperationsHelp.js'
 import {incomingStatusHelp} from './dec21OperationsHelp.js'
 import {financeDec20} from './dec20OperationsHelp.js'
@@ -21,7 +22,7 @@ import {invoiceTaxHelpSection} from './nov30HelpContent.js'
 // 帮助与实际入口共用术语；截图使用系统开发测试客户，不展示真实客户资料。
 import { customerManagementAccess } from './customerManagementHelp.js'
 
-export const financeHelpUpdatedAt = '2026-12-20'
+export const financeHelpUpdatedAt = '2026-12-24'
 
 export const financeWorkflowOverview = {
   id: 'workflow-overview',
@@ -125,7 +126,7 @@ export const financeEntryComparison = [
 ]
 
 export const financeWorkflowSections = [
- ...financeDec22,incomingStatusHelp,
+ ...financeDec22,incomingStatusHelp,reviewDec24,
  ...financeDec20,
  ...financeDec17Sections,
  {...certificateRulesHelp, summary:'', table:{headers:certificateRulesHelp.headers,rows:certificateRulesHelp.rows},

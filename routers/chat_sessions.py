@@ -377,6 +377,8 @@ def summaries(db, column, ids, baselines, user_id):
             result[uid]['mention_unread'] += 1
             if mention_all:
                 result[uid]['mention_all_unread'] += 1
+            else:
+                result[uid].setdefault('first_personal_mention_id', mid)
             result[uid]['mention_message_ids'].append(mid)
     for row in last:
         result[getattr(row, column.key)]['last_message'] = {'id': row.id,
@@ -384,6 +386,8 @@ def summaries(db, column, ids, baselines, user_id):
             'sender_name': row.sender_name, 'created_at': api_time(row.created_at),
             'mentions_me': not row.recalled_at and row.id in last_mentions,
             'mention_all': not row.recalled_at and row.id in last_mentions and (row.event_data or {}).get('mention_all') is True}
+    from chat_mention_history import attach_unread_previews
+    attach_unread_previews(db, result.values(), ChatProjectMessage, lambda mid: mid)
     return result
 
 

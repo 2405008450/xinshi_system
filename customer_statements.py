@@ -582,6 +582,23 @@ def summarize_workloads(rows):
     return totals
 
 
+def parent_statement_rates(group):
+    """仅供母订单展示，不向计费字段写入汇总单价。"""
+    rates = {}
+    for line in group:
+        if price_breakdown.is_delta(line):
+            continue
+        direction = (line.get('language_pair') or '-').strip()
+        price = line.get('unit_price')
+        size = Decimal(str(line.get('unit_size') or 1))
+        key = (direction, Decimal(str(price)) if price not in (None, '') else None,
+               size, line.get('unit_label'))
+        rates.setdefault(key, dict(language_pair=direction, unit_price=price if price != '' else None,
+                                   unit_size=str(size), unit_label=line.get('unit_label'),
+                                   currency=line['currency'], direction_detail=True))
+    return list(rates.values())
+
+
 def statement_display_rows(node, rows, mode):
     """显示层汇总不改变收费明细；同时展示父子时，汇总行不参与合计。"""
     from translation_page_split_finance import role
@@ -610,6 +627,11 @@ def statement_display_rows(node, rows, mode):
                            'subtotal':money(sum(amounts)) if amounts else None,
                            'task_ids':list(dict.fromkeys(row['task_id'] for row in group)),
                            'remarks':item.get('customer_explanation') or '', 'counted_in_total':counted})
+            if mode == 'parents' and (rates := parent_statement_rates(group)):
+                result[-1]['parent_rates'] = rates
+                result[-1]['language_pair'] = '\n'.join(
+                    (f'{i}. ' if len(rates) > 1 else '') + rate['language_pair']
+                    for i, rate in enumerate(rates, 1))
             price_breakdown.parent_price(result[-1], group)
             if 'file_type_secondary' in group[0]:
                 statement_certificates.merge(result[-1], group)
@@ -1023,6 +1045,12 @@ def statement_money(value,decimals=2):
 
 
 def statement_unit_amount(row, mixed_tax=False,decimals=3,*,student=False):
+    if rates := row.get('parent_rates'):
+        if row.get('hide_parent_rate'):
+            return '-'
+        return '\n'.join((f'{i}. ' if len(rates) > 1 else '') +
+                         statement_unit_amount(rate, mixed_tax, decimals, student=student)
+                         for i, rate in enumerate(rates, 1))
     unit_price = row.get('unit_price')
     unit = '-' if unit_price is None else f"{statement_currency(row,student)}{statement_money(unit_price,decimals)}"
     if row.get('direction_detail') and unit_price is not None:
@@ -1112,6 +1140,9 @@ def write_excel_sheet(sheet,data):
             sheet.row_dimensions[sheet.max_row].height = max(sheet.row_dimensions[sheet.max_row].height, 16*(3+len(project_name_text(row))//14))
         if row.get('direction_count'):
             sheet.row_dimensions[sheet.max_row].height = max(46,16*(1+len(row['language_pair'])//14))
+        if row.get('parent_rates'):
+            height = sum(18 * max(1, (len(part)+8)//9) for part in row['language_pair'].splitlines())
+            sheet.row_dimensions[sheet.max_row].height = min(409, max(sheet.row_dimensions[sheet.max_row].height, height, 32*len(row['parent_rates'])))
     total_row=sheet.max_row+1;sheet.merge_cells(start_row=total_row,start_column=1,end_row=total_row,end_column=3)
     if amount_column>5:sheet.merge_cells(start_row=total_row,start_column=4,end_row=total_row,end_column=amount_column-1)
     sheet.cell(total_row,1,('账单日期：'+(data.get('issue_date') or '-')) if field_visible(data,'issue_date') else '')
@@ -1175,6 +1206,8 @@ def write_excel_sheet(sheet,data):
         direction_column=keys.index('language_pair')+1
         for index in range(6,total_row):
             cell=sheet.cell(index,direction_column)
+            if data['rows'][index-6].get('parent_rates'):
+                continue
             cell.value=' '.join(str(cell.value or '').splitlines())
             # 极长方向保持完整，按列宽缩小，避免第三行。
             if len(cell.value)*2 > widths[direction_column-1]*1.6:

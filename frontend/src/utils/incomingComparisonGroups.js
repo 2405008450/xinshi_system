@@ -25,6 +25,14 @@ export const comparisonTitles={combined_date:'客户名＋同额＋日期',combi
 export const disabledComparisonTab=(account,key)=>accountsWithoutPayerName.includes(account)
   && ['combined_date','combined','projects'].includes(key)
 
+export function firstComparisonTab(data,account){
+  if(!Array.isArray(data.ranked))return 'combined_date'
+  const groups=comparisonGroups(data)
+  return ['combined_date','combined','eligible','exact','projects','near'].find(
+    key=>!disabledComparisonTab(account,key)&&groups[key].length
+  )||'eligible'
+}
+
 export function comparisonTabCounts(report,data){
   if(Array.isArray(data?.ranked)){
     const groups=comparisonGroups(data)

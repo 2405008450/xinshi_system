@@ -155,9 +155,24 @@ function applyMentionCounts(rows, keys) {
     .map(([key, count]) => ({ projectId: key.slice('annotation:'.length), count }))
 }
 
-function updatePreferences({ projectType, projectId }, result) {
+function updatePreferences(session, result, { markRead = false } = {}) {
+  const { projectType, projectId } = session
   const key = `${projectType}:${projectId}`
   if (catalogUserId === localStorage.getItem('user_id')) {
+    if (markRead) {
+      // 只清除点击时的提及，避免请求期间到达的新消息被旧响应覆盖。
+      const replies = settledReplies.get(key) || new Map()
+      for (const id of session.mentionMessageIds || []) replies.set(String(id), false)
+      if (replies.size) settledReplies.set(key, replies)
+      const rows = sessions.value.map(row => {
+        if (row.key !== key || row.lastMessage?.id !== session.lastMessage?.id) return row
+        return { ...row, unread: 0, mentionUnread: 0, mentionAllUnread: 0, mentionMessageIds: [],
+          firstPersonalMentionId: null, unreadMentionPreview: null }
+      })
+      const extra = mentionTotal.value - sessions.value.reduce((sum, row) => sum + (Number(row.mentionUnread) || 0), 0)
+      applySessions(rows, new Set([key]))
+      mentionTotal.value += Math.max(0, extra)
+    }
     const preferences = Object.fromEntries(['pinned', 'starred'].filter(field => typeof result?.[field] === 'boolean')
       .map(field => [field, result[field]]))
     if (Object.keys(preferences).length) {

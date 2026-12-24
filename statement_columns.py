@@ -11,7 +11,8 @@ def hidden_columns(value):
     if isinstance(value,str):
         try:value=json.loads(value)
         except (ValueError,TypeError):raise HTTPException(422,'显示列设置格式不正确')
-    if not isinstance(value,list) or len(value)>len(COLUMNS+INFORMATION) or any(key not in COLUMNS+INFORMATION for key in value):
+    allowed=COLUMNS+INFORMATION+('parent_unit_price',)
+    if not isinstance(value,list) or len(value)>len(allowed) or any(key not in allowed for key in value):
         raise HTTPException(422,'显示列设置包含无效栏目')
     return list(dict.fromkeys(value))
 
@@ -24,11 +25,14 @@ def table_keys(data,show_unit,origin=False,customer_order=False):
 
 
 def export_data(data):
-    """本项目合计仅用于计费，导出只保留底部合计。隐藏小计时同时隐藏调价说明。"""
-    hide_prices = 'subtotal' in hidden_columns(data.get('hidden_columns'))
-    return {**data, 'rows': [row for row in data['rows']
+    """价格说明仅展示折扣及折后金额，底稿和最终合计保持不变。"""
+    hidden = hidden_columns(data.get('hidden_columns'))
+    hide_prices = 'subtotal' in hidden
+    return {**data, 'rows': [dict(row, hide_parent_rate=True)
+                             if row.get('parent_rates') and 'parent_unit_price' in hidden else row
+                             for row in data['rows']
                              if not row.get('price_summary') or
-                             (not hide_prices and row['price_summary'] != 'final')]}
+                             (not hide_prices and row['price_summary'] in ('discount', 'discounted'))]}
 
 
 def format_price_summaries(sheet,data,keys):

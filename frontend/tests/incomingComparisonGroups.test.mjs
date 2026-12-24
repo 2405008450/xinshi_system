@@ -1,6 +1,19 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {comparisonMatchTarget,matchesComparison,rankedComparisonGroups} from '../src/utils/incomingComparisonGroups.js'
+import {comparisonMatchTarget,matchesComparison,rankedComparisonGroups,firstComparisonTab} from '../src/utils/incomingComparisonGroups.js'
+
+test('人工进账核对入口优先打开非空结果，户名待核实仍展示同额和日期候选',()=>{
+  const data={ranked:[],near:[{}],projects:[]}
+  assert.equal(firstComparisonTab(data,'alipay'),'near')
+  data.projects.push({})
+  assert.equal(firstComparisonTab(data,'alipay'),'projects')
+  data.ranked.push({names:[]})
+  assert.equal(firstComparisonTab(data,'alipay'),'exact')
+  data.ranked.push({names:[],rule:'C'})
+  assert.equal(firstComparisonTab(data,'alipay'),'eligible')
+  data.ranked.push({names:['甲'],rule:'C'})
+  assert.equal(firstComparisonTab(data,'alipay'),'combined_date')
+})
 
 test('各收款账户按支付方式、规则和距离排序，交叉匹配互斥，实际待收同额成组',()=>{
   const item=(key,rule,method_same,distance,net_exact=false,names=['甲'])=>

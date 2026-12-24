@@ -47,7 +47,7 @@
                 <option v-for="unit in ['页','份','字数']" :key="unit">{{unit}}</option>
               </select>
               <StatementEditableCell v-if="showBasis" v-model="row.basis" :label="`${row.order_no} ${statement.module==='recruitment'?'人数':'工作量'}及计价方式`" multiline /></template></td>
-            <td v-if="showUnitPrice" v-show="columnVisible('unit_price')"><template v-if="!isFixedStatementRow(row)"><StatementEditableCell v-model="row.currency" :label="`${row.order_no} 货币`" /><StatementEditableCell v-model="row.unit_price" :digits="displayDigits('unit_price',statement.module||'translation')" :label="`${row.order_no} 单价`" /><span class="statement-unit-size">每 <StatementEditableCell v-model="row.unit_size" :label="`${row.order_no} 计价数量`" /> 计价</span><StatementEditableCell v-if="columnVisible('tax_label')" v-model="row.unit_label" :label="`${row.order_no} 单价口径文案`" /></template></td>
+            <td v-if="showUnitPrice" v-show="columnVisible('unit_price')"><template v-if="row.parent_rates?.length">{{parentRateText(row)}}</template><template v-else-if="!isFixedStatementRow(row)"><StatementEditableCell v-model="row.currency" :label="`${row.order_no} 货币`" /><StatementEditableCell v-model="row.unit_price" :digits="displayDigits('unit_price',statement.module||'translation')" :label="`${row.order_no} 单价`" /><span class="statement-unit-size">每 <StatementEditableCell v-model="row.unit_size" :label="`${row.order_no} 计价数量`" /> 计价</span><StatementEditableCell v-if="columnVisible('tax_label')" v-model="row.unit_label" :label="`${row.order_no} 单价口径文案`" /></template></td>
             <td v-show="columnVisible('subtotal')"><template v-if="isFixedStatementRow(row)"><StatementEditableCell v-model="row.currency" :label="`${row.order_no} 货币`" /><StatementEditableCell v-if="mixedTax" v-model="row.unit_label" :label="`${row.order_no} 金额口径`" /></template><StatementEditableCell v-model="row.subtotal" :digits="displayDigits('subtotal',statement.module||'translation')" :label="`${row.order_no} ${isFixedStatementRow(row)?'固定价格':'小计'}`" /></td>
             <td v-if="showSubClient">{{row.sub_client_name||''}}</td><td v-show="columnVisible('remarks')"><span v-if="row.counted_in_total===false&&!row.price_detail">汇总参考，不重复计入合计。</span><StatementEditableCell v-model="row.remarks" :label="`${row.order_no} 备注`" multiline /></td>
           </template>
@@ -62,12 +62,14 @@
             </td>
             <td v-if="statement.student_statement && sharedCellSpans[index]" :rowspan="sharedCellSpans[index]">{{row.file_type_secondary}}</td>
             <td v-show="columnVisible('language_pair')" :class="{'student-direction':statement.student_statement}">
-              <div v-if="statement.student_statement"><span :style="directionStyle(row.language_pair)">{{directionText(row.language_pair)}}</span></div>
+              <span v-if="row.parent_rates?.length" style="white-space:pre-line">{{row.language_pair}}</span>
+              <div v-else-if="statement.student_statement"><span :style="directionStyle(row.language_pair)">{{directionText(row.language_pair)}}</span></div>
               <template v-else>{{row.language_pair}}</template>
             </td>
             <td v-show="columnVisible('workload')" v-if="sharedCellSpans[index]" :rowspan="sharedCellSpans[index]"><template v-if="showQuantity&&row.quantity!=null">{{statement.student_statement && row.workload_unit==='字数' ? '字数：'+row.quantity : row.quantity+(statement.student_statement ? row.workload_unit || '' : '')}}<br v-if="showBasis" /></template><template v-if="showBasis">{{statementBasis(row.basis)}}</template></td>
             <td v-if="showUnitPrice" v-show="columnVisible('unit_price')">
-              <template v-if="!isFixedStatementRow(row)&&!row.direction_parent_summary&&!row.ordinary_parent_reference">
+              <span v-if="row.parent_rates?.length" style="white-space:pre-line">{{parentRateText(row)}}</span>
+              <template v-else-if="!isFixedStatementRow(row)&&!row.direction_parent_summary&&!row.ordinary_parent_reference">
                 {{row.unit_price==null?'-':`${currencyPrefix(row)}${formatFinanceUnitPrice(row.unit_price,statement.module||'translation')}`}}
                 <small v-if="row.direction_detail&&row.unit_price!=null&&Number(row.unit_size)!==1">（每{{Number(row.unit_size)}}计价）</small>
                 <small v-if="mixedTax">（{{row.unit_label}}）</small>
@@ -119,17 +121,27 @@ const showUnitPrice=computed(()=>!props.statement.rows.length||props.statement.r
 const columnVisible=key=>!(props.statement.hidden_columns||[]).includes(key)
 const displayRows=computed(()=>{
   const showBreakdown=columnVisible('subtotal')
-  // 项目最终收费只用于计算表尾合计。
-  return props.statement.rows.filter(row=>!row.price_summary||(showBreakdown&&row.price_summary!=='final'))
+  // 价格说明只展示折扣及折后金额，表尾合计沿用最终收费。
+  return props.statement.rows.filter(row=>!row.price_summary||(showBreakdown&&['discount','discounted'].includes(row.price_summary)))
 })
 const mixedTax=computed(()=>columnVisible('tax_label')&&statementTaxLabel(props.statement).includes('按项目'))
 const currencyPrefix=row=>props.statement.student_statement && row.currency==='CNY' ? '' : row.currency+' '
+function parentRateText(row){
+  if(!columnVisible('parent_unit_price'))return '-'
+  return row.parent_rates.map((rate,index)=>{
+    const prefix=row.parent_rates.length>1 ? (index+1)+'. ' : ''
+    if(rate.unit_price==null)return prefix+'-'
+    const size=Number(rate.unit_size||1)
+    const unit=size===1?'':'（每'+size+'计价）'
+    const tax=mixedTax.value&&rate.unit_label?'（'+rate.unit_label+'）':''
+    return prefix+currencyPrefix(rate)+formatFinanceUnitPrice(rate.unit_price,props.statement.module||'translation')+unit+tax
+  }).join('\n')
+}
 function summaryAmount(row){
   if(row.subtotal==null)return '待补'
   const amount=formatFinanceSubtotal(row.subtotal,props.statement.module||'translation')
-  const sign=row.price_summary==='adjustment'&&Number(amount)>0?'+':''
   const [integer,fraction]=amount.split('.')
-  return currencyPrefix(row)+sign+integer.replace(/\B(?=(\d{3})+(?!\d))/g,',')+(fraction?'.'+fraction:'')
+  return currencyPrefix(row)+integer.replace(/\B(?=(\d{3})+(?!\d))/g,',')+(fraction?'.'+fraction:'')
 }
 const rowNumbers=computed(()=>{
   let sequence=0

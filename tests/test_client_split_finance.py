@@ -26,6 +26,63 @@ def setup(environment, monkeypatch):
     return db, users[0], source, target, allowed
 
 
+@pytest.mark.parametrize('mode, size, expected', [
+    ('customer_auto', 1, ''),
+    ('customer_auto:documents', 1, '1 份'),
+    ('documents', 1, '1 份'),
+    ('company_pages', 2, '2 页'),
+    ('customer_auto:words', 1000, '1000 字'),
+    ('company_hours', '1.5000', '1.5 小时'),
+    ('customer_auto:minutes', 30, '30 分钟'),
+])
+def test_split_unit_display_does_not_expose_internal_modes(mode, size, expected):
+    row = dict(metric=mode, unit_size=size, currency='CNY', amount='140')
+    assert split._price(row) == '140 · CNY' + (' · ' + expected if expected else '')
+    assert row['metric'] == mode
+
+
+def test_auto_price_uses_only_same_client_matching_order_metrics(setup):
+    from models import TranslationProject, TranslationSubOrderChargeItem
+    from word_count_models import WordCountMetric
+    db, user, source, other, allowed = setup
+    direction = '俄语→中文（简体）'
+    rate = split.translation.CustomerTranslationRate(id=uuid4(), client_id=source.id, active=True,
+        rate_key='auto', language_pair=direction, amount=Decimal('140'), currency='CNY',
+        metric='customer_auto', unit_size=1, updated_by=user.id, updated_at=business_now(),
+        tax_prices={'unit_price_excl_tax': '140'})
+    db.add(rate)
+
+    def order(client, unit, amount=140):
+        uid, charge = uuid4(), uuid4()
+        db.execute(TranslationProject.__table__.insert().values(
+            id=uid, client_id=client.id, order_no=str(uid), language_pair=direction))
+        db.execute(TranslationSubOrderChargeItem.__table__.insert().values(
+            id=charge, translation_project_id=uid, pricing_mode='metric', unit_size=1, currency='CNY',
+            unit_price_excl_tax=amount, item_name='翻译费', metric_type='words'))
+        db.add(split.basis.TranslationChargeQuantityBasis(charge_id=charge, mode='customer_auto'))
+        db.execute(WordCountMetric.__table__.insert().values(
+            id=uuid4(), project_id=uid, metric_type=unit, dimension='company', count_value=7))
+        db.commit()
+        return uid
+
+    def label():
+        return next(e['value'] for e in split.items(db, source, user) if e['key'].startswith('finance:translation:'))
+
+    first = order(source, 'documents')
+    order(other, 'pages')
+    order(source, 'words', 80)
+    assert 'customer_auto' not in label() and '份' not in label()
+    allowed.add('projects:read')
+    assert label().endswith(' · 1 份')
+    order(source, 'pages')
+    assert '项目单位不同' in label() and '1 份' in label() and '1 页' in label()
+    db.execute(WordCountMetric.__table__.insert().values(
+        id=uuid4(), project_id=first, metric_type='pages', dimension='customer', count_value=3))
+    db.commit()
+    assert label().endswith(' · 1 页')
+    assert rate.metric == 'customer_auto'
+
+
 def test_selected_settings_move_all_mirrors_preserve_documents_and_history(setup):
     from customer_finance_settings import read_shared
     from invoice_parties import OrganizationInvoiceSubject

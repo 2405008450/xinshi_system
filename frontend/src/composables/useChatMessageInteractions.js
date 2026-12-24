@@ -53,22 +53,34 @@ export function useChatMessageInteractions({ projectId, projectType, messages, a
     const data = await chatRequest(`${base.value}/message-stats`, { method: 'post', data: { messageIds: [String(id)] } })
     return data.items?.[0]
   }
+  let flushPending = false
   function queueFlush() { clearTimeout(flushTimer); flushTimer = setTimeout(flush, 350) }
   async function flush() {
-    if (disposed || posting || !foreground() || viewsAvailable.value !== true) return
+    if (disposed || !foreground() || viewsAvailable.value !== true) return
+    if (posting) { flushPending = true; return }
     const ids = [...visible].filter(id => !recorded.has(id)).slice(0, 100)
     if (!ids.length) return
     posting = true
     const requestedPath = base.value
+    const kind = projectType.value, conversation = projectId.value
+    const owner = globalThis.localStorage?.getItem('user_id')
+    const saved = new Set(ids)
+    const rows = messages.value.filter(row => saved.has(String(row.id)))
     try {
       await chatRequest(`${requestedPath}/message-views`, { method: 'post', data: { messageIds: ids } })
+      // 回执返回时可能已切换会话。仅清理原账号、原会话中已成功记录的消息。
+      if (owner !== globalThis.localStorage?.getItem('user_id')) return
+      settleViewedMessages(kind, conversation, rows)
       if (!disposed && requestedPath === base.value) {
         ids.forEach(id => recorded.add(id))
-        const saved=new Set(ids)
-        settleViewedMessages(projectType.value,projectId.value,messages.value.filter(row=>saved.has(String(row.id))))
+        if ([...visible].some(id => !recorded.has(id))) flushPending = true
       }
     } catch { /* 阅读回执失败不能伪装成功，下次可见时重试。 */ }
-    finally { posting = false }
+    finally {
+      posting = false
+      if (flushPending && !disposed) queueFlush()
+      flushPending = false
+    }
   }
   function observe(el, message) {
     const id = message?.optimisticStatus ? '' : String(message?.id || '')
@@ -98,11 +110,17 @@ export function useChatMessageInteractions({ projectId, projectType, messages, a
     observer = new IntersectionObserver(entries => {
       for (const entry of entries) {
         const id = entry.target.dataset.interactionMessageId
-        if (entry.isIntersecting && entry.intersectionRatio >= .5) visible.add(id)
+        if (!entry.isIntersecting) { visible.delete(id); continue }
+        // 长消息可能超过两屏，按消息与聊天可视区中较小的高度判断。
+        const viewport = entry.target.closest?.('.el-scrollbar__wrap, .group-timeline')
+        const box = entry.boundingClientRect, shown = entry.intersectionRect
+        const fillsViewport = viewport?.clientHeight > 0 && box?.height > viewport.clientHeight &&
+          shown.height >= viewport.clientHeight / 2 && shown.width >= box.width / 2
+        if (entry.intersectionRatio >= .5 || fillsViewport) visible.add(id)
         else visible.delete(id)
       }
       queueRefresh(); queueFlush()
-    }, { root: null, threshold: [0, .5, 1] })
+    }, { root: null, threshold: [0, .01, .025, .05, .1, .15, .2, .25, .3, .35, .4, .45, .5, 1] })
     elements.forEach(el => observer.observe(el))
     for (const type of ['chat_message_interactions', 'annotation_chat_changed', 'direct_chat_changed', 'chat_sessions_changed', 'chat_remote_message_changed']) {
       unsubscribe.push(subscribe(type, event => {

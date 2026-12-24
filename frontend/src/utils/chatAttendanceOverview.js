@@ -20,7 +20,18 @@ function shiftDateLabel(dates){
  append();return ranges.join('、')||'-'
 }
 
-export function filterWeeklyShifts(rows,{name='',shift='',department=''}={}){
+function shiftGroup(shift){
+ return weeklyShiftOrder[weeklyShiftRank(shift)] || String(shift || '').trim() || '未分配班次'
+}
+
+function compareWeeklyGroups(a,b,view){
+ const departmentOrder=compareDepartment(a.department,b.department)
+ const rankOrder=weeklyShiftRank(a.shift)-weeklyShiftRank(b.shift)
+ if(view!=='shift')return departmentOrder || rankOrder
+ return rankOrder || shiftGroup(a.shift).localeCompare(shiftGroup(b.shift),'zh-CN') || departmentOrder
+}
+
+export function filterWeeklyShifts(rows,{name='',shift='',department=''}={},view='department'){
  const combined=new Map()
  for(const row of rows){
   const dept=row.department||'未分配部门'
@@ -34,26 +45,25 @@ export function filterWeeklyShifts(rows,{name='',shift='',department=''}={}){
  return [...combined.values()].map(row=>{
   const dates=[...row.dates].sort()
   return {...row,dates,day:dates[0]||'',dateLabel:shiftDateLabel(dates)}
- }).sort((a,b)=>compareDepartment(a.department,b.department)
-   || weeklyShiftRank(a.shift) - weeklyShiftRank(b.shift)
+ }).sort((a,b)=>compareWeeklyGroups(a,b,view)
    || String(a.name||'').localeCompare(String(b.name||''),'zh-CN')
    || String(a.user_id||'').localeCompare(String(b.user_id||''))
    || a.day.localeCompare(b.day)
    || String(a.shift||'').localeCompare(String(b.shift||''),'zh-CN'))
 }
 
-function groupByDepartment(rows){
+function groupRecords(rows,field='department'){
  const groups=new Map()
  for(const row of rows){
-  const department=row.department||'未分配部门'
-  if(!groups.has(department))groups.set(department,[])
-  groups.get(department).push(row)
+  const label=field==='shift'?shiftGroup(row.shift):row.department||'未分配部门'
+  if(!groups.has(label))groups.set(label,[])
+  groups.get(label).push(row)
  }
- return [...groups].map(([department,records])=>({department,records}))
+ return [...groups].map(([label,records])=>({[field]:label,records}))
 }
 
-export function groupWeeklyPage(rows,page=1,size=10){
- return groupByDepartment(rows.slice((page-1)*size,page*size))
+export function groupWeeklyPage(rows,page=1,size=10,view='department'){
+ return groupRecords(rows.slice((page-1)*size,page*size),view)
 }
 
 const isNightDuty=row=>!!row.night_duty||String(row.shift).includes('夜间')
@@ -68,6 +78,6 @@ export function groupWeekendShifts(rows){
  const sorted=sortWeekendShifts(rows)
  return [false,true].map(night=>({
   night,
-  departments:groupByDepartment(sorted.filter(row=>isNightDuty(row)===night))
+  departments:groupRecords(sorted.filter(row=>isNightDuty(row)===night))
  })).filter(section=>section.departments.length)
 }

@@ -16,8 +16,22 @@
   <Teleport :to="fullHost || 'body'" :disabled="!expanded || !fullHost">
   <div class="bank" :class="{'summary-bank':summary}">
     <template v-if="!assigned">
-    <IncomingAssignmentHint v-if="!expanded" v-show="!summary||summaryOpen"/>
-    <div v-if="summary || $slots.heading" class="review-heading">
+    <div class="review-heading">
+      <template v-if="!summary&&!$slots.heading&&keys.length===1">
+        <strong>{{accounts[keys[0]]?.name}}</strong>
+        <el-popover title="账户核对规则" trigger="click" placement="bottom-start" :width="380" :popper-style="{maxWidth:'calc(100vw - 32px)'}">
+          <template #reference><el-button link type="primary">核对说明</el-button></template>
+          <span v-if="keys[0]===icbc">每张收支详情核对一笔。两处金额一致后，按赵震锋工行的实付金额和付款日期核对。整百金额或多条符合时请人工选择。</span>
+          <span v-else-if="keys[0]===abc">按对方户名核对人民币应收，未命中时再查赵震锋农行的人民币实付和付款日期。多条符合时请人工选择。</span>
+          <span v-else-if="bocAccounts[keys[0]]">先核对客户全称、收入币种和应收金额。未命中时再查{{bocAccounts[keys[0]]}}同币种的实付和付款日期。多条符合请人工选择。</span>
+          <span v-else-if="cmbAccounts[keys[0]]">先核对客户全称和人民币应收，再查{{cmbAccounts[keys[0]]}}的人民币实付。美元、欧元折算后仅供人工核实。</span>
+          <span v-else-if="keys[0]===alipay">按“来自”后的客户全称核对人民币应收。星号户名有候选时优先人工确认。未命中时再查公司（赵震锋）支付宝的人民币实付和付款日期。多条符合请人工选择。</span>
+          <span v-else-if="keys[0]===wechat">LULU微信实付金额相同，且付款日期、完整户名或备注中的订单号至少一项完全一致，唯一命中才自动关联。中转付款的户名须连续完整包含登记时的操作账号，近似匹配请人工核对。1、2 月读取的 11、12 月流水按上一年处理。</span>
+          <span v-else-if="keys[0]===shop">每张收款详情核对一笔。按店铺公司微信的实付金额和付款日期核对。整百金额、两处金额不同或多条符合时请人工核实。</span>
+          <span v-else-if="keys[0]===pinganWeb">按交易时间、收入和对方户名核对。用途可搜索，冲正或户名不完整时请人工核实。</span>
+          <span v-else>{{automatic.includes(keys[0])?'按对方户名、交易时间及人民币收入自动核对，同额多单请人工复核。':'本账户仅人工匹配。'}}</span>
+        </el-popover>
+      </template>
       <h3 v-if="summary">
         <button type="button" class="toggle-summary" :aria-expanded="summaryOpen" @click="summaryOpen=!summaryOpen">
           <span aria-hidden="true">{{summaryOpen?'▼':'▶'}}</span>
@@ -26,19 +40,19 @@
         </button>
       </h3>
       <slot v-else name="heading"/>
+      <IncomingAssignmentHint v-if="!expanded&&(!summary||summaryOpen)"/>
       <div v-if="!expanded&&(!summary||summaryOpen)" class="review-actions">
         <span v-if="recentExtraction" class="extraction-time">最近提取时间 {{formatBusinessDateTime(recentExtraction)}}</span>
         <el-button @click="expanded=true">最大化查看</el-button>
       </div>
     </div>
     <div v-show="!summary||summaryOpen">
-    <div :class="{'summary-filters':summary}">
-    <template v-if="summary">
+    <div class="summary-filters">
       <div class="toolbar scope-row">
-        <el-select v-model="accountGroup" clearable placeholder="全部账户类型">
+        <el-select v-if="summary" v-model="accountGroup" clearable placeholder="全部账户类型">
           <el-option v-for="title in Object.keys(groups)" :key="title" :label="title" :value="title"/>
         </el-select>
-        <el-select v-model="bank" clearable filterable placeholder="全部收款账户" class="bank-select">
+        <el-select v-if="summary||keys.length>1" v-model="bank" clearable filterable placeholder="全部收款账户" aria-label="搜索银行或收款账户" class="bank-select">
           <el-option v-for="k in summaryKeys" :key="k" :label="accounts[k]?.name" :value="k"/>
         </el-select>
         <el-select v-model="kind" clearable placeholder="全部项目类型">
@@ -54,30 +68,9 @@
           <el-option v-for="item in screenshots" :key="item.key" :value="item.key" :label="item.label"/>
         </el-select>
       </div>
-    </template>
-    <div v-else-if="!$slots.heading" class="toolbar">
-      <strong v-if="keys.length===1">{{accounts[keys[0]]?.name}}</strong>
-      <span v-if="keys.length===1&&keys[0]===icbc">每张收支详情核对一笔。两处金额一致后，按赵震锋工行的实付金额和付款日期核对。整百金额或多条符合时请人工选择。</span>
-      <span v-else-if="keys.length===1&&keys[0]===abc">按对方户名核对人民币应收，未命中时再查赵震锋农行的人民币实付和付款日期。多条符合时请人工选择。</span>
-      <span v-else-if="keys.length===1&&bocAccounts[keys[0]]">先核对客户全称、收入币种和应收金额。未命中时再查{{bocAccounts[keys[0]]}}同币种的实付和付款日期。多条符合请人工选择。</span>
-      <span v-else-if="keys.length===1&&cmbAccounts[keys[0]]">先核对客户全称和人民币应收，再查{{cmbAccounts[keys[0]]}}的人民币实付。美元、欧元折算后仅供人工核实。</span>
-      <span v-else-if="keys.length===1&&keys[0]===alipay">按“来自”后的客户全称核对人民币应收。星号户名有候选时优先人工确认。未命中时再查公司（赵震锋）支付宝的人民币实付和付款日期。多条符合请人工选择。</span>
-      <span v-else-if="keys.length===1&&keys[0]===wechat">LULU微信实付金额相同，且付款日期、完整户名或备注中的订单号至少一项完全一致，唯一命中才自动关联。中转付款的户名须连续完整包含登记时的操作账号，近似匹配请人工核对。1、2 月读取的 11、12 月流水按上一年处理。</span>
-      <span v-else-if="keys.length===1&&keys[0]===shop">每张收款详情核对一笔。按店铺公司微信的实付金额和付款日期核对。整百金额、两处金额不同或多条符合时请人工核实。</span>
-      <span v-else-if="keys.length===1&&keys[0]===pinganWeb">按交易时间、收入和对方户名核对。用途可搜索，冲正或户名不完整时请人工核实。</span>
-      <span v-else-if="keys.length===1">{{automatic.includes(keys[0])?'按对方户名、交易时间及人民币收入自动核对，同额多单请人工复核。':'本账户仅人工匹配。'}}</span>
-      <div v-if="!expanded" class="review-actions">
-        <span v-if="recentExtraction" class="extraction-time">最近提取时间 {{formatBusinessDateTime(recentExtraction)}}</span>
-        <el-button @click="expanded=true">最大化查看</el-button>
-      </div>
-    </div>
     <div class="toolbar query-row">
-      <el-input v-model="search" clearable class="incoming-search" :placeholder="summary?'搜索户名、订单、金额等':'搜索户名、流水详情、订单、金额、账期、核对人、核对结果'" title="搜索户名、流水详情、订单、金额、账期、核对人、核对结果" @keyup.enter="query"/>
-      <el-select v-if="!summary&&keys.length>1" v-model="bank" clearable filterable
-        aria-label="搜索银行或收款账户" placeholder="搜索银行或收款账户" style="width:248px">
-        <el-option v-for="k in keys" :key="k" :label="accounts[k]?.name" :value="k"/>
-      </el-select>
-      <el-popover v-if="summary" title="提取日期 / 批次" v-model:visible="batchOpened" trigger="click" placement="bottom-start" :width="400"
+      <el-input v-model="search" clearable class="incoming-search" placeholder="搜索户名、订单、金额等" title="搜索户名、流水详情、订单、金额、账期、核对人、核对结果" @keyup.enter="query"/>
+      <el-popover title="提取日期 / 批次" v-model:visible="batchOpened" trigger="click" placement="bottom-start" :width="400"
         :popper-style="{maxWidth:'calc(100vw - 32px)'}" :persistent="false" :hide-selection-summary="true">
         <template #reference>
           <button type="button" class="extraction-trigger" :class="{chosen:extractionDay||selectedBatch}" :aria-expanded="batchOpened"
@@ -101,17 +94,6 @@
           <el-button v-if="batchPage.more" type="primary" link @click="batchLimit+=3">加载更早的 3 次</el-button>
         </div>
       </el-popover>
-      <template v-else>
-      <el-date-picker v-model="extractionDay" type="date" value-format="YYYY-MM-DD" placeholder="提取时间（日期）" @change="v=>{if(v){dates=null;batch=''}}"/>
-      <el-select v-model="batch" clearable :filterable="false" aria-label="截图提取批次" placeholder="按截图提取时间选择"
-        class="extraction-select" popper-class="extraction-options" :fit-input-width="false"
-        @visible-change="v=>batchOpened=v" @change="v=>{if(v){dates=null;extractionDay=''}}">
-        <el-option v-for="item in batchPage.items" :key="item.key" :value="item.key" :label="batchLabel(item.row)"/>
-        <template v-if="batchPage.more" #footer>
-          <el-button type="primary" link @mousedown.prevent @click.stop="batchLimit+=3">加载更早的 3 次</el-button>
-        </template>
-      </el-select>
-      </template>
       <el-date-picker v-model="dates" type="daterange" value-format="YYYY-MM-DD" start-placeholder="交易开始日期" end-placeholder="交易结束日期" @change="v=>{if(v){extractionDay='';batch=''}}"/>
       <div class="status-row">
       <el-select v-model="state" multiple collapse-tags collapse-tags-tooltip clearable fit-input-width
@@ -139,7 +121,7 @@
       </el-select>
       <el-button @click="query">查询</el-button><el-button @click="reset">重置</el-button>
       <el-popover title="进账条件" trigger="click" placement="bottom-end" :width="360" :popper-style="{maxWidth:'calc(100vw - 32px)'}" v-model:visible="advanced">
-        <template #reference><el-button>高级筛选（{{(summary?[stage,filledState,filledBy,linkState]:[kind,stage,filledState,filledBy,linkState]).filter(Boolean).length}}）</el-button></template>
+        <template #reference><el-button>高级筛选（{{[stage,filledState,filledBy,linkState].filter(Boolean).length}}）</el-button></template>
         <el-select :teleported="false" v-model="linkState" clearable placeholder="系统自动匹配存疑 · 确认结果">
           <el-option v-for="s in ['全部存疑记录','待确认','已确认原关联','已调整匹配','已撤销','待重新核对']" :key="s" :label="s" :value="s"/>
         </el-select>
@@ -149,7 +131,6 @@
         <el-select :teleported="false" v-model="filledBy" filterable clearable placeholder="最终确认填写人">
           <el-option v-for="[id,name] in fillers" :key="id" :value="id" :label="name"/>
         </el-select>
-        <el-select :teleported="false" v-if="!summary" v-model="kind" clearable placeholder="已匹配项目类型"><el-option v-for="(v,k) in modules" :key="k" :label="v" :value="k"/></el-select>
         <el-select :teleported="false" v-model="stage" clearable placeholder="付款阶段">
           <el-option v-for="(v,k) in stages" :key="k" :label="v" :value="k"/>
           <el-option label="已付全款（可能需退定金）" value="full_deposit_refund"/>
@@ -187,21 +168,9 @@
           :total="paymentRows.length" layout="total, sizes, prev, pager, next" @size-change="paymentPage=1"/>
       </template>
     </section>
-    <div v-if="!summary&&keys.length>1" class="account-breakdown" aria-label="各收款账户提取情况">
-      <div v-for="channel in accountBreakdown" :key="channel.key">
-        <strong>{{accounts[channel.key]?.name}}</strong>
-        <span>{{channel.images}} 张截图 · 提取 {{channel.batches}} 次 · 进账 {{channel.count}} 笔</span>
-      </div>
-    </div>
-    <p v-if="!summary">{{batch&&selectedBatch?'截图提取 · '+batchLabel(selectedBatch):extractionDay?'按提取日期 · '+extractionDay:dates?.length?'交易日期 · 全部提取批次':'全部提取批次'}} · 进账 {{incomeRows.length}} 笔 · {{incomeTotals}}
-    </p>
     <p v-if="loadingDay" role="status">正在查询原提取批次及覆盖记录…</p>
     <el-alert v-else-if="dayError" :title="dayError" type="error" :closable="false"/>
-    <p v-else-if="!summary&&(batch||extractionDay)&&scope.some(r=>r.archived_override)" class="archive-tip">
-      仅统计当前有效流水的笔数和金额。重复流水、已覆盖和已剔除的记录仅供备查，未匹配的截图可选“未关联项目”查看。
-    </p>
     <el-alert v-if="error&&!active" :title="error" type="error" :closable="false"/>
-    <IncomingNoticeGroup v-if="!summary" :key="noticeRevision" :groups="notices"/>
     <details v-if="duplicateHistory.length" class="entry-history duplicate-history" :open="state.includes('重复流水')">
       <summary>重复流水历史记录（{{duplicateHistory.length}}）</summary>
       <div v-for="old in duplicateHistory" :key="[old.receipt,old.image,old.line,old.extracted_at].join('/')">
@@ -212,18 +181,15 @@
         <IncomingBreakdown :row="old"/>
       </div>
     </details>
-    <div :class="{'summary-actions':summary}">
+    <div class="summary-actions">
     <div v-if="canReviewLine&&!assigned" class="batch-match retry-tools">
       <el-button type="primary" plain size="small" :disabled="busy||batchRunning||!retryJobs.length"
         @click="retryFiltered">再次核对筛选结果（{{retryJobs.length}} 笔）</el-button>
-      <template v-if="summary">
         <span>共 {{rows.length}} 笔 · 跳过 {{rows.length-retryJobs.length}} 笔</span>
         <el-popover trigger="click" placement="top" :width="280">
           <template #reference><el-button link type="primary" size="small">跨页说明</el-button></template>
           筛选共 {{rows.length}} 笔，跨页处理，不受勾选影响。再次核对 {{retryJobs.length}} 笔，跳过 {{rows.length-retryJobs.length}} 笔。
         </el-popover>
-      </template>
-      <span v-else>筛选共 {{rows.length}} 笔，跨页处理，不受勾选影响。跳过 {{rows.length-retryJobs.length}} 笔</span>
       <el-button v-if="retryReport?.running" size="small" :disabled="retryReport.stop" @click="retryReport.stop=true">
         {{retryReport.stop?'正在停止':'完成本笔后停止'}}
       </el-button>
@@ -241,11 +207,10 @@
       <el-checkbox :model-value="checked.size===eligible.length" :indeterminate="checked.size>0&&checked.size<eligible.length"
         @change="toggleChecked(eligible,$event)">全选筛选结果（{{eligible.length}} 笔可匹配）</el-checkbox>
       <el-button type="primary" plain size="small" :disabled="busy||!checked.size" @click="batchMatch">批量人工匹配（{{checked.size}}）</el-button>
-      <el-popover v-if="summary" trigger="click" placement="top" :width="240">
+      <el-popover trigger="click" placement="top" :width="240">
         <template #reference><el-button link type="primary" size="small">入账说明</el-button></template>
         批量人工匹配仅查询候选，入账需逐笔确认。
       </el-popover>
-      <span v-else>仅查询候选，入账需逐笔确认</span>
     </div>
     </div>
     <el-table :data="pageRows" :empty-text="loadingDay?'正在查询…':dayError?'查询失败，请刷新':'暂无进账记录'" :max-height="expanded?'max(340px, calc(100vh - 260px))':420">
@@ -267,7 +232,7 @@
           <span v-if="timeParts(row).read">已读出 {{timeParts(row).read}}<br/></span>
           <span class="warning">待核实 · {{timeParts(row).uncertain}}</span>
         </template>
-        <div v-if="summary">截图 {{row.screenshot_id||row.image?.slice(0,8)}} · {{modules[matchModule(row)]||'未关联项目'}}</div>
+        <div>截图 {{row.screenshot_id||row.image?.slice(0,8)}} · {{modules[matchModule(row)]||'未关联项目'}}</div>
         <template v-if="row.archived_override">
           <el-button v-if="row.source_event!=null" link type="primary" @click="emit('preview',row)">原提取表{{row.transaction_no?' · 第'+row.transaction_no+'笔':''}}</el-button>
           <span v-else>{{row.transaction_no?'原表第'+row.transaction_no+'笔':row.line>0?'原表笔次待核实':'原表未提取到流水'}}</span>
@@ -703,19 +668,18 @@
 import {comparisonMatchTarget} from '@/utils/incomingComparisonGroups.js'
 import IncomingResult from './IncomingResult.vue'
 import IncomingPayerCandidate from './IncomingPayerCandidate.vue'
-import {financeClientId,financeSummaryModule} from '@/utils/financeAmountDisplay'
 import {conversionText as describeConversion} from '@/utils/incomingResultText'
 import {actionLabel,basisText,currency,displayGap,displayMoney,paymentDate,refundMessage,stageLabel,stages} from '@/utils/incomingResultText'
 import {computed,ref,watch,onBeforeUnmount,nextTick,inject} from 'vue'
 import {ElMessage,ElMessageBox,ElNotification} from 'element-plus'
 import api from '@/api'
 import {businessDateTimeInputValue,formatBusinessDateTime} from '@/utils/dateTime'
-import {extractionKey as batchKey,recentExtractions,incomingAccountBreakdown,incomingHistoryView,recognitionIssue,sourceAmount} from '@/utils/incomingHistory'
+import {extractionKey as batchKey,recentExtractions,incomingHistoryView,sourceAmount} from '@/utils/incomingHistory'
 import {sourceTableRequest} from '@/utils/incomingSourceRow'
 import {matchesSearchFields} from '@/utils/searchMatching'
 import {icbc,abc,alipay,wechat,shop,pinganWeb,bocAccounts,cmbAccounts,personalAccounts,singleReceiptAccounts,automaticAccounts as automatic,reviewVersion} from '@/utils/incomingAccounts'
 import {matchesIncomingEntry} from '@/utils/incomingEntrySearch'
-import {timeParts,timeEvidence,amountEvidence,payerUncertain} from '@/utils/incomingOcr'
+import {timeParts,amountEvidence,payerUncertain} from '@/utils/incomingOcr'
 import IncomingBreakdown from './IncomingBreakdown.vue'
 import {incomingReason} from '@/utils/incomingMatchDetails'
 import {sortIncomingEntries} from '@/utils/incomingEntrySort'
@@ -737,7 +701,7 @@ import IncomingPartyDetails from './IncomingPartyDetails.vue'
 import IncomingSortHeader from './IncomingSortHeader.vue'
 import DialogUsageInstructions from './DialogUsageInstructions.vue'
 import DraggableFormDialog from './DraggableFormDialog.vue'
-const props=defineProps({assigned:Boolean,assignedRows:Array,threadAdmin:Boolean,admin:Boolean,canReviewLine:Boolean,revision:Number,entries:Array,accounts:Object,keys:Array,groups:{type:Object,default:()=>({})},summary:Boolean,paidNotices:{type:Object,default:()=>({})},amountMatches:{type:Object,default:()=>({})}})
+const props=defineProps({assigned:Boolean,assignedRows:Array,threadAdmin:Boolean,admin:Boolean,canReviewLine:Boolean,revision:Number,entries:Array,accounts:Object,keys:Array,groups:{type:Object,default:()=>({})},summary:Boolean,amountMatches:{type:Object,default:()=>({})}})
 const amountWarning='金额一致，客户名称不一致'
 const amountCount=r=>!r.archived_override&&!r.target&&!r.excluded&&props.amountMatches[[r.receipt,r.image,r.line].join('/')]||0
 const amountOnly=ref(false),lookupReason=ref('')
@@ -810,7 +774,7 @@ function toggleState(s){
  if(expandedStates.value.has(s))expandedStates.value.delete(s)
  else expandedStates.value.add(s)
 }
-const paymentStates=['未登记付款','已人工登记（待进账核对）']
+const paymentStates=['未登记付款','已人工登记付款（待流水进账核对）']
 const states=computed(()=>{
  const list=[...liveStates,registrationState]
  if(props.summary)list.splice(3,0,...paymentStates)
@@ -836,17 +800,6 @@ function originalCategory(r){
  return r.matched_client||r.reason?.includes('结算')?'未匹配结算单元':'未匹配客户'
 }
 const category=r=>r.archived_override?'已覆盖':originalCategory(r)
-const incomeTotals=computed(()=>{
- const amounts=new Map()
- for(const r of incomeRows.value){
-   const code=currency(r)
-   amounts.set(code,(amounts.get(code)||0)+Math.round(Number(r.amount)*100))
- }
- const units=incomeRows.value.map(r=>r.target)
- const clientId=financeClientId(units)
- const module=financeSummaryModule(units)
- return [...amounts].sort().map(([code,cents])=>code+' '+displayMoney({clientId,module},(cents/100).toFixed(2))).join(' · ')||'—'
-})
 const linkState=ref(''),notification=ref(''),filledState=ref(''),filledBy=ref('')
 const isShared=r=>Object.keys(r.delivery?.managers||{}).length>1
 const fillers=computed(()=>[...new Map(displayedEntries.value.filter(r=>r.delivery?.final).map(r=>[r.delivery.final.actor_id,r.delivery.final.actor]))])
@@ -871,7 +824,7 @@ const imageId=r=>r.account+'/'+r.image
 const screenshots=computed(()=>{
  const items=new Map()
  for(const r of displayedEntries.value){
-   if(!summaryKeys.value.includes(r.account)||bank.value&&r.account!==bank.value)continue
+   if(!r.image||!summaryKeys.value.includes(r.account)||bank.value&&r.account!==bank.value)continue
    const key=imageId(r)
    if(items.has(key))continue
    const label=[r.screenshot_id||r.image.slice(0,8),r.extracted_at?.slice(0,10),props.accounts[r.account]?.name].filter(Boolean).join(' · ')
@@ -985,13 +938,6 @@ const preferred=r=>!r.archived_override&&(r.mask_priority?2:r.sub_client_priorit
 const priority=(a,b)=>preferred(b)-preferred(a)
 const rows=computed(()=>scope.value.filter(r=>state.value.length
  ?matchesState(r):props.summary||r.archived_override||!r.excluded).sort(priority))
-const currentRows=computed(()=>rows.value.filter(r=>!r.archived_override&&!r.excluded))
-const incomeRows=computed(()=>currentRows.value.filter(r=>r.amount&&!r.duplicate_payment&&(!r.recheck_conflict||r.target)))
-const accountBreakdown=computed(()=>incomingAccountBreakdown(
- bank.value?[bank.value]:props.keys,
- state.value.length?matchingRows.value.filter(matchesState):matchingRows.value,
- incomeRows.value,
-))
 const entrySort=ref(null)
 const sortedRows=computed(()=>sortIncomingEntries(rows.value,entrySort.value,category,states.value))
 watch(entrySort,()=>{page.value=1})
@@ -1072,32 +1018,6 @@ watch([eligible,()=>props.revision],([list])=>{
  for(const key of checked.value)if(!valid.has(key))checked.value.delete(key)
 },{immediate:true})
 const paidText=unit=>[unit.period,unit.label,...(unit.balances||[]).map(b=>b.currency+' '+displayMoney(unit,b.amount,'金额待补'))].join(' · ')
-const noticeRevision=ref(0)
-const notices=computed(()=>{
- const groups=new Map(),seen=new Set()
- function add(title,line){
-   if(!groups.has(title))groups.set(title,[])
-   groups.get(title).push(line)
- }
- for(const r of currentRows.value){
-   if(r.excluded)continue
-   const name=r.match_name||r.payer
-   const amount=sourceAmount(r)
-   const label=[r.payer||r.target?.clientName||(r.transaction_no?'第'+r.transaction_no+'笔':'流水'),r.at?.slice(0,10)||timeEvidence(r),amount?currency(r)+' '+amount:amountEvidence(r).map(f=>f.label+' '+f.text).join(' · ')].filter(Boolean).join(' · ')
-   const issue=recognitionIssue(r)
-   if(issue||r.reason)add(issue && issue!==r.reason ? issue : incomingReason(r),label)
-   if(r.target?.possible_deposit_refund)add('可能需退定金',label+' · '+r.target.period+' · 已收定金 '+currency(r)+' '+displayMoney(r,r.target.deposit_amount))
-   if(amountCount(r))add(amountWarning,label+' · '+amountCount(r)+' 个候选，需人工确认')
-   if(r.difference_reason)add('付款差额',label+' · '+r.difference_reason)
-   if(r.duplicate_payment||!r.fingerprint||!Object.hasOwn(props.paidNotices,name))continue
-   for(const unit of props.paidNotices[name]){
-     if(seen.has(unit.key))continue
-     seen.add(unit.key)
-     add('客户已付全款',name+' · '+paidText(unit))
-   }
- }
- return groups
-})
 watch([extractionDay,()=>props.entries],async([day],_,onCleanup)=>{
  dayEntries.value=[]
  dayError.value=''
@@ -1122,7 +1042,7 @@ watch([extractionDay,()=>props.entries],async([day],_,onCleanup)=>{
 watch(batch,value=>{
  if(!value&&!extractionDay.value&&!props.summary)state.value=state.value.filter(s=>s!=='已覆盖')
 })
-watch([keyword,state,notification,linkState,filledState,filledBy,kind,bank,stage,dates,extractionDay,batch,accountGroup,origin,imageKey,()=>props.keys.join(',')],()=>{checked.value.clear();page.value=1;noticeRevision.value++;closePanel()})
+watch([keyword,state,notification,linkState,filledState,filledBy,kind,bank,stage,dates,extractionDay,batch,accountGroup,origin,imageKey,()=>props.keys.join(',')],()=>{checked.value.clear();page.value=1;closePanel()})
 function checkActiveRow(list){
  const r=active.value
  if(!r||busy.value||!r.fingerprint)return
@@ -1145,7 +1065,7 @@ let timer
 function query(){clearTimeout(timer);keyword.value=search.value.trim();page.value=1}
 watch(search,v=>{clearTimeout(timer);if(!v.trim())query();else timer=setTimeout(query,400)})
 onBeforeUnmount(()=>{clearTimeout(timer);cancelLookup()})
-function clearAdvanced(){linkState.value=filledBy.value=filledState.value=stage.value='';if(!props.summary)kind.value=''}
+function clearAdvanced(){linkState.value=filledBy.value=filledState.value=stage.value=''}
 function reset(){expandedStates.value.clear();linkState.value=filledBy.value=filledState.value=notification.value='';batchLimit.value=3;batch.value=accountGroup.value=origin.value=imageKey.value=bank.value=kind.value=stage.value=search.value=extractionDay.value='';state.value=[];dates.value=null;entrySort.value=null;query()}
 function nextLine(r){return Math.min(0,...props.entries.filter(x=>x.image===r.image).map(x=>x.line||0))-1}
 function netText(row){
@@ -1540,7 +1460,11 @@ async function save(row,action){
  try{
    const result=await api.post(matchUrl(row),action==='retry'?retryPayload(row):{...data,action},{timeout:120000,retry:false})
    if(result.binding_warning)ElMessage.warning(result.binding_warning)
-   if(action==='retry'&&result.retry_only){notifyRetry(result);return}
+   if(action==='retry'&&result.retry_only){
+     if(result.comparison_ref)emit('saved')
+     notifyRetry(result)
+     return
+   }
    closePanel()
    emit('saved',undefined,manual&&!row.target?unit.key:undefined)
    if(action==='retry')notifyRetry(result)
@@ -1595,11 +1519,7 @@ async function removeBatch(row){
 .duplicate-history{margin-block:8px;max-height:min(320px,38vh);overflow:auto}
 .entry-history>div{padding:6px 0;border-top:1px solid var(--el-border-color-lighter);overflow-wrap:anywhere}
 .bank{margin:12px 0;min-width:0}
-.account-breakdown{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:8px;margin:12px 0}
-.account-breakdown>div{padding:8px 12px;border:1px solid var(--el-border-color-light);border-radius:6px;min-width:0}
-.account-breakdown span{display:block;margin-top:4px;font-size:13px;color:var(--el-text-color-regular)}
 .plan-options{display:flex;gap:4px 16px;flex-wrap:wrap}
-.archive-tip{color:var(--el-text-color-secondary);font-size:13px}
 .match-form{max-width:760px;margin:12px 0}
 .match-note{display:block;white-space:pre-wrap;overflow-wrap:anywhere}
 /* 窗口挂在 body 上，最大化时不要沿用入场动画期间测到的纵向偏移。 */
@@ -1630,13 +1550,12 @@ async function removeBatch(row){
 .review-actions{margin-left:auto;justify-content:flex-end}
 .toolbar>.el-select{max-width:100%}
 .toolbar>.el-input{width:256px}.toolbar>.el-select{width:184px}
-.toolbar>.extraction-select{width:min(350px,100%)}
-:global(.extraction-options .el-select-dropdown__item){max-width:calc(100vw - 48px)}
 .toolbar>.incoming-search{width:min(420px,100%)}
 .toolbar>:deep(.el-date-editor){max-width:350px}
 .status-row{display:contents}
-.summary-bank{container-type:inline-size}
-.summary-bank .toolbar{gap:8px;margin:8px 0}
+.bank{container-type:inline-size}
+.review-heading>.collapsible-hint{margin:0;width:auto}
+.review-heading>.collapsible-hint[open]{flex:1 1 340px}
 .summary-filters,.summary-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin:8px 0;min-width:0}
 .summary-filters .scope-row,.summary-filters .query-row,.summary-filters .status-row{display:contents}
 .summary-filters .scope-row>.el-select{width:clamp(126px,8cqw,140px);min-width:0}

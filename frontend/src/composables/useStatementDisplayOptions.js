@@ -1,5 +1,5 @@
 import {reactive,watch,onBeforeUnmount,toValue} from 'vue'
-const keys=['sequence','received_date','project_name','language_pair','workload','unit_price','subtotal','remarks','statement_number','billing_month','tax_label','issue_date','account_information']
+const keys=['sequence','received_date','project_name','language_pair','workload','unit_price','subtotal','remarks','statement_number','billing_month','tax_label','issue_date','account_information','parent_unit_price']
 const defaults=()=>({clientNameMode:'full',subClientDisplay:'header',hiddenColumns:[]})
 export function useStatementDisplayOptions(module,clientId){
  const owner=localStorage.getItem('user_id')||localStorage.getItem('user_name')||'anonymous'

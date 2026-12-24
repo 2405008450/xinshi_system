@@ -34,6 +34,24 @@ test('本周班次在每个部门内先按早早、早、晚、晚晚排序，�
  assert.deepEqual(filterWeeklyShifts(rows,{department:'HR部',shift:'晚'}).map(row=>row.name),['B','C','A'])
 })
 
+test('按班次查看先排班次，再按部门和姓名排序，跨页保留班次标题',()=>{
+ const rows=[
+  ['晚晚班','HR部','A'],['早班','IT部','A'],['灵活班次','IT部','B'],
+  ['早早班（固定）','项目部','C'],['晚班','IT部','C'],['早班','HR部','B'],
+  ['早班（居家）','HR部','A'],['灵活班次','HR部','Z']
+ ].map(([shift,department,name])=>({shift,department,name}))
+ const sorted=filterWeeklyShifts(rows,{},'shift')
+ const groups=groupWeeklyPage(sorted,1,10,'shift')
+ assert.deepEqual(groups.map(g=>g.shift),['早早班','早班','晚班','晚晚班','灵活班次'])
+ assert.deepEqual(groups[1].records.map(r=>r.department+r.name),['HR部A','HR部B','IT部A'])
+ assert.equal(groups[1].records[0].shift,'早班（居家）')
+ assert.deepEqual(groups[4].records.map(r=>r.department),['HR部','IT部'])
+ const pages=[1,2,3].map(page=>groupWeeklyPage(sorted,page,3,'shift'))
+ assert.equal(pages[1][0].shift,'早班')
+ assert.deepEqual(pages.flat().flatMap(g=>g.records),sorted)
+ assert.deepEqual(filterWeeklyShifts(rows,{department:'HR部',shift:'早班'},'shift').map(r=>r.name),['A','B'])
+})
+
 test('排班筛选同时匹配人员和班次，先按部门排序再全局分页',()=>{
  const rows=Array.from({length:53},(_,i)=>({user_id:String(i),department:i%2?'项目部':'IT部',day:'2026-12-01',name:`AA ${i} BB`,shift:i%3?'早早班':'晚班',periods:[]}))
  const filtered=filterWeeklyShifts(rows,{name:'bb aa',shift:'早 班'})

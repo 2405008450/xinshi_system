@@ -474,19 +474,35 @@ onBeforeUnmount(() => {
   window.removeEventListener('chat-conversation-access-granted', onChatAccessGranted)
   window.removeEventListener('chat-conversation-access-denied', onChatAccessDenied)
 })
+async function markSessionRead(session) {
+  const userId = localStorage.getItem('user_id')
+  const targets = session.variants?.length ? session.variants : [session]
+  const failures = []
+  for (const target of targets) {
+    if (userId !== localStorage.getItem('user_id')) return
+    if (Number(target.unread) > 0 || Number(target.mentionUnread) > 0) {
+      const path = target.projectType === 'discussion' ? `discussions/${target.projectId}` : `sessions/${target.projectType}/${target.projectId}`
+      try {
+        const result = await chatRequest(`${path}/preferences`, { method: 'put', data: { markRead: true } })
+        if (userId !== localStorage.getItem('user_id')) return
+        void updateSessionPreferences(target, result, { markRead: true })
+      } catch (error) {
+        failures.push(`${target.subtitle || target.title}：${error.detail || error.message || '标为已读失败'}`)
+        continue
+      }
+    }
+    setManualUnread(target, false)
+  }
+  if (failures.length) ElMessage.error(failures.join('、'))
+  else ElMessage.success(targets.length > 1 ? '关联订单均已标为已读' : '已标为已读')
+}
 async function updatePreference({ session, data }) {
   if (data?.markUnread) {
     setManualUnread(session, true)
     ElMessage.success('已标为未读，可在“未读”筛选中快速定位')
     return
   }
-  if (data?.markRead) {
-    setManualUnread(session, false)
-    if (!(Number(session.unread) > 0 || Number(session.mentionUnread) > 0)) {
-      ElMessage.success('已标为已读')
-      return
-    }
-  }
+  if (data?.markRead) return markSessionRead(session)
   try {
     const result = await chatRequest(session.projectType === 'discussion' ? `discussions/${session.projectId}/preferences` : `sessions/${session.projectType}/${session.projectId}/preferences`, { method: 'put', data })
     const key = session.key || `${session.projectType}:${session.projectId}`
@@ -500,7 +516,6 @@ async function updatePreference({ session, data }) {
     void updateSessionPreferences(session, result)
     if (typeof data?.pinned === 'boolean') ElMessage.success(data.pinned ? '已置顶会话' : '已取消置顶')
     else if (typeof data?.starred === 'boolean') ElMessage.success(data.starred ? '已加入收藏夹' : '已取消收藏')
-    else if (data?.markRead) ElMessage.success('已标为已读')
   }
   catch (e) { ElMessage.error(e.detail || e.message || '更新会话偏好失败') }
 }

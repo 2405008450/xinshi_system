@@ -1,3 +1,4 @@
+import { reviewDec24, shot24 } from './dec24OperationsHelp.js'
 import {shot23,pictureDec23} from './dec23OperationsHelp.js'
 import {chatDec22,reviewDec22} from './dec22OperationsHelp.js'
 import {departmentHelp,projectChatFinanceHelp} from './dec21OperationsHelp.js'
@@ -19,9 +20,9 @@ import {mentionSenderWorkflowHelp,taskProgressWorkflowHelp,filePreviewWorkflowHe
 import {translationDeadlineHelpSection} from './nov30HelpContent.js'
 import {linkedClockCorrectionHelp} from './dec01HelpContent.js'
 import {chatShiftHelpSection,chatAcknowledgementHelpSection,selectedMentionHelpSection} from './nov30HelpContent.js'
-export const chatNavigationHelpUpdatedAt='2026-12-20'
+export const chatNavigationHelpUpdatedAt='2026-12-24'
 export const chatNavigationHelpSections=[
- chatDec22,pictureDec23,reviewDec22,departmentHelp,projectChatFinanceHelp,
+ chatDec22,pictureDec23,reviewDec22,reviewDec24,departmentHelp,projectChatFinanceHelp,
  weekendHelp,
  incomingThreadHelp,
  chatDec17Help,
@@ -80,7 +81,10 @@ export const chatNavigationHelpSections=[
  {id:'chat-recent-closed',group:'收藏与窗口',title:'最近关闭、最小化与退出',paragraphs:[
   '最近关闭位于会话标签区域最右侧，不再只保留10条；点击记录可恢复窗口。可移除单条记录或清空目录，只移除关闭记录，不删除聊天内容。',
   '点击减号统一收至右下角，始终显示会话名称；不同单会话各占一条，平铺多窗及另开一窗整体只占一条。点击小条恢复原来的会话、布局与展开状态，×关闭该条对应的窗口，不删除聊天记录。']},
- {id:'chat-mentions',group:'消息与检索',title:'@提及、人员筛选与未读数字',paragraphs:[
+ {id:'chat-mentions',group:'消息与检索',title:'@提及、人员筛选与未读数字',
+  images:[shot24('personal','点红色“提及我”定位到消息'),shot24('all','全员提及与个人提及分开标识')],paragraphs:[
+  '红色数字表示未读提及条数。点击数字或带“提及我”“全员提及”的预览可定位到原消息。有个人提及时优先定位个人消息。合并会话会打开实际收到提及的订单。',
+  '核实消息后，打开会话菜单点“标为已读”。合并订单菜单中的“全部标为已读（含子订单）”会同时处理关联订单。如只想处理当前订单，进入对应会话使用顶部的“标为已读”。',
   '发送时明确选择人员、部门、所有人或经理范围，按实际解析对象生成提及。项目经理范围按当前项目责任人员解析；正文出现姓名不等于对方已被通知。',
   '会话消息及系统侧栏会话数字统计未读提及，普通留言只在具体会话显示灰色未读点，灰点表示普通未读消息，不是在线状态；数字表示未读@提及。发送人区域默认折叠；展开后支持多选（所选人员之间为“或”），并与其他条件同时筛选。快速切换不会采用旧查询结果。',
   '提及箭头支持首尾循环：第一条向前到最后一条，最后一条向后到第一条。@我与@所有人按当前入口分别查看。',

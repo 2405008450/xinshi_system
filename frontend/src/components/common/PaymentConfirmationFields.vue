@@ -74,7 +74,7 @@ const receiptStatus=computed(()=>{
   if(review)return review.reason?'已系统自动匹配但存疑':
     review.reviewer||review.resolution?.includes('人工核对')?'人工已核对':'系统已成功核对'
   if(item.incomingMatched)return item.incomingStatus||'已关联进账'
-  return item.fullPaymentAmount>0?'已人工登记（待进账核对）':'待登记付款'
+  return item.fullPaymentAmount>0?'已人工登记付款（待流水进账核对）':'待登记付款'
 })
 const switching=ref(false)
 async function selectStatus(option){

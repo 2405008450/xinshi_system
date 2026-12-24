@@ -286,6 +286,32 @@ def test_retry_incomplete_wallet_and_protected_rows(ledger):
     assert '未新增入账' in result['retry_summary']
 
 
+def test_incomplete_wallet_retry_saves_candidates_without_booking(ledger,monkeypatch):
+    from uuid import uuid4
+    import incoming_assignments as assignments
+    db, actor, clients, _ = ledger
+    clients[0].client_name='测试曦'
+    image=uuid4()
+    row=dict(image=str(image),line=8,payer='',ocr_payer_text='**曦',amount='150.00',
+             currency='CNY',alipay_evidence=True,at='2026-12-16T11:17:13+08:00',reason='户名待核实')
+    receipt=screens.Receipt(account='alipay',created_by=actor.id,content='test',results={incoming.KEY:[row]})
+    db.add(receipt)
+    db.commit()
+    monkeypatch.setattr(screens,'can_manage_hr',lambda *_:True)
+    monkeypatch.setattr(assignments,'can_manage_hr',lambda *_:True)
+    monkeypatch.setattr(assignments,'commit_image',lambda *a,**kw:pytest.fail('不应分派或通知'))
+    result=screens.review_payment(receipt.id,image,8,screens.Review(action='retry'),db,actor,'alipay')
+    db.expire_all()
+    saved=receipt.results[incoming.KEY][0]
+    assert result['retry_only'] and saved['comparison_ref']==result['comparison_ref']
+    assert {k:v for k,v in saved.items() if k not in ('comparison_ref','amount_comparison')}==row
+    assert not saved['amount_comparison']['combined']
+    data=assignments.comparison(receipt.id,image,8,result['comparison_ref'],db=db,user=actor)
+    assert data['saved'] and data['projects'][0]['name_manual_only']
+    assert data['projects'][0]['candidate_name']=='测试曦'
+    assert data['ranked'] or data['near']
+
+
 def test_retry_keeps_protected_records_and_refuses_success(clients):
     db,actor,root,*_=clients
     _,row,receipt,image=receive(db,actor,root.client_name)

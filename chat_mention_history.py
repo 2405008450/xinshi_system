@@ -14,6 +14,23 @@ from models import (AnnotationChatMember, ChatProjectEnabled, ChatProjectMemberP
                     ChatProjectMessage, ChatProjectMention, TranslationProject)
 
 
+def attach_unread_previews(db, rows, model, id_type):
+    # 只查询每个会话的定位目标，避免逐群查询或载入所有未读正文。
+    targets = {}
+    for row in rows:
+        ids = row.get('mention_message_ids')
+        if ids:
+            mid = row.get('first_personal_mention_id') or ids[0]
+            targets[id_type(mid)] = row
+    if not targets:
+        return
+    messages = db.query(model.id, model.sender_name, func.substr(model.content, 1, 140)).filter(
+        model.id.in_(list(targets)), model.recalled_at.is_(None))
+    for mid, sender, text in messages:
+        targets[mid]['unread_mention_preview'] = {
+            'id': str(mid), 'sender_name': sender, 'preview': ' '.join((text or '').split()) or '[附件]'}
+
+
 def mention_query(db, user, keyword='', *, project_type=None, project_status=None, project_id=None):
     message = ChatProjectMessage
     ready = phase_one_ready(db)

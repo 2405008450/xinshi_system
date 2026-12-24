@@ -481,11 +481,18 @@ def timing(row):
     return dict(date=row['at'][:10],time=None if row.get('date_only') else row['at'][11:19])
 
 
+def payment_review_status(payment):
+    if payment.get('reason'):
+        return '已系统自动匹配但存疑'
+    if payment.get('reviewer') or '人工核对' in (payment.get('resolution') or ''):
+        return '人工已核对'
+    return '系统已成功核对'
+
+
 def confirmation(row):
     full = next((r for r in reversed(parts(row)) if r.get('stage','full')=='full'), None)
     payment = full or row
-    return dict(incoming_matched=True,incoming_status=('已系统自动匹配但存疑' if payment.get('reason') else
-                '人工已核对' if payment.get('reviewer') or '人工核对' in (payment.get('resolution') or '') else '系统已成功核对'),
+    return dict(incoming_matched=True,incoming_status=payment_review_status(payment),
                 is_paid=True,payment_option='full' if full else 'deposit',
                 full_payment_amount=full['amount'] if full else None,
                 full_payment_currency=payment.get('currency') or 'CNY',payment_account=payment_method(payment),mismatch_reason=payment.get('difference_reason',''),
@@ -2059,11 +2066,11 @@ def clear_amount_selection(row):
         row['matched_client'] = False
 
 
-def retry_comparison(db, user, row, previous, guard):
+def retry_comparison(db, user, row, previous, guard, *, details=None):
     """只用当前台账复核，禁止改写已有付款、剔除状态或触发新通知。"""
     from incoming_receivable_hints import compare_amount
     cache = {}
-    report = compare_amount(db, user, row, cache)
+    report = compare_amount(db, user, row, cache, details=details)
     parts = [guard]
     if report:
         parts.append(f"同额结算单元 {report['receivables']} 个，同额付款登记 {report['registrations']} 笔")
@@ -2084,7 +2091,11 @@ def retry_comparison(db, user, row, previous, guard):
                 parts.append(outcome['reason'])
     else:
         parts.append('请补充或核实收入金额和币种')
-    parts.append('仅比对，未改动原记录，未新增入账')
+    if details is not None and report:
+        parts.append(f"客户名候选项目 {report.get('project_count',0)} 个，近似金额 {report['near']} 个")
+        parts.append('已更新比对明细，保留原核对状态，未新增入账')
+    else:
+        parts.append('仅比对，未改动原记录，未新增入账')
     return dict(retry_only=True, retry_summary='。'.join(parts), amount_comparison=report)
 
 
@@ -2134,10 +2145,22 @@ def review(db,user,receipt,image,line,choice,version,action='review',stage='full
             (row.get('target') or row.get('registered_link'),'已有匹配，保留原付款'),
             (row.get('duplicate_of') or row.get('duplicate_payment') or booked_payment(row,previous),'重复流水'),
             (row.get('recheck_conflict'),'再次提取与原记录不一致'),
-            (not row.get('fingerprint'),'流水识别不完整，请核实原图'),
         ) if condition),None)
         if guard:
             return retry_comparison(db,user,row,previous,guard)
+        if not row.get('fingerprint'):
+            # 识别不完整时仅更新比对快照，不触发匹配、分派或通知。
+            from incoming_comparisons import save_snapshot
+            details = {}
+            comparison = retry_comparison(db,user,row,previous,'流水识别不完整，请核实原图',details=details)
+            if comparison['amount_comparison']:
+                updated = dict(before,amount_comparison=comparison['amount_comparison'])
+                save_snapshot(receipt,updated,details)
+                entries[i] = updated
+                receipt.results = {**receipt.results,KEY:entries}
+                refresh(db)
+                comparison['comparison_ref'] = updated['comparison_ref']
+            return comparison
     row.pop('match_details', None)
     row.pop('progress_review', None)
     row.pop('amount_review', None)

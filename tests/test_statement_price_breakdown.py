@@ -41,9 +41,9 @@ def test_saved_pricing_and_export(context):
         ('金额调整','8.52'), ('本项目合计','1600.00')]
     sheet = load_workbook(BytesIO(statements.excel_bytes(both))).active
     assert sheet['G6'].value == 'CNY 1768.31'
-    assert sheet['G10'].value == 'CNY +8.52'
-    assert sheet['D11'].value == '合计'
-    assert sheet['G11'].value == 'CNY 1600.00' and sheet['G11'].font.bold
+    assert sheet['A8'].value == '折后金额'
+    assert sheet['D9'].value == '合计'
+    assert sheet['G9'].value == 'CNY 1600.00' and sheet['G9'].font.bold
     update(total_adjustment={'incl_discount':None})
     manual = update(adjusted_total_incl_tax='1769')
     assert [(r['price_label'],r['subtotal']) for r in manual['rows'][1:]] == [

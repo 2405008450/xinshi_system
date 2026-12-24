@@ -944,7 +944,7 @@ test('会话支持标为未读并按用户持久化，重新点开或标为已�
   assert.deepEqual([...restored.state.manualUnreadKeys], ['discussion:room-1'])
   restored.selectSession(session.key)
   assert.deepEqual([...restored.state.manualUnreadKeys], [])
-  assert.match(workspace, /hasSessionUnread\(sessionMenuSession\) \? '标为已读' : '标为未读'/)
+  assert.match(workspace, /hasSessionUnread\(sessionMenuSession\) \? \(sessionMenuSession\.variants\?\.length > 1 \? '全部标为已读（含子订单）' : '标为已读'\) : '标为未读'/)
   assert.match(workspace, /:aria-label="hasSessionUnread\(activeSession\) \? '标为已读' : '标为未读'"/)
   assert.deepEqual(sessionUnreadSignal({ unread: 0, mentionUnread: 0, manualUnread: true }), { mentions: 0, ordinary: true })
 })
