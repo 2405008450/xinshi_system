@@ -2,6 +2,14 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { filterClosedSessions, groupSessionList, sessionListKey, sessionUnreadSignal, hasUnreadSession, firstUnreadMentionSession, compareSessionActivity, latestSessionMessageAt } from '../src/utils/chatSessionList.js'
 
+test('内部财务群先定位主群未读，再按子会话根消息和提及编号定位',()=>{
+  const row={mentionUnread:2,threadRootId:'42',threadNoticeId:'notice',mentionMessageIds:['13']}
+  assert.equal(firstUnreadMentionSession([row]).messageId,'13')
+  const target=firstUnreadMentionSession([{...row,mentionMessageIds:[]}])
+  assert.equal(target.messageId,'42')
+  assert.equal(target.locateThreadNoticeId,'notice')
+})
+
 test('未读筛选兼容字符串计数并包含仅有提及未读的会话',()=>{
  assert.equal(hasUnreadSession({unread:'0',mentionUnread:'0'}),false)
  assert.equal(hasUnreadSession({unread:'2'}),true)

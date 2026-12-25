@@ -1,10 +1,29 @@
 import {rowTypes,projectTypes} from './workReportForm.js'
 
+// 旧报告里晚餐可能是“其他项目”的自定义名称，也可能已保存为项目二级分类。
+// 只修正分类路径，避免误判具体任务中提到晚餐的正常项目。
+const dinnerTypes=new Set(['吃晚饭','吃晚餐','用晚餐','晚餐'])
+function displayType(type,item){
+  const parts=type.split(/::|\s*[／/]\s*/).map(part=>part.trim())
+  if(parts[0]==='项目工作')parts.shift()
+  if(parts[0]==='其他项目'){
+    parts.shift()
+    if(!parts.length)parts.push(item.display_metadata?.custom_project_type?.trim())
+  }
+  const name=parts[0]
+  if(!dinnerTypes.has(name))return type
+  return ['其他类型',name,...parts.slice(1)].join('::')
+}
+
+export function reportDisplayTypes(item,types=item.display_metadata?.report_types){
+  const values=types?.filter(Boolean)
+  return [...new Set((values?.length ? values : [item.task_type || '未分类']).map(type=>displayType(type,item)))]
+}
+
 function typesFor(item){
   let types=rowTypes(item)
   if(!Array.isArray(item.display_metadata?.report_types)&&types[0]==='非项目工作'&&item.task_type)types=[item.task_type]
-  const values=[...new Set(types)].filter(Boolean)
-  return values.length ? values : [item.task_type || '未分类']
+  return reportDisplayTypes(item,types)
 }
 const minutesFor=item=>Number.isFinite(Number(item.duration_minutes))?Math.max(0,Number(item.duration_minutes)):0
 // 报告总览的项目范围比表单的“项目工作”选项更窄。多选时按原始记录只计一次。

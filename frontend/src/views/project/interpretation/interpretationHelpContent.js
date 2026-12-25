@@ -1,11 +1,13 @@
+import { talent25, clear25, audience25 } from '@/utils/dec25OperationsHelp.js'
 import {projectEntryHelp,overtimeHelp} from '@/utils/dec20OperationsHelp.js'
 import {pricingScopeHelp} from '@/utils/dec08PricingScopeHelp'
 import {resumeWorkflowHelp} from '@/utils/workflowNov30Help'
 import {interpreterPricingHelpSection} from '@/utils/nov30HelpContent'
 import {projectConsultationHelp} from '@/utils/projectConsultationHelp'
 import {projectSubClientHelp} from '@/utils/subClientEntryHelp'
-export const interpretationHelpUpdatedAt='2026-12-20'
+export const interpretationHelpUpdatedAt='2026-12-25'
 export const interpretationHelpSections=[
+ talent25, clear25, audience25,
  projectEntryHelp,overtimeHelp,
  projectSubClientHelp,
  projectConsultationHelp,
@@ -46,7 +48,7 @@ export const interpretationHelpSections=[
  {id:'interpreter-arrangement',group:'译员与协作',title:'译员要求、译员安排与客户选定',steps:[
  '切换到“译员要求与安排”选项卡。左侧口译方向从项目信息实时同步；性别、口译水平、身高、相貌、着装及其他要求分别填写，右侧安排具体译员。',
  '带车、开车、驾照、证书、照片、音频、视频、面试、导游证等证件、护照、签证、港澳通行证及签注各有独立填写框，在“其他译员要求”中默认折叠，展开后填写，可留空；字段搜索会自动展开定位。所有已填写的译员要求会带入邮件和会话。',
- '点击增加译员后从人才总库搜索姓名、别名或资源编号；如已由客户确定，在该位译员旁勾选“客户选定”。“评价/备注”默认折叠，点击后展开填写，已有内容仍保留。',
+ '点击增加译员后从人才总库搜索姓名、别名或资源编号；如已由客户确定，在该位译员旁勾选“客户选定”。“客户评价/备注”默认折叠，点击后展开填写，已有内容仍保留。',
  '搜索无匹配时可登记新人才；窗口自动预填搜索姓名，支持多种姓名、联系方式和简历路径。点击保存并选用后，人才进入总库并填回当前安排。'],tip:'联系方式沿用人才总库的现有权限；新登记窗口会提示自动暂存，暂存内容按账号隔离。'},
  {id:'send-demand',group:'译员与协作',title:'发起需求：发圈、发帖、发圈（+公众号）和小红书',steps:[
  '从项目操作中的“发起需求”打开当前页面内的需求窗口；先补齐各口译方向的需求人数。',

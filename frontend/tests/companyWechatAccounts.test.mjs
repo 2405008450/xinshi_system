@@ -4,7 +4,8 @@ import { companyWechatAccounts, deletedWechatMarkers, normalizeWechatAccounts, f
 import { continueDevelopmentValues, developmentColumns, progressText } from '../src/utils/resourceDevelopment.js'
 
 test('预设账号、删除标记、去重及历史原文兼容', () => {
-  assert.equal(companyWechatAccounts.length, 12)
+  assert.equal(companyWechatAccounts.length, 16)
+  assert.deepEqual(companyWechatAccounts,[...Array.from({length:8},(_,index)=>`HR${index+1}`),...Array.from({length:8},(_,index)=>`企微HR${index+1}`)])
   assert.deepEqual(deletedWechatMarkers, ['已删微信', '已删企微'])
   assert.deepEqual(normalizeWechatAccounts(undefined, '旧名称、保留原文'), ['旧名称、保留原文'])
   assert.deepEqual(normalizeWechatAccounts([' HR1 ', 'HR1', '其他']), ['HR1', '其他'])

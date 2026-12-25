@@ -3,7 +3,7 @@ import {accountsWithoutPayerName} from './incomingAccounts.js'
 
 export function matchesComparison(item,orders,keyword){
   if(!keyword)return true
-  const fields=[item.clientName,item.candidate_name,item.projectName,item.label,...(item.names||[])]
+  const fields=[item.proof?.name,item.proof?.image,item.clientName,item.candidate_name,item.projectName,item.label,...(item.names||[])]
   const addDate=value=>{
     if(!value)return
     const date=String(value).slice(0,10)
@@ -19,16 +19,18 @@ export function matchesComparison(item,orders,keyword){
   return matchesSearchFields(fields,keyword)
 }
 
-export const rankedComparisonTabs=['combined_date','combined','eligible','exact','near','projects']
-export const comparisonTitles={combined_date:'客户名＋同额＋日期',combined:'客户名＋同额',
+export const proofTabs=['proof_exact','proof_direct','proof_time','proof_review']
+export const rankedComparisonTabs=[...proofTabs,'combined_date','combined','eligible','exact','near','projects']
+export const comparisonTitles={proof_exact:'客户名＋同额＋日期＋时间',proof_direct:'水单直配＋同额＋日期＋时间',proof_time:'同额＋日期＋时间（户名待核实）',
+  proof_review:'水单待核实',combined_date:'客户名＋同额＋日期',combined:'客户名＋同额',
   eligible:'同额＋日期',exact:'同额',near:'近似金额',projects:'客户名候选项目'}
 export const disabledComparisonTab=(account,key)=>accountsWithoutPayerName.includes(account)
-  && ['combined_date','combined','projects'].includes(key)
+  && ['proof_exact','proof_direct','combined_date','combined','projects'].includes(key)
 
 export function firstComparisonTab(data,account){
   if(!Array.isArray(data.ranked))return 'combined_date'
   const groups=comparisonGroups(data)
-  return ['combined_date','combined','eligible','exact','projects','near'].find(
+  return ['proof_exact','proof_direct','proof_time','combined_date','combined','eligible','exact','projects','proof_review','near'].find(
     key=>!disabledComparisonTab(account,key)&&groups[key].length
   )||'eligible'
 }
@@ -60,6 +62,8 @@ function byRule(a,b){
 function comparisonGroups(data){
   const ranked=data.ranked
   return {
+    ...Object.fromEntries(proofTabs.map(key=>[key,(data.payments||[]).filter(p=>p.proof?.group===key)
+      .sort((a,b)=>distance(a.proof.gap)-distance(b.proof.gap))])),
     combined_date:ranked.filter(i=>i.names?.length&&i.rule),
     combined:ranked.filter(i=>i.names?.length&&!i.rule),
     eligible:ranked.filter(i=>!i.names?.length&&i.rule),

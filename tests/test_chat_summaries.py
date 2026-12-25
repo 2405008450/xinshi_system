@@ -50,6 +50,33 @@ def test_all_eight_categories_are_saved_with_structured_fields(summary_env,categ
     assert data['created_at'].endswith('+08:00')
 
 
+def test_summary_sync_ignores_secondary_memberships_but_honors_explicit_people(summary_env):
+    from department_models import Department, DepartmentMember
+    from resource_summary_service import commit_notifications
+    from models import AppNotification
+    db,owner,member,remote,unrelated,inactive,department,sent=summary_env
+    sales=Department(name='销售部',aliases=['销售'])
+    db.add(sales)
+    db.add_all([DepartmentMember(department_id=department.id,user_id=p.id)
+                for p in (remote,unrelated)])
+    member.department='翻译部'
+    db.commit()
+    data,_=create(db,owner,notify_department_ids=[department.id],view_all=True)
+    commit_notifications(db)
+    assert [uid for uid,_ in sent]==[member.id]
+    assert data['notified_user_names']==[member.full_name or member.username]
+    sent.clear()
+    create(db,owner,notify_department_ids=[department.id],notify_user_ids=[remote.id,member.id],
+           view_all=False,view_department_ids=[department.id])
+    commit_notifications(db)
+    assert {uid for uid,_ in sent}=={member.id,remote.id} and len(sent)==2
+    assert db.query(AppNotification).filter_by(recipient_user_id=unrelated.id).count()==0
+    sent.clear()
+    create(db,owner,notify_department_ids=[sales.id],view_all=True)
+    commit_notifications(db)
+    assert [uid for uid,_ in sent]==[remote.id]
+
+
 def test_department_and_people_notifications_deduplicate_and_grant_only_selected_access(summary_env):
     from models import AppNotification
     from resource_issue_models import DevelopmentIssueAudience

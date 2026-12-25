@@ -16,8 +16,9 @@ from database import get_db
 from routers.auth import get_current_user
 from chat_time import now, api_time
 
+ZHAO_ID = UUID('cf0a663d-6b69-4f8a-9603-a3dd5a106e49')
 ACCOUNTS = {
-    UUID('cf0a663d-6b69-4f8a-9603-a3dd5a106e49'): ('williamzhao', '赵震锋'),
+    ZHAO_ID: ('williamzhao', '赵震锋'),
     UUID('41309346-197a-4350-8e15-1089c59b90c9'): ('yunjian', '黄运坚'),
 }
 MAX_BYTES = 20 * 1024 * 1024
@@ -70,6 +71,10 @@ def require_access(user):
         raise HTTPException(403, '仅赵震锋、黄运坚可访问开发笔记')
 
 
+def can_edit(user, owner_id):
+    return allowed(user) and owner_id in ACCOUNTS and user.id in (owner_id, ZHAO_ID)
+
+
 def require_ready(db):
     if not all(inspect(db.connection()).has_table(table.name) for table in TABLES):
         raise HTTPException(503, '开发笔记数据表尚未初始化')
@@ -85,8 +90,8 @@ def block_for(db, user, block_id, *, write=False):
     row = query.first()
     if not row or row.owner_id not in ACCOUNTS:
         raise HTTPException(404, '笔记不存在')
-    if write and row.owner_id != user.id:
-        raise HTTPException(403, '只能编辑自己的笔记区域')
+    if write and not can_edit(user, row.owner_id):
+        raise HTTPException(403, '无权编辑该笔记区域')
     return row
 
 
@@ -106,6 +111,7 @@ def block_value(db, row):
 class CreateBlock(BaseModel):
     model_config = ConfigDict(extra='forbid')
     request_id: UUID
+    owner_id: UUID | None = None
 
 
 class SaveBlock(BaseModel):
@@ -189,17 +195,23 @@ def access(user=Depends(get_current_user)):
 def listing(db=Depends(get_db), user=Depends(get_current_user)):
     require_access(user); require_ready(db)
     blocks = db.query(DevelopmentNoteBlock).filter(DevelopmentNoteBlock.owner_id.in_(ACCOUNTS)).order_by(DevelopmentNoteBlock.created_at,DevelopmentNoteBlock.id).all()
-    return dict(owners=[dict(id=str(uid),name=details[1],can_edit=uid==user.id,blocks=[block_value(db,row) for row in blocks if row.owner_id==uid]) for uid,details in ACCOUNTS.items()])
+    return dict(owners=[dict(id=str(uid), name=details[1], is_self=uid == user.id,
+                             can_edit=can_edit(user, uid),
+                             blocks=[block_value(db,row) for row in blocks if row.owner_id==uid])
+                        for uid,details in ACCOUNTS.items()])
 
 
 @router.post('/blocks', status_code=201)
 def create(payload: CreateBlock, db=Depends(get_db), user=Depends(get_current_user)):
     require_access(user); require_ready(db)
+    owner_id = payload.owner_id or user.id
+    if not can_edit(user, owner_id):
+        raise HTTPException(403, '无权在该区域创建笔记')
     row = db.get(DevelopmentNoteBlock,payload.request_id)
     if row:
-        if row.owner_id != user.id: raise HTTPException(409, '新增标识已被占用')
+        if row.owner_id != owner_id: raise HTTPException(409, '新增标识已被占用')
         return block_value(db,row)
-    row = DevelopmentNoteBlock(id=payload.request_id,owner_id=user.id,title='开发笔记',document={'type':'doc','content':[{'type':'paragraph'}]})
+    row = DevelopmentNoteBlock(id=payload.request_id,owner_id=owner_id,title='开发笔记',document={'type':'doc','content':[{'type':'paragraph'}]})
     db.add(row); db.commit()
     return block_value(db,row)
 

@@ -1,6 +1,6 @@
 export const companyWechatAccounts = [
-  ...Array.from({ length: 6 }, (_, i) => `HR${i + 1}`),
-  ...Array.from({ length: 6 }, (_, i) => `HR${i + 1}企微`),
+  ...Array.from({ length: 8 }, (_, i) => `HR${i + 1}`),
+  ...Array.from({ length: 8 }, (_, i) => `企微HR${i + 1}`),
 ]
 export const deletedWechatMarkers = ['已删微信', '已删企微']
 // 历史字符串整体作为一个值，不猜测拆分自定义账号名称。

@@ -9,6 +9,7 @@
         <el-row :gutter="16"><el-col v-for="field in inlineTalentNameFields" :key="field.key" :xs="24" :md="8"><el-form-item :label="field.label" :prop="field.key==='chineseName'?'nameGroup':field.key" :rules="field.key==='chineseName'?nameRules:[]"><el-input v-model="form[field.key]" maxlength="255" /></el-form-item></el-col></el-row>
         <el-form-item label="其他名字" prop="otherNamesText"><el-input v-model="form.otherNamesText" type="textarea" :rows="2" placeholder="多个名字可换行填写" /></el-form-item>
         <h3>联系方式</h3><p class="required-guidance">以下联系方式至少填写一项。</p>
+        <el-form-item label="所在微信" prop="wechatAccounts" :rules="[{type:'array',max:100,message:'所在微信最多选择100项',trigger:'change'}]"><CompanyWechatAccountSelect v-model="form.wechatAccounts" /><small class="required-guidance">选择该译员所在的公司微信／企微账号，可多选，保存至人才总库。</small></el-form-item>
         <el-row v-if="contactsAllowed" :gutter="16"><el-col v-for="field in inlineTalentContactFields" :key="field.key" :xs="24" :md="12"><el-form-item :label="field.label" :prop="field.key" :rules="contactRules(field.key)"><el-input v-model="form[field.key]" maxlength="255" /></el-form-item></el-col></el-row>
         <CollapsibleHint v-else><el-alert  title="联系方式沿用人才总库权限，仅超级管理员可填写。" type="info" :closable="false" /></CollapsibleHint>
         <el-form-item label="简历路径" prop="resumePath" class="resume-required" :rules="[{required:true,whitespace:true,message:'请填写简历路径',trigger:'blur'}]"><el-input v-model="form.resumePath" maxlength="4000" placeholder="填写后保存至人才总库的简历路径" /></el-form-item>
@@ -18,6 +19,7 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import CompanyWechatAccountSelect from '@/components/common/CompanyWechatAccountSelect.vue'
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import {computed,nextTick,reactive,ref} from 'vue'

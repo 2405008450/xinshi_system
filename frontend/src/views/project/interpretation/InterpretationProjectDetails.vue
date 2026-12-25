@@ -28,6 +28,7 @@
       </div>
     </template>
 
+    <el-alert v-if="talentToAdd" :title="`待加入译员：${translatorOptionLabel(talentToAdd)}。搜索项目后点击编辑，将带入译员安排；保存后生效。`" type="info" :closable="false" show-icon />
     <AppForm data-auto-draft="off" :inline="true" :model="searchForm" class="search-form project-list-search-form">
       <div class="project-list-primary-filters">
         <el-form-item label="关键词" class="project-list-keyword-filter">
@@ -308,6 +309,7 @@
         <AppForm :show-number-actions="false" number-scope="interpretation" number-field="orderNo" :number-date="form.projectDate || undefined" :number-active="dialogVisible && !form.id"  ref="formRef" :model="form" :rules="rules" label-width="120px">
           <el-tabs v-model="editorTab">
             <el-tab-pane label="项目信息" name="project">
+              <div class="interpretation-tab-actions"><el-button v-if="canWrite" type="warning" plain :disabled="submitLoading || contractBusy || tabClearing" @click="clearEditorTab('project')">清空项目信息</el-button></div>
           <section class="form-section unified-form-section interpretation-key-fields unified-key-fields">
             <div class="interpretation-key-fields__header unified-section-header">
               <div><h3>关键必填信息</h3><p>请优先完成以下内容，再补充其余项目资料。</p></div>
@@ -485,6 +487,7 @@
           <InternalProjectRolesForm v-if="dialogVisible" v-model="form.roleAssignments" />
             </el-tab-pane>
             <el-tab-pane label="译员要求与安排" name="interpreters">
+              <div class="interpretation-tab-actions"><el-button v-if="canWrite" type="warning" plain :disabled="submitLoading || contractBusy || tabClearing" @click="clearEditorTab('interpreters')">清空译员要求与安排</el-button></div>
               <div class="interpreter-workspace">
                 <section class="form-section interpreter-workspace__region" data-dialog-field-search-group data-dialog-field-search-group-title="译员要求">
                   <h3>译员要求</h3>
@@ -509,19 +512,19 @@
                 <section class="form-section interpreter-workspace__region" data-unsaved-field="interpreterAssignments" data-unsaved-label="译员安排" data-dialog-field-search-group data-dialog-field-search-group-title="译员安排">
                   <h3>译员安排</h3>
 <div v-for="(item, index) in form.interpreterAssignments" :key="interpreterRowKey(item)" class="repeat-card">
-              <div class="repeat-title"><span class="interpreter-assignment-heading">译员 {{ index + 1 }}<el-form-item class="interpreter-selection-field" :prop="`interpreterAssignments.${index}.clientSelected`" label-width="0" :data-dialog-field-search-label="`译员 ${index+1} 客户选定`"><el-checkbox v-model="item.clientSelected">客户选定</el-checkbox></el-form-item></span><el-button link type="danger" @click="form.interpreterAssignments.splice(index, 1)">删除</el-button></div>
+              <div class="repeat-title"><span class="interpreter-assignment-heading">译员 {{ index + 1 }}<el-form-item class="interpreter-selection-field" :prop="`interpreterAssignments.${index}.clientSelected`" label-width="0" :data-dialog-field-search-label="`译员 ${index+1} 客户选定`"><el-checkbox v-model="item.clientSelected">客户选定</el-checkbox></el-form-item></span><el-button link type="danger" @click="removeInterpreter(item)">删除</el-button></div>
               <el-row :gutter="12">
                 <el-col :span="24">
                   <el-form-item label="译员" :prop="`interpreterAssignments.${index}.translatorId`">
                     <InterpreterTalentSelect
                       v-model="item.translatorId"
                       :selected-label="item.translatorLabel || translatorLabels.get(item.translatorId)"
-                      @select="person => item.translatorLabel = translatorOptionLabel(person)"
+                      @select="person => { item.translatorLabel = person.id ? translatorOptionLabel(person) : ''; item.resumePath = person.resumePath ?? person.resume_path ?? '' }"
                     />
                   </el-form-item>
                 </el-col>
                 <el-col v-if="item.translatorId" :span="24"><ChatTalentText :text="`[查看译员情况](talent://${item.translatorId})`"/></el-col>
-                <el-col :span="24"><InterpreterArrangementFields v-model="form.interpreterAssignments[index]" :directions="arrangementDirections" :prefix="`interpreterAssignments.${index}`" @open-path="openPathValue" @copy-path="copyPathValue"/></el-col>
+                <el-col :span="24"><InterpreterArrangementFields :model-value="item" @update:model-value="Object.assign(item,$event)" :directions="arrangementDirections" :prefix="`interpreterAssignments.${index}`" @open-path="openPathValue" @copy-path="copyPathValue"/></el-col>
               </el-row>
             </div>
             <el-button class="interpreter-add-button" :icon="Plus" @click="addInterpreter">增加译员</el-button>
@@ -645,7 +648,8 @@ import ProjectClientManagerCell from '@/components/common/ProjectClientManagerCe
 const clientManagerBaseline = ref(localStorage.getItem('user_id') || '')
 const projectStatusBaseline=ref('initial_follow_up')
 import OrderedTableColumns from '@/components/common/OrderedTableColumns.vue'
-const props=defineProps({embedded:Boolean,myProjects:Boolean})
+const props=defineProps({embedded:Boolean,myProjects:Boolean,talentToAdd:Object})
+const emit=defineEmits(['saved'])
 import { managedProjectFilters } from "@/utils/managedProjectFilters"
 import InterpretationProjectDetailContent from '@/components/project/InterpretationProjectDetailContent.vue'
 import InterpretationTypeHelp from '@/components/interpretation/InterpretationTypeHelp.vue'
@@ -664,6 +668,7 @@ import InterpreterTalentSelect from './InterpreterTalentSelect.vue'
 import ScreenshotText from '@/components/common/ScreenshotText.vue'
 import PartialCancellationReasonDialog from '@/components/common/PartialCancellationReasonDialog.vue'
 import ChatTalentText from '@/components/chat/ChatTalentText.vue'
+import {clearInterpretationTab} from '@/utils/interpretationTabClear'
 import {interpreterPricingForm,interpreterPricingPayload,interpreterAssignmentsTotals} from '@/utils/interpreterPricing'
 import {taxPricePayload,taxPriceForm} from '@/utils/taxPrices'
 import InterpreterCostSummary from '@/components/interpretation/InterpreterCostSummary.vue'
@@ -994,10 +999,11 @@ const normalizeScheduleRanges = (ranges, locations=[], directions=[]) => (ranges
   languageDirections:(item.languageDirections?.length?item.languageDirections:directions.length?directions:[emptyLanguageDirection()]).map(direction=>({languageIds:[...(direction.languageIds?.length?direction.languageIds:[direction.sourceLanguageId||'',direction.targetLanguageId||''])],requiredCount:direction.requiredCount??null})),
 }))
 const contractBusy = ref(false)
+const tabClearing=ref(false)
 const form = reactive(defaultForm())
 const additionalRequirementsRef=ref(null)
 const allInterpreterPricingTotals=computed(()=>interpreterAssignmentsTotals(form.interpreterAssignments))
-const arrangementDirections=computed(()=>form.languageDirections.map(direction=>({languageIds:direction.languageIds,label:direction.languageIds.map(id=>languages.value.find(language=>language.id===id)?.label||'').filter(Boolean).join(' ↔ ')})))
+const arrangementDirections=computed(()=>form.languageDirections.filter(direction=>direction.languageIds?.length>=2&&direction.languageIds.every(Boolean)).map(direction=>({languageIds:direction.languageIds,label:direction.languageIds.map(id=>languages.value.find(language=>language.id===id)?.label||'').filter(Boolean).join(' ↔ ')})))
 const requirementDirectionsText=computed(()=>interpreterRequirementDirections(form.languageDirections,languages.value))
 const groupDirectionTotal = item => item.languageDirections.reduce((total,direction)=>total+(Number(direction.requiredCount)||0),0)
 const syncScheduleSummary = () => {
@@ -1245,7 +1251,11 @@ const clearSelectedClient = () => {
   form.managerContact = ''
 }
 const addTimeRange = () => form.timeRanges.push(emptyTimeRange())
-const addInterpreter = () => form.interpreterAssignments.push({ translatorId: '', clientSelected:false, languageIds:[],rates:[],contractPath:'', customerRating: '', evaluationNote: '' })
+const addInterpreter = () => form.interpreterAssignments.push({ translatorId: '', clientSelected:false, languageIds:[],rates:[],contractPath:'', customerRating: '', assignmentNote:'', evaluationNote: '' })
+function removeInterpreter(item) {
+  const index = form.interpreterAssignments.indexOf(item)
+  if (index >= 0) form.interpreterAssignments.splice(index, 1)
+}
 const sortLanguages = () => languages.value.sort((a, b) => (
   Number(a.isActive === false) - Number(b.isActive === false)
   || Number(a.isCustom) - Number(b.isCustom)
@@ -1334,6 +1344,7 @@ const normalizedNestedPayload = () => {
     clientSelected:Boolean(item.clientSelected),
     languageIds:item.languageIds||[],...interpreterPricingPayload(item),contractPath:item.contractPath||null,
     customerRating: item.customerRating || null,
+    assignmentNote: item.assignmentNote?.trim() || null,
     evaluationNote: item.evaluationNote?.trim() || null,
   })),
 })}
@@ -1514,6 +1525,7 @@ const assignForm = (detail) => {
       cancellationIssues:item.cancellationIssues||[],
       languageIds:item.languageIds||[],...interpreterPricingForm(item),contractPath:item.contractPath||'',
       customerRating: item.customerRating || '',
+      assignmentNote: item.assignmentNote || '',
       evaluationNote: item.evaluationNote || '',
     })),
     roleAssignments: detail.roleAssignments || [],
@@ -1523,6 +1535,29 @@ const assignForm = (detail) => {
   demandReleaseManuallyEdited.value=Boolean(detail.socialPostRequest)
 }
 const resetEditorScroll = async () => { await nextTick(); dialogBodyRef.value?.parentElement?.scrollTo({ top: 0, behavior: 'auto' }) }
+const clearEditorTab = async (tab) => {
+  if(!canWrite||submitLoading.value||contractBusy.value||submitLocked||tabClearing.value)return
+  if(dialogBodyRef.value?.querySelector('[data-screenshot-uploading="true"]')){ElMessage.warning('请等待截图上传完成后再清空');return}
+  const recordId=form.id, title=tab==='project'?'项目信息':'译员要求与安排'
+  tabClearing.value=true
+  try{
+    const note=tab==='project'?'清空当前页的项目资料、时间地点方向、合同附件及未保存的价格草稿；订单编号、项目状态和客户经理保留。已单独保存的价格与付款不受影响。':'清空当前页的译员要求及全部译员安排（含单价、加班费和合同路径）。'
+    try{await ElMessageBox.confirm(note+'另一选项卡内容保留，点击保存后才生效。是否继续？','清空'+title,{type:'warning',confirmButtonText:'清空本页',cancelButtonText:'取消',closeOnClickModal:false})}catch{return}
+    if(!canWrite||!dialogVisible.value||form.id!==recordId||submitLoading.value||contractBusy.value||submitLocked)return
+    if(dialogBodyRef.value?.querySelector('[data-screenshot-uploading="true"]')){ElMessage.warning('请等待截图上传完成后再清空');return}
+    if(tab==='project'){
+      clearTimeout(autoNameTimer);namePreviewRequestId++;nameLoading.value=false
+      clearTimeout(demandReleaseTimer);demandReleaseSequence++;demandReleaseController?.abort();demandReleaseLoading.value=false;demandNoticeVisible.value=false
+      nameManuallyEdited.value=true;demandReleaseManuallyEdited.value=true
+    }
+    clearInterpretationTab(form,tab,defaultForm())
+    await nextTick()
+    if(tab==='project'){clearTimeout(autoNameTimer);clearTimeout(demandReleaseTimer)}
+    formRef.value?.clearValidate();clearFieldSearch()
+    await resetEditorScroll()
+    ElMessage.success('已清空'+title+'，保存后生效')
+  }finally{tabClearing.value=false}
+}
 const clearNewProject = async () => {
   if(form.id||submitLoading.value||submitLocked)return
   try{await ElMessageBox.confirm('清空当前新增内容及草稿，恢复新增时的默认值。是否继续？','清空新增项目',{type:'warning',confirmButtonText:'清空',cancelButtonText:'取消',closeOnClickModal:false})}catch{return}
@@ -1552,6 +1587,13 @@ const handleEdit = async (row, useProvidedDetail = false, initialTab = 'project'
   await resetEditorScroll()
   await beginDraft(`edit:${detail.id}`)
   editorStatusPrevious.value=form.projectStatus
+  if(canWrite && props.talentToAdd?.id){
+    const person=props.talentToAdd
+    const exists=form.interpreterAssignments.some(item=>String(item.translatorId)===String(person.id))
+    if(!exists)form.interpreterAssignments.push({translatorId:person.id,translatorLabel:translatorOptionLabel(person),clientSelected:false,languageIds:[],rates:[],contractPath:'',customerRating:'',assignmentNote:'',evaluationNote:''})
+    editorTab.value='interpreters'
+    if(exists)ElMessage.info('该译员已在本项目安排中，无需重复添加')
+  }
 }
 const handleSubmit = async (sendAfterSave = false, emergency = false, sendChat = false) => {
   if (submitLocked) return
@@ -1574,6 +1616,7 @@ const handleSubmit = async (sendAfterSave = false, emergency = false, sendChat =
     Object.keys(detailCache).forEach(id => { delete detailCache[id] })
     if (saved?.id) detailCache[saved.id] = saved
     ElMessage.success(form.id ? '口译项目已更新' : '口译项目已创建')
+    emit('saved',saved)
     clearDraft()
     dialogVisible.value = false
     prepareDelivery(emergency,wasNew&&sendChat)
@@ -1904,3 +1947,7 @@ watch(dialogVisible,visible=>{if(!visible){demandNoticeVisible.value=false;deman
 
 <style scoped>.additional-interpreter-requirements{margin:12px 0}.additional-interpreter-requirements>summary{cursor:pointer;color:var(--el-color-primary);margin-bottom:14px;line-height:1.6}</style>
 <style scoped>.interpreter-selection-field{display:inline-flex;margin-bottom:0}</style>
+
+<style scoped>
+.interpretation-tab-actions{display:flex;justify-content:flex-end;margin:0 0 12px;flex-wrap:wrap;gap:8px}
+</style>

@@ -26,7 +26,7 @@ import api from '@/api'
 import {matchesSearchFields} from '@/utils/searchMatching'
 import {showFinanceThread} from '@/utils/financeThreads'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
-const props=defineProps({room:String})
+const props=defineProps({room:String,openThread:Function})
 const pop=ref(),input=ref(''),keyword=ref(''),filter=ref('全部'),rows=ref([]),busy=ref(false),error=ref('')
 let timer,request
 function query(){clearTimeout(timer);keyword.value=input.value}
@@ -35,7 +35,7 @@ const filtered=computed(()=>rows.value.filter(t=>
   (filter.value==='全部'||(filter.value==='@我的'?t.messages.some(m=>m.mentioned):filter.value==='已回复'?t.messages.length>1:t.messages.length===1))
   &&matchesSearchFields([t.payer,t.at,t.amount,t.currency,t.bank,t.status,...t.names,...t.messages.flatMap(m=>[m.author,m.text])],keyword.value)))
 function stop(){request?.abort();busy.value=false}
-function select(t){showFinanceThread(props.room,t.id);pop.value.hide()}
+function select(t){(props.openThread||showFinanceThread)(props.room,t.id);pop.value.hide()}
 async function load(){
   stop()
   const current=request=new AbortController()

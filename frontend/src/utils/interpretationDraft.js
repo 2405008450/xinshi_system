@@ -14,7 +14,7 @@ export function restoreInterpreterAssignments(draftRows,savedRows,baselineRows,s
     const before=baseline.get(id(row)),pending=byLocal.get(id(row))
     if(!before||!pending)return {...row}
     const result={...row,...pending}
-    for(const key of ['clientSelected','customerRating','evaluationNote','contractPath','languageIds','rates'])if(same(pending[key],before[key]))result[key]=row[key]
+    for(const key of ['clientSelected','customerRating','assignmentNote','evaluationNote','contractPath','languageIds','rates'])if(same(pending[key],before[key]))result[key]=row[key]
     return result
    })
   }
@@ -24,5 +24,5 @@ export function restoreInterpreterAssignments(draftRows,savedRows,baselineRows,s
  }else if(stale&&same(ids(local),ids(saved))){
   rows=local.map(row=>({...row,clientSelected:bySaved.get(id(row))?.clientSelected??row.clientSelected}))
  }
- return rows.map(row=>{const saved=bySaved.get(id(row)),result={...row,translatorLabel:row.translatorLabel||saved?.translatorLabel||''};for(const key of ['contractPath','languageIds','rates'])if(result[key]===undefined&&saved?.[key]!==undefined)result[key]=saved[key];return result})
+ return rows.map(row=>{const saved=bySaved.get(id(row)),result={...row,translatorLabel:row.translatorLabel||saved?.translatorLabel||''};for(const key of ['assignmentNote','contractPath','languageIds','rates'])if(result[key]===undefined&&saved?.[key]!==undefined)result[key]=saved[key];return result})
 }

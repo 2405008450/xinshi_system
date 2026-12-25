@@ -31,7 +31,7 @@
             </span>
             </div>
             <el-button v-if="roomTitle.trim()===financeRoom&&message.content?.includes('【进账核对】')" link type="primary"
-              @click="showFinanceThread(projectId,String(message.id))">进入子会话</el-button>
+              @click="(openThread || showFinanceThread)(projectId,String(message.id))">进入子会话</el-button>
             <ChatMessageActions :message="message" :current-user-id="currentUserId" :stats="messageInteractions.stats[message.id]" :load-readers="messageInteractions.loadReaders" :views-available="messageInteractions.viewsAvailable.value" @acknowledge="acknowledge" @reply="quoteMessage" @references="(id,event)=>references.open(id,event)" />
           </template>
         </article>
@@ -110,7 +110,7 @@ import { trimMessageWindow } from '@/utils/chatMessageWindow'
 import { createChatMessageScroller } from '@/utils/chatMessageScroll'
 import { watchLocateInterrupt } from '@/utils/chatLocateInterrupt'
 import { captureChatHistoryAnchor } from '@/utils/chatHistoryAnchor'
-const props = defineProps({ projectId: { type: String, required: true }, roomTitle: { type: String, default: '' }, active: Boolean, accessPending: Boolean, catalogVisible: Boolean, targetMessageId: { type: String, default: '' }, targetMessageSeq: { type: Number, default: 0 } })
+const props = defineProps({ projectId: { type: String, required: true }, roomTitle: { type: String, default: '' }, openThread: Function, active: Boolean, accessPending: Boolean, catalogVisible: Boolean, targetMessageId: { type: String, default: '' }, targetMessageSeq: { type: Number, default: 0 } })
 const emit = defineEmits(['timeline-ready', 'access-confirmed'])
 const TechnicalTaskDialog = defineAsyncComponent(() => import('@/views/technology/TechnicalDevelopment.vue'))
 const taskDraft = ref(null)

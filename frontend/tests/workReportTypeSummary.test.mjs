@@ -2,6 +2,23 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {categoryNumber,summarizeReportTypes,reportItemsSortedByType,reportWorkTotals} from '../src/utils/workReportTypeSummary.js'
 import {buildWorkTypeOptions,requiresProjectIdentity,projectCategory} from '../src/utils/workReportForm.js'
+test('吃晚饭从项目工作移到其他类型，项目小计和非项目总览同步更新',()=>{
+ const project=minutes=>({duration_minutes:minutes,display_metadata:{report_types:['标注项目']}})
+ for(const type of ['其他项目','项目工作::吃晚饭','项目工作 / 吃晚饭','项目工作::其他项目::吃晚饭','吃晚饭']){
+  const dinner={duration_minutes:40,progress_content:'吃晚饭',display_metadata:{report_types:[type],custom_project_type:'吃晚饭'}}
+  const items=[dinner,project(100),project(250)]
+  const groups=summarizeReportTypes(items)
+  assert.deepEqual(groups.map(g=>[g.label,g.minutes]),[['项目工作',350],['其他类型',40]])
+  assert.equal(groups[1].children[0].label,'吃晚饭')
+  assert.deepEqual(groups[1].tasks[0].records[0].categories,['其他类型 / 吃晚饭'])
+  assert.deepEqual(reportWorkTotals(items).map(g=>[g.records.length,g.minutes]),[[2,350],[1,40]])
+  assert.equal(reportItemsSortedByType(items).at(-1).item,dinner)
+  assert.equal(dinner.display_metadata.report_types[0],type)
+ }
+ const normal={duration_minutes:15,progress_content:'吃晚饭',display_metadata:{report_types:['其他项目'],custom_project_type:'资料整理'}}
+ assert.equal(reportWorkTotals([normal])[0].minutes,15)
+ assert.equal(summarizeReportTypes([normal])[0].label,'项目工作')
+})
 test('招聘平台第五级分别汇总，第四级与各上级不重复计时',()=>{
  const prefix='资源与渠道::人才资源开拓::招聘平台::国外平台::'
  const summary=summarizeReportTypes([{duration_minutes:10,display_metadata:{report_types:[prefix+'Proz',prefix+'领英']}}])[0]

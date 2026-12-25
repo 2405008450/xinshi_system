@@ -112,3 +112,20 @@ def test_interpreter_overtime_roundtrip_uses_assignment_json(environment, monkey
  project=service.update_interpretation_project(db,project.id,InterpretationProjectUpdate(interpreter_assignments=[{'translator_id':person.id,'has_overtime':False}]),users[0].id)
  assert project.interpreter_assignments[0].has_overtime is False
  assert project.interpreter_assignments[0].overtime is None
+
+
+def test_assignment_note_independent_roundtrip_legacy_preservation_and_clear(environment,monkeypatch):
+ db,users=environment;setup_service(db,monkeypatch)
+ person=ResourcePerson(id=uuid4(),resource_code='RC-ASSIGN-NOTE',full_name='备注译员',status='standby')
+ db.add(person);db.commit()
+ project=service.create_interpretation_project(db,InterpretationProjectCreate(project_name='备注独立保存',interpreter_assignments=[{'translator_id':person.id,'assignment_note':'安排备注','evaluation_note':'客户评价备注'}]),users[0].id)
+ read=service.get_interpretation_project(db,project.id)
+ from interpretation_schemas import InterpretationInterpreterResponse
+ row=read.interpreter_assignments[0]
+ assert InterpretationInterpreterResponse.model_validate(row).assignment_note=='安排备注'
+ assert row.evaluation_note=='客户评价备注'
+ project=service.update_interpretation_project(db,project.id,InterpretationProjectUpdate(interpreter_assignments=[{'translator_id':person.id,'evaluation_note':'更新客户备注'}]),users[0].id)
+ assert project.interpreter_assignments[0].assignment_note=='安排备注'
+ project=service.update_interpretation_project(db,project.id,InterpretationProjectUpdate(interpreter_assignments=[{'translator_id':person.id,'assignment_note':None,'evaluation_note':'更新客户备注'}]),users[0].id)
+ assert not project.interpreter_assignments[0].assignment_note
+ assert project.interpreter_assignments[0].evaluation_note=='更新客户备注'

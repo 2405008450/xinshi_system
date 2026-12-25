@@ -167,7 +167,7 @@ function updatePreferences(session, result, { markRead = false } = {}) {
       if (replies.size) settledReplies.set(key, replies)
       const rows = sessions.value.map(row => {
         if (row.key !== key || row.lastMessage?.id !== session.lastMessage?.id) return row
-        return { ...row, unread: 0, mentionUnread: 0, mentionAllUnread: 0, mentionMessageIds: [],
+        return { ...row, unread: 0, mentionUnread: row.threadMentionUnread || 0, mentionAllUnread: 0, mentionMessageIds: [],
           firstPersonalMentionId: null, unreadMentionPreview: null }
       })
       const extra = mentionTotal.value - sessions.value.reduce((sum, row) => sum + (Number(row.mentionUnread) || 0), 0)

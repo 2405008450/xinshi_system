@@ -100,6 +100,11 @@ def collect(db, row, cache, report, details, exact, nearest, payments):
         status = next((k for k in ('same_day','in_range','within_five','overdue','outside_range','missing')
                        if dates and dates[k]),'unknown')
         fields = {k:payment.get(k) for k in ('payment_id','start_date','end_date','amount','stage_label','method','is_range') if k in payment}
+        if payment.get('proof_images'):
+            from incoming_proof_match import payment_evidence
+            probe = dict(row, amount=report['amount'], currency=code)
+            if proof := payment_evidence(db,probe,payment,cache):
+                fields['proof'] = proof
         details['payments'].append(dict(describe(payment['unit']),date_status=status,**fields))
     if ('comparison_clients',) not in cache:
         index = defaultdict(list)
@@ -154,6 +159,10 @@ def collect(db, row, cache, report, details, exact, nearest, payments):
             combined_date=sum(bool(i['names'] and i['rule']) for i in ranked),
             combined=sum(bool(i['names'] and not i['rule']) for i in ranked),
             eligible=sum(bool(not i['names'] and i['rule']) for i in ranked))
+        for payment in details['payments']:
+            if proof := payment.get('proof'):
+                group = proof['group']
+                report['rank_counts'][group] = report['rank_counts'].get(group,0)+1
     report.update(payer_count=len(owners), net_count=sum(m['net_exact'] for m in matches),
                   combined=sum(bool(m['names']) for m in matches),
                   combined_date=sum(bool(m['names'] and m['eligible']) for m in matches)
