@@ -33,6 +33,9 @@ test('真实口译新增和编辑接口过滤旧姓名字段，保留经理ID调
     assert.equal(data.file_path,'D:\\项目')
   }
   assert.equal(requests.length,2)
+  const unc = '\\\\Win-server\\服务器资料7\\客户\\口译'
+  await ctx.actions.updateInterpretationProject('project',{...value,filePath:unc})
+  assert.equal(JSON.parse(JSON.stringify(requests[2].data)).file_path,unc)
   assert.equal(value.currentClientManager,'赵震锋')
   assert.equal(value.current_client_manager,'旧姓名')
 })

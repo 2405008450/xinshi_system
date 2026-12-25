@@ -272,9 +272,9 @@ def prime_translation_payments(db, ids):
     page.incoming_ids.update(missing)
     if page.receipts_ready is None:
         page.receipts_ready = inspect(db.connection()).has_table(Receipt.__tablename__)
-    if not page.receipts_ready:
-        return
-    entries = dict(_translation_entries(db, missing, ()))
+    from payment_center import entries as online_entries
+    entries = dict(_translation_entries(db, missing, ())) if page.receipts_ready else {}
+    entries.update({(r['receipt'], 0): r for r in online_entries(db, missing)})
     if not entries:
         return
     dependencies = set()
@@ -284,7 +284,7 @@ def prime_translation_payments(db, ids):
             dependencies.add(target['key'])
             dependencies.update(target.get('prior_unbilled', []))
     dependencies.difference_update(page.incoming_keys)
-    if dependencies:
+    if dependencies and page.receipts_ready:
         entries.update(_translation_entries(db, (), dependencies))
         page.incoming_keys.update(dependencies)
     page.incoming_entries.update(entries)
@@ -332,6 +332,8 @@ def records(db):
     if inspect(db.connection()).has_table(Receipt.__tablename__):
         for uid, key, entries, replaced in db.query(Receipt.id, Receipt.account, Receipt.results[KEY], Receipt.results['_replaced']):
             rows.extend(dict(entry, receipt=str(uid), account=key) for entry in numbered_entries(entries,replaced))
+    from payment_center import entries as online_entries
+    rows.extend(online_entries(db))
     _refresh_deposit_amounts(rows)
     _refresh_automatic_tails(rows)
     db.info.update(incoming_tx=db.get_transaction(),incoming_rows=rows)
@@ -440,6 +442,8 @@ def refund_fields(row):
 
 
 def account(row):
+    if str(row.get('account')).startswith('pay_'):
+        return '线上收款 · ' + row['account'][4:]
     from finance_payment_screenshots import ACCOUNTS
     return next((g[row['account']] for g in ACCOUNTS.values() if row.get('account') in g), ACCOUNT)
 
@@ -864,7 +868,8 @@ def _display_details(rows, directory=None, *, db):
 
 def incoming_display_rows(db, *, selected=None, directory=None):
     # 老流水按当前项目重新判断提示，不写回凭证、不触发入账。
-    rows = list(records(db) if selected is None else selected)
+    # 线上收款参与余额及查重，但没有可供截图工作台操作的原图。
+    rows = [r for r in (records(db) if selected is None else selected) if not r.get('online')]
     pending = {i:client_key(r.get('payer')) for i,r in enumerate(rows)
                if r.get('matched_client') and not r.get('target') and not r.get('excluded')
                and r.get('reason') in (NO_AMOUNT_MATCH, NO_PROJECTS)}
@@ -1429,6 +1434,11 @@ def references(target,members,plans,*,code='CNY',bases=None):
 def _transaction_keys(row):
     account_id = row.get('account','gz_gf')
     keys = {(account_id,field,row[field]) for field in ('fingerprint','serial') if row.get(field)}
+    if row.get('online') and row.get('serial'):
+        from icbc_matching import ALIPAY
+        wallet = {'pay_wechat': WECHAT, 'pay_alipay': ALIPAY}.get(account_id)
+        if wallet:
+            keys.add((wallet, 'serial', row['serial']))
     if row.get('ocr_fingerprint'):
         keys.add((account_id,'fingerprint',row['ocr_fingerprint']))
     return keys

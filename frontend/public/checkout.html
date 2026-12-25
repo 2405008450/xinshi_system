@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'self'; script-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>信实翻译 · 收银台</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f0f5fa;color:#153452;font:15px/1.6 system-ui,sans-serif}
+main{max-width:440px;margin:6vh auto;padding:18px}
+header{font-weight:700;font-size:18px;margin-bottom:20px}
+header b{display:inline-block;background:#1755b6;color:white;border-radius:10px;padding:4px 10px;margin-right:10px}
+section{background:white;padding:28px 22px;border-radius:20px;box-shadow:0 15px 48px #24467612}
+small,footer{color:#60768a;font-size:13px}
+h1{margin:2px 0 22px;font-size:clamp(27px,8vw,39px);font-variant-numeric:tabular-nums}
+dl{border-block:1px solid #e6edf6;padding:16px 0;display:grid;grid-template-columns:68px 1fr;gap:10px;font-size:14px}
+dt{color:#60768a}dd{margin:0;text-align:right;overflow-wrap:anywhere}
+button{display:block;width:100%;padding:13px;margin-top:12px;border-radius:11px;border:none;background:#1755b6;color:white;font:inherit;font-weight:600;cursor:pointer}
+button:disabled{opacity:.6}#refresh{background:#eef4fc;color:#1755b6}
+footer{text-align:center;margin-top:20px}p{font-weight:600}
+</style>
+</head>
+<body><main>
+<header><b>信</b>信实翻译 · 收银台</header>
+<section>
+<div id="bill" hidden>
+<small>本次收款（人民币）</small><h1 id="amount"></h1>
+<dl><dt>收款类型</dt><dd id="stage"></dd><dt>收款单号</dt><dd id="number"></dd><dt>有效期至</dt><dd id="expires"></dd></dl>
+</div>
+<p id="status" role="status">正在核对订单…</p>
+<div id="methods"></div>
+<button id="refresh">刷新付款状态</button>
+</section>
+<footer>请核对金额和收款方后再付款<br>付款后可返回本页查询结果</footer>
+</main><script src="/checkout.js"></script></body></html>

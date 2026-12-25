@@ -3,6 +3,7 @@ from typing import List, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
+from pydantic import field_validator
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -341,13 +342,23 @@ def read_project(project_id: UUID, db: Session = Depends(get_db)):
     return project
 
 
+class InterpretationProjectEditRequest(InterpretationProjectUpdate):
+    """仅完整编辑接口延后校验项目路径，新增和咨询转项目仍在入参阶段校验。"""
+
+    @field_validator("file_path")
+    @classmethod
+    def validate_project_path(cls, value):
+        # update_interpretation_project 锁定原记录后才能区分原值和新路径。
+        return value
+
+
 @router.put(
     "/{project_id}", response_model=InterpretationProjectDetailResponse,
     dependencies=[Depends(require_any_permission("projects:write"))],
 )
 def update_project(
     project_id: UUID,
-    payload: InterpretationProjectUpdate,
+    payload: InterpretationProjectEditRequest,
     db: Session = Depends(get_db),
     current_user: AppUser = Depends(get_current_user),
 ):

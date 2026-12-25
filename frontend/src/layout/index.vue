@@ -308,6 +308,7 @@ const sidebarGroups=computed(()=>[
     {key:'recruitment',label:'招聘项目',path:'/recruitment-details',icon:Suitcase,allowed:canViewProjects.value},
     {key:'sales',label:'销售/营销管理',path:'/sales-management',icon:TrendCharts,allowed:canViewProjects.value},
     {key:'finance',label:'财务管理',path:'/finance-management/translation',icon:Wallet,allowed:canViewProjects.value},
+    {key:'payment-center',label:'支付中心',path:'/payment-center',icon:Wallet,allowed:hasPermission(['finance:read','finance:write'])},
     {key:'technology',label:'技术管理',path:'/technology-management',icon:Cpu,allowed:showTechnicalManagement.value},
   ]},
   {title:'资源协作',items:[

@@ -65,7 +65,7 @@ const paymentStatus=row=>({full:'已付全款',deposit:'已付定金',partial:'�
 const required=value=>value==null?'未填写':value?'需要':'无需'
 const taxLabel=value=>({incl_tax:'含税',excl_tax:'不含税'}[value]||'未确认')
 const amountFields=[{key:'billing_totals',label:'项目计费金额'},{key:'totals_excl_tax',label:'不含税总价'},{key:'totals_incl_tax',label:'含税总价'}]
-const paymentTotals=computed(()=>props.mode==='special'?[]:Object.entries(summary.value.billing_totals||{}).map(([currency,amount])=>({key:'merged:'+currency,currency,amount,label:'合并结算总价'})))
+const paymentTotals=computed(()=>props.mode==='special'?[]:Object.entries(summary.value.billing_totals||{}).map(([currency,amount])=>({key:'billing:'+currency,currency,amount,label:'合并结算总价'})))
 let controller
 async function selectBoard(id){if(paymentState.value.busy)return;if(paymentState.value.dirty){try{await ElMessageBox.confirm('当前付款尚未保存，是否放弃并切换对账单？','切换付款对账单',{confirmButtonText:'放弃修改',cancelButtonText:'继续编辑'})}catch{return}}selectedBoard.value=id}
 async function load(){controller?.abort();const request=controller=new AbortController();loading.value=true;error.value='';try{const data=await api.get(props.module==='interpretation'?`/interpretation-customer-finance/merged-settlement/project/${props.projectId}`:`/business-finance/${props.module}/project/${props.projectId}/merged-settlement`,{signal:request.signal});if(!request.signal.aborted){summary.value=data;if(!data.documents.some(board=>board.id===selectedBoard.value))selectedBoard.value=data.documents[0]?.id||''}}catch(e){if(!request.signal.aborted)error.value=getLocalizedErrorMessage(e,'合并结算加载失败')}finally{if(!request.signal.aborted)loading.value=false}}

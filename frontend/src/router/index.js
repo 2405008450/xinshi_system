@@ -42,6 +42,12 @@ const routes = [
         meta: {title:'开票通知', invoiceReceiverTest:true},
       },
       {
+        path: 'payment-center',
+        name: 'PaymentCenter',
+        component: () => import('../views/finance/PaymentCenter.vue'),
+        meta: { title: '支付中心', permissions: ['finance:read','finance:write'] },
+      },
+      {
         path: 'finance-management',
         redirect: '/finance-management/translation',
       },

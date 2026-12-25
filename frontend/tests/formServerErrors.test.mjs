@@ -1,6 +1,17 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { resolveServerFieldErrors } from '../src/utils/formServerErrors.js'
+import { normalizeApiError } from '../src/utils/errorMessages.js'
+
+test('口译编辑路径错误经接口转换后只定位到项目路径', () => {
+  const fields = [{prop:'contractPath'}, {prop:'filePath'}, {prop:'quotationPath'}]
+  const message = '项目路径：网络路径不在企业允许的目录中'
+  const detail = {message, fieldErrors:[{path:'file_path', message}]}
+  const error = normalizeApiError({response:{status:422, data:{detail}}})
+  const result = resolveServerFieldErrors(error, fields)
+  assert.equal(result.message, message)
+  assert.deepEqual(result.matches, [{field:fields[1], message}])
+})
 
 test('422 错误保留行索引并兼容接口下划线与表单驼峰路径', () => {
   const fields = [{ prop: ['items', '0', 'unitPrice'] }, { prop: ['items', '1', 'unitPrice'] }]

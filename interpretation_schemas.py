@@ -291,7 +291,12 @@ class InterpretationProjectWrite(BaseModel):
     language_directions: list[InterpretationLanguageDirectionInput] = Field(default_factory=list)
     interpreter_assignments: list[InterpretationInterpreterInput] = Field(default_factory=list)
 
-    @field_validator("file_path", "quotation_path", "contract_path")
+    @field_validator("file_path")
+    @classmethod
+    def validate_project_path(cls, value):
+        return validate_managed_path(value)
+
+    @field_validator("quotation_path", "contract_path")
     @classmethod
     def validate_network_paths(cls, value):
         return validate_managed_path(value)

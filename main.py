@@ -541,6 +541,8 @@ from routers.translation_quotations import router as translation_quotations_rout
 app.include_router(translation_quotations_router)
 from routers.translation_payments import router as translation_payments_router
 app.include_router(translation_payments_router)
+from routers.payment_center import router as payment_center_router
+app.include_router(payment_center_router)
 
 
 PROJECT_FILE_PATH_COLUMN_STATEMENTS = (

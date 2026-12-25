@@ -1,5 +1,6 @@
 """价格与付款统一保存分期记录；仅使用隔离 SQLite。"""
 from decimal import Decimal
+from uuid import uuid4
 import pytest
 from fastapi import HTTPException
 from sqlalchemy import text
@@ -9,7 +10,8 @@ from tests.test_customer_statements import context,project
 import translation_customer_finance as finance
 import translation_payment_service as payments
 import translation_payment_confirmation as confirmation
-from models import FinancePayment, FinanceRecord
+from models import FinancePayment, FinanceRecord, SubClient
+from translation_document_requirements import save as save_documents
 
 
 def save(db,actor,row,current,details,amount=300,**extra):
@@ -61,6 +63,31 @@ def test_price_and_installments_save_together_and_reload(context):
         save(db,actor,row,with_later_payment,details+[{'stage_type':'final','actual_amount':10}])
     assert error.value.status_code==422
     db.rollback()
+
+
+@pytest.mark.parametrize('method', ['sub_client', 'monthly'])
+@pytest.mark.parametrize('count', [1, 2])
+def test_grouped_full_payment_reference_after_reload(context, method, count):
+    _, db, clients, _, actor = context
+    client = clients[0]
+    sub = SubClient(id=uuid4(), parent_client_id=client.id, sub_client_code='SUB', client_name='分部')
+    db.add(sub)
+    orders = [project(db, client, f'GROUP-{i}', fixed=True) for i in range(count)]
+    for order in orders:
+        if method == 'sub_client':
+            order.sub_client_id = sub.id
+        save_documents(db, order, payment_method=method, actor_id=actor.id)
+    db.commit()
+    root = orders[0]
+    key = 'billing:CNY' if count == 1 else 'monthly:CNY'
+    amount = Decimal('144.55') + (count - 1) * 500
+    save(db, actor, root, finance.read(db, root.id), [], amount=Decimal('144.55'),
+         payment_option='full', full_payment_amount=amount, full_payment_total_key=key)
+    db.expire_all()
+    result = finance.read(db, root.id)['payment']['confirmation']
+    assert result['full_payment_total_key'] == key
+    assert result['full_match_status'] == 'matched'
+    assert Decimal(result['full_reference_amount']) == amount
 
 
 def test_full_payment_confirmation_survives_price_recheck(context):

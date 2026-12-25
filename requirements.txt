@@ -37,3 +37,6 @@ PyMuPDF>=1.25,<2
 
 # 当前字数统计默认使用已验收的 PaddleOCR v5 mobile
 -r requirements-paddleocr.txt
+qrcode>=8.2,<9
+alipay-sdk-python==3.7.1498
+pywin32>=306; sys_platform == "win32"

@@ -507,7 +507,7 @@
             class="finance-pricing-region"
             :section-prefix="isSplitSource(editor) ? '含拆页结算 · ' : regionPrefix"
             v-model="editor"
-            :draft-totals="!editor.priceAggregate && (editor.id===editor.rootId || localTarget) ? settlementDraftTotals(editor,calculatedTotals) : null"
+            :draft-totals="projectPaymentTotals"
             :project-id="editor.rootId"
             :match-orders="settlementChild ? [] : paymentMatchOrders(editor)"
             :match-label="isSplitSource(editor) ? '匹配原单及拆页子单金额' : '匹配子订单金额'"
@@ -625,8 +625,8 @@
             class="finance-pricing-region"
             :section-prefix="editor.paymentMethod==='sub_client'?'子客户 · ':'多订单 · '"
             v-model="editor"
-            :draft-totals="mergedSettlement || editor.priceAggregate ? paymentSummaryTotals : settlementDraftTotals(editor,calculatedTotals)"
-            summary-label="订单汇总"
+            :draft-totals="mergedSettlement ? paymentSummaryTotals : projectPaymentTotals"
+            :summary-label="mergedSettlement ? '订单汇总' : undefined"
             :project-id="editor.rootId"
             :match-orders="mergedSettlement ? paymentSummary.orders : paymentMatchOrders(editor)"
             :match-label="mergedSettlement ? '匹配各订单金额' : isSplitSource(editor) ? '匹配原单及拆页子单金额' : '匹配子订单金额'"
@@ -1804,6 +1804,9 @@ const paymentDetailsDirty=computed(()=>paymentDetailsSignature(editor.value.paym
 const originalPrices=ref([])
 const editorDirty=computed(()=>editorVisible.value&&!editorLoading.value&&!!original.value&&editorSignature()!==original.value)
 const calculatedTotals=computed(()=>calculateTaxOrderPriceTree(editor.value,originalPrices.value))
+// 单笔子客户结算与逐笔结算共用项目计费金额。子订单汇总计价由付款组件读取已保存的项目总价。
+const projectPaymentTotals=computed(()=>!editor.value.priceAggregate && (editor.value.id===editor.value.rootId || localTarget.value)
+  ? settlementDraftTotals(editor.value,calculatedTotals.value) : null)
 const settlementTab=ref('order')
 const orderSettlementBody=ref()
 const settlementChild=computed(()=>editor.value.id!==editor.value.rootId||!!(localTarget.value&&localTarget.value!==localPaymentParent.value))

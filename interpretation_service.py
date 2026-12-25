@@ -15,6 +15,9 @@ from utils import normalize_email_subject_order_no
 from project_audit_service import record_project_operation
 
 from concurrency import VERSION_FIELD, assert_fresh
+from fastapi import HTTPException
+from form_errors import field_error
+from path_security import validate_managed_path
 from annotation_progress_time import business_now, project_progress_datetime
 
 import workflow_models  # noqa: F401  注册 TranslationProject 的既有工作流关系
@@ -502,7 +505,6 @@ def _save_finance_draft(db, project, draft, actor_id):
     if draft is None:
         return
     from interpretation_customer_finance import save
-    from fastapi import HTTPException
     actor = db.get(AppUser, actor_id)
     if actor is None:
         raise HTTPException(403, '无权保存口译财务信息')
@@ -545,12 +547,14 @@ def _sync_nested(db: Session, project: InterpretationProject, payload) -> None:
         for item in payload.language_directions
         for value in item.language_ids
     }
+    # autoflush=False 时，译员单价校验会在落库前读取方向名称，需同时绑定语种对象。
+    languages = {}
     if language_ids:
-        found = {
-            value for (value,) in db.query(InterpretationLanguage.id)
+        languages = {
+            row.id: row for row in db.query(InterpretationLanguage)
             .filter(InterpretationLanguage.id.in_(language_ids)).all()
         }
-        if found != language_ids:
+        if languages.keys() != language_ids:
             raise ValueError("所选口译语种不存在或已失效")
     translator_ids = {item.translator_id for item in payload.interpreter_assignments}
     from interpretation_resource_selection import resolve_interpreter_resources
@@ -576,12 +580,15 @@ def _sync_nested(db: Session, project: InterpretationProject, payload) -> None:
             sequence_no=index,
             source_language_id=item.language_ids[0],
             target_language_id=item.language_ids[1],
+            source_language=languages[item.language_ids[0]],
+            target_language=languages[item.language_ids[1]],
             required_count=item.required_count,
         )
         direction.extra_languages = [
             InterpretationProjectDirectionExtraLanguage(
                 sequence_no=language_index,
                 language_id=language_id,
+                language=languages[language_id],
             )
             for language_index, language_id in enumerate(item.language_ids[2:], start=3)
         ]
@@ -684,6 +691,14 @@ def update_interpretation_project(
             db.query(Client).filter(Client.id.in_(client_ids)).order_by(Client.id).with_for_update().all()
     db.query(InterpretationProject).filter(InterpretationProject.id == project_id).with_for_update().populate_existing().one()
     assert_fresh(project, payload.expected_updated_at)
+    # 完整编辑会回传未改动的路径。只有数据库中的原值可以保留，不能信任客户端的变更标记。
+    if 'file_path' not in payload.model_fields_set or payload.file_path == project.file_path:
+        data.pop('file_path', None)
+    else:
+        try:
+            data['file_path'] = validate_managed_path(payload.file_path)
+        except ValueError as exc:
+            raise HTTPException(422, field_error(f'项目路径：{exc}', 'file_path')) from exc
     if 'client_manager_id' in payload.model_fields_set:
         from project_client_manager import apply as apply_client_manager
         apply_client_manager(db, 'interpretation', project, payload.client_manager_id, payload.client_manager_change_reason, changed_by)

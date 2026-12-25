@@ -19,6 +19,83 @@ def setup_service(db,monkeypatch):
  event.listen(db,'before_flush',ids)
  monkeypatch.setattr(service,'generate_interpretation_order_no',lambda *_:'IP-LIFE-'+str(uuid4())[:8])
 
+@pytest.mark.parametrize('labels, explicit', [(('中文', '英文'), False), (('中文', '英文', '日文'), True)])
+def test_add_interpreter_to_existing_direction_without_autoflush(environment, monkeypatch, labels, explicit):
+    from interpretation_models import InterpretationLanguage
+    from routers.interpretation_projects import InterpretationProjectEditRequest, update_project
+    db, users = environment
+    setup_service(db, monkeypatch)
+    db.autoflush = False
+    languages = [InterpretationLanguage(id=uuid4(), label=label) for label in labels]
+    person = ResourcePerson(id=uuid4(), resource_code='RC-DIRECTION', full_name='译员甲', status='standby')
+    db.add_all([person, *languages])
+    db.commit()
+    ids = [language.id for language in languages]
+    monkeypatch.setenv('OPENPATH_ALLOWED_ROOTS', r'\\Win-server\服务器资料7')
+    fields = dict(project_name='增补译员', file_path=r'\\Win-server\服务器资料7\客户\口译',
+                  language_directions=[dict(language_ids=ids, required_count=1)])
+    project = service.create_interpretation_project(db, InterpretationProjectCreate(**fields), users[0].id)
+    monkeypatch.setenv('OPENPATH_ALLOWED_ROOTS', r'\\Win-server\服务器资料4')
+    assignment = dict(translator_id=person.id)
+    if explicit:
+        assignment['language_ids'] = ids
+    payload = InterpretationProjectEditRequest(**fields, project_status=project.project_status,
+                                               interpreter_assignments=[assignment])
+    update_project(project.id, payload, db, users[0])
+    db.expire_all()
+    saved = service.get_interpretation_project(db, project.id)
+    assert saved.file_path == fields['file_path']
+    assert saved.language_directions[0].language_labels == list(labels)
+    assert len(saved.interpreter_assignments) == 1
+    assert saved.interpreter_assignments[0].language_ids == list(map(str, ids))
+
+
+def test_edit_keeps_saved_project_path_but_validates_changes(environment, monkeypatch):
+    from fastapi import HTTPException
+    from routers.interpretation_projects import InterpretationProjectEditRequest, update_project
+
+    db, users = environment
+    setup_service(db, monkeypatch)
+    db.autoflush = False
+    root = r'\\Win-server\服务器资料7'
+    path = root + r'\客户\口译'
+    monkeypatch.setenv('OPENPATH_ALLOWED_ROOTS', root)
+    project = service.create_interpretation_project(
+        db, InterpretationProjectCreate(project_name='路径测试', file_path=path), users[0].id
+    )
+    project_id = project.id
+
+    def edit(**fields):
+        payload = InterpretationProjectEditRequest(project_name='已编辑', **fields)
+        return update_project(project_id, payload, db, users[0])
+
+    monkeypatch.setenv('OPENPATH_ALLOWED_ROOTS', '')
+    with pytest.raises(ValueError, match='不在企业允许'):
+        InterpretationProjectUpdate(file_path=path)
+    with pytest.raises(ValueError, match='不在企业允许'):
+        InterpretationProjectCreate(file_path=path)
+    for field in ('contract_path', 'quotation_path'):
+        with pytest.raises(ValueError, match='不在企业允许'):
+            InterpretationProjectEditRequest(**{field: path})
+    assert edit(file_path=path).project_name == '已编辑'
+    assert edit().file_path == path
+    with pytest.raises(HTTPException) as blocked:
+        edit(file_path=path + r'\新目录')
+    assert blocked.value.status_code == 422
+    assert blocked.value.detail['fieldErrors'][0]['path'] == 'file_path'
+    db.rollback()
+
+    monkeypatch.setenv('OPENPATH_ALLOWED_ROOTS', root)
+    for invalid in (root + r'0\客户', path + r'\..\其他', path + r'\运行.exe'):
+        with pytest.raises(HTTPException) as blocked:
+            edit(file_path=invalid)
+        assert blocked.value.status_code == 422
+        db.rollback()
+        assert db.get(InterpretationProject, project_id).file_path == path
+    assert edit(file_path=path + '/新目录').file_path == path + r'\新目录'
+    assert edit(file_path=None).file_path is None
+
+
 def test_contract_paths_are_atomic_and_do_not_regress_running_projects(environment,monkeypatch):
  db,users=environment;setup_service(db,monkeypatch)
  people=[ResourcePerson(id=uuid4(),resource_code=f'RC-CONTRACT-{n}',full_name=f'译员{n}',status='standby') for n in range(2)]

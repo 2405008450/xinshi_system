@@ -112,6 +112,7 @@ blob-report/
 # 文档：默认忽略，仅白名单内文档入库
 # ============================================================
 /docs/*
+!/docs/支付中心接入.md
 !/docs/annotation-materials.md
 !/docs/annotation-office.md
 !/docs/小语种转写报告接口.md
