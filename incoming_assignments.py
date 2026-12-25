@@ -48,6 +48,10 @@ def review_kind(row):
         return '再次提取结果冲突'
     if row.get('payer_review'):
         return '户名识别不一致'
+    if row.get('name_review'):
+        return '户名候选待核实'
+    if row.get('short_name_review'):
+        return '客户简称匹配'
     if row.get('sub_client_review'):
         return '二级子客户'
     if row.get('wechat_near'):
@@ -190,8 +194,11 @@ def recipients(db, rows, *, directory=None):
         if masked_payer(row) and not manual_client(row) and not row.get('payer_review'):
             row['manager_reason']='星号户名，不自动指定主负责人'
             continue
+        if row.get('name_review') and not manual_client(row):
+            row['manager_reason']='户名仅供人工核对，未自动分派'
+            continue
         name = row.get('match_name') or row.get('payer') or ''
-        ids = [row['bound_client']] if row.get('bound_client') else payments.payer_ids(directory, name)
+        ids = [row['bound_client']] if row.get('bound_client') else (payments.short_name_ids(directory, name) or payments.payer_ids(directory, name))
         route=special_route(row,directory,name,ids)
         if route:
             key=route_key(row)
@@ -812,7 +819,7 @@ def _result_fields(row):
     fields = ('payer','amount','currency','at','date_only','reason','resolution','stage','mid_no',
               'mask_priority','masked_payer','matched_client','amount_only','registration_checked',
               'match_details','amount_comparison','difference_reason','recognition_issue',
-              'sub_client_review','shop_payment_amount','shop_actual_amount','icbc_detail_amount',
+              'name_review','short_name_review','sub_client_review','shop_payment_amount','shop_actual_amount','icbc_detail_amount',
               'icbc_transaction_amount','reviewer','reviewed_at','processed_at','match_note','duplicate_detected_at')
     result = {k:row[k] for k in fields if k in row}
     for key in ('target','removed_target'):
@@ -850,7 +857,7 @@ def assignment_original(uid:UUID,image:UUID,line:int,manager_id:UUID,db=Depends(
 @router.get('/{uid}/{image}/{line}/comparison')
 def comparison(uid:UUID,image:UUID,line:int,version:str='',manager_id:UUID|None=None,
                db=Depends(get_db),user=Depends(read),mode:Literal['saved','current','orders']='saved'):
-    from incoming_comparisons import read_details
+    from incoming_comparisons import read_details, display_update
     admin = can_manage_hr(db,user)
     if not admin and not can_receive(db,user):
         raise HTTPException(403,'无权查看核对明细')
@@ -864,6 +871,9 @@ def comparison(uid:UUID,image:UUID,line:int,version:str='',manager_id:UUID|None=
         if not row.get('delivery') or not any(owner==str(manager_id) for owner,_,_ in
                 authorized_rows(db,user,[row],include_matched=True,observe=True)):
             raise HTTPException(403,'无权查看该笔通知')
+    fields = display_update(row,receipt.results.get('_comparison_details',{}).get('_display'))
+    if fields and version and version == fields.get('comparison_ref'):
+        return read_details(db,user,receipt,{**row,**fields},assigned=not admin and not supervisor(user),mode=mode,display=True)
     if version != (row.get('comparison_ref') or row.get('processed_at') or ''):
         raise HTTPException(409,'核对结果已更新，请刷新后查看')
     return read_details(db,user,receipt,row,assigned=not admin and not supervisor(user),mode=mode)
@@ -924,6 +934,8 @@ def inbox(db=Depends(get_db), user=Depends(read)):
                                            (not row['delivery']['notes'] or e['at']>=row['delivery']['notes'][-1]['at'])
                                            for e in row['delivery']['events']),
                           notes=row['delivery']['notes'], sent_at=row['delivery']['sent_at']))
+    from incoming_comparisons import attach_display_updates
+    attach_display_updates(db,items)
     return dict(supervisor=supervisor(user),observer=observer, items=sorted(items, key=lambda r:r['sent_at'], reverse=True),
                 matched=sorted(matched,key=lambda r:r['matched_at'] or '',reverse=True))
 

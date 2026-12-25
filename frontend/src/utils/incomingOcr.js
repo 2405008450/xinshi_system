@@ -1,5 +1,12 @@
 import { businessDateTimeInputValue } from './dateTime.js'
 
+export const updateTip = '12.24晚按新规则的调整'
+// 仅供渲染和检索。核对状态、通知、编辑与提交始终使用原记录。
+export function displayRow(row) {
+  if (!row?.display_update || row.archived_override || row.excluded || row.duplicate_payment || row.duplicate_of) return row
+  return {...row, ...row.display_update}
+}
+
 // 仅供展示。疑似时间和原文金额不能替代 at、amount 或参与查重。
 const evidenceText = value => Array.isArray(value)
   ? value.map(item=>item?.text).filter(Boolean).join(' / ') : String(value || '')

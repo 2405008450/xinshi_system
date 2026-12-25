@@ -1,5 +1,6 @@
-"""客户档案中可单独分配的资料，保留联系人、跟进记录等原有标识。"""
+"""客户拆分的档案资料。转移保留原标识，双选为新客户建立独立副本。"""
 from types import SimpleNamespace
+from uuid import uuid4
 
 from fastapi import HTTPException
 from sqlalchemy import inspect
@@ -10,7 +11,10 @@ from client_acquisition_source import ClientAcquisitionSource
 from client_consolidation import PROFILE, REGION, STATUS, TEXTS
 from client_consolidation_contacts import _visible, contact_display, contact_label, plain_text
 from client_consolidation_extras import _FIELDS, _MODULES
-from client_followup_actions import FollowUpAction, FollowUpActionItem, active_action_condition
+from client_followup_actions import (
+    FollowUpAction, FollowUpActionItem, FollowUpActionPlan, FollowUpItemTime,
+    active_action_condition, history as record_action_item,
+)
 from client_followups import ClientFollowUp
 from customer_requirements import CustomerRequirement
 from models import ClientContact, ClientAddress, ClientCooperation
@@ -83,9 +87,14 @@ def _records(db, client, lock):
 
     if ClientFollowUp.__tablename__ not in tables:
         return
+    if lock and FollowUpActionItem.__tablename__ in tables:
+        # 与编辑、清空行动使用同一把锁，避免复制期间变更负责人或删除行动。
+        owned = db.query(FollowUpActionItem.action_id).filter_by(client_id=uid)
+        db.query(FollowUpAction.id).filter(FollowUpAction.id.in_(owned), active_action_condition()).order_by(
+            FollowUpAction.id).with_for_update(of=FollowUpAction).all()
     followups = {r.id: r for r in _rows(db, ClientFollowUp, uid, lock)}
     if FollowUpActionItem.__tablename__ in tables:
-        # 行动中的客户和档案中的跟进记录为同一条业务信息，不能拆开或重复分配。
+        # 行动中的客户和档案中的跟进记录为同一条业务信息，必须一起分配。
         active = db.query(FollowUpAction.id).filter(active_action_condition())
         for row in _rows(db, FollowUpActionItem, uid, lock, FollowUpActionItem.action_id.in_(active)):
             linked = followups.pop(row.follow_up_id, None)
@@ -130,11 +139,43 @@ def items(db, client, user, *, lock=False):
         yield item
 
 
-def transfer(db, source, target, selected_keys, user, stamp):
+def _copy_record(row, target_id):
+    """只复制列值，不复用关系对象、原记录主键或外勤登记的幂等键。"""
+    fields = {col.key: getattr(row, col.key) for col in inspect(row).mapper.column_attrs
+              if col.key not in ('client_id', 'id', 'idempotency_key')}
+    if hasattr(row, 'id'):
+        fields['id'] = uuid4()
+    return type(row)(client_id=target_id, **fields)
+
+
+def _copy_actions(db, pairs, user):
+    # 先保存独立的档案跟进副本，再引用新 ID。之后任一方编辑或清空都不影响另一方。
+    db.flush()
+    plans = {plan.action_id: plan for plan in db.query(FollowUpActionPlan).filter(
+        FollowUpActionPlan.action_id.in_([old.action_id for old, _ in pairs])).populate_existing().with_for_update()}
+    for old, new in pairs:
+        new.revision = 1
+        if old.time_record:
+            new.time_record = FollowUpItemTime(followed_at=old.time_record.followed_at)
+        db.add(new)
+        plan = plans.get(old.action_id)
+        if plan and (leader := plan.assignments.get(str(old.id))):
+            plan.assignments = {**plan.assignments, str(new.id): leader}
+            plan.revision += 1
+    db.flush()
+    for _, new in pairs:
+        record_action_item(db, new, None, user)
+
+
+def transfer(db, source, target, selected_keys, user, stamp, *, shared_keys=()):
+    if any(key.startswith('contact:') for key in shared_keys):
+        raise HTTPException(422, '客户联系人只能分配给一家客户')
     for key in selected_keys:
         if key.startswith('field:'):
             field = key.split(':', 1)[1]
             setattr(target, field, getattr(source, field))
+            if key in shared_keys:
+                continue
             reset = '' if field in ('detailed_address', 'full_address', 'cooperation_info') else None
             setattr(source, field, 'pending' if field == 'client_status' else reset)
     if any(key.startswith('contact:') for key in selected_keys):
@@ -148,9 +189,18 @@ def transfer(db, source, target, selected_keys, user, stamp):
                 owner.manager_contact = people.primary_contact_summary(record.get('contact_method')) or None
             row.client_id, row.position = owner.id, counts[owner]
             counts[owner] += 1
+    actions = []
     for item, rows in _records(db, source, False):
         if item['key'] not in selected_keys:
             continue
+        if item['key'] in shared_keys:
+            original = rows[0]
+            rows = [_copy_record(row, target.id) for row in rows]
+            if isinstance(original, FollowUpActionItem):
+                new = rows.pop(0)
+                new.follow_up_id = rows[0].id if rows else None
+                actions.append((original, new))
+            db.add_all(rows)
         for row in rows:
             row.client_id = target.id
             if isinstance(row, ClientContact):
@@ -159,3 +209,5 @@ def transfer(db, source, target, selected_keys, user, stamp):
                 row.updated_at = stamp.replace(tzinfo=None)
             if isinstance(row, FollowUpActionItem):
                 row.revision += 1
+    if actions:
+        _copy_actions(db, actions, user)

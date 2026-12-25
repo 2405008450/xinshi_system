@@ -1,7 +1,7 @@
 <template>
   <div ref="panel" class="comparison">
     <div class="comparison-heading">
-      <strong>{{data.currency}} {{data.report.amount}} · {{data.saved?'核对时保存的明细':'当前台账查询结果'}}</strong>
+      <strong :title="data.saved&&row?.display_update?updateTip:undefined" :style="data.saved&&row?.display_update?{color:'#00695c'}:undefined">{{row?.display_update?.payer||row?.assigned_client||row?.payer||'客户名待核实'}} · {{data.currency}} {{data.report.amount}} · {{transactionTime}} · {{data.saved?(row?.display_update?'新规则比对 · 原状态保留':'核对时保存的明细'):'当前台账查询结果'}}</strong>
       <IncomingOriginal v-if="row?.image" :row="row" @viewing="$emit('viewing',$event)"/>
     </div>
     <p v-if="!data.saved">查询结果仅在当前窗口内复用，可能与原核对数量不同。未改写流水或付款记录。</p>
@@ -71,12 +71,21 @@
           <IncomingOrderNumber :number="number" :order="orderFor(item,number)" @expand="resolveOrder(item,number)" @price="openPrice(item,number)"/>
         </div>
       </div>
-      <div v-if="active==='projects'&&item.candidate_name" :class="item.name_manual_only?'warn':'ok'">
-        {{item.candidate_name}} · {{item.name_basis}}
-        <template v-if="!['星号位置匹配','已绑定支付户名','前缀匹配'].includes(item.name_basis)"> · 相似度 {{Number((item.name_score*100).toFixed(2))}}%</template>
-        <strong v-if="item.name_manual_only"> · 仅供人工核对</strong>
+      <div v-if="active==='projects'&&item.candidate_name" :class="(item.name_manual_only||item.name_basis?.includes('星号位置匹配'))?'warn':'ok'">
+        {{item.candidate_name}} · {{candidateBasis(row,item)}}
+        <strong v-if="item.name_manual_only||item.name_basis?.includes('星号位置匹配')"> · 仅供人工核对</strong>
       </div>
-      <div v-else-if="item.names.length" class="ok">候选客户名 {{item.names.join('、')}}</div>
+      <div v-else-if="item.names.length" :class="item.manual_basis||item.short_name_match||item.payer_unverified||item.masked_match||item.contact_match?'warn':'ok'">
+        候选客户名 {{item.names.join('、')}}
+        <strong v-if="item.manual_basis||item.short_name_match||item.payer_unverified||item.masked_match||item.contact_match">
+          <template v-if="item.payer_unverified"> · 户名待核实</template>
+          <template v-if="item.manual_basis"> · {{item.manual_basis}}</template>
+          <template v-if="item.contact_match"> · 联系人匹配</template>
+          <template v-if="item.masked_match&&!item.contact_only"> · 星号位置匹配（{{item.short_name_match?'客户简称':'客户全称'}}）</template>
+          <template v-else-if="item.short_name_match"> · 简称一致</template>
+          <template v-if="item.manual_basis||item.short_name_match||item.payer_unverified||item.masked_match||item.contact_only"> · 仅供人工核对</template>
+        </strong>
+      </div>
       <div>账期 {{item.period||'—'}} · 来单 {{item.date||'—'}} · 建单 {{item.created?formatBusinessDateTime(item.created):'—'}}</div>
       <template v-if="item.date_status&&!item.registration_only">
         <div>{{item.method||'未填收款账户'}} · {{item.stage_label}} · {{data.currency}} {{item.amount}}</div>
@@ -114,15 +123,23 @@
   </div>
 </template>
 <script setup>
+import {updateTip} from '@/utils/incomingOcr'
 import {computed,ref,watch,reactive,onBeforeUnmount} from 'vue'
 import {ElMessage} from 'element-plus'
 import IncomingOrderNumber from './IncomingOrderNumber.vue'
 import {formatBusinessDateTime} from '@/utils/dateTime'
 import IncomingOriginal from './IncomingOriginal.vue'
-import {matchesComparison,rankedComparisonGroups,rankedComparisonTabs,comparisonTitles,disabledComparisonTab} from '@/utils/incomingComparisonGroups.js'
+import {candidateBasis,matchesComparison,rankedComparisonGroups,rankedComparisonTabs,comparisonTitles,disabledComparisonTab} from '@/utils/incomingComparisonGroups.js'
 import {accountsWithoutPayerName} from '@/utils/incomingAccounts'
 const emit=defineEmits(['viewing','price','current'])
 const props=defineProps({data:{type:Object,required:true},row:Object,kind:{type:String,required:true},onCandidate:Function,loadOrders:Function})
+const transactionTime=computed(()=>{
+  const at=props.row?.at
+  if(!at)return '交易时间待核实'
+  if(props.row.date_only||at.length===10)return at.slice(0,10)+'（时间待核实）'
+  const value=formatBusinessDateTime(at)
+  return value==='-'?'交易时间待核实':value
+})
 const rankedComparison=computed(()=>Array.isArray(props.data.ranked))
 const withoutPayerName=computed(()=>accountsWithoutPayerName.includes(props.row?.account))
 const disabledTab=key=>disabledComparisonTab(props.row?.account,key)
@@ -278,6 +295,7 @@ const entries=computed(()=>rows.value.slice(offset.value,offset.value+pageSize.v
 <style scoped>
 .comparison{height:100%;overflow:auto;overflow-wrap:anywhere;line-height:1.6}
 .comparison-search{display:flex;align-items:center;gap:8px;margin:8px 0}
+.comparison-heading strong{overflow-wrap:anywhere}
 .comparison-heading{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
 nav{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
 summary{cursor:pointer;color:var(--el-color-primary)}

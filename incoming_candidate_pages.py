@@ -12,6 +12,7 @@ from chat_time import api_time
 from incoming_layers import date_priority, workday_window
 from receipt_payer import client_key, payer_prefix
 from search_matching import matches_keywords
+from incoming_project_names import compare, normalized, MIN_SIMILARITY
 
 SIZE = 10
 MODULES = dict(translation='笔译', interpretation='口译', annotation='标注', recruitment='招聘')
@@ -37,21 +38,8 @@ def similarity(source, target):
     prefix = payer_prefix(source)
     if prefix and prefix==payer_prefix(target):
         return .99
-    return ordered_similarity(source, target, minimum=.8)
-
-
-def ordered_similarity(source, target, *, minimum):
-    size = max(len(source),len(target))
-    if not size or min(len(source),len(target)) < size*minimum:
-        return 0
-    masks = {}
-    for i,c in enumerate(source):
-        masks[c] = masks.get(c,0) | (1<<i)
-    bits = 0
-    for c in target:
-        union = bits | masks.get(c,0)
-        bits = union & ~(union-((bits<<1)|1))
-    return bits.bit_count()/size
+    score, _ = compare(source, normalized(source), target, normalized(target))
+    return score if score >= MIN_SIMILARITY else 0
 
 
 def candidate_day(item, day):
@@ -76,11 +64,19 @@ def paginate(db,row,result,page):
     start,end = day-timedelta(days=60),workday_window(day)[1]
     limit = Decimal(row['amount'])/10
     mode = page['mode']
-    source = client_key(row.get('payer'))
+    source = client_key(row.get('payer') or row.get('ocr_payer_text'))
     directory = None
     if mode=='name':
         from incoming_payments import client_directory
         directory = client_directory(db)
+    contact_ids = set()
+    if mode=='name':
+        from icbc_matching import contact_clients, manual_payer
+        contact_ids = set(contact_clients(db,manual_payer(row),{'clients':directory}))
+    masked_ids = set()
+    if mode=='name' and '*' in source:
+        from icbc_matching import masked_aliases, wallet_mask, manual_payer
+        masked_ids = set(masked_aliases(directory,wallet_mask(manual_payer(row)),{}))
     score = lru_cache(maxsize=None)(lambda name:similarity(source,client_key(name)))
     current = None
     target = row.get('target') or {}
@@ -134,11 +130,20 @@ def paginate(db,row,result,page):
                 rank = date_priority(day,when)
             elif mode=='name':
                 uid = str(item.get('client') or item.get('clientId') or '')
-                names = (item.get('clientName'), directory.full_names.get(uid),directory.english_names.get(uid))
+                ids = {uid}
+                for child in item.get('subClientIds') or [item.get('subClientId')]:
+                    if child:
+                        ids.add(str(child))
+                        parent = getattr(directory,'parents',{}).get(str(child))
+                        if parent:
+                            ids.add(str(parent))
+                names = [item.get('clientName')]
+                for key in ids:
+                    names.extend((directory.full_names.get(key),directory.english_names.get(key)))
                 value = max(map(score,names))
-                if item.get('mask_priority') and source.strip('*'):
+                if ids & contact_ids or ids & masked_ids or (item.get('mask_priority') and source.strip('*')):
                     value = 1
-                if value < .8:
+                if value < MIN_SIMILARITY:
                     continue
                 rank = (-value,)
             else:

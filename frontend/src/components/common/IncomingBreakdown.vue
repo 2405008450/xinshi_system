@@ -1,12 +1,12 @@
 <template>
   <div class="breakdown">
     <component v-for="group in report.sections" :is="group.foldable?'details':'div'" :key="group.label" class="check">
-      <summary v-if="group.foldable">
+      <summary v-if="group.foldable" :title="row.display_update?updateTip:undefined" :style="row.display_update?{color:'#00695c'}:undefined">
         <strong>{{group.label}}：</strong><span :class="{alert:group.first.warning}">{{group.first.text}}</span>
       </summary>
       <strong v-if="!group.foldable">{{group.label}}：</strong>
       <div>
-        <div v-for="item in group.items" :key="item.detail||item.text" :class="{alert:item.warning, matched:item.matched, near:item.near}">
+        <div v-for="item in group.items" :key="item.detail||item.text" :title="row.display_update&&item.detail?updateTip:undefined" :class="{alert:item.warning, matched:item.matched, near:item.near}">
           <button v-if="item.disabled" type="button" class="unavailable" disabled title="此账户未提供客户名">{{item.text}}</button>
           <IncomingComparisonLink v-else-if="interactive && item.detail && row.receipt && !row.archived_override" :item="item"/>
           <template v-else>{{item.text}}</template>
@@ -30,6 +30,7 @@ import IncomingComparisonLink from './IncomingComparisonLink.vue'
 import { incomingBreakdown } from '@/utils/incomingMatchDetails'
 import {comparisonContext} from './useIncomingComparison'
 import { formatBusinessDateTime } from '@/utils/dateTime'
+import { updateTip } from '@/utils/incomingOcr'
 const props=defineProps({row:{type:Object,required:true},interactive:Boolean})
 const comparison=inject(comparisonContext,null)
 const report=computed(()=>{

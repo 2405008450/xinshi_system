@@ -24,6 +24,7 @@ export const getClientDuplicates = (params, signal) => api.get('/clients/duplica
 const duplicateHeaders = confirmation => confirmation ? { 'X-Client-Duplicate-Confirmation': confirmation } : {}
 
 export const getClientProjects = (id, config = {}) => api.get(`/clients/${id}/projects`, config)
+export const getClientSplitReferences = (id, signal) => api.get(`/clients/${id}/split-references`, { signal })
 
 export const createClient = async (data, confirmation) => {
   const key = resolveIdempotencyKey(clientCreateState, data)

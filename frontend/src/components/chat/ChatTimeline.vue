@@ -25,7 +25,7 @@
             </template>
             <span v-if="message.editedAt && editingMessageId !== message.id" class="chat-edited-tag" :title="`已编辑于 ${chatMessageTime(message.editedAt)}`">已编辑</span>
             <el-tag v-if="message.topicPath" size="small" effect="plain" class="group-topic-label">{{ message.topicPath }}</el-tag>
-            <div v-if="message.mentions?.some(m => !message.content?.includes(`@${m.mentionedUserName}`))" class="group-mentions">{{ message.mentions.filter(m => !message.content?.includes(`@${m.mentionedUserName}`)).map(m => `@${m.mentionedUserName}`).join(' ') }}</div>
+            <ChatMentionRecipients :message="message" :user-id="currentUserId" class="group-mentions" />
             <div v-for="file in message.attachments" :key="file.id" class="group-file">
               <el-image v-if="file.contentType.startsWith('image/') && imageUrls[file.id]" :src="imageUrls[file.id]" :preview-src-list="[imageUrls[file.id]]" preview-teleported fit="contain" />
               <ChatMediaAttachment v-else-if="file.contentType.startsWith('audio/') || file.contentType.startsWith('video/')" :key="`${props.projectType}:${props.projectId}:${file.id}`" :file="file" :fetch-blob="fileBlob" :size-label="sizeLabel" :active="props.active" />
@@ -51,6 +51,7 @@
     <ChatMessageReferences ref="references" :project-id="props.projectId" :project-type="props.projectType" @locate="locate" />
 </template>
 <script setup>
+import ChatMentionRecipients from './ChatMentionRecipients.vue'
 import ChatUnreadDivider from './ChatUnreadDivider.vue'
 import ChatMediaAttachment from './ChatMediaAttachment.vue'
 import { screenshotPreview } from '@/utils/screenshotReferences'

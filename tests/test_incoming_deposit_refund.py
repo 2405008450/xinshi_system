@@ -180,8 +180,8 @@ def test_full_total_after_actual_deposit_is_reversible(context, module, source):
     before = unit(db, actor, order)
     assert before['paid'] and not before['full'] and before['amount'] == TOTAL and before['received'] == DEPOSIT
     deposit_id = assert_deposit(registration(db, actor, module, order))
-    payer = 'aCME　EASTltd' if source == 'incoming' else client.client_name
-    owner, image, row, counts = upload(db, actor, payer)
+    # 英文别名只提示人工核对，定金后的自动全款用档案主名称验证。
+    owner, image, row, counts = upload(db, actor, client.client_name)
     assert counts['booked'] == 1 and row.get('target'), row.get('reason')
     assert row['target']['key'] == before['key'] and row['target']['possible_deposit_refund'] is True
     assert row['target']['deposit_amount'] == row['target']['prior_received'] == DEPOSIT
@@ -228,7 +228,7 @@ def test_cancel_prior_deposit_keeps_full_without_refund_or_extra_income(context,
     db, actor, client, order = create_order(context, module, [])
     root = str(order.id)
     first, image, version = match_deposit(db, actor, client, root)
-    _, _, full, counts = upload(db, actor, ENGLISH)
+    _, _, full, counts = upload(db, actor, client.client_name)
     assert counts['booked'] == 1 and full['target']['possible_deposit_refund']
     assert Decimal(unit(db, actor, order)['received']) == Decimal(TOTAL) + Decimal(DEPOSIT)
     removed = incoming.review(db, actor, first, image, 2, None, version, 'cancel')
@@ -317,8 +317,8 @@ def test_mobile_full_income_uses_same_deposit_rule(context, has_progress):
     details = [installment()]
     if has_progress:
         details.append(installment('mid', '36.00'))
-    db, actor, _, order = create_order(context, 'translation', details)
-    source = boc_receipt(amount=TOTAL, payer='aCme EAST ltd', stamp='2026/12/15 09:17:08')
+    db, actor, client, order = create_order(context, 'translation', details)
+    source = boc_receipt(amount=TOTAL, payer=client.client_name, stamp='2026/12/15 09:17:08')
     counts, (row,) = mobile_upload(db, actor, 'zzf_boc', source)
     if has_progress:
         assert not counts['booked'] and not row.get('target') and '进度款' in row['reason']

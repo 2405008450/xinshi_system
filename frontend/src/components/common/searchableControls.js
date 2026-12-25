@@ -1,7 +1,8 @@
-import { cloneVNode, defineComponent, Fragment, h, ref } from 'vue'
+import { cloneVNode, defineComponent, Fragment, getCurrentInstance, h, onBeforeUnmount, ref } from 'vue'
 import { ElSelect, ElSelectV2, ElCascader, ElTransfer } from 'element-plus'
 import { matchesSearch } from '../../utils/searchMatching.js'
 import MultiSelectSummary from './multiSelectSummary.js'
+import { useSelectConfirmation } from './selectConfirmation.js'
 
 // 仅替换本地控件的默认搜索；远程查询和业务自定义过滤继续由调用方负责。
 export function filterSearchOptions(nodes, keyword) {
@@ -62,10 +63,10 @@ function searchableControl(name, component, defaults) {
     name, inheritAttrs: false,
     setup(_, { attrs, slots, expose }) {
       const control = ref(), keyword = ref(''), selectedLabels = new Map()
-      const confirm = () => {
-        if (component === ElCascader) control.value?.togglePopperVisible(false)
-        else if (control.value) control.value.expanded = false
-      }
+      const selection = component === ElTransfer ? null : useSelectConfirmation(control, attrs,
+        component === ElCascader ? 'cascader' : component === ElSelectV2 ? 'virtual' : 'select')
+      if (getCurrentInstance()) onBeforeUnmount(() => selection?.dispose())
+      const confirm = () => selection?.confirm()
       expose(new Proxy({}, { get: (_, key) => {
         const value = control.value?.[key]
         return typeof value === 'function' ? value.bind(control.value) : value
@@ -96,7 +97,7 @@ function searchableControl(name, component, defaults) {
             collectDataLabels(attrs.options, selectedLabels, attrs.props, [], component === ElCascader)
             optionCount = remote ? selectedLabels.size : countDataOptions(attrs.options, attrs.props, component === ElCascader)
           }
-          const values = attrs.modelValue || attrs['model-value'] || []
+          const values = (selection?.active.value ? selection.draft.value : attrs.modelValue || attrs['model-value']) || []
           const labels = values.map(value => {
             const key = component === ElCascader && Array.isArray(value) ? value.at(-1) : optionKey(value, attrs.valueKey || attrs['value-key'])
             return selectedLabels.get(key) ?? String(key ?? '')
@@ -106,14 +107,26 @@ function searchableControl(name, component, defaults) {
             return [slots.footer?.(), h(MultiSelectSummary, { labels, optionCount, onConfirm: confirm })]
           } }
         }
-        const selected = attrs.modelValue ?? attrs['model-value']
+        if (selection && !multiple) {
+          content = { ...content, footer: () => [slots.footer?.(),
+            h('div', { class: 'select-enter-hint', style: { padding: '8px 14px', fontSize: '12px', color: 'var(--el-text-color-secondary)' } }, '选好后按 Enter 确认；Esc 取消'),
+          ] }
+        }
+        const selected = selection?.active.value ? selection.draft.value : attrs.modelValue ?? attrs['model-value']
         const values = multiple ? (Array.isArray(selected) ? selected : []) : selected == null || selected === '' ? [] : [selected]
         const title = values.map(value => {
           const key = component === ElCascader && Array.isArray(value) ? value.at(-1) : optionKey(value, attrs.valueKey || attrs['value-key'])
           return selectedLabels.get(key) ?? String(key ?? '')
         }).join('、')
         const presentation = component !== ElTransfer && !('title' in attrs) && title ? { title } : {}
-        return h(component, { ...selectionDefaults, ...presentation, ...attrs, ...extra, ref: control }, content)
+        const confirmation = selection ? {
+          modelValue: selected,
+          'onUpdate:modelValue': selection.update,
+          onChange: selection.change,
+          onVisibleChange: selection.visible,
+          ...(selection.active.value ? { validateEvent: false } : {}),
+        } : {}
+        return h(component, { ...selectionDefaults, ...presentation, ...attrs, ...extra, ...confirmation, ref: control }, content)
       }
     },
   })

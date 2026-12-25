@@ -1,5 +1,5 @@
 <template>
-  <div class="grouped-column-filter">
+  <div class="grouped-column-filter" @keydown="confirmOnEnter">
     <div class="grouped-column-filter__body">
       <CollapsibleHint><p class="grouped-column-filter__hint">点击“确定”应用筛选，关闭窗口可保留待确认的输入。</p></CollapsibleHint>
       <div v-for="field in definition.fields" :key="field.key" class="grouped-column-filter__field">
@@ -37,6 +37,12 @@
 </template>
 
 <script setup>
+function confirmOnEnter(event) {
+  if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229 || event.target.closest('button')) return
+  event.preventDefault()
+  event.stopPropagation()
+  confirm()
+}
 import { Search } from '@element-plus/icons-vue'
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 import { matchesSearch } from '@/utils/searchMatching'

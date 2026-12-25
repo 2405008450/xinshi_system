@@ -76,6 +76,7 @@
         <template v-if="pane === 'messages'">
           <div class="chat-workspace__session-tools">
             <div class="chat-workspace__search" :title="searchMode === 'messages' ? '搜索聊天记录关键词' : '搜索会话名称、订单号'" data-auto-draft="off"><el-input v-model="keyword" clearable :placeholder="searchPlaceholder" @keyup.enter="applyKeyword"><template #prepend><el-select v-model="searchMode" class="chat-search-mode" popper-class="chat-search-mode-options" aria-label="搜索范围"><el-option label="群聊" value="sessions" /><el-option label="私聊" value="direct" /><el-option label="聊天记录" value="messages" /></el-select></template><template #prefix><button type="button" class="chat-search-submit" aria-label="查询会话" title="查询" @click="applyKeyword"><el-icon><Search /></el-icon></button></template></el-input></div>
+            <el-button v-if="canReadAllSessions" link type="primary" size="small" :loading="readingAll" @click="readAllSessions" title="将我的所有群聊和私聊标为已读">全部已读</el-button>
             <div class="chat-workspace__tabs">
               <el-popover ref="groupPicker" v-model:visible="groupsVisible" title="会话分组筛选" :draft-filter="false" trigger="click" placement="bottom-end" :width="280" popper-class="chat-session-popover">
                 <template #reference><el-button class="chat-workspace__filter" :class="{ 'is-active': tab !== 'all' }" :aria-label="`会话分组 ${currentGroupLabel}`" :title="`分组筛选：${currentGroupLabel}`"><el-icon><Filter /></el-icon><span v-if="tab !== 'all'" class="chat-workspace__filter-dot" aria-hidden="true" /></el-button></template>
@@ -359,6 +360,7 @@ const props = defineProps({
   wideHeader: Boolean,
   active: { type: Boolean, default: true },
   projectId: { type: String, default: '' },
+  canReadAllSessions: Boolean,
   sessions: { type: Array, default: () => [] },
   searchSessions: { type: Array, default: () => [] },
   recentClosed: { type: Array, default: () => [] },
@@ -383,7 +385,7 @@ const props = defineProps({
   dragging: { type: Boolean, default: false },
 })
 const emit = defineEmits([
-  'project-status-updated',
+  'sessions-read', 'project-status-updated',
   'header-height', 'annotation-filters', 'add-files',
   'split-start', 'split-keydown', 'split-reset',
   'remove-closed-history', 'clear-closed-history', 'restore-closed', 'browse-project-mentions', 'select-project-mention', 'more-project-mentions', 'retry-project-mentions',
@@ -485,6 +487,27 @@ const mentionTotal = computed(() => props.messageNotificationTotal ?? mentionUnr
 const messageBadgeTotal = computed(() => mentionTotal.value)
 const directUnreadTotal=computed(()=>directUnreadCount([...props.sessions,...props.searchSessions]))
 const notificationBadgeTotal = computed(() => notificationFeed.unread.value)
+const readingAll = ref(false)
+async function readAllSessions(event) {
+  if (!props.canReadAllSessions || readingAll.value) return
+  const owner = localStorage.getItem('user_id')
+  readingAll.value = true
+  try {
+    await ElMessageBox.confirm('将你所有群聊和私聊（含子订单、隐藏分组及未读提及）标为已读？不受当前筛选限制，不影响其他人的已读状态。', '全部已读', {
+      confirmButtonText: '全部已读', cancelButtonText: '取消', type: 'warning', zIndex: chatOverlayZIndex(event.currentTarget),
+    })
+    if (!props.canReadAllSessions || owner !== localStorage.getItem('user_id')) return
+    await chatRequest('sessions/read-all', { method: 'post', timeout: 60000 })
+    if (owner !== localStorage.getItem('user_id')) return
+    emit('sessions-read')
+    searchRevision.value++
+    ElMessage.success('会话已全部标为已读')
+  } catch (err) {
+    if (err !== 'cancel' && err !== 'close') ElMessage.error(err?.detail || err?.message || '全部已读失败，请重试')
+  } finally {
+    readingAll.value = false
+  }
+}
 function openSessionMention(session) {
   const target = firstUnreadMentionSession([session]) || session
   if (target.messageId) emit('locate-mention', target)

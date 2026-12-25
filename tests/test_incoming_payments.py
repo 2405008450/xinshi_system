@@ -586,3 +586,19 @@ def test_price_references():
     assert prices['含税手工调整后金额－实收金额']=='135.00'
     assert prices['实际结算金额－实收金额']=='120.00'
     assert prices['第1次进度款 · 预定付款金额']=='20.00'
+
+
+def test_short_name_before_prefix_is_manual_even_for_exact_amount(context,monkeypatch):
+    _,db,clients,_,actor=context
+    monkeypatch.setattr(m,'now',lambda:datetime(2026,12,2,tzinfo=m.ZONE))
+    clients[0].client_name='深圳甲乙丙丁戊己科技有限公司'
+    clients[0].client_short_name='深圳甲乙丙丁戊己'
+    order=project(db,clients[0],'1','2026-10',True)
+    independent(db,actor,order)
+    amount=m.candidates(db,actor)[0]['amount']
+    row=dict(next(m.parse(sample(amount))),payer=clients[0].client_short_name)
+    assert m.payer_ids(m.client_directory(db),row['payer'])==[clients[0].id]
+    result=m.resolve(db,actor,row,[],{})
+    assert result['short_name_review'] and not result.get('target')
+    assert m.options_for(db,actor,row,[])[0]['roots']==[str(order.id)]
+    assert not m.candidates(db,actor)[0]['paid']

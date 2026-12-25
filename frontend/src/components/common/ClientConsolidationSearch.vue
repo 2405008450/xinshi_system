@@ -1,8 +1,8 @@
 <template>
   <div v-click-outside="close" class="consolidation-search" @keydown.esc="close">
-    <el-input v-model="keyword" clearable placeholder="搜索客户编号、简称或全称" :aria-label="split ? '查找要拆分的客户' : '查找要合并的客户'"
-      @input="schedule" @keydown.enter.prevent="query" @focus="!visible && schedule(keyword)" />
-    <el-button @click="query">查询</el-button>
+    <el-input v-model="keyword" :disabled="busy" clearable placeholder="搜索客户编号、简称或全称" :aria-label="split ? '查找要拆分的客户' : '查找要合并的客户'"
+      @input="schedule" @keydown.enter.prevent="query()" @focus="!visible && schedule(keyword)" />
+    <el-button :disabled="busy" @click="query()">查询</el-button>
     <div v-if="visible" class="search-results">
       <div v-if="loading" role="status">正在查找客户…</div>
       <div v-else-if="error" role="alert">{{ error }}</div>
@@ -32,7 +32,7 @@ import { getLocalizedErrorMessage } from '@/utils/errorMessages'
 
 defineProps({ included: { type: Array, required: true }, busy: Boolean, split: Boolean })
 const emit = defineEmits(['add'])
-const keyword = ref('')
+const keyword = defineModel({ type: String, default: '' })
 const visible = ref(false)
 const options = ref([])
 const error = ref('')
@@ -57,16 +57,16 @@ function add(id) {
 function schedule(value) {
   cancel()
   visible.value = loading.value = true
-  if (!value.trim()) return query()
+  if (!value.trim()) return query('')
   timer = setTimeout(query, 400)
 }
-async function query() {
+async function query(search = keyword.value) {
   cancel()
   const request = controller = new AbortController()
   visible.value = loading.value = true
   error.value = ''
   try {
-    const result = await getClientOptions({ keyword: keyword.value.trim() }, { signal: request.signal })
+    const result = await getClientOptions({ keyword: search.trim() }, { signal: request.signal })
     if (request === controller) options.value = result
   } catch (e) {
     if (request === controller) error.value = getLocalizedErrorMessage(e, '查询失败，请重试。')

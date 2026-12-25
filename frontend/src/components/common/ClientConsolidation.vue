@@ -9,13 +9,16 @@
           <li>勾选资料或将其拖到目标客户。全称、地址等单项以最后选择的来源为准。联系人可多选，同名时补充缺项，资料冲突时需先核实。备注和合作信息会追加。</li>
           <li>只转移项目时，选择「全部项目」。项目涉及的子客户按原层级和名称匹配，缺少时新建。仅加入对比、未选中任何内容的客户不受影响。</li>
           <li>在「预览合并」中核对资料、订单号和新旧归属，确认无误后再提交。来源档案保留，双方均可在「调整/修改记录」中查看变更。</li>
+          <li>刷新或离开后会恢复本账号未完成的对比和勾选。正式合并成功或点击「清空对比」会清除合并草稿。</li>
         </ol>
       </details>
     </header>
     <div class="toolbar">
-      <ClientConsolidationSearch :key="searchRevision" :included="ids" :busy="locked" @add="add" />
+      <ClientConsolidationSearch v-model="keyword" :key="searchRevision" :included="ids" :busy="locked || !!restoreError" @add="add" />
       <el-button :disabled="!clients.length || locked" :loading="loading" @click="compare(ids)">刷新资料</el-button>
-      <el-button :disabled="!clients.length || locked" @click="clear">清空对比</el-button>
+      <el-button :disabled="(!clients.length && !keyword && !restoreError) || locked" @click="clear">清空对比</el-button>
+      <span v-if="recovering" role="status">正在恢复合并草稿…</span>
+      <span v-else-if="recovered" role="status">已恢复合并草稿</span>
       <div v-if="canWrite" class="review-actions">
         <span aria-live="polite">已选 {{ selected.length }} 项</span>
         <el-button link :disabled="!selected.length || locked" @click="resetSelection">取消选择</el-button>
@@ -25,6 +28,9 @@
     <p v-if="canWrite" class="merge-notice">选中来源客户的任一项资料，确认合并后，该客户的<strong>全部项目</strong>都会转给目标客户，即使资料重复也会转移。</p>
     <p v-else class="merge-notice">您可对比客户资料、查看调整记录。合并需客户管理写入权限。</p>
     <el-alert v-if="error" :title="error" type="error" @close="error = ''" />
+    <el-alert v-if="restoreError" :title="'合并草稿仍保留。' + restoreError" type="warning" :closable="false">
+      <el-button type="primary" link @click="draft.retry">重新恢复</el-button>
+    </el-alert>
     <div v-if="!clients.length" class="empty">
       <strong>搜索并加入需要对比的客户</strong>
       <span>左侧固定目标客户，右侧可并排查看多份档案。只显示已填写的资料。</span>
@@ -83,7 +89,7 @@
     </div>
   </section>
 
-  <ClientSplit :can-write="canWrite" @saved="onSplitSaved" @history="history = $event" />
+  <ClientSplit :can-write="canWrite" @saved="onSplitSaved" @history="history = $event" @open-client="emit('open-client', $event)" />
 
   <ClientConsolidationHistory v-if="history" :client="history" @close="history = null" />
   <DraggableFormDialog v-if="preview" :model-value="true" title="合并预览" class="client-consolidation-dialog consolidation-preview"
@@ -112,10 +118,12 @@
 </template>
 
 <script setup>
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { compareClients, previewConsolidation, applyConsolidation } from '@/api/clientConsolidation'
 import { getLocalizedErrorMessage } from '@/utils/errorMessages'
+import { draftHash } from '@/utils/autoDraftStore'
+import { useClientWorkspaceDraft } from '@/composables/useClientWorkspaceDraft'
 import ClientConsolidationChanges from './ClientConsolidationChanges.vue'
 import ClientConsolidationHistory from './ClientConsolidationHistory.vue'
 import ClientConsolidationSearch from './ClientConsolidationSearch.vue'
@@ -123,13 +131,14 @@ import ClientSplit from './ClientSplit.vue'
 import DraggableFormDialog from './DraggableFormDialog.vue'
 
 const props = defineProps({ canWrite: Boolean })
-const emit = defineEmits(['saved'])
+const emit = defineEmits(['saved', 'open-client'])
 const clients = ref([])
 const board = ref(null)
 const ids = computed(() => clients.value.map(c => c.id))
 const targetId = ref('')
 const target = computed(() => clients.value.find(c => c.id === targetId.value))
 const history = ref(null)
+const keyword = ref('')
 const searchRevision = ref(0)
 const selected = ref([])
 const dragging = ref(null)
@@ -142,7 +151,8 @@ const preview = ref(null)
 const projectCount = computed(() => preview.value?.changes.filter(row => row.section === '关联项目').length || 0)
 const stale = ref(false)
 const acknowledged = ref(false)
-const locked = computed(() => loading.value || reviewing.value || !!preview.value || saving.value)
+const operating = computed(() => loading.value || reviewing.value || !!preview.value || saving.value)
+const locked = computed(() => operating.value || recovering.value)
 const canApply = computed(() => props.canWrite && preview.value?.token && preview.value.changes.length &&
   acknowledged.value && !saving.value && !stale.value)
 
@@ -150,9 +160,41 @@ function sameItem(a, b) {
   return a.section === b.section && a.label === b.label && a.value === b.value
 }
 
+const itemStamp = item => draftHash([item.section, item.label, item.value, item.multiple])
+const draft = useClientWorkspaceDraft({
+  namespace: 'client-consolidation', enabled: () => props.canWrite, busy: () => operating.value,
+  valid: data => Array.isArray(data.ids) && data.ids.every(id => typeof id === 'string') &&
+    (!data.ids.length || data.ids.includes(data.target)) && Array.isArray(data.picks),
+  async restore(data, signal) {
+    const list = data?.ids || []
+    const result = list.length ? await compareClients(list, signal) : { clients: [] }
+    if (signal.aborted) return
+    const records = list.map(id => result.clients.find(c => c.id === id))
+    if (records.some(c => !c)) throw new Error('部分客户已不可用，请清空对比后重新选择。')
+    keyword.value = data?.keyword || ''
+    clients.value = records
+    targetId.value = data?.target || ''
+    selected.value = []
+    for (const pick of data?.picks || []) {
+      const item = records.find(c => c.id === pick.source_id)?.items.find(i => i.key === pick.key)
+      if (item && itemStamp(item) === pick.stamp) select(pick.source_id, item, true, true)
+    }
+    if (selected.value.length < data?.picks.length) ElMessage.warning('部分资料已变化，请重新核对未恢复的勾选。')
+  },
+})
+const { recovering, recovered, restoreError } = draft
+function remember() {
+  if (operating.value || recovering.value) return
+  draft.remember(ids.value.length || keyword.value ? {
+    keyword: keyword.value, ids: ids.value, target: targetId.value,
+    picks: selected.value.map(({ source_id, key, item }) => ({ source_id, key, stamp: itemStamp(item) })),
+  } : null)
+}
+watch([keyword, targetId, selected], remember, { flush: 'sync' })
+
 const selectedSources = computed(() => new Set(selected.value.map(s => s.source_id)))
 
-function describeRow(client, item, isTarget) {
+function describeRow(client, item, isTarget, restoring = false) {
   const explicit = selected.value.some(s => s.source_id === client.id && s.key === item.key)
   const automatic = item.key === 'projects:all' && !explicit && selectedSources.value.has(client.id)
   const replacing = isTarget && !item.multiple && selected.value.some(s => s.key === item.key)
@@ -162,7 +204,7 @@ function describeRow(client, item, isTarget) {
   else if (automatic) note = '随资料转移'
   // 多值项显示相同的「[截图]」「[附件]」时，实际文件仍可能不同，由服务端按原始内容去重。
   else if (!isTarget && !item.multiple && target.value.items.some(t => t.key === item.key && sameItem(t, item))) note = '目标已有'
-  return { item, checked: explicit || automatic, replacing, note, enabled: !isTarget && !note && props.canWrite && !locked.value }
+  return { item, checked: explicit || automatic, replacing, note, enabled: !isTarget && !note && props.canWrite && (restoring || !locked.value) }
 }
 
 const columns = computed(() => {
@@ -212,6 +254,8 @@ async function compare(clientIds) {
     })
     if (retained.length < selected.value.length) {
       selected.value = retained
+      loading.value = false
+      remember()
       ElMessage.warning('已取消发生变化或目标已有的资料项，请重新核对。')
     }
   } catch (e) {
@@ -224,6 +268,7 @@ async function compare(clientIds) {
 async function add(id) {
   if (ids.value.includes(id)) return
   await compare([...ids.value, id])
+  if (ids.value.includes(id)) remember()
   await nextTick()
   if (board.value && ids.value.includes(id)) board.value.scrollLeft = board.value.scrollWidth
 }
@@ -236,6 +281,8 @@ function clear() {
   resetSelection()
   clients.value = []
   targetId.value = ''
+  keyword.value = ''
+  draft.clear()
   searchRevision.value++
 }
 function setTarget(id) {
@@ -250,15 +297,15 @@ function remove(id) {
   else selected.value = selected.value.filter(s => s.source_id !== id)
   error.value = ''
 }
-function select(sourceId, item, checked) {
-  if (locked.value || !props.canWrite) return
+function select(sourceId, item, checked, restoring = false) {
+  if ((!restoring && locked.value) || !props.canWrite) return
   const remaining = selected.value.filter(s => s.source_id !== sourceId || s.key !== item.key)
   if (!checked) {
     selected.value = remaining
     return
   }
   const source = clients.value.find(c => c.id === sourceId)
-  if (!source || sourceId === targetId.value || !describeRow(source, item, false).enabled) return
+  if (!source || sourceId === targetId.value || !describeRow(source, item, false, restoring).enabled) return
   const next = item.multiple ? remaining : remaining.filter(s => s.key !== item.key)
   if (next.length < remaining.length) ElMessage.info('已改用「' + source.client_code + '」的' + item.label)
   selected.value = [...next, { source_id: sourceId, key: item.key, sourceCode: source.client_code, item }]
@@ -330,6 +377,8 @@ async function apply() {
     const result = await applyConsolidation({ ...request, token })
     preview.value = null
     resetSelection()
+    keyword.value = ''
+    draft.clear()
     searchRevision.value++
     emit('saved', [request.target_id, ...new Set(request.selections.map(s => s.source_id))])
     ElMessage.success(result.message || '资料已合并。')

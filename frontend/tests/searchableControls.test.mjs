@@ -23,7 +23,8 @@ test('可搜索多选默认清空关键词，兼容显式的两种属性写法',
 
 test('底层清空查询时恢复全部候选项，保留选中值和事件', () => {
   const selected = ['严韵']
-  const onChange = () => {}
+  let changed
+  const onChange = value => { changed = value }
   const render = renderControl(SearchSelect, { multiple: true, filterable: true, modelValue: selected, onChange }, {
     default: () => ['严韵', '刘峰'].map(value => h(ElOption, { value, label: value, key: value })),
   })
@@ -33,7 +34,8 @@ test('底层清空查询时恢复全部候选项，保留选中值和事件', ()
   const restored = render()
   assert.deepEqual(restored.children.default().map(node => node.props.value), ['严韵', '刘峰'])
   assert.equal(restored.props.modelValue, selected)
-  assert.equal(restored.props.onChange, onChange)
+  restored.props.onChange(['刘峰'])
+  assert.deepEqual(changed, ['刘峰'])
 })
 
 test('远程和自定义过滤仍由调用方负责，其他控件不注入多选配置', () => {

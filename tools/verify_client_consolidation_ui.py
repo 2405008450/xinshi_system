@@ -1,5 +1,6 @@
 """在本地 Vite 挂载客户管理，模拟客户梳理接口，业务请求均由测试拦截。"""
 import re
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -9,6 +10,8 @@ from verify_client_finance_tabs_ui import BASE, harness
 
 ENTRY = BASE + '/test-client-consolidation'
 SHOTS = Path('frontend/public/help/20261218')
+WORKSPACE = ('form:client-consolidation', 'workspace')
+LOCAL_DRAFT = 'form-drafts:client-consolidation:demo'
 
 
 def item(key, section, label, value, multiple=False, selectable=True):
@@ -46,6 +49,7 @@ def run():
                source_code=f'CL-DEMO-00{i}') for i in (2, 3)],
     ]
     requests, previews, writes, errors, histories = [], [], [], [], []
+    drafts = {}
     stale = True
 
     def brief(c):
@@ -56,7 +60,21 @@ def run():
         url = urlsplit(req.url)
         path = url.path.removeprefix('/api/clients/')
         params = parse_qs(url.query)
-        if path == 'options':
+        if url.path == '/api/editor-drafts':
+            key = (params['namespace'][0], params['key'][0])
+            data = drafts.get(key, dict(payload=None, revision=0))
+        elif url.path == '/api/editor-drafts/batch':
+            data = []
+            for change in req.post_data_json['drafts']:
+                key = (change['namespace'], change['key'])
+                revision = drafts.get(key, {}).get('revision', 0)
+                if change['revision'] != revision:
+                    data.append(dict(change, conflict=True, revision=revision))
+                    continue
+                drafts[key] = dict(change, revision=revision + 1,
+                                   updated_at=datetime.now(timezone(timedelta(hours=8))).isoformat())
+                data.append(drafts[key])
+        elif path == 'options':
             keyword = params.get('keyword', [''])[0]
             requests.append(keyword)
             data = [brief(c) for c in clients.values() if keyword in c['client_name'] + c['client_code']]
@@ -115,6 +133,7 @@ def run():
         context.route(ENTRY + '*', lambda r: r.fulfill(body=html, content_type='text/html'))
         context.route(re.compile(r'^https?://[^/]+/api/'), mock)
         page = context.new_page()
+        page.expose_function('hasMergeDraft', lambda: drafts.get(WORKSPACE, {}).get('payload') is not None)
         page.set_default_timeout(9000)
         page.on('pageerror', lambda error: errors.append(str(error)))
         panel = page.locator('.client-consolidation')
@@ -130,6 +149,30 @@ def run():
             search.press('Enter')
             results.get_by_role('button').filter(has_text='CL-DEMO-00' + str(n)).click()
             expect(cards).to_have_count(n)
+
+        def reopen(*, reload=True):
+            if reload:
+                page.reload()
+            else:
+                page.get_by_role('tab', name='客户列表', exact=True).click()
+                expect(panel).to_be_hidden()
+            page.get_by_role('tab', name='客户梳理', exact=True).click()
+            expect(panel).to_be_visible()
+            expect(preview).to_have_count(0)
+
+        def expect_draft(present):
+            page.wait_for_function("""([key, present]) =>
+                !!JSON.parse(localStorage.getItem(key) || '{}').workspace === present""",
+                arg=[LOCAL_DRAFT, present])
+            page.wait_for_function('async present => await window.hasMergeDraft() === present', arg=present)
+
+        def expect_cleared():
+            expect_draft(False)
+            reopen()
+            expect(panel).to_contain_text('搜索并加入需要对比的客户')
+            expect(cards).to_have_count(0)
+            expect(button(panel, '预览合并')).to_be_disabled()
+            expect_draft(False)
 
         try:
             page.goto(ENTRY)
@@ -162,6 +205,22 @@ def run():
             board.evaluate('el => { el.scrollLeft = 0 }')
             button(cards.nth(1), '设为目标').click()
             expect(target).to_contain_text('CL-DEMO-002')
+            # 非首位客户作为目标，两个来源分别选资料。立即切换选项卡也应保留。
+            original = cards.filter(has=page.locator('.profile-code').filter(has_text='CL-DEMO-001'))
+            third = cards.filter(has=page.locator('.profile-code').filter(has_text='CL-DEMO-003'))
+            original.get_by_role('checkbox', name='详细地址').check()
+            third.get_by_role('checkbox', name='备注').check()
+            for refresh in (False, True):
+                reopen(reload=refresh)
+                expect(cards).to_have_count(4)
+                expect(target.locator('.profile-code')).to_contain_text('CL-DEMO-002')
+                expect(original.get_by_role('checkbox', name='详细地址')).to_be_checked()
+                expect(third.get_by_role('checkbox', name='备注')).to_be_checked()
+                expect(original.get_by_role('checkbox', name='全部项目')).to_be_disabled()
+                expect(target.locator('.pending')).to_have_count(2)
+                expect(panel).to_contain_text('已选 2 项')
+                assert not previews and not writes
+            button(panel, '取消选择').click()
             button(cards.nth(1), '设为目标').click()
             expect(target).to_contain_text('CL-DEMO-001')
             button(cards.nth(3), '移除').click()
@@ -173,7 +232,14 @@ def run():
             button(panel, '预览合并').click()
             expect(preview).to_contain_text('本次转移 1 个项目')
             assert previews[-1] == dict(target_id='1', selections=[dict(source_id='3', key='projects:all')])
-            button(preview, '返回对比').click()
+            # 刷新仅恢复对比和已选项，不能恢复预览确认或触发正式写入。
+            preview.locator('.acknowledge input').check()
+            reopen()
+            expect(cards).to_have_count(3)
+            expect(target.locator('.profile-code')).to_contain_text('CL-DEMO-001')
+            expect(panel).to_contain_text('已选 1 项')
+            expect(third.get_by_role('checkbox', name='全部项目')).to_be_checked()
+            assert len(previews) == 1 and not writes
             button(target, '撤销').click()
             cards.nth(2).get_by_role('checkbox', name='详细地址').check()
             cards.nth(1).get_by_role('checkbox', name='详细地址').check()
@@ -192,6 +258,7 @@ def run():
             page.locator('.clients-page').screenshot(path=str(SHOTS / 'client-consolidation-compare.png'))
             button(panel, '预览合并').click()
             expect(preview).to_contain_text('全称或简称相同，请核对编号。CL-DEMO-002、CL-DEMO-003')
+            expect(preview.locator('.acknowledge input')).not_to_be_checked()
             expect(button(preview, '确认合并')).to_be_disabled()
             expected_request = dict(target_id='1', selections=[
                 dict(source_id='2', key=key) for key in ['address', 'contact:1', 'domain']
@@ -209,7 +276,11 @@ def run():
             expect(preview).to_contain_text('客户资料已发生变化')
             expect(button(preview, '确认合并')).to_be_disabled()
             button(preview, '返回对比').click()
+            expect_draft(True)
+            reopen()
             expect(panel).to_contain_text('已选 4 项')
+            expect(target.locator('.pending')).to_have_count(4)
+            assert len(writes) == 1
             stale = False
             button(panel, '预览合并').click()
             preview.locator('.acknowledge input').check()
@@ -219,6 +290,9 @@ def run():
             expect(target).to_contain_text('海滨路 86 号')
             expect(target).not_to_contain_text('海滨路 80 号')
             assert writes == [dict(expected_request, token='mock-3'), dict(expected_request, token='mock-4')]
+            expect_cleared()
+            for i in (1, 2, 3):
+                add(i)
             cards.nth(2).get_by_role('checkbox', name='陈老师').check()
             button(panel, '预览合并').click()
             expect(preview).to_contain_text('没有可合并的变更')
@@ -244,14 +318,18 @@ def run():
             assert history.bounding_box()['width'] <= 449
             expect(button(history, '关闭')).to_be_in_viewport()
             button(history, '关闭').click()
+            expect_draft(True)
             button(panel, '清空对比').click()
             expect(cards).to_have_count(0)
+            expect_cleared()
+            assert len(previews) == 5 and len(writes) == 2
             instructions.locator('summary').click()
             expect(instructions.locator('ol')).to_be_visible()
             expect(split).to_be_visible()
             assert panel.evaluate('section => section.scrollWidth <= section.clientWidth + 1')
             assert not errors, errors
-            print('OK: search, compare, target switch, drag, overwrite, deduplication, preview, conflict, apply, refresh, history')
+            print('OK: search, compare, target switch, drag, overwrite, deduplication, preview, conflict, apply, '
+                  'refresh/tab draft recovery, clear after success or manual reset, history')
         except Exception:
             print('Errors:', errors, 'Queries:', requests, 'Previews:', previews, 'Writes:', writes)
             Path('tmp').mkdir(exist_ok=True)

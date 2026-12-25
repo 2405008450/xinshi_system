@@ -27,14 +27,19 @@ class ClientConsolidationHistory(Base):
     )
 
 
-def history_page(db, client_id, page, page_size):
+def client_history_query(db, client_id):
     model = ClientConsolidationHistory
     if db.get_bind().dialect.name == 'postgresql':
         source = cast(model.source_ids, JSONB).contains([str(client_id)])
     else:
         ids = func.json_each(model.source_ids).table_valued('value')
         source = db.query(ids.c.value).filter(ids.c.value == str(client_id)).exists()
-    query = db.query(model).filter(or_(model.target_id == client_id, source))
+    return db.query(model).filter(or_(model.target_id == client_id, source))
+
+
+def history_page(db, client_id, page, page_size):
+    model = ClientConsolidationHistory
+    query = client_history_query(db, client_id)
     # 早期整户合并只在名称记录中保存了客户编号和订单号。按原始时间展示，不回填或虚构资料明细。
     timeline = query.with_entities(model.id.label('id'), model.occurred_at.label('at'), literal(False).label('legacy'))
     old = ClientNameHistory

@@ -5,8 +5,8 @@
     :title="row.payer ? row.payer + ' · 流水详情' : '流水详情'">
     <template #reference>
       <el-button link type="primary" class="party-name" :class="{'party-cell':$slots.default}" title="点击查看流水详情" @click.stop>
-        <span :data-field-copy="row.payer ? 'true' : undefined" data-field-copy-label="公司名／对方户名">{{ row.payer || '查看流水详情' }}</span>
-        <slot/>
+        <span :title="row.display_update?.payer?updateTip:undefined" :style="row.display_update?.payer?{color:'#00695c',fontWeight:600}:undefined" :data-field-copy="row.payer ? 'true' : undefined" data-field-copy-label="公司名／对方户名">{{ row.payer || '查看流水详情' }}</span>
+        <slot :view="row"/>
       </el-button>
     </template>
     <div class="party-details">
@@ -18,7 +18,9 @@
       <el-descriptions v-for="group in groups" :key="group.title" :title="group.title" :column="2" border size="small">
         <el-descriptions-item v-for="(field, index) in group.fields" :key="index" :label="field.label"
           :span="/备注|用途|附言|原文/.test(field.label) || field.value.length > 30 ? 2 : 1">
-          <span class="party-value">{{ field.value }}</span>
+          <span v-if="row.display_update?.transaction_fields?.some(item=>item.label===field.label&&item.value===field.value)"
+            class="party-value" :title="updateTip" style="color:#00695c;font-weight:600">{{ field.value }}</span>
+          <span v-else class="party-value">{{ field.value }}</span>
         </el-descriptions-item>
       </el-descriptions>
     </div>
@@ -27,6 +29,7 @@
 </template>
 
 <script setup>
+import {updateTip} from '@/utils/incomingOcr'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import api from '@/api'
 import { receiptDetails } from '@/utils/incomingAccounts'

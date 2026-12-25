@@ -18,7 +18,7 @@
         <article :data-message-id="message.id" :ref="el=>messageInteractions.observe(el,message)" class="discussion-chat__message" :class="{ 'is-own': message.senderUserId === currentUserId, 'is-grouped': !chatGroupStart(message, unreadBoundary === message.id ? undefined : messages[index - 1]), 'is-mentioned': mentionsMe(message), 'is-sending': message.optimisticStatus === 'sending', 'is-failed': message.optimisticStatus === 'failed' }">
           <span v-if="!message.recalledAt && message.senderUserId !== currentUserId && chatGroupStart(message, unreadBoundary === message.id ? undefined : messages[index - 1])" class="discussion-chat__avatar" aria-hidden="true">{{ chatAvatarText(message.senderName) }}</span>
           <div v-if="!message.recalledAt && ((message.senderUserId !== currentUserId && chatGroupStart(message, unreadBoundary === message.id ? undefined : messages[index - 1])) || (showMessageTime && timestampIndexes.has(index)))" class="discussion-chat__meta"><strong v-if="message.senderUserId !== currentUserId && chatGroupStart(message, unreadBoundary === message.id ? undefined : messages[index - 1])">{{ message.senderName }}</strong><time v-if="showMessageTime && timestampIndexes.has(index)" :title="chatMessageTime(message.createdAt)">{{ chatMessageTime(message.createdAt) }}</time></div>
-          <div v-if="undisplayedMentions(message,currentUserId).length" class="discussion-chat__mention-recipients" aria-label="消息提及人员"><span v-for="item in undisplayedMentions(message,currentUserId)" :key="item.id" :class="{'discussion-mention-highlight':item.highlight}">{{ item.label }}</span></div>
+          <ChatMentionRecipients :message="message" :user-id="currentUserId" class="discussion-chat__mention-recipients" />
           <ChatRecalledMessage v-if="message.recalledAt" :message="message" :can-reedit="recallDrafts.canReedit(message)" @reedit="reeditMessage" />
           <template v-else>
             <div class="discussion-chat__message-main"><div class="discussion-chat__bubble" tabindex="0" data-message-menu-anchor @contextmenu="!message.optimisticStatus && messageMenu?.open($event,message)" @keydown="!message.optimisticStatus && messageMenu?.openKeyboard($event,message)"><blockquote v-if="message.reply"><span class="chat-quote-clamp">{{ message.reply.senderName }}：{{ screenshotPreview(message.reply.content) }}</span></blockquote><ChatMessageInlineEditor v-if="editingMessageId === message.id" :message="message" :saving="editingSaving" :error="editingError" preserve-discussion-files @save="payload => saveEdit(message, payload)" @cancel="cancelEdit" /><template v-else><p><ChatFormattedText :message="message" :user-id="currentUserId" kind="discussion" /></p><span v-if="message.editedAt" class="chat-edited-tag" :title="`已编辑于 ${chatMessageTime(message.editedAt)}`">已编辑</span></template><DiscussionFileReferences :text="message.content" :room-id="projectId" /></div>
@@ -77,7 +77,7 @@ import ChatFileDropOverlay from './ChatFileDropOverlay.vue'
 import {createChatFileDrop} from '@/utils/chatFileDrop'
 import DiscussionSearchFilters from './DiscussionSearchFilters.vue'
 import DiscussionFileReferences from './DiscussionFileReferences.vue'
-import {mentionParts,undisplayedMentions} from '@/utils/chatMentions'
+import ChatMentionRecipients from './ChatMentionRecipients.vue'
 import { screenshotPreview } from '@/utils/screenshotReferences'
 import ChatMessageActions from './ChatMessageActions.vue'
 import ChatMessageContextMenu from './ChatMessageContextMenu.vue'
@@ -726,7 +726,7 @@ const localPreview = useChatLocal(props, () => "discussion", messages, storageRe
 <style scoped src="./chatQuotes.css" />
 
 <style scoped>
-.discussion-chat__mention-recipients{display:flex;flex-wrap:wrap;gap:5px;margin:0 0 5px;color:#334155;font-size:12px}.is-own .discussion-chat__mention-recipients{justify-content:flex-end}.discussion-chat__mention-recipients span{padding:1px 7px;border-radius:10px;background:#e8eef6;color:#334155;font-weight:500}.discussion-chat__mention-recipients span.discussion-mention-highlight{background:#fef3c7;color:#92400e}
+.is-own .discussion-chat__mention-recipients{justify-content:flex-end}
 .chat-edited-tag{display:inline-block;margin-top:4px;font-size:11px;color:#94a3b8}
 .discussion-chat__message.is-sending .discussion-chat__bubble{opacity:.9}
 .discussion-chat__message.is-failed .discussion-chat__bubble{border-color:#fca5a5}

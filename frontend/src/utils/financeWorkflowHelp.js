@@ -1,4 +1,4 @@
-import { reviewDec24 } from './dec24OperationsHelp.js'
+import { payerDec24, threadDec24, reviewDec24 } from './dec24OperationsHelp.js'
 import {financeDec22} from './dec22OperationsHelp.js'
 import {incomingStatusHelp} from './dec21OperationsHelp.js'
 import {financeDec20} from './dec20OperationsHelp.js'
@@ -126,7 +126,7 @@ export const financeEntryComparison = [
 ]
 
 export const financeWorkflowSections = [
- ...financeDec22,incomingStatusHelp,reviewDec24,
+ ...financeDec22,incomingStatusHelp,reviewDec24,payerDec24,threadDec24,
  ...financeDec20,
  ...financeDec17Sections,
  {...certificateRulesHelp, summary:'', table:{headers:certificateRulesHelp.headers,rows:certificateRulesHelp.rows},

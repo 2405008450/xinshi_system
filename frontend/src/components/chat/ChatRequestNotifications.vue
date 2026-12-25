@@ -49,10 +49,13 @@ async function editRequest(item) {
   try { await props.feed.read(item); requestSource.value = { dispatchBatchId: String(item.related_entity_id) } }
   catch (e) { ElMessage.error(e.detail || e.message || '打开资源需求失败') }
 }
+let openVersion = 0
 async function open(item) {
+  const version = ++openVersion
   if(item.notification_type==='incoming_thread'){
     try{
       const result=await api.get('/incoming-threads/locate/'+item.related_entity_id)
+      if(version !== openVersion)return
       await openFinanceThread(result,String(item.id))
       await props.feed.read(item)
     }catch(e){ElMessage.error(e.detail||'打开进账子会话失败')}

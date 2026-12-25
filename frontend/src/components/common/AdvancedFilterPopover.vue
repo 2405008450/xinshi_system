@@ -29,7 +29,7 @@
           <el-button type="primary" @click="confirm">确定</el-button>
         </div>
       </div>
-      <div class="advanced-filter-body" :class="{ 'is-compact': compact }">
+      <div class="advanced-filter-body" :class="{ 'is-compact': compact }" @keydown="confirmOnEnter">
         <FilterDraftScope ref="draftScope">
           <AdvancedFilterFieldSearch :active="visible" :anchor="referenceHost" :scope="popperClass"><slot /></AdvancedFilterFieldSearch>
         </FilterDraftScope>
@@ -55,6 +55,10 @@ const referenceHost=ref()
 const draftScope=ref()
 const instance=getCurrentInstance()
 function confirm(){draftScope.value?.apply();visibleModel.value=false}
+function confirmOnEnter(event){
+  if(event.key!=='Enter'||event.isComposing||event.keyCode===229||event.defaultPrevented||event.target.closest('button,textarea'))return
+  event.preventDefault();event.stopPropagation();confirm()
+}
 function cancelFilters(){
   if(instance.vnode.props?.onReset){draftScope.value?.discard();emit('reset')}
   else draftScope.value?.cancel()

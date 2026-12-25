@@ -114,8 +114,22 @@ def attach_participants(db,receipt,row,owners,ref):
     return {UUID(i) for i in delivery['managers']}
 
 
-def thread_key(uid,row):
-    return '/'.join([str(uid),row['image'],identity(row)])
+def thread_key(uid, row, results=None):
+    # 同图中不同的交易行可以同名、同秒、同额，流水指纹不能单独标识子会话。
+    prefix = '/'.join([str(uid), row['image'], identity(row)])
+    key = f"{prefix}/{row['line']}"
+    links = (results or {}).get(KEY) or {}
+    if key in links or prefix not in links:
+        return key
+    # 老记录未带行号。仅在能够唯一确认原行时沿用旧键，不把旧留言复制给另一行。
+    old = links[prefix]
+    candidates = [r for r in results.get(payments.KEY, [])
+                  if r['image'] == row['image'] and identity(r) == identity(row)]
+    if old.get('source_line'):
+        candidates = [r for r in candidates if source_line(r) == old['source_line']]
+    if len(candidates) > 1:
+        candidates = [r for r in candidates if (r.get('delivery') or {}).get('thread_ref') == old['client_id']]
+    return prefix if len(candidates) == 1 and candidates[0]['line'] == row['line'] else key
 
 
 def candidate_names(db,receipt,row):
@@ -134,7 +148,7 @@ def options(uid:UUID,image:UUID,line:int,token:str,db=Depends(get_db),user=Depen
     row = current(db,user,uid,image,line,token,assigned)
     room,member=assigned_room(db,user) if assigned else (finance_room(db,user),True)
     receipt = db.get(Receipt,uid)
-    existing = (receipt.results.get(KEY) or {}).get(thread_key(uid,row))
+    existing = (receipt.results.get(KEY) or {}).get(thread_key(uid,row,receipt.results))
     if assigned:
         staff,admins=audience(db,room,user)
         return dict(room=str(room),people=staff,all_staff=staff,administration=admins,suggested=[],join_self=not member,
@@ -199,7 +213,7 @@ def refresh_thread_statuses(receipt,image,line):
     for row in receipt.results.get(payments.KEY,[]):
         if row['image']!=str(image) or (line is not None and row['line']!=line):
             continue
-        key=thread_key(receipt.id,row)
+        key=thread_key(receipt.id,row,receipt.results)
         if key in links:
             status=_summary_status(dict(row,account=receipt.account))
             if links[key].get('status')!=status:
@@ -211,7 +225,7 @@ def refresh_thread_statuses(receipt,image,line):
 def announce_confirmation(db,receipt,row,user,people):
     """将结果作为原子会话内的 @ 回复保存，不创建新的铃铛。"""
     links=dict(receipt.results.get(KEY) or {})
-    key=thread_key(receipt.id,row)
+    key=thread_key(receipt.id,row,receipt.results)
     ref=(row.get('delivery') or {}).get('thread_ref')
     previous=next((k for k,v in links.items() if ref and v['client_id']==ref),key)
     item=links.get(previous)
@@ -293,7 +307,7 @@ def start_automatic(db,user,uid,image,line,token,owners):
 
 def _create_thread(db,user,room,receipt,row,data,*,automatic=False):
     links = dict(receipt.results.get(KEY) or {})
-    key = thread_key(data.uid,row)
+    key = thread_key(data.uid,row,receipt.results)
     root=None
     if key in links:
         root = root_message(db,room,links[key])
@@ -370,7 +384,7 @@ def thread_review(room:UUID,ref:UUID,uid:UUID,db=Depends(get_db),user=Depends(ac
     for key,item in (results.get(KEY) or {}).items():
         if item['room']!=str(room) or item['client_id']!=str(ref) or not root_message(db,room,item):
             continue
-        entry = next((r for r in numbered_rows(results) if thread_key(uid,r)==key),None)
+        entry = next((r for r in numbered_rows(results) if thread_key(uid,r,results)==key),None)
         if not entry:
             break
         row = dict(entry,account=receipt.account,receipt=str(uid))
@@ -384,6 +398,9 @@ def thread_review(room:UUID,ref:UUID,uid:UUID,db=Depends(get_db),user=Depends(ac
             if any(owner==str(user.id) for owner,_,_ in authorized_rows(db,user,[row],include_matched=True)):
                 result['manager_id']=str(user.id)
         if admin or result.get('manager_id'):
+            from incoming_comparisons import display_update
+            if fields := display_update(row,receipt.results.get('_comparison_details',{}).get('_display')):
+                result['display_update'] = fields
             result['comparison_restricted']=not admin and not supervisor(user)
             result.update(receipt=str(uid),image=row['image'],line=row['line'],comparison_ref=row.get('comparison_ref'))
             final=delivery.get('final') or {}
@@ -405,10 +422,10 @@ def thread_source(room:UUID,ref:UUID,uid:UUID,db=Depends(get_db),user=Depends(ac
     for key,item in (results.get(KEY) or {}).items():
         if item['room']!=str(room) or item['client_id']!=str(ref) or not root_message(db,room,item):
             continue
-        owner,image,token = key.split('/',2)
+        owner,image,_ = key.split('/',2)
         if owner!=str(uid) or UUID(image) not in screenshots.valid_references(receipt.content):
             break
-        entry = next((r for r in numbered_rows(results) if r['image']==image and identity(r)==token), {})
+        entry = next((r for r in numbered_rows(results) if thread_key(uid,r,results)==key), {})
         number = source_line(entry) or item.get('source_line')
         return dict(source_line=number,transaction_no=entry.get('transaction_no') or item.get('transaction_no'),screenshot=f'![截图]({screenshots.signed_reference(image)})')
     raise HTTPException(404,'该流水截图已删除或关联已失效')
@@ -503,6 +520,7 @@ def thread_participants(item):
 
 class Reply(BaseModel):
     receipt: UUID
+    root_id: str | None = Field(default=None, max_length=20)
     client_id: UUID
     text: str = Field(min_length=1,max_length=2000)
     owners: list[UUID] = Field(default_factory=list,max_length=20)
@@ -574,6 +592,8 @@ def reply(room:UUID,ref:UUID,data:Reply,db=Depends(get_db),user=Depends(actor)):
     root = root_message(db,room,links[key]) if key else None
     if not root:
         raise HTTPException(404,'子会话不存在或已撤回')
+    if data.root_id is not None and data.root_id != str(root.id):
+        raise HTTPException(409,'发送目标与当前子会话不一致，请重新打开原子会话')
     item=dict(links[key])
     if not data.text.strip():
         raise HTTPException(422,'请填写回复')
@@ -633,7 +653,7 @@ def reply(room:UUID,ref:UUID,data:Reply,db=Depends(get_db),user=Depends(actor)):
     if explicit and not data.invite:
         eligible={UUID(p['id']) for p in primary_users(db,room,user)}
         row=next((dict(r,account=receipt.account) for r in receipt.results.get(payments.KEY,[])
-                  if thread_key(data.receipt,r)==key),None)
+                  if thread_key(data.receipt,r,receipt.results)==key),None)
         if row and pending(row):
             affected=attach_participants(db,receipt,row,explicit & eligible,ref)
     notices = notifications(db,item,list(recipients),user) if recipients else []

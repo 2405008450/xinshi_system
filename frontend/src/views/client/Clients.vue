@@ -31,7 +31,8 @@
     </el-tabs>
     <FieldWorkPanel v-if="listTab === 'field-work'" customer-view />
     <ClientFollowUpActions v-if="listTab === 'follow-ups'" :can-write="canWrite" @open-client="id=>handleEdit({id})" />
-    <ClientConsolidation v-if="listTab === 'consolidation'" :can-write="canWrite" @saved="refreshConsolidatedClients" />
+    <ClientConsolidation v-if="listTab === 'consolidation'" :can-write="canWrite" @saved="refreshConsolidatedClients"
+      @open-client="candidateClientId = $event" />
     <ProjectNotices v-if="listTab === 'notices'" module="customer" module-label="客户" write-permission="clients:write" />
     <div v-show="listTab === 'clients'" class="clients-list-layout">
     <div class="search-bar">

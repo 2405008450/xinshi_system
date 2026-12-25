@@ -1,7 +1,20 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {amountEvidence,timeEvidence,timeParts,payerUncertain} from '../src/utils/incomingOcr.js'
+import {amountEvidence,timeEvidence,timeParts,payerUncertain,displayRow,updateTip} from '../src/utils/incomingOcr.js'
 import {matchesIncomingEntry} from '../src/utils/incomingEntrySearch.js'
+
+test('新规则展示仅用于当前行的阅读和检索，保留原核对和提交数据',()=>{
+  const row=Object.freeze({payer:'',reason:'待核实',comparison_ref:'original',
+    display_update:{payer:'B.STANISLAV',comparison_ref:'display'}})
+  assert.equal(updateTip,'12.24晚按新规则的调整')
+  assert.equal(displayRow(row).comparison_ref,'display')
+  assert.equal(matchesIncomingEntry(row,'stanislav'),true)
+  assert.equal(row.payer,'')
+  assert.equal(row.comparison_ref,'original')
+  for(const key of ['archived_override','excluded','duplicate_of','duplicate_payment']){
+    assert.equal(displayRow({...row,[key]:true}).payer,'')
+  }
+})
 
 test('店铺收款两处金额一致，时间残缺也能分别展示和检索',()=>{
   const row=Object.freeze({shop_payment_amount:'16.24',shop_actual_amount:'16.24',

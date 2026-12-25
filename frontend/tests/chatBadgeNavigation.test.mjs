@@ -133,3 +133,22 @@ test('合并订单的标为已读按实际订单提交，失败保留提醒，�
  assert.match(errors[0],/fail.*保存失败/)
  assert.equal(manual.some(([key])=>key===failed.key),false)
 })
+
+test('全部已读仅在服务端授权且确认后提交，失败、取消、切换账号均不清除会话',async()=>{
+ assert.match(workspace, /v-if="canReadAllSessions"[^>]*@click="readAllSessions"/)
+ const code=workspace.match(/async function readAllSessions\(event\) \{[\s\S]*?\n\}/)[0]
+ for(const mode of ['allowed','denied','cancel','change','error']){
+  const events=[],calls=[],readingAll={value:false}
+  let owner='original'
+  const read=runInNewContext(code+';readAllSessions',{
+   props:{canReadAllSessions:mode!=='denied'},readingAll,localStorage:{getItem:()=>owner},chatOverlayZIndex:()=>10,
+   ElMessageBox:{async confirm(){if(mode==='cancel')throw 'cancel';if(mode==='change')owner='other'}},
+   chatRequest:async(path,{method})=>{calls.push([path,method]);if(mode==='error')throw Error('失败')},
+   emit:name=>events.push(name),searchRevision:{value:0},ElMessage:{success(){},error(){events.push('error')}}
+  })
+  await read({currentTarget:{}})
+  assert.deepEqual(calls,['allowed','error'].includes(mode)?[['sessions/read-all','post']]:[])
+  assert.deepEqual(events,mode==='allowed'?['sessions-read']:mode==='error'?['error']:[])
+  assert.equal(readingAll.value,false)
+ }
+})

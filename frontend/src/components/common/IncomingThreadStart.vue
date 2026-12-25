@@ -36,10 +36,9 @@ import {ChatDotRound} from '@element-plus/icons-vue'
 import {ElMessageBox} from 'element-plus'
 import api from '@/api'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
-import {openFinanceThread} from '@/utils/financeThreads'
 const props=defineProps({row:Object,assigned:Boolean})
 const threadLabel=computed(()=>props.row.delivery?.thread_ref?'打开子会话':'@主负责人并创建子会话')
-const emit=defineEmits(['sent'])
+const emit=defineEmits(['sent','open-thread'])
 const pop=ref(),owners=ref([]),text=ref(''),notify=ref(true),options=ref(),loading=ref(false),saving=ref(false),error=ref('')
 const editor=ref()
 const defaultText='请协助确认这笔进账归属。'
@@ -59,14 +58,17 @@ const invites=computed(()=>{
   return [...(options.value.join_self?['本人']:[]),...new Map(people.filter(p=>!p.member).map(p=>[p.id,p.name])).values()]
 })
 const params=()=>({uid:props.row.receipt,image:props.row.image,line:props.row.line,token:props.row.assignment_token,assigned:props.assigned})
-async function open(result){await openFinanceThread(result);pop.value?.hide()}
+function open(result){
+  pop.value?.hide()
+  emit('open-thread',{...result,uid:props.row.receipt})
+}
 async function load(){
   loading.value=true
   options.value=null
   error.value=''
   try{
     const data=await api.get('/incoming-threads/options',{params:params()})
-    if(data.message)return await open(data)
+    if(data.message)return open(data)
     options.value=data
     owners.value=data.suggested.slice(0,20)
   }catch(e){error.value=getLocalizedErrorMessage(e,'读取客户主负责人失败')}
@@ -77,7 +79,7 @@ async function start(){
   try{
     if(invites.value.length)await ElMessageBox.confirm('将邀请 '+invites.value.join('、')+' 加入内部财务群，可查看群内历史消息。确认邀请并发送？','确认邀请')
     const result=await api.post('/incoming-threads/start',{...params(),room:options.value.room,all_staff:allStaff.value,owners:allStaff.value?[]:owners.value,text:text.value,notify:notify.value,invite:!!invites.value.length},{retry:false})
-    await open(result)
+    open(result)
     emit('sent')
   }catch(e){if(e!=='cancel'&&e!=='close')error.value=getLocalizedErrorMessage(e,'发起子会话失败')}
   finally{saving.value=false}

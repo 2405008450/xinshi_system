@@ -8,15 +8,19 @@ from sqlalchemy import inspect, or_, update
 from annotation_progress_time import business_datetime
 from client_consolidation_contacts import plain_text
 import client_consolidation_projects as projects
+from client_cooperation_projects import consultation_project_owners
 from customer_requirements import CustomerRequirement
 from models import Consultation, SubClient
 from resource_request_models import ResourceRequest
 from routers import auth
 from sub_client_hierarchy import attach_hierarchy
+import translation_customer_type as customer_types
 
 
 MODELS = {kind: model for kind, (_, model) in projects.TYPES.items()}
 MODELS['consultation'] = Consultation
+_SUB_FIELDS = ('english_name', 'english_short_name', 'field_level1', 'field_level2',
+               'country', 'province', 'city', 'district', 'client_status', 'cooperation_start_date', 'remarks')
 
 
 def _version(row):
@@ -32,7 +36,9 @@ def _children(db, client, lock):
     return children
 
 
-def _sub_items(children):
+def _sub_items(db, children):
+    # 双选仅复制基本资料，旧姓名、联系方式和联系人名录均留在原子客户。
+    customer_types.attach_clients(db, sub_clients=children.values())
     branches = defaultdict(list)
     for sub in children.values():
         root = projects._path(sub, children)[0]
@@ -40,14 +46,17 @@ def _sub_items(children):
     for uid, branch in branches.items():
         branch.sort(key=lambda row: (row.id != uid, row.sub_client_code))
         raw = [dict(id=str(s.id), code=s.sub_client_code, version=_version(s), identity=projects._identity(s),
+                    fields={field: getattr(s, field) for field in _SUB_FIELDS},
+                    address=(s.full_address, s.detailed_address), customer_type=s.customer_type,
                     parent=str(s.parent_sub_client_id) if s.parent_sub_client_id else None) for s in branch]
         names = [f'{s.sub_client_code} · {s.client_short_name or s.client_name}' for s in branch]
         yield dict(key=f'project:sub_client:{uid}', section='子客户', label=names[0],
-                   value='\n'.join([*names, '转移整组档案、层级及联系人，按新客户重新编号。请一并移入名下项目和新咨询。']),
+                   value='\n'.join([*names, '只选 2 时，整组子客户重新编号并转移，名下项目和新咨询须一并转移。',
+                                    '同时选 1 和 2 时，只按层级复制子客户基本资料。联系人、联系方式、财务资料和历史记录留在原子客户。']),
                    raw=dict(subs=raw))
 
 
-def _rows(db, client, children, kind, model, lock):
+def _rows(db, client, children, kind, model, lock, linked=()):
     columns = [model.id, model.client_id, model.sub_client_id, model.updated_at, model.project_name]
     if kind == 'consultation':
         columns.extend([model.consultation_code, model.client_source])
@@ -55,7 +64,10 @@ def _rows(db, client, children, kind, model, lock):
         columns.extend([model.order_no, model.consultation_id])
     if kind == 'annotation':
         columns.extend([model.parent_project_id, model.legacy_translation_project_id])
-    query = db.query(*columns).filter(or_(model.client_id == client.id, model.sub_client_id.in_(children))).order_by(model.id)
+    conditions = [model.client_id == client.id, model.sub_client_id.in_(children)]
+    if kind == 'consultation' and linked:
+        conditions.append(model.id.in_(linked) & model.client_id.is_(None) & model.sub_client_id.is_(None))
+    query = db.query(*columns).filter(or_(*conditions)).order_by(model.id)
     return query.with_for_update() if lock else query
 
 
@@ -99,30 +111,42 @@ def _requirements(db, client, lock):
 
 def items(db, client, user, *, lock=False):
     children = _children(db, client, lock)
-    result = list(_sub_items(children))
+    result = list(_sub_items(db, children))
     can_read = {role: auth.user_has_permission(db, user.id, role + ':read')
                 for role in ('projects', 'consultations')}
     if not any(can_read.values()):
         return result
     requirements = _requirements(db, client, lock) if can_read['projects'] else {}
-    nodes = {(kind, row.id): row for kind, model in MODELS.items()
+    nodes = {(kind, row.id): row for kind, model in MODELS.items() if kind != 'consultation'
              for row in _rows(db, client, children, kind, model, lock)}
+    linked = {row.consultation_id for row in nodes.values() if row.consultation_id} if all(can_read.values()) else set()
+    consultations = list(_rows(db, client, children, 'consultation', Consultation, lock, linked))
+    inferred = consultation_project_owners(db, [
+        row.id for row in consultations if not row.client_id and not row.sub_client_id
+    ])
+    for row in consultations:
+        if row.client_id or row.sub_client_id or inferred.get(row.id) == client.id:
+            nodes['consultation', row.id] = row
     for group in _together(nodes):
         lines, members = [], []
-        restricted = False
+        reasons = []
         for kind, uid in group:
             row = nodes.get((kind, uid))
             # 只列当前客户可查看的记录。关联缺失、跨客户或权限不足时，该组仍可保留在原客户。
-            if (row is None or not can_read['consultations' if kind == 'consultation' else 'projects']
-                    or row.client_id not in (None, client.id)):
-                restricted = True
+            if not can_read['consultations' if kind == 'consultation' else 'projects']:
+                reasons.append('缺少新咨询查看权限' if kind == 'consultation' else '缺少项目查看权限')
+                continue
+            if row is None or row.client_id not in (None, client.id):
+                reasons.append('关联新咨询缺失或涉及其他客户' if kind == 'consultation' else '关联项目缺失或涉及其他客户')
                 continue
             sub = children.get(row.sub_client_id)
             if row.sub_client_id and not sub:
-                restricted = True
+                reasons.append('子客户归属不一致')
             if kind == 'consultation':
                 label = f'新咨询 · {row.consultation_code}'
                 extra = f' · 客户来源 {plain_text(row.client_source) or "未填写"}'
+                if uid in inferred:
+                    extra += '（原未登记客户，仅选 2 时随项目登记到新客户）'
             else:
                 label = f'{projects.TYPES[kind][0]} · {row.order_no}'
                 extra = ''
@@ -131,18 +155,19 @@ def items(db, client, user, *, lock=False):
             lines.append(f'{label} · {plain_text(row.project_name) or "未填项目名称"}{extra}')
             attached = requirements.get((kind, uid), [])
             lines.extend(f'随项目转移的客户要求 · {plain_text(item["content"]) or "未填写"}' for item in attached)
-            members.append(dict(kind=kind, id=str(uid), version=_version(row),
+            members.append(dict(kind=kind, id=str(uid), version=_version(row), unassigned=not row.client_id and not sub,
                                 sub=str(sub.id) if sub else None, label=label, requirements=attached))
         if not members:
             continue
         first = members[0]
+        restricted = bool(reasons)
         if restricted:
-            lines.append('请保留在原客户，转移前需核对关联资料的权限和客户归属。')
+            lines.append('、'.join(dict.fromkeys(reasons)) + '，请保留在原客户。')
         else:
             if len(group) > 1:
-                lines.append('以上记录须一并转移。')
+                lines.append('只选 2 时，以上记录一并转移。')
             if any(m['sub'] for m in members):
-                lines.append('若子客户档案留在原客户，新客户仅按原层级建立同名子客户。')
+                lines.append('若子客户只选 1 而本项选 2，新客户仅按原层级建立同名子客户。')
         result.append(dict(key=f"project:{first['kind']}:{first['id']}",
                            section='新咨询' if first['kind'] == 'consultation' else '关联项目',
                            label=first['label'], value='\n'.join(lines), raw=dict(members=members, restricted=restricted)))
@@ -203,19 +228,23 @@ def _check_sub_names(available, sub_ids, moving):
                 raise HTTPException(422, '子客户名称为空或存在同名冲突，请先核对')
 
 
-def validate(db, source, items, selected_keys, user):
+def validate(db, source, items, selected_keys, user, *, shared_keys=(), review=None, lock=False):
     keys = {key for key in selected_keys if key.startswith('project:')}
+    if any(key.startswith('project:') and (key not in keys or not key.startswith('project:sub_client:'))
+           for key in shared_keys):
+        raise HTTPException(422, '项目和新咨询只能归属一家客户')
     if not keys:
         return {}, set()
     available = items if isinstance(items, dict) else {item['key']: item for item in items}
     if not keys.issubset(available):
         raise HTTPException(409, '项目、咨询或子客户已变化或无权查看，请重新选择')
-    moving, sub_ids = defaultdict(dict), set()
+    moving, sub_ids, copied = defaultdict(dict), set(), set()
     for key in keys:
         raw = available[key]['raw']
         if raw.get('restricted'):
             raise HTTPException(422, f'「{available[key]["label"]}」需核对关联资料的权限和客户归属，请先保留在原客户')
-        sub_ids.update(UUID(s['id']) for s in raw.get('subs', ()))
+        destination = copied if key in shared_keys else sub_ids
+        destination.update(UUID(s['id']) for s in raw.get('subs', ()))
         for member in raw.get('members', ()):
             moving[member['kind']][UUID(member['id'])] = UUID(member['sub']) if member['sub'] else None
     roles = {'clients'}
@@ -239,12 +268,18 @@ def validate(db, source, items, selected_keys, user):
                     relations.append(field.in_(moving[module]))
         if relations and db.query(model.id).filter(or_(*relations), ~model.id.in_(moving[kind])).first():
             raise HTTPException(422, '还有关联记录未转移，请一并选择相关项目与新咨询，或将子客户档案留在原客户')
-    _check_sub_names(available, sub_ids, moving)
+    _check_sub_names(available, sub_ids | copied, moving)
     if sub_ids:
         _check_sub_dependencies(db, source, sub_ids, moving)
     if 'projects' in roles:
         from client_split_finance import check_project_finance
-        check_project_finance(db, source, moving)
+        from client_split_receipts import prepare as prepare_receipts
+        payment = check_project_finance(db, source, moving, user=user, lock=lock)
+        receipts = prepare_receipts(db, source, moving, user, lock=lock)
+        if review is not None:
+            review.update(payment=payment, receipts=receipts)
+        elif payment['items'] or receipts['items']:
+            raise HTTPException(422, '请先预览并确认关联收款资料的归属变化')
     return moving, sub_ids
 
 
@@ -275,7 +310,17 @@ def _destinations(db, target, children, sub_ids, referenced, stamp):
     return mapping
 
 
-def transfer(db, source, target, selected_keys, user, stamp, *, current=None, checked=None):
+def _copy_sub_profile(db, target, record, stamp):
+    for field, value in record['fields'].items():
+        setattr(target, field, value)
+    if any(record['address']):
+        target.full_address, target.detailed_address = record['address']
+    if record['customer_type']:
+        customer_types.save_client(db, target, record['customer_type'])
+    target.created_at = target.updated_at = stamp.replace(tzinfo=None)
+
+
+def transfer(db, source, target, selected_keys, user, stamp, *, current=None, checked=None, shared_keys=()):
     if not any(key.startswith('project:') for key in selected_keys):
         return
     if not target.id or target.id == source.id:
@@ -283,10 +328,17 @@ def transfer(db, source, target, selected_keys, user, stamp, *, current=None, ch
     if current is None:
         current = items(db, source, user, lock=True)
         checked = None
-    moving, sub_ids = checked if checked is not None else validate(db, source, current, selected_keys, user)
+    if checked is None:
+        checked = validate(db, source, current, selected_keys, user, shared_keys=shared_keys)
+    moving, sub_ids = checked
     children = _children(db, source, True)
     referenced = {uid for records in moving.values() for uid in records.values() if uid}
-    destinations = _destinations(db, target, children, sub_ids, referenced, stamp)
+    # 子客户被双选且其项目转出时，两者使用同一个新建路径，避免重复新建。
+    copied = {UUID(sub['id']): sub for row in current if row['key'] in shared_keys
+              for sub in row['raw'].get('subs', ())}
+    destinations = _destinations(db, target, children, sub_ids, referenced | copied.keys(), stamp)
+    for uid, record in copied.items():
+        _copy_sub_profile(db, destinations[uid], record, stamp)
     moves = []
     for module in projects.TYPES:
         for uid, sub_id in moving[module].items():
