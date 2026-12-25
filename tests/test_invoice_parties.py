@@ -14,6 +14,41 @@ def setup(context):
     return http,db,clients,permissions,actor
 
 
+def test_records_include_oral_unit_with_proof_and_respect_access(context, monkeypatch):
+    from uuid import uuid4
+    from interpretation_models import InterpretationProject
+    import invoice_settlement_units as units
+
+    http, db, clients, permissions, _ = setup(context)
+    client = clients[0]
+    oral = InterpretationProject(id=uuid4(), client_id=client.id, order_no='IP-261022-005',
+                                 project_name='口译测试', project_status='ended')
+    db.add(oral)
+    project(db, client)
+    db.commit()
+    member = dict(id=str(oral.id), order_no=oral.order_no, project_name=oral.project_name,
+                  invoice_required=True, invoice_status='unissued', billing_totals={'CNY': '3600.00'})
+    unit = dict(id='individual', client_id=str(client.id), audit_projects=[member])
+    monkeypatch.setattr(units, 'ledger', lambda *args, **kwargs: [unit])
+    from types import SimpleNamespace
+    original = units.present
+    saved = {units.storage_key('interpretation', unit): dict(invoice_status='issued', proofs='口译凭证')}
+    owner = SimpleNamespace(payload={'_financial_invoice_units': saved})
+    monkeypatch.setattr(units, 'present', lambda db, module, rows: original(
+        db, module, rows, owners={client.id: owner}))
+    path = f'/invoice-parties/clients/{client.id}/records'
+    result = http.get(path, params=dict(skip=1, limit=1)).json()
+    assert result['total'] == result['summary']['projects'] == 2
+    assert result['summary']['issued'] == 1
+    row, = result['items']
+    assert row['module'] == 'interpretation' and row['invoice_proofs'] == '口译凭证'
+    assert http.get(path, params=dict(keyword='IP-261022', invoice_status='issued',
+                                      invoice_buyer='client', required=True)).json()['items'] == [row]
+    assert http.get(path, params=dict(keyword='口译', invoice_buyer='sub_clients')).json()['total'] == 0
+    permissions.remove('projects:read')
+    assert http.get(path, params=dict(keyword='口译')).json()['total'] == 0
+
+
 def test_multiple_client_invoice_profiles_survive_refresh_and_legacy_updates(context):
     http,db,clients,_,_=setup(context)
     path=f'/invoice-parties/clients/{clients[0].id}'

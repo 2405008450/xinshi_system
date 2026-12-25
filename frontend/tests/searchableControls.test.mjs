@@ -103,3 +103,23 @@ test('选中内容提供完整文字提示，零值、对象值和调用方标�
  const options=[{value:'a',label:'部门甲',children:[{value:'b',label:'人员乙'}]}]
  assert.equal(renderControl(SearchCascader,{modelValue:['a','b'],options})().props.title,'部门甲 / 人员乙')
 })
+
+test('单选下拉框点击选项直接更新业务值，仅多选启用确认拦截',()=>{
+ const events=[]
+ const attrs={modelValue:'',filterable:true,'onUpdate:modelValue':value=>events.push(['update',value]),onChange:value=>events.push(['change',value])}
+ const single=renderControl(SearchSelect,attrs,{default:()=>[h(ElOption,{value:'个',label:'个'})]})()
+ assert.equal(single.children.footer,undefined)
+ single.props['onUpdate:modelValue']('个')
+ single.props.onChange('个')
+ assert.deepEqual(events,[['update','个'],['change','个']])
+
+ const multiEvents=[]
+ const multiAttrs={multiple:true,modelValue:['个'],'onUpdate:modelValue':value=>multiEvents.push(['update',value]),onChange:value=>multiEvents.push(['change',value])}
+ const renderMulti=renderControl(SearchSelect,multiAttrs,{default:()=>[h(ElOption,{value:'个',label:'个'}),h(ElOption,{value:'份',label:'份'})]})
+ const multi=renderMulti()
+ assert.equal(typeof multi.children.footer,'function')
+ multi.props.onVisibleChange(true)
+ multi.props['onUpdate:modelValue'](['个','份'])
+ multi.props.onChange(['个','份'])
+ assert.deepEqual(multiEvents,[])
+})

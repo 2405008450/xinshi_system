@@ -255,6 +255,53 @@ def read_sub_profile(client_id:UUID,sub_client_id:UUID,db=Depends(get_db),actor=
     return profile(db, client_id, sub_client_id)
 
 
+def interpretation_invoice_records(db, actor, client, buyer, keyword, scope):
+    from routers.auth import get_user_permission_codes
+    from interpretation_models import InterpretationProject as Project
+    from invoice_settlement_units import ledger, present
+    from search_matching import matches_keywords
+    from sqlalchemy import func
+
+    # 与结算单元发票接口保持相同的读取权限。
+    if not set(get_user_permission_codes(db, actor.id)).intersection(
+            {'*', 'projects:read', 'projects:write', 'finance:read', 'finance:write'}):
+        return []
+    exists = db.query(Project.id).outerjoin(SubClient, Project.sub_client_id == SubClient.id).filter(
+        func.coalesce(Project.client_id, SubClient.parent_client_id) == client.id).first()
+    if not exists:
+        return []
+
+    units = ledger(db, actor, 'interpretation', client_id=client.id, invoice_list=True)
+    rows = []
+    # 先还原完整结算单元再筛选项目，避免拆散合开记录后取不到附件。
+    for unit in present(db, 'interpretation', units):
+        special = unit.get('invoice_scope') == 'special'
+        if scope and special != (scope == 'special'):
+            continue
+        invoice = unit['unit_invoice']
+        parent_billed = {item['id'] for item in unit.get('items') or []
+                         if item.get('settlement_party') == 'client'}
+        for project in unit['audit_projects']:
+            sub_id = None if project['id'] in parent_billed else project.get('sub_client_id')
+            if (buyer == 'client' and sub_id) or (buyer == 'sub_clients' and not sub_id):
+                continue
+            if isinstance(buyer, UUID) and str(sub_id) != str(buyer):
+                continue
+            if not matches_keywords(f"{project['order_no']} {project.get('project_name') or ''}", keyword):
+                continue
+            row = {key: project.get(key) for key in (
+                'id', 'order_no', 'project_name', 'billing_totals',
+                'billing_month', 'first_billing_period', 'second_billing_period')}
+            row.update(module='interpretation', root_id=project['id'], special=special, sub_client_id=sub_id,
+                       record_key=f"{unit['unit_invoice_key']}:{project['id']}",
+                       invoice_required=unit['invoice_required'] if special else project.get('invoice_required'),
+                       invoice_status=invoice['invoice_status'], invoice_proofs=invoice.get('proofs', ''),
+                       invoice_buyer_name=(project.get('sub_client_short_name') or project.get('sub_client_name'))
+                       if sub_id else (client.client_short_name or client.client_name))
+            rows.append(row)
+    return rows
+
+
 @router.get('/clients/{client_id}/records')
 def records(client_id:UUID,keyword:str|None=None,required:bool|None=None,invoice_status:InvoiceStatus|None=None,
             skip:int=Query(0,ge=0),limit:int=Query(10,ge=1,le=100),db=Depends(get_db),actor=Depends(READ),
@@ -303,6 +350,7 @@ def records(client_id:UUID,keyword:str|None=None,required:bool|None=None,invoice
                             effective_billing_tax_mode=node['special_tax_mode'],
                             billing_totals=special_settlement.billing_totals(node))
             items.append(item)
+    items.extend(interpretation_invoice_records(db, actor, client, invoice_buyer, keyword, settlement_scope))
     summary={'projects':len(items),'required':sum(item['invoice_required'] is True for item in items),
              'issued':sum(item['invoice_status']=='issued' for item in items),'partial':sum(item['invoice_status']=='partial' for item in items),
              'unissued':sum(item['invoice_status']=='unissued' for item in items),'not_required':sum(item['invoice_required'] is False for item in items)}
@@ -312,7 +360,8 @@ def records(client_id:UUID,keyword:str|None=None,required:bool|None=None,invoice
         if count:summary[state]=count
     items=[item for item in items if (required is None or item['invoice_required']==required) and (invoice_status is None or status_base(item['invoice_status'])==status_base(invoice_status))]
     total=len(items);items=items[skip:skip+limit]
-    ids=[UUID(item['id']) for item in items if not item['special']]
+    translation_items = [item for item in items if item.get('module') != 'interpretation']
+    ids=[UUID(item['id']) for item in translation_items if not item['special']]
     selections=order_invoice_selections(db,ids)
     client_profile=db.get(ClientInvoiceProfile,client_id) if inspect(db.connection()).has_table(ClientInvoiceProfile.__tablename__) else None
     sub_ids = {UUID(item['sub_client_id']) for item in items if item.get('sub_client_id')}
@@ -322,7 +371,7 @@ def records(client_id:UUID,keyword:str|None=None,required:bool|None=None,invoice
             SubClientInvoiceProfile.sub_client_id.in_(sub_ids))}
     from customer_statement_workspace import invoice_subjects_by_order
     statement_subjects={special:invoice_subjects_by_order(db,client_id,special=special)
-                        for special in {item['special'] for item in items}}
+                        for special in {item['special'] for item in translation_items}}
     def default_profile(item):
         return sub_profiles.get(item['sub_client_id']) if item.get('sub_client_id') else client_profile
 
@@ -332,7 +381,7 @@ def records(client_id:UUID,keyword:str|None=None,required:bool|None=None,invoice
                                          statement_subjects[item['special']].get(item['root_id'],set()))
         return fallback if item['special'] else invoice_default(db,client_id,item.get('sub_client_id'),fallback)
 
-    rows=[{**{key:item.get(key) for key in ('id','root_id','order_no','project_name','invoice_status','invoice_required','billing_totals','effective_billing_tax_mode','sub_client_id','first_billing_period','second_billing_period')},
+    rows=[item if item.get('module') == 'interpretation' else {**{key:item.get(key) for key in ('id','root_id','order_no','project_name','invoice_status','invoice_required','billing_totals','effective_billing_tax_mode','sub_client_id','first_billing_period','second_billing_period')},
            'invoice_buyer_name': (item.get('sub_client_short_name') or item.get('sub_client_code') or '子客户')
                if item.get('sub_client_id') else (client.client_short_name or client.client_name),
            'billing_month':item.get('billing_month') or order_billing_month(item['order_no']),

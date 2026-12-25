@@ -92,12 +92,13 @@ function searchableControl(name, component, defaults) {
         }
         if (component !== ElSelect && component !== ElTransfer) collectDataLabels(attrs.options, selectedLabels, attrs.props, [], component === ElCascader)
         const multiple = component === ElCascader ? attrs.props?.multiple === true : attrs.multiple !== undefined && attrs.multiple !== false
+        const confirmable = multiple ? selection : null
         if (multiple && component !== ElTransfer) {
           if (component !== ElSelect) {
             collectDataLabels(attrs.options, selectedLabels, attrs.props, [], component === ElCascader)
             optionCount = remote ? selectedLabels.size : countDataOptions(attrs.options, attrs.props, component === ElCascader)
           }
-          const values = (selection?.active.value ? selection.draft.value : attrs.modelValue || attrs['model-value']) || []
+          const values = (confirmable?.active.value ? confirmable.draft.value : attrs.modelValue || attrs['model-value']) || []
           const labels = values.map(value => {
             const key = component === ElCascader && Array.isArray(value) ? value.at(-1) : optionKey(value, attrs.valueKey || attrs['value-key'])
             return selectedLabels.get(key) ?? String(key ?? '')
@@ -107,24 +108,19 @@ function searchableControl(name, component, defaults) {
             return [slots.footer?.(), h(MultiSelectSummary, { labels, optionCount, onConfirm: confirm })]
           } }
         }
-        if (selection && !multiple) {
-          content = { ...content, footer: () => [slots.footer?.(),
-            h('div', { class: 'select-enter-hint', style: { padding: '8px 14px', fontSize: '12px', color: 'var(--el-text-color-secondary)' } }, '选好后按 Enter 确认；Esc 取消'),
-          ] }
-        }
-        const selected = selection?.active.value ? selection.draft.value : attrs.modelValue ?? attrs['model-value']
+        const selected = confirmable?.active.value ? confirmable.draft.value : attrs.modelValue ?? attrs['model-value']
         const values = multiple ? (Array.isArray(selected) ? selected : []) : selected == null || selected === '' ? [] : [selected]
         const title = values.map(value => {
           const key = component === ElCascader && Array.isArray(value) ? value.at(-1) : optionKey(value, attrs.valueKey || attrs['value-key'])
           return selectedLabels.get(key) ?? String(key ?? '')
         }).join('、')
         const presentation = component !== ElTransfer && !('title' in attrs) && title ? { title } : {}
-        const confirmation = selection ? {
+        const confirmation = confirmable ? {
           modelValue: selected,
-          'onUpdate:modelValue': selection.update,
-          onChange: selection.change,
-          onVisibleChange: selection.visible,
-          ...(selection.active.value ? { validateEvent: false } : {}),
+          'onUpdate:modelValue': confirmable.update,
+          onChange: confirmable.change,
+          onVisibleChange: confirmable.visible,
+          ...(confirmable.active.value ? { validateEvent: false } : {}),
         } : {}
         return h(component, { ...selectionDefaults, ...presentation, ...attrs, ...extra, ...confirmation, ref: control }, content)
       }
