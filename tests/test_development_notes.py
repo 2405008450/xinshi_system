@@ -13,6 +13,7 @@ import development_notes as notes
 def setup(environment,monkeypatch):
     db,users=environment
     owner,member,outsider=users
+    monkeypatch.setattr(notes,'ZHAO_ID',owner.id)
     monkeypatch.setattr(notes,'ACCOUNTS',{owner.id:(owner.username,'赵震锋'),member.id:(member.username,'黄运坚')})
     return db,users
 
@@ -42,6 +43,34 @@ def test_exact_account_access_own_area_and_untrusted_names(setup):
     a.is_active=False
     assert not notes.allowed(a)
     with pytest.raises(HTTPException):notes.history(item['id'],db=db,user=a)
+
+
+def test_zhao_manages_both_areas_without_changing_ownership(setup):
+    db,(zhao,huang,other)=setup
+    app=FastAPI()
+    app.include_router(notes.router)
+    app.dependency_overrides[notes.get_db]=lambda:db
+    app.dependency_overrides[notes.get_current_user]=lambda:zhao
+    client=TestClient(app)
+    base='/development-notes/blocks'
+    areas=client.get('/development-notes').json()['owners']
+    assert [(r['is_self'],r['can_edit']) for r in areas]==[(True,True),(False,True)]
+    data={'request_id':str(uuid4()),'owner_id':str(huang.id)}
+    note=client.post(base,json=data).json()
+    assert note['owner_id']==str(huang.id)
+    assert client.post(base,json=data).json()['id']==note['id']
+    assert client.post(base,json={**data,'owner_id':str(zhao.id)}).status_code==409
+    assert client.post(base,json={**data,'owner_id':str(other.id)}).status_code==403
+    url=base+'/'+note['id']
+    file=client.post(url+'/files',files={'file':('说明.txt',b'notes')}).json()
+    first=write(attachment_ids=[file['id']])
+    assert client.put(url,json=first.model_dump(mode='json')).status_code==200
+    notes.save_block(db,huang,note['id'],write(1))
+    assert client.put(url,json=write(1).model_dump(mode='json')).status_code==409
+    assert [r['saved_by'] for r in client.get(url+'/history').json()['items']]==['黄运坚','赵震锋']
+    assert client.delete(url,params={'revision':2}).status_code==204
+    app.dependency_overrides[notes.get_current_user]=lambda:huang
+    assert client.post(base,json={**data,'owner_id':str(zhao.id)}).status_code==403
 
 
 def test_save_snapshots_idempotency_and_conflicts(setup):

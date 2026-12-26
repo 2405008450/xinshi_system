@@ -108,7 +108,10 @@ test('单选下拉框点击选项直接更新业务值，仅多选启用确认�
  const events=[]
  const attrs={modelValue:'',filterable:true,'onUpdate:modelValue':value=>events.push(['update',value]),onChange:value=>events.push(['change',value])}
  const single=renderControl(SearchSelect,attrs,{default:()=>[h(ElOption,{value:'个',label:'个'})]})()
- assert.equal(single.children.footer,undefined)
+ const footer=single.children.footer().filter(Boolean)
+ assert.equal(footer.length,1)
+ assert.equal(footer[0].props.class,'select-enter-hint')
+ assert.match(footer[0].children,/左键点击.*Enter/)
  single.props['onUpdate:modelValue']('个')
  single.props.onChange('个')
  assert.deepEqual(events,[['update','个'],['change','个']])

@@ -84,6 +84,9 @@ export function firstUnreadMentionSession(sessions) {
     || unread.find(row => row.mentionMessageIds?.length) || unread[0]
   if (!target) return null
   const ids = target.mentionMessageIds || []
+  if (!ids.length && target.threadNoticeId && target.threadRootId) {
+    return { ...target, messageId: target.threadRootId, locateThreadNoticeId: target.threadNoticeId }
+  }
   const personal = ids.find(id => String(id) === String(target.firstPersonalMentionId))
   return { ...target, messageId: personal || ids[0] || '' }
 }

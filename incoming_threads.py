@@ -19,6 +19,7 @@ from incoming_assignments import (Receipt, payments, write, pending, can_manage_
 
 router = APIRouter(prefix='/incoming-threads',tags=['进账子会话'])
 ROOM = '内部财务群'
+REPLY_MENTION = 'incoming_thread_chat_mention'
 KEY = '_incoming_threads'
 
 
@@ -462,9 +463,10 @@ def threads(room:UUID,db=Depends(get_db),user=Depends(actor),uid:UUID|None=None,
                                    acknowledgedAt=a['acknowledged_at'].isoformat()) for a in action.get('acknowledgements',[])],
             at=api_time(m.created_at).isoformat(),text=m.content,mentioned=m.id in mentioned))
     # 单次读取全部未读提醒，群内 @ 和铃铛可能同时指向同一笔流水。
-    unread = {str(uid) for uid, in db.query(AppNotification.related_entity_id).filter(
-        AppNotification.recipient_user_id==user.id,AppNotification.notification_type=='incoming_thread',
+    unread = {str(nid):(str(uid),kind) for nid,uid,kind in db.query(AppNotification.id,AppNotification.related_entity_id,AppNotification.notification_type).filter(
+        AppNotification.recipient_user_id==user.id,AppNotification.notification_type.in_(['incoming_thread',REPLY_MENTION]),
         AppNotification.is_read.is_not(True),AppNotification.related_entity_id.in_(links.keys()))}
+    unread_refs = {uid for uid,_ in unread.values()}
     unread_mentions = {mid for mid, in db.query(DiscussionMention.message_id).join(
         AppNotification,AppNotification.id==DiscussionMention.notification_id).filter(
         DiscussionMention.user_id==user.id,DiscussionMention.message_id.in_(mentioned),
@@ -473,12 +475,13 @@ def threads(room:UUID,db=Depends(get_db),user=Depends(actor),uid:UUID|None=None,
         item['participants'] = sorted(thread_participants(item) | {m['author_id'] for m in item['messages']})
         for m in item['messages']:
             m['unread_mention'] = int(m['id']) in unread_mentions
-        item['unread'] = item['client_id'] in unread or any(m['unread_mention'] for m in item['messages'])
+        item['unread'] = item['client_id'] in unread_refs or any(m['unread_mention'] for m in item['messages'])
         for reply in item.pop('replies',[]):
             data = dict(reply)
             data['is_acknowledged'] = any(a['userId']==str(user.id) for a in data.get('acknowledgements',[]))
             data['notice_id'] = data.pop('notice_ids',{}).get(str(user.id))
             data['mentioned'] = str(user.id) in data.pop('recipients',[])
+            data['unread_mention'] = data['mentioned'] and unread.get(data['notice_id']) == (item['client_id'],REPLY_MENTION)
             item['messages'].append(data)
         item['messages'].sort(key=lambda m:m['at'])
     return sorted(result.values(),key=lambda t:t['messages'][-1]['at'],reverse=True)
@@ -498,8 +501,8 @@ def locate(ref:UUID,db=Depends(get_db),user=Depends(actor),uid:UUID|None=None):
     root=db.query(DiscussionMessage).filter_by(room_id=room,client_message_id=ref,recalled_at=None).first()
     if not root:
         raise HTTPException(404,'子会话已撤回或不存在')
-    if (not db.query(AppNotification.id).filter_by(recipient_user_id=user.id,notification_type='incoming_thread',
-                                                 related_entity_id=ref).first()
+    if (not db.query(AppNotification.id).filter_by(recipient_user_id=user.id,related_entity_id=ref)
+            .filter(AppNotification.notification_type.in_(['incoming_thread',REPLY_MENTION])).first()
             and not db.get(DiscussionMention,(root.id,user.id))):
         receipt=db.get(Receipt,uid) if uid else None
         rows=[dict(r,account=receipt.account) for r in receipt.results.get(payments.KEY,[])
@@ -533,6 +536,21 @@ class Reply(BaseModel):
     mention_departments: list[str] = Field(default_factory=list,max_length=100)
 
 
+@router.put('/{room}/{ref}/mentions/read')
+def read_reply_mentions(room:UUID,ref:UUID,ids:list[UUID],db=Depends(get_db),user=Depends(actor)):
+    finance_room(db,user,room)
+    if not db.query(DiscussionMessage.id).filter_by(room_id=room,client_message_id=ref,recalled_at=None).first():
+        raise HTTPException(404,'子会话不存在或已撤回')
+    from chat_message_notifications import mark_notifications_read
+    count=mark_notifications_read(db.query(AppNotification).filter_by(
+        recipient_user_id=user.id,related_entity_id=ref,notification_type=REPLY_MENTION
+    ).filter(AppNotification.id.in_(ids),AppNotification.is_read.is_not(True)))
+    if count:
+        db.commit()
+        chat.publish(db,{'id':str(room)},[user.id],kind='incoming_thread')
+    return dict(count=count)
+
+
 class ThreadAcknowledgement(BaseModel):
     receipt: UUID
     enabled: bool
@@ -562,8 +580,8 @@ def acknowledge_reply(room:UUID,ref:UUID,message_id:UUID,data:ThreadAcknowledgem
         if notice:
             from chat_message_notifications import mark_notifications_read
             mark_notifications_read(db.query(AppNotification).filter_by(id=UUID(notice),
-                recipient_user_id=user.id,notification_type='incoming_thread',related_entity_id=ref
-            ).filter(AppNotification.is_read.is_not(True)))
+                recipient_user_id=user.id,related_entity_id=ref
+            ).filter(AppNotification.notification_type.in_(['incoming_thread',REPLY_MENTION]),AppNotification.is_read.is_not(True)))
     else:
         actions.pop(str(user.id),None)
     replies[index] = dict(message,acknowledgements=list(actions.values()))
@@ -656,12 +674,15 @@ def reply(room:UUID,ref:UUID,data:Reply,db=Depends(get_db),user=Depends(actor)):
                   if thread_key(data.receipt,r,receipt.results)==key),None)
         if row and pending(row):
             affected=attach_participants(db,receipt,row,explicit & eligible,ref)
-    notices = notifications(db,item,list(recipients),user) if recipients else []
+    # 回复只记录逐条未读状态，走会话事件刷新，不推送业务铃铛。
+    from crud import create_notifications_for_users
+    notices = create_notifications_for_users(db,list(recipients),title='进账子会话提及',
+        content='子会话中有人提及你',notification_type=REPLY_MENTION,related_entity_id=ref,
+        created_at=now().replace(tzinfo=None),commit=False,batch=True) if recipients else []
     message['notice_ids'] = {str(n.recipient_user_id):str(n.id) for n in notices}
     links[key]=dict(item,replies=[*item.get('replies',[]),message])
     receipt.results={**receipt.results,KEY:links}
-    from project_chat_crud import commit_chat_notifications
-    commit_chat_notifications(db,notices)
+    db.commit()
     if affected:
         broadcast_to_users(affected|{UUID(item['sender'])},{'type':'incoming_assignments_changed'})
     chat.publish(db,{'id':str(room)},members,kind='incoming_thread',message_id=None,members_changed=data.invite)

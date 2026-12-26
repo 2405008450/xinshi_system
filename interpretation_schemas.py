@@ -163,6 +163,7 @@ class InterpretationInterpreterInput(BaseModel):
     overtime: Optional['Overtime'] = None
     translator_id: UUID
     customer_rating: Optional[str] = None
+    assignment_note: Optional[str] = Field(default=None,max_length=10000)
     evaluation_note: Optional[str] = None
 
     @field_validator("customer_rating")
@@ -187,7 +188,7 @@ class InterpretationInterpreterInput(BaseModel):
             raise ValueError('请填写译员加班费')
         return self
 
-    _normalize_note = field_validator("evaluation_note", mode="before")(_nullable_text)
+    _normalize_note = field_validator("evaluation_note", "assignment_note", mode="before")(_nullable_text)
 
 
 class InterpretationInterpreterResponse(InterpretationInterpreterInput):

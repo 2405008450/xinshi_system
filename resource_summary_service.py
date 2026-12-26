@@ -36,20 +36,29 @@ def write_summary(db,row,value):
     if row.category!='execution' and (value.follower_user_ids or value.planned_completion_at or value.actual_progress):
         raise HTTPException(422,'仅任务执行类型可以设置完成时间、跟进人和实际进度')
     followers=set(value.follower_user_ids);explicit=set(value.notify_user_ids);department_ids=set(value.notify_department_ids)
-    users={person.id:person for person in db.query(AppUser).filter(AppUser.is_active.is_(True)).all()}
+    users=dict(db.query(AppUser.id,AppUser.department).filter(
+        AppUser.is_active.is_(True),AppUser.is_deleted.is_not(True)).all())
     view_users=set(value.view_user_ids);view_departments=set(value.view_department_ids)
     if not (followers|explicit|view_users)<=users.keys():raise HTTPException(422,'部分人员不存在或已停用，请重新选择')
     all_departments=department_ids|view_departments
     departments={item.id:item for item in db.query(Department).filter(Department.id.in_(all_departments))} if all_departments else {}
     if len(departments)!=len(all_departments):raise HTTPException(422,'部分部门已不存在，请重新选择')
-    department_names={name for uid,item in departments.items() if uid in department_ids for name in [item.name,*(item.aliases or [])]}
-    from organization_service import department_condition
-    recipients=explicit|({uid for uid, in db.query(AppUser.id).filter(AppUser.is_active.is_(True), department_condition(db, department_names))} if department_names else set())
+    # 总结同步按主部门投递。跨部门挂靠只参与查看权限校验，单独点选人员仍可接收。
+    recipients=explicit.copy()
+    if department_ids:
+        from department_service import alias_map
+        aliases=alias_map(db)
+        selected={departments[uid].name for uid in department_ids}
+        for uid,primary in users.items():
+            name=(primary or '').strip()
+            if name and aliases.get(name,name) in selected:
+                recipients.add(uid)
     metadata=value.model_dump(mode='json')
     if metadata['view_all'] is False:
         view_names={name for uid,item in departments.items() if uid in view_departments for name in [item.name,*(item.aliases or [])]}
         allowed=view_users|{row.collected_by}
         if view_names:
+            from organization_service import department_condition
             allowed.update(uid for uid, in db.query(AppUser.id).filter(AppUser.is_active.is_(True),department_condition(db,view_names)))
         if not recipients<=allowed:
             raise HTTPException(422,'通知对象包含无查看权限的人员，请将他们加入查看权限后保存')

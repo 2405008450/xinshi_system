@@ -16,7 +16,7 @@
             <el-descriptions-item label="项目 / 任务">{{task.task_name||'-'}}</el-descriptions-item>
             <el-descriptions-item label="订单号"><ReportItemLink v-if="orderNo" :row="task" kind="project" :text="orderNo" /><span v-else>-</span></el-descriptions-item>
             <el-descriptions-item label="客户名" :span="2">{{reportClientName(task)||'-'}}</el-descriptions-item>
-            <el-descriptions-item label="任务类型" :span="2">{{categories?.join('、') || (task.display_metadata?.report_types||[task.task_type]).map(value=>value.replaceAll('::',' / ')).join('、')}}</el-descriptions-item>
+            <el-descriptions-item label="任务类型" :span="2">{{categories?.join('、') || reportDisplayTypes(task).map(value=>value.replaceAll('::',' / ')).join('、')}}</el-descriptions-item>
             <el-descriptions-item label="具体任务" :span="2"><ScreenshotText :text="task.progress_content || '-'" /></el-descriptions-item>
             <el-descriptions-item label="工作量">{{task.display_metadata?.quantity??'-'}} {{task.display_metadata?.quantity_unit_other||task.display_metadata?.quantity_unit||''}}</el-descriptions-item>
             <el-descriptions-item label="耗时">{{durationLabel(task.duration_minutes)}}</el-descriptions-item>
@@ -44,6 +44,7 @@ import api from '@/api/index'
 import {associatedProjectError} from '@/utils/associatedProjectDetail'
 import {arrangementProjectRoute} from '@/utils/resourceArrangements'
 import {chatOverlayZIndex} from '@/utils/chatOverlay'
+import {reportDisplayTypes} from '@/utils/workReportTypeSummary'
 import {durationLabel,reportClientName} from '@/utils/workReportForm'
 import TechnicalTaskReference from '@/components/common/TechnicalTaskReference.vue'
 const TranslationProjectWindow=defineAsyncComponent(()=>import('@/views/project/translation/ProjectDetails.vue'))

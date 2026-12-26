@@ -1584,6 +1584,11 @@ def resolve(db,user,row,previous,cache,choice=None):
     from incoming_bindings import index, lookup
     if 'payer_bindings' not in cache:
         cache['payer_bindings'] = index(previous)
+    if not choice:
+        from incoming_proof_match import proof_match
+        proof_result = proof_match(db,user,row,previous,cache)
+        if proof_result is not None:
+            return proof_result
     if not row.get('payer') and row.get('ocr_payer_text'):
         return dict(name_review=True,reason='户名待核实，请人工确认客户及结算单元',options=[],
                     match_details=['客户名：户名待核实，仅用于人工候选'])

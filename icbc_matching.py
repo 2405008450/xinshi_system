@@ -409,6 +409,8 @@ def _plans(db, user, row, previous, cache, *, manual=False, other_currencies=Non
             issues.append('登记金额不同')
         if issue := _date_issue(days, plan):
             issues.append(issue)
+        if plan.get("proof_images"):
+            issues.append("客户水单未通过自动核对，请核实原凭证")
         if amount % 100 == 0:
             issues.append(ROUND_REVIEW)
         if row.get('manual_input') or row.get('recheck_conflict'):
@@ -527,7 +529,7 @@ def _wechat_registration(row, plans, directory, owners, receivables, details):
     exact, near, same = [], [], []
     for item in plans:
         payment, unit = item['payment'], item['unit']
-        if not _matches_account(row, payment):
+        if payment.get('proof_images') or not _matches_account(row, payment):
             continue
         transfer = 'transfer_order' in payment
         operator = payment.get('transfer_operator')

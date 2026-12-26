@@ -208,11 +208,15 @@ def test_group_thread_mentions_replies_and_permissions(context,chat_env,monkeypa
     reply=t.Reply(client_id=uuid4(),receipt=receipt.id,text='已核实',owners=[boss.id,two.id])
     t.reply(room,ref,reply,db,one)
     t.reply(room,ref,reply,db,one)
-    assert db.query(AppNotification).filter_by(notification_type='incoming_thread').count()==4
+    assert db.query(AppNotification).filter_by(notification_type='incoming_thread').count()==2
     thread,=t.threads(room,db,boss)
     assert len(thread['messages'])==2 and thread['messages'][-1]['mentioned']
     assert '已核实' in thread['messages'][-1]['text']
-    notice = db.query(AppNotification).filter_by(notification_type='incoming_thread',recipient_user_id=boss.id).one()
+    notice = db.query(AppNotification).filter_by(notification_type=t.REPLY_MENTION,recipient_user_id=boss.id).one()
+    from notification_channels import filter_notification_channel
+    assert not filter_notification_channel(db.query(AppNotification).filter_by(id=notice.id),
+                                           AppNotification,'business').count()
+    assert thread['messages'][-1]['unread_mention']
     assert thread['messages'][-1]['notice_id']==str(notice.id)
     assert 'notice_ids' not in thread['messages'][-1]
     assert t.threads(room,db,one)[0]['messages'][-1]['notice_id'] is None
@@ -238,6 +242,18 @@ def test_group_thread_mentions_replies_and_permissions(context,chat_env,monkeypa
     assert messages[-1]['notice_id']!=messages[-2]['notice_id']
     assert messages[-1]['text']==second.text and messages[-1]['reply_to']==str(reply.client_id)
     assert [m['id'] for m in messages if m.get('notice_id')==str(notice.id)]==[str(reply.client_id)]
+    def badge():
+        return next(r for r in t.chat.catalog(db,boss) if r['project_id']==str(room))
+    assert badge()['thread_mention_unread']==1
+    third=t.Reply(client_id=uuid4(),receipt=receipt.id,text='再核实',owners=[boss.id])
+    t.reply(room,ref,third,db,one)
+    assert badge()['thread_mention_unread']==2
+    ids=[UUID(m['notice_id']) for m in t.threads(room,db,boss)[0]['messages'] if m.get('unread_mention')]
+    assert t.read_reply_mentions(room,ref,ids,db,two)['count']==0
+    assert t.read_reply_mentions(room,ref,ids[:1],db,boss)['count']==1
+    assert badge()['thread_mention_unread']==1
+    assert t.read_reply_mentions(room,ref,ids,db,boss)['count']==1
+    assert badge()['mention_unread']==0
     assert db.query(DiscussionMessage).count()==1
     assert t.locate(ref,db,boss)==opened
     assert not receipt.results[t.payments.KEY][0].get('target')

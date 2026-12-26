@@ -189,10 +189,15 @@ const { state: materialDialogs } = useMaterialDialogs()
 const AnnotationMaterialDialogs = defineAsyncComponent(() => import('@/components/annotation/AnnotationMaterialDialogs.vue'))
 const AnnotationMaterialEditor = defineAsyncComponent(() => import('@/components/annotation/AnnotationMaterialEditor.vue'))
 const sessionNewTabHref = computed(() => router.resolve({ path: '/workbench', query: { openSession: '1', ...(chatEntryContext(route) ? { sessionContext: chatEntryContext(route) } : {}) } }).href)
-async function openHeaderChat() {
+async function openHeaderChat(event) {
   const mentions = chatMentionTotal.value > 0
+  const locateUnread = mentions && event?.target?.closest?.('.el-badge__content')
   openFullscreen()
   await nextTick()
+  if (locateUnread) {
+    window.dispatchEvent(new CustomEvent('chat-show-messages', { detail: { mentions } }))
+    return
+  }
   window.dispatchEvent(new CustomEvent('chat-show-messages', { detail: { mentions, context: route.query?.openSession === '1' && ['annotation','translation','interpretation','recruitment'].includes(route.query?.sessionContext) ? route.query.sessionContext : chatEntryContext(route) } }))
 }
 const ResourceRequestDailyNotesDialog = defineAsyncComponent(() => import('@/views/resource/components/ResourceRequestDailyNotesDialog.vue'))

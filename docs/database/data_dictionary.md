@@ -3859,3 +3859,13 @@ id 为 UUID 主键。project_id、candidate_id 关联招聘子订单及独立人
 | created_at | TIMESTAMPTZ，必填 | 关联创建时间，由业务时钟生成，按 UTC+8 展示 |
 
 client_id 与 sub_client_id 必须且只能填写一项。每个档案与同一员工只关联一次，由 (client_id, manager_id) 和 (sub_client_id, manager_id) 两个唯一约束保证。删除档案时级联清理该档案的关联。单独执行 tools/apply_client_account_manager_migration.py 可重复创建此表及其约束和索引，脚本不导入业务数据。
+
+
+### interpretation_project_lifecycle.assignment_data：译员安排备注
+
+每位译员 JSON 增加 `assignment_note`（可空文本，最多 10000 字），用于译员安排中的独立“备注”。与既有 `interpretation_project_interpreter.evaluation_note`（客户评价/备注）分开保存；随项目事务提交，旧客户端未传时保留，显式传空时清除。不新增或修改物理列。
+
+
+### finance_payment_proof_read 客户支付水单识别
+
+每张业务截图保留最近一次成功识别的结果。image_id（UUID 主键，外键 editor_screenshot.id，随截图删除），blob_sha256（64 位文件摘要），document（JSON，Qwen 原文和逐笔复核路径），read_at（带时区的读取时间，UTC+8），read_by（UUID，外键 app_user.id）。字段均不可空。仅后端写入，付款关联以已保存的截图引用为准。

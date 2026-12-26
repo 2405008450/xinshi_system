@@ -18,7 +18,17 @@ with sync_playwright() as pw:
  picker=page.get_by_role('dialog',name='笔译项目 · 搜索选择项目',exact=True);expect(picker).to_be_visible();picker.get_by_role('textbox',name='搜索报告关联项目').fill('午间 测试');picker.get_by_role('button',name='选定',exact=True).click();expect(picker).not_to_be_visible();expect(row.locator('td').nth(2).get_by_role('textbox')).to_have_value('TP-002')
  row.locator('td').nth(4).locator('input,textarea').first.fill('午间校对项目');row.get_by_role('textbox',name='第2行工作量',exact=True).fill('1')
  row.locator('td').nth(6).locator('.el-select__wrapper').click();page.get_by_role('option',name='页',exact=True).click()
- start=row.locator('input[aria-label="第2行午间开始"]');end=row.locator('input[aria-label="第2行午间结束"]');start.fill('12:00');start.press('Enter');end.fill('13:00');end.press('Enter');tools.get_by_text('是否有中午加班？',exact=True).click()
+ def choose_time(index,time):
+  row.locator('.lunch-time-item .el-select').nth(index).click()
+  page.locator('.el-select-dropdown:visible .el-select-dropdown__item').get_by_text(time,exact=True).click()
+  expect(page.locator('.el-select-dropdown:visible')).to_have_count(0)
+ def check_times(start,end,minutes):
+  expect(row.locator('.lunch-time-item .el-select').first).to_contain_text(start)
+  expect(row.locator('.lunch-time-item .el-select').last).to_contain_text(end)
+  expect(row.locator('.lunch-duration-summary input')).to_have_value(minutes)
+ choose_time(0,'12:15');choose_time(1,'13:00');check_times('12:15','13:00','45分钟')
+ choose_time(0,'12:30');check_times('12:30','13:00','30分钟')
+ choose_time(1,'13:30');check_times('12:30','13:30','60分钟')
  page.get_by_role('button',name='验证保存',exact=True).click();page.wait_for_function('window.__saved!==null');saved=page.evaluate('window.__saved');assert len(saved)==2 and saved[1]['duration_minutes']==60 and saved[1]['display_metadata']['lunch_overtime_confirmed'] is True
  page.get_by_role('textbox',name='工作报告项目筛选',exact=True).fill('午间 测试');expect(page.locator('.report-grid tbody tr:visible')).to_have_count(1)
  page.get_by_role('button',name='验证保存',exact=True).click();assert len(page.evaluate('window.__saved'))==2

@@ -34,3 +34,19 @@ test('备用联系方式与其他名字也可满足各填一项',()=>{
  const form=newInlineTalentForm();form.otherNamesText='别名';form.otherContact='其他联络方式';form.resumePath='D:\\简历.pdf'
  assert.deepEqual(inlineTalentMissingFields(form),[]);assert.equal(inlineTalentPayload(form,true).fullName,'别名')
 })
+
+
+test('登记译员保存公司微信及企微账号，多选去重，默认空数组兼容旧草稿',()=>{
+ const form=newInlineTalentForm('测试');form.wechat='test';form.resumePath='D:\\简历.pdf'
+ assert.deepEqual(form.wechatAccounts,[])
+ form.wechatAccounts=[' HR8 ','企微HR8','HR8','HR1企微']
+ assert.deepEqual(inlineTalentPayload(form,true).wechatAccounts,['HR8','企微HR8','HR1企微'])
+ assert.deepEqual(inlineTalentPayload(form,false).wechatAccounts,['HR8','企微HR8','HR1企微'])
+ delete form.wechatAccounts
+ assert.deepEqual(inlineTalentPayload(form,true).wechatAccounts,[])
+})
+
+test('所在微信是公司账号归属，不能替代人才本人的必要联系方式',()=>{
+ const form=newInlineTalentForm('测试');form.wechatAccounts=['HR8'];form.resumePath='D:\\简历.pdf'
+ assert.ok(inlineTalentMissingFields(form).some(field=>field.prop==='primaryPhone'))
+})

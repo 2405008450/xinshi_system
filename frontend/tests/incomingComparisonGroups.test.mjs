@@ -60,3 +60,27 @@ test('近似提示显示新候选数，不用旧分派名单推断归属',()=>{
   assert.match(customerTip(row),/甲乙丙丁（75%）等 2 家/)
   assert.equal(customerTip({...row,target:{}}),'')
 })
+
+test('水单按登记分组，四项符合优先，保留每笔的付款编号',()=>{
+  const payments=['proof_time','proof_exact','proof_review','proof_exact'].map((group,i)=>({
+    payment_id:'p'+i,proof:{group,gap:90-i},date_status:'missing'
+  }))
+  const data={ranked:[],payments}
+  const groups=rankedComparisonGroups(data)
+  assert.equal(firstComparisonTab(data,'alipay'),'proof_exact')
+  assert.deepEqual(groups.proof_exact.map(i=>i.payment_id),['p3','p1'])
+  assert.equal(groups.proof_time.length,1)
+  assert.equal(groups.proof_review.length,1)
+  assert.deepEqual(comparisonMatchTarget(groups.proof_exact[0]),{payment:true,paymentId:'p3'})
+})
+
+test('水单交易日与项目日期分别计算，点选水单按实付编号关联',()=>{
+  const proof={group:'proof_direct',day:'2026-12-17'}
+  const data={ranked:[{names:['客户甲'],rule:'C'}],payments:[{payment_id:'posted',proof}]}
+  const groups=rankedComparisonGroups(data)
+  assert.equal(firstComparisonTab(data,'alipay'),'proof_direct')
+  assert.equal(groups.proof_direct.length,1)
+  assert.equal(groups.combined_date.length,1)
+  assert.equal(groups.proof_exact.length,0)
+  assert.deepEqual(comparisonMatchTarget(groups.proof_direct[0]),{payment:true,paymentId:'posted'})
+})

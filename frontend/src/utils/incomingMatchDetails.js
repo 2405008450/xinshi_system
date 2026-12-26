@@ -120,7 +120,7 @@ export function incomingBreakdown(row, transactionTime = '', data = null) {
     if(!noName)link('客户名','projects')
     if(!noName)link('日期','combined_date')
     link('日期','eligible')
-    for(const key of rankedComparisonTabs)link('交叉匹配',key)
+    for(const key of rankedComparisonTabs)if(!key.startsWith('proof_')||counts[key]>0)link('交叉匹配',key)
   } else if (report) {
     if (report.dates) dateSummary(report,add)
     const { currency, amount, receivables, registrations, near, closest, gap } = report

@@ -76,6 +76,7 @@
             </template>
             <TalentDetailContent v-loading="detailLoadingId === row.id" :detail="detailFor(row)" section="identity" />
           </el-popover>
+          <TalentLanguageSummary v-else-if="column.key === 'languageSummary'" :detail="detailFor(row)" :summary="row.languageSummary" :person-name="displayTalentName(row,'人才')" :keyword="languageContextKeyword" :load-detail="()=>loadDetail(row.id)" />
           <el-popover v-else-if="summarySection(column.key)" trigger="click" placement="left" :width="760" :title="`${displayTalentName(row, '人才')} ${column.label}`" popper-class="talent-detail-popper" @show="loadDetail(row.id)">
             <template #reference><el-button type="primary" link class="business-clickable-cell" :title="summaryHover(column.key,row)" @click.stop>{{ tableDisplay(column,row) }}</el-button></template>
             <TalentDetailContent v-loading="detailLoadingId === row.id" :detail="detailFor(row)" :section="summarySection(column.key)" />
@@ -131,20 +132,20 @@
           <span v-else>{{ tableDisplay(column, row) }}</span>
         </template>
       </el-table-column>
-      <el-table-column v-if="!isRecruitmentPool" label="编辑记录" width="100" fixed="right" align="center">
-        <template #default="{ row }"><TalentEditHistory :person-id="row.id" /></template>
-      </el-table-column>
       <el-table-column v-if="!deleteMode" label="操作" width="88" fixed="right" align="center">
         <template #default="{ row }">
-          <div v-if="canWrite" class="action-buttons">
-            <PrimaryEditButton @click="openEdit(row)" />
-          </div>
+          <TalentRowActions :person-id="row.id" :editable="canWrite" :show-history="!isRecruitmentPool" :can-join-interpretation="canJoinInterpretation" @edit="openEdit(row)" @join-interpretation="openInterpretationProjects(row)" />
         </template>
       </el-table-column>
     </OrderedTableColumns>
 </el-table>
     </div>
     <el-pagination v-model:current-page="pagination.page" v-model:page-size="pagination.limit" :total="pagination.total" :page-sizes="[10, 20, 50]" layout="total, sizes, prev, pager, next, jumper" class="pagination" @current-change="fetchData" @size-change="handleSizeChange" />
+
+    <DraggableFormDialog v-model="interpretationProjectsVisible" title="加入口译项目" width="min(1440px, calc(100vw - 32px))" top="5vh" class="talent-interpretation-projects-dialog" destroy-on-close :close-on-click-modal="false">
+      <InterpretationProjects v-if="interpretationProjectsVisible" embedded :talent-to-add="interpretationTalent" @saved="pathRecordSaved(interpretationTalent.id)" />
+      <template #footer><el-button @click="interpretationProjectsVisible=false">关闭</el-button></template>
+    </DraggableFormDialog>
 
     <DraggableFormDialog v-model="detailVisible" width="min(1120px, calc(100vw - 32px))" top="5vh" class="talent-detail-dialog" destroy-on-close @close="detailFieldSearch.clearFieldSearch">
       <template #header>
@@ -352,7 +353,7 @@ import { talentTableColumns as tableColumns, talentDefaultColumns as defaultColu
 import OrderedTableColumns from '@/components/common/OrderedTableColumns.vue'
 import { matchesSearch, searchTerms } from '@/utils/searchMatching'
 
-import { computed, defineComponent, h, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, defineComponent, h, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElDescriptions, ElDescriptionsItem, ElMessage, ElMessageBox } from 'element-plus'
 import { CaretBottom, Check } from '@element-plus/icons-vue'
@@ -392,7 +393,8 @@ import {foreignResumeLanguages} from '@/utils/talentResumeLocales'
 import ResumeSupplementSections from './components/ResumeSupplementSections.vue'
 import {resumeNamesWithAliases} from '@/utils/talentResumeSections'
 import {catToolOptions,educationDegreeOptions,emptyResumeProfile,resumeProfileForm,educationFormRows,ensureResumeVersion,newEducation} from '@/utils/talentResumeProfile'
-import PrimaryEditButton from '@/components/common/PrimaryEditButton.vue'
+import TalentRowActions from './components/TalentRowActions.vue'
+import TalentLanguageSummary from './components/TalentLanguageSummary.vue'
 import TableColumnSettings from '@/components/common/TableColumnSettings.vue'
 import LanguageDirectionsEditor from '@/components/common/LanguageDirectionsEditor.vue'
 import ReadonlyField from '@/components/common/ReadonlyField.vue'
@@ -417,6 +419,14 @@ import { focusFormTarget } from '@/utils/formNavigation'
 const route = useRoute()
 function pathRecordSaved(id) { delete detailCache[id]; delete projectCache[id]; void fetchData() }
 const router = useRouter()
+const InterpretationProjects=defineAsyncComponent(()=>import('@/views/project/interpretation/InterpretationProjectDetails.vue'))
+const interpretationProjectsVisible=ref(false),interpretationTalent=ref(null)
+const canJoinInterpretation=computed(()=>!isRecruitmentPool.value&&hasPermission('projects:read')&&hasPermission('projects:write'))
+function openInterpretationProjects(row){
+  if(!canJoinInterpretation.value)return
+  interpretationTalent.value={id:row.id,fullName:displayTalentName(row),resourceCode:row.resourceCode}
+  interpretationProjectsVisible.value=true
+}
 function duplicateNameKey(value) { const normalized = String(value || '').replace(/\s+/g, ' ').trim(); return (normalized.replace(/(?:\s*[(（][^()（）]*[)）]\s*)+$/, '').trim() || normalized).toLowerCase() }
 function openDuplicateReview(row) { router.push({ name: 'TalentDuplicateReview', query: { return: route.fullPath, ...(row ? { name: duplicateNameKey(row.fullName) } : {}) } }) }
 const pageTitle = computed(() => route.meta.title || '人才总库')
@@ -514,6 +524,7 @@ const overallPerformanceSummary = row => {
 }
 const summarySectionMap={regionSummary:'region',educationSummary:'education',languageSummary:'language'}
 const summarySection=key=>summarySectionMap[key]||''
+const languageContextKeyword=computed(()=>['languageSummary','languageSkills','certificateName','certificateLanguage','certificateIssuer','dialects'].map(key=>search[key]).filter(value=>typeof value==='string'&&value.trim()).join(' '))
 const summaryHover=(key,row)=>({regionSummary:[row.ancestralHome,row.nativePlace,row.residenceAddress].filter(Boolean).join(' · '),educationSummary:row.highestEducation,languageSummary:row.languageSummary}[key]||'点击查看详情')
 
 const ProfileDescription = defineComponent({props:{profile:Object,type:String},setup(props){const items=computed(()=>{const p=props.profile||{};if(props.type==='written')return [['语种方向',p.languages],['翻译方向',p.direction],['领域技能',p.domainSkills],['质量评分',p.qualityScore],['默认优先级',p.defaultPriority],['日产接单数',p.dailyAcceptCount],['时速',p.hourlySpeed],['日产能',p.dailyWordCapacity],['可用时段',p.availableTimeSlot],['排班备注',p.scheduleRemarks],['云编辑',p.canCloudEdit===true?'支持':p.canCloudEdit===false?'不支持':'-'],['审校',p.canRevision===true?'支持':p.canRevision===false?'不支持':'-']];if(props.type==='interpretation')return [['语种方向',p.languages],['翻译方向',p.direction],['口译等级',p.interpretationLevel],['口译方式',(p.interpretationModes||[]).map(v=>v==='simultaneous'?'同传':'交传').join('、')],['领域技能',p.domainSkills],['质量评分',p.qualityScore],['评价概述',p.evaluationSummary]];if(props.type==='annotation')return [['任务类型',p.taskTypes],['数据模态',p.dataModalities],['工具经验',p.tools],['领域技能',p.domainSkills],['质量评分',p.qualityScore],['日产能',p.dailyCapacity],['备注',p.remarks]];return [['行业',p.industries],['职能',p.functions],['岗位',p.jobTitles],['工作年限',p.yearsExperience],['期望地点',p.preferredLocations],['期望薪资',p.expectedSalary],['职业概述',p.summary]]});return()=>h(ElDescriptions,{column:2,border:true,size:'small'},()=>items.value.map(([label,value])=>h(ElDescriptionsItem,{label},()=>display(value))))}})
@@ -1084,6 +1095,14 @@ watch(()=>route.path,()=>{pagination.page=1;fetchData()});watch(()=>route.query.
 .talent-editor-actions .el-button+.el-button{margin-left:0}
 .talent-editor-footer .el-button{min-width:88px}
 @media(max-width:768px){.card-header{align-items:flex-start;gap:12px;flex-direction:column}.page-subtitle{display:block;margin:4px 0 0}.search-form .el-form-item{width:100%;margin-right:0}.search-form .el-input,.search-form .el-select{width:100%!important}.performance-sort-controls,.performance-form-grid{grid-template-columns:1fr}.talent-editor-body{padding:12px}.form-section{padding:16px 14px 2px}.form-section-header{align-items:stretch;flex-direction:column}.form-section-header .el-button{align-self:flex-end}}
+</style>
+
+<style>
+.talent-interpretation-projects-dialog{display:flex;flex-direction:column;height:90vh;max-height:90dvh;overflow:hidden}
+.el-dialog.talent-interpretation-projects-dialog:not(.is-maximized){max-width:calc(100vw - 32px)!important}
+.talent-interpretation-projects-dialog>.el-dialog__header,.talent-interpretation-projects-dialog>.el-dialog__footer{flex:none}
+.talent-interpretation-projects-dialog>.el-dialog__body{flex:1;min-height:0;overflow:auto}
+.talent-interpretation-projects-dialog>.el-dialog__footer{border-top:1px solid var(--el-border-color-lighter);background:var(--el-bg-color)}
 </style>
 
 <style>

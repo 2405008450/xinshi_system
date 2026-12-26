@@ -30,7 +30,7 @@ def _entries(unit, source, registration, *, include_incomplete=False):
             and confirmation.get('full_payment_source') != 'details'):
         if confirmation.get('incoming_matched'):
             return
-        payments = [dict(id='full', stage_type='full', payment_method=confirmation.get('payment_account'),
+        payments = [dict(id='full', stage_type='full', proofs=confirmation.get('proofs'), payment_method=confirmation.get('payment_account'),
                          currency=confirmation.get('full_payment_currency') or 'CNY',
                          actual_amount=confirmation.get('full_payment_amount'),
                          payment_timing=confirmation.get('payment_timing'),
@@ -66,6 +66,11 @@ def _entries(unit, source, registration, *, include_incomplete=False):
             label = {'full': '全款', 'deposit': '定金', 'mid': f'第{mid}次进度款', 'final': '尾款'}[stage]
             detail = payment.get('id') or f'legacy-{index}'
             extra = {}
+            if payment.get("proofs"):
+                from editor_screenshot_service import references
+                ids = sorted(map(str, references(payment["proofs"])))
+                if ids:
+                    extra["proof_images"] = ids
             timing = payment.get('payment_timing') or {}
             transfer = timing.get('transfer') if isinstance(timing, dict) else None
             if dates and isinstance(transfer, dict) and isinstance(transfer.get('project'), dict):
@@ -94,7 +99,8 @@ def _translation(db, units, *, include_incomplete=False):
     for project_id, payment in query:
         root = str(project_id)
         timing = confirmations.get(root, {}).get('payment_details_timing') or {}
-        details[root].append(dict(id=str(payment.id), stage_type=payment.stage_type,
+        proofs = confirmations.get(root, {}).get('payment_details_proofs') or {}
+        details[root].append(dict(id=str(payment.id), stage_type=payment.stage_type, proofs=proofs.get(str(payment.id)),
                                   actual_amount=payment.actual_amount, payment_method=payment.payment_method,
                                   payment_time=payment.payment_time, payment_timing=timing.get(str(payment.id))))
     for unit in units:

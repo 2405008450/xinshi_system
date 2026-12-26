@@ -41,9 +41,6 @@ with sync_playwright() as p:
   return pop
  pop=open_select('single')
  pop.get_by_text('乙',exact=True).click()
- assert page.evaluate('state.single')==0, '单选鼠标点选不应提交'
- expect(pop).to_be_visible()
- page.keyboard.press('Enter')
  page.wait_for_function('state.single===1')
  expect(pop).not_to_be_visible()
  for key in ['multiple','virtual','remote']:
@@ -56,8 +53,6 @@ with sync_playwright() as p:
   expect(pop).not_to_be_visible()
  pop=open_select('virtualSingle')
  pop.get_by_text('丙',exact=True).click()
- assert page.evaluate('state.virtualSingle')==0
- page.keyboard.press('Enter')
  page.wait_for_function('state.virtualSingle===2')
  for key in ['cascade','cascadeSingle']:
   page.locator('.el-cascader').nth(0 if key=='cascade' else 1).click()
@@ -65,14 +60,15 @@ with sync_playwright() as p:
   pop.get_by_text('部门',exact=True).click()
   if key=='cascade':pop.get_by_text('乙',exact=True).locator('..').locator('.el-checkbox').click()
   else:pop.get_by_text('乙',exact=True).click()
-  assert page.evaluate('(key)=>state[key]',key)==[],key
-  page.keyboard.press('Enter')
+  if key=='cascade':
+   assert page.evaluate('(key)=>state[key]',key)==[],key
+   page.keyboard.press('Enter')
   page.wait_for_function('(key)=>JSON.stringify(state[key])===(key==="cascade"?"[1]":"1")',arg=key)
   expect(pop).not_to_be_visible()
  pop=open_select('multiple');pop.get_by_text('丙',exact=True).first.click();page.keyboard.press('Escape')
  assert page.evaluate('state.multiple')==[0,1]
  pop=open_select('single');pop.get_by_text('丁',exact=True).click();page.locator('#outside').click()
- assert page.evaluate('state.single')==1
+ assert page.evaluate('state.single')==3
  pop=open_select('single');page.keyboard.press('ArrowDown');page.keyboard.press('Enter');expect(pop).not_to_be_visible()
  # 表头复选浮窗不依赖鼠标点确认，Enter 直接应用全部暂选。
  page.get_by_role('button',name='人员筛选',exact=True).click()

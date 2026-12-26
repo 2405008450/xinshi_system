@@ -12,7 +12,7 @@
     <div class="chat-recent-groups__main">
      <div class="chat-recent-groups__title"><strong>{{session.title}}</strong><el-icon v-if="session.pinned" title="已置顶"><Top/></el-icon><el-icon v-if="session.starred" title="已收藏"><StarFilled/></el-icon><time v-if="session.lastMessage?.createdAt">{{chatDateLabel(session.lastMessage.createdAt)}}</time></div>
      <div class="chat-recent-groups__meta"><ChatOrderIdentity v-if="['translation','annotation'].includes(session.projectType)&&session.subtitle" :order-no="session.subtitle" :project-type="session.projectType"/><small v-else>{{session.subtitle||typeLabel(session.projectType)}}</small><small v-if="Number.isFinite(session.memberCount)">{{session.memberCount}}人</small></div>
-     <div class="chat-recent-groups__preview"><mark v-if="!session.mentionUnread && session.lastMessage?.mentionsMe" class="chat-recent-groups__mention is-read">{{ session.lastMessage.mentionAll ? '[@所有人]' : '[@我]' }}</mark><mark v-if="Number(session.mentionUnread)>Number(session.mentionAllUnread||0)" class="chat-recent-groups__mention">[@我]</mark><mark v-if="Number(session.mentionAllUnread)>0" class="chat-recent-groups__mention">[@所有人]</mark><span>{{session.lastMessage?`${session.lastMessage.senderName||''}：${screenshotPreview(session.lastMessage.preview||'')}`:'暂无消息'}}</span><b v-if="session.mentionUnread" :aria-label="`${session.mentionUnread}条未读提及`">{{session.mentionUnread>99?'99+':session.mentionUnread}}</b><i v-else-if="sessionUnreadSignal(session).ordinary" role="status" aria-label="有普通未读消息"/></div>
+     <div class="chat-recent-groups__preview"><mark v-if="!session.mentionUnread && session.lastMessage?.mentionsMe" class="chat-recent-groups__mention is-read">{{ session.lastMessage.mentionAll ? '[@所有人]' : '[@我]' }}</mark><mark v-if="Number(session.mentionUnread)>Number(session.mentionAllUnread||0)" class="chat-recent-groups__mention">[@我]</mark><mark v-if="Number(session.mentionAllUnread)>0" class="chat-recent-groups__mention">[@所有人]</mark><span>{{session.lastMessage?`${session.lastMessage.senderName||''}：${screenshotPreview(session.lastMessage.preview||'')}`:'暂无消息'}}</span><b v-if="session.mentionUnread" role="button" tabindex="0" @click.stop="emit('unread-mention',session)" @keydown.enter.stop.prevent="emit('unread-mention',session)" @keydown.space.stop.prevent="emit('unread-mention',session)" :aria-label="`${session.mentionUnread}条未读提及`">{{session.mentionUnread>99?'99+':session.mentionUnread}}</b><i v-else-if="sessionUnreadSignal(session).ordinary" role="status" aria-label="有普通未读消息"/></div>
     </div>
     <el-button link class="chat-recent-groups__more" aria-label="会话操作" @click.stop="emit('menu',{event:$event,session})" @keydown.stop @mousedown.stop>⋯</el-button>
    </div>
@@ -30,7 +30,7 @@ import {screenshotPreview} from '@/utils/screenshotReferences'
 import ChatOrderIdentity from './ChatOrderIdentity.vue'
 import ChatListPagination from './ChatListPagination.vue'
 const props=defineProps({sessions:{type:Array,default:()=>[]},activeKey:String,error:String})
-const emit=defineEmits(['open','select','scope','menu','retry'])
+const emit=defineEmits(['open','select','unread-mention','scope','menu','retry'])
 const rows=computed(()=>recentGroupSessions(props.sessions,props.activeKey))
 const list=ref(null)
 const page=ref(1),pageSize=ref(20),paged=computed(()=>rows.value.slice((page.value-1)*pageSize.value,page.value*pageSize.value))

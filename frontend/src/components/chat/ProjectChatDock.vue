@@ -192,7 +192,7 @@
       <ChatMultiWindowPicker ref="multiPicker" :sessions="sessions" />
 
       <div v-if="minimizedTaskRows.length || hasExtraTasks" class="project-chat-dock__taskbar" :style="{zIndex:taskbarZ}">
-        <ChatMinimizedTasks v-if="minimizedTaskRows.length" :tasks="minimizedTaskRows" :mode="state.taskbarMode" :keep-count="state.taskbarVisibleCount" :appearance="state.taskbarAppearance" :z-index="taskbarZ" @restore="activateTaskbar" @close="closeMinimizedTask" @display="setTaskbarDisplay" @appearance="setTaskbarAppearance" @close-all="closeAllTaskbars"/>
+        <ChatMinimizedTasks v-if="minimizedTaskRows.length" :tasks="minimizedTaskRows" :mode="state.taskbarMode" :keep-count="state.taskbarVisibleCount" :appearance="state.taskbarAppearance" :z-index="taskbarZ" @restore="activateTaskbar" @locate="locateTaskMention" @close="closeMinimizedTask" @display="setTaskbarDisplay" @appearance="setTaskbarAppearance" @close-all="closeAllTaskbars"/>
         <slot name="tasks" />
       </div>
     </div>
@@ -217,7 +217,7 @@ import { createChatFirstScreenTracker } from '@/utils/chatFirstScreen'
 import { ChatDotRound, CircleClose, Search } from '@element-plus/icons-vue'
 import ProjectChatPanel from '@/components/ProjectChatPanel.vue'
 import { chatRequest } from '@/api/projectChat'
-import { filterClosedSessions, mentionUnreadCount } from '@/utils/chatSessionList'
+import { filterClosedSessions, mentionUnreadCount, firstUnreadMentionSession } from '@/utils/chatSessionList'
 import { ElMessage } from 'element-plus'
 import {openDesktopChat} from '@/utils/chatDesktopWindow'
 import DirectChat from './DirectChat.vue'
@@ -322,7 +322,8 @@ async function pinDesktopChat(key=state.activeKey){
 }
 const minimizedTaskRows=computed(()=>getMinimizedTasks().map(task=>{
   const keys=new Set(task.keys.map(key=>state.windows.find(row=>row.key===key)).filter(Boolean).map(row=>row.conversationKey||row.key))
-  return {...task,mentionUnread:mentionUnreadCount(sessions.value.filter(row=>keys.has(row.key)))}
+  const rows=sessions.value.filter(row=>keys.has(row.key))
+  return {...task,mentionUnread:mentionUnreadCount(rows),mentionTarget:firstUnreadMentionSession(rows)}
 }))
 const taskbarZ=computed(()=>Math.max(state.workspaceZ,...state.windows.map(item=>item.zIndex||0))+1)
 const tiled = computed(() => state.layout === 'float' && !!state.tileMode)
@@ -356,6 +357,10 @@ const draggingKey = ref('')
 const workspacePane = ref('messages')
 const sidebarOpen = ref(true)
 function activateTaskbar(id){workspacePane.value='messages';sidebarOpen.value=false;restoreMinimizedTask(id)}
+function locateTaskMention(task){
+  activateTaskbar(task.id)
+  if(task.mentionTarget?.messageId)locateMention(task.mentionTarget)
+}
 const annotationFilters = ref({ mine: false, statuses: [] })
 useFilterSession("components/chat/ProjectChatDock.vue", { annotationFilters })
 
@@ -634,7 +639,7 @@ const selectWorkspaceSession = (key) => {
 
 const locateMention = async (item) => {
   openChat({ projectId: item.projectId, projectType: item.projectType,
-    title: item.title, subtitle: item.subtitle, messageId: item.messageId })
+    title: item.title, subtitle: item.subtitle, messageId: item.messageId, threadNoticeId:item.locateThreadNoticeId || '' })
   if (workspaceNarrow.value) sidebarOpen.value = false
 }
 

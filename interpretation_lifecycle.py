@@ -33,7 +33,7 @@ def attach(db,projects):
         extra=values.get(project.id);data=extra.assignment_data if extra else {}
         for assignment in project.interpreter_assignments:
             item=data.get(str(assignment.translator_id),{})
-            assignment.cancellation_issues=item.get('cancellation_issues',[]);assignment.contract_path=item.get('contract_path','');assignment.language_ids=item.get('language_ids') or auto_direction(db,assignment.translator,project.language_directions,people);assignment.rates=item.get('rates',[])
+            assignment.assignment_note=item.get('assignment_note','');assignment.cancellation_issues=item.get('cancellation_issues',[]);assignment.contract_path=item.get('contract_path','');assignment.language_ids=item.get('language_ids') or auto_direction(db,assignment.translator,project.language_directions,people);assignment.rates=item.get('rates',[])
             assignment.has_overtime=bool(item.get('has_overtime'));assignment.overtime=item.get('overtime')
 
 def bounds(project):
@@ -57,7 +57,7 @@ def auto_direction(db,translator,directions,people=None):
 def save_assignments(db,project,payload_items,id_map):
     from fastapi import HTTPException
     if not ready(db):
-        if any(getattr(row,'contract_path',None) or getattr(row,'rates',None) or getattr(row,'language_ids',None) or getattr(row,'has_overtime',False) for row in payload_items):raise HTTPException(503,'口译合同与译员附加信息表尚未初始化')
+        if any(getattr(row,'assignment_note',None) or getattr(row,'contract_path',None) or getattr(row,'rates',None) or getattr(row,'language_ids',None) or getattr(row,'has_overtime',False) for row in payload_items):raise HTTPException(503,'口译合同与译员附加信息表尚未初始化')
         return
     record=db.get(InterpretationLifecycle,project.id)
     if record is None:
@@ -67,6 +67,7 @@ def save_assignments(db,project,payload_items,id_map):
     for item in payload_items:
         key=str(id_map[item.translator_id]);before=(record.assignment_data or {}).get(key,{})
         fields=item.model_fields_set;details=deepcopy(before)
+        if 'assignment_note' in fields:details['assignment_note']=(item.assignment_note or '').strip()
         if 'contract_path' in fields:details['contract_path']=(item.contract_path or '').strip()
         if 'rates' in fields and item.rates is not None:details['rates']=[rate.model_dump(mode='json') for rate in item.rates]
         if 'has_overtime' in fields and item.has_overtime is not None:

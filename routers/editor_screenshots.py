@@ -3,6 +3,7 @@ from fastapi import APIRouter,Depends,File,Form,UploadFile,Request,HTTPException
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 from database import get_db
+from payment_proof_comparison import Comparison, compare_proofs
 from models import AppUser
 from routers.auth import get_current_user, require_any_permission
 from editor_screenshot_models import EditorScreenshot as Image,EditorScreenshotBlob as Blob
@@ -11,6 +12,44 @@ from chat_image_policy import UPLOAD_MAX_BYTES, ORIGINAL_MAX_BYTES, make_chat_th
 from starlette.concurrency import run_in_threadpool
 
 router=APIRouter(prefix='/editor-screenshots',tags=['editor_screenshots'])
+
+
+@router.post('/{image_id}/payment-vision')
+def payment_vision(image_id: UUID, request: Request, db: Session = Depends(get_db),
+                   user: AppUser = Depends(require_any_permission('projects:write', 'finance:write'))):
+    from payment_proof_qwen import read_image
+    grants = request.headers.get('x-screenshot-grants', '').split(',')
+    if image_id not in service.permitted_ids(db, user.id, [image_id], grants):
+        raise HTTPException(403, '无权读取该付款截图，请重新打开订单')
+    image = db.query(Blob.content, Blob.content_type, Blob.sha256).join(
+        Image, Image.blob_sha256 == Blob.sha256
+    ).filter(Image.id == image_id, Image.retention_kind == 'business',
+             Blob.content_type.like('image/%')).first()
+    if not image:
+        raise HTTPException(404, '未找到客户支付截图')
+    from payment_proof_store import save_read
+    content, mime, digest = image
+    uid = user.id
+    db.rollback()
+    document = read_image(content, mime)
+    save_read(db, image_id, digest, document, uid)
+    return document
+
+
+@router.get('/{image_id}/payment-vision')
+def saved_payment_vision(image_id: UUID, request: Request, db: Session = Depends(get_db),
+                         user: AppUser = Depends(require_any_permission('projects:write', 'finance:write'))):
+    from payment_proof_store import documents
+    grants = request.headers.get('x-screenshot-grants', '').split(',')
+    if image_id not in service.permitted_ids(db, user.id, [image_id], grants):
+        raise HTTPException(403, '无权读取该付款截图')
+    return documents(db, [image_id]).get(str(image_id))
+
+
+@router.post('/payment-comparison')
+def payment_comparison(payload: Comparison, db: Session = Depends(get_db),
+                       user: AppUser = Depends(require_any_permission('projects:write', 'finance:write'))):
+    return compare_proofs(db, user, payload)
 
 
 @router.get('/capabilities')

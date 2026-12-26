@@ -4,7 +4,7 @@
    <div v-for="group in groups" :key="group[0].id" class="task-stack" :class="{'task-stack--overlap':mode==='partial'&&group.length>1}" :style="{'--stack-count':group.length}">
     <div v-for="(task,position) in group" :key="task.id" class="task-slot" :style="{'--stack-index':position}">
      <div class="task-pill">
-      <button class="task-restore" :title="`${task.title}：小窗 → 最大化 → 会话条`" :aria-label="`还原会话 ${task.title}`" @click="restore(task.id)"><el-icon><ChatDotRound/></el-icon><span>{{task.title}}</span><b v-if="task.mentionUnread" class="task-unread">{{task.mentionUnread>99?'99+':task.mentionUnread}}</b></button>
+      <button class="task-restore" :title="`${task.title}：小窗 → 最大化 → 会话条`" :aria-label="`还原会话 ${task.title}`" @click="restore(task.id)"><el-icon><ChatDotRound/></el-icon><span>{{task.title}}</span><b v-if="task.mentionUnread" class="task-unread" title="定位未读提及" @click.stop="foldedVisible=false;emit('locate',task)">{{task.mentionUnread>99?'99+':task.mentionUnread}}</b></button>
       <button class="task-close" :aria-label="`关闭会话条 ${task.title}`" :title="`关闭 ${task.title}，保留聊天记录`" @click.stop="$emit('close',task.id)">×</button>
      </div>
     </div>
@@ -12,7 +12,7 @@
   </div>
   <el-popover v-if="hidden.length" title="折叠会话" v-model:visible="foldedVisible" trigger="click" placement="top-end" :width="360" :z-index="zIndex+10" popper-class="chat-folded-tasks">
    <template #reference><button class="task-toggle">折叠会话（{{hidden.length}}）</button></template>
-   <div class="folded-list"><div v-for="task in [...hidden].reverse()" :key="task.id"><button :title="task.title" @click="restore(task.id)">{{task.title}} <b v-if="task.mentionUnread" class="task-unread">{{task.mentionUnread>99?'99+':task.mentionUnread}}</b></button><button :aria-label="`关闭会话条 ${task.title}`" @click.stop="$emit('close',task.id)">×</button></div></div>
+   <div class="folded-list"><div v-for="task in [...hidden].reverse()" :key="task.id"><button :title="task.title" @click="restore(task.id)">{{task.title}} <b v-if="task.mentionUnread" class="task-unread" title="定位未读提及" @click.stop="foldedVisible=false;emit('locate',task)">{{task.mentionUnread>99?'99+':task.mentionUnread}}</b></button><button :aria-label="`关闭会话条 ${task.title}`" @click.stop="$emit('close',task.id)">×</button></div></div>
   </el-popover>
   <el-popover title="显示方式" trigger="click" placement="top-end" :width="240" :z-index="zIndex+10">
    <template #reference><button class="task-toggle" aria-label="最小化会话显示方式">显示方式</button></template>
@@ -25,7 +25,7 @@ import {computed,ref} from 'vue'
 import {ChatDotRound} from '@element-plus/icons-vue'
 import {splitChatTasks} from '@/utils/chatMinimizedTasks'
 const props=defineProps({tasks:{type:Array,default:()=>[]},mode:{type:String,default:'expanded'},keepCount:{type:Number,default:10},appearance:{type:String,default:'manual'},zIndex:{type:Number,default:2100}})
-const emit=defineEmits(['restore','close','close-all','display','appearance']),foldedVisible=ref(false)
+const emit=defineEmits(['restore','locate','close','close-all','display','appearance']),foldedVisible=ref(false)
 function restore(id){foldedVisible.value=false;emit('restore',id)}
 const partition=computed(()=>splitChatTasks(props.tasks,props.mode))
 const shown=computed(()=>partition.value.shown)

@@ -22,8 +22,6 @@ export const workTypeOptions = buildWorkTypeOptions()
 export const durationOptions = Array.from({length:288},(_,i)=>(i+1)*5)
 export const LUNCH_OVERTIME_START_MINUTES = 12 * 60
 export const LUNCH_OVERTIME_END_MINUTES = 13 * 60 + 30
-const lunchPickerDateCache = new Map()
-const clockRange = (start, end) => Array.from({ length: Math.max(0, end - start + 1) }, (_, i) => start + i)
 export function parseClockMinutes(value) {
   if (typeof value !== 'string' || !/^\d{2}:\d{2}$/.test(value)) return null
   const [hour, minute] = value.split(':').map(Number)
@@ -42,45 +40,16 @@ export function isValidLunchWindow(start, end) {
 export function lunchDurationMinutes(start, end) {
   return isValidLunchWindow(start, end) ? parseClockMinutes(end) - parseClockMinutes(start) : 0
 }
-export function lunchDisabledHours(role, startValue = null) {
-  const disabled = [...clockRange(0, 11), ...clockRange(14, 23)]
-  if (role === 'end') {
-    const startMin = parseClockMinutes(startValue)
-    if (startMin !== null && startMin >= 12 * 60 + 59 && startMin < LUNCH_OVERTIME_END_MINUTES) {
-      disabled.push(12)
-    }
-  }
-  return disabled
-}
-export function lunchDisabledMinutes(role, hour, startValue = null) {
-  if (hour !== 12 && hour !== 13) return clockRange(0, 59)
-  if (role === 'start') return hour === 13 ? clockRange(30, 59) : []
-  const startMin = parseClockMinutes(startValue)
-  const minEnd = startMin !== null && startMin >= LUNCH_OVERTIME_START_MINUTES && startMin < LUNCH_OVERTIME_END_MINUTES
-    ? startMin + 1
-    : LUNCH_OVERTIME_START_MINUTES + 1
-  if (hour === 12) {
-    const cutoff = Math.min(59, minEnd - 12 * 60 - 1)
-    return cutoff >= 0 ? clockRange(0, cutoff) : []
-  }
-  const disabled = []
-  for (let minute = 0; minute <= 59; minute++) {
-    if (13 * 60 + minute < minEnd || minute > 30) disabled.push(minute)
-  }
-  return disabled
-}
-export function lunchDefaultPickerDate(role, startValue = null) {
-  let targetMinutes = role === 'end' ? LUNCH_OVERTIME_END_MINUTES : LUNCH_OVERTIME_START_MINUTES
-  if (role === 'end') {
-    const startMin = parseClockMinutes(startValue)
-    if (startMin !== null && startMin >= LUNCH_OVERTIME_START_MINUTES && startMin < LUNCH_OVERTIME_END_MINUTES) {
-      targetMinutes = Math.min(LUNCH_OVERTIME_END_MINUTES, startMin + 30)
-    }
-  }
-  if (!lunchPickerDateCache.has(targetMinutes)) {
-    lunchPickerDateCache.set(targetMinutes, new Date(2000, 0, 1, Math.floor(targetMinutes / 60), targetMinutes % 60, 0))
-  }
-  return lunchPickerDateCache.get(targetMinutes)
+// 按分钟提供固定墙钟时间，不让时间滚轮或默认日期改写另一个字段。
+const lunchTimes = Array.from({length:LUNCH_OVERTIME_END_MINUTES-LUNCH_OVERTIME_START_MINUTES+1}, (_,index)=>{
+  const minutes=LUNCH_OVERTIME_START_MINUTES+index
+  return Math.floor(minutes/60)+':'+String(minutes%60).padStart(2,'0')
+})
+export function lunchTimeOptions(role, opposite) {
+  const index=lunchTimes.indexOf(opposite)
+  return role==='start'
+    ? lunchTimes.slice(0,index>0?index:-1)
+    : lunchTimes.slice(index>=0 && index<lunchTimes.length-1 ? index+1 : 1)
 }
 export function durationLabel(minutes) { const n=Number(minutes)||0;return n<=60?`${n}分钟`:`${Math.floor(n/60)}小时${n%60?`${n%60}分钟`:''}` }
 export function shiftReportDate(value,days) { const date=new Date(`${value}T12:00:00+08:00`);date.setUTCDate(date.getUTCDate()+days);return new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Hong_Kong',year:'numeric',month:'2-digit',day:'2-digit'}).format(date) }

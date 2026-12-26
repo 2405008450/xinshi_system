@@ -852,12 +852,13 @@ test('顶部聊天与侧栏共用未读提及口径，忽略普通未读并去�
 })
 
 test('顶部聊天等待窗口挂载后跳转 @我，零未读时进入消息面板', async () => {
-  const method=layout.slice(layout.indexOf('async function openHeaderChat()'),layout.indexOf('const ResourceRequestDailyNotesDialog'))
-  for(const count of [0,3]) {
+  const method=layout.slice(layout.indexOf('async function openHeaderChat(event)'),layout.indexOf('const ResourceRequestDailyNotesDialog'))
+  for(const [count,badge] of [[0,false],[3,false],[3,true]]) {
     const events=[]
-    await runInNewContext(method+';openHeaderChat()', {route:{meta:{}},chatEntryContext:()=>'',chatMentionTotal:{value:count},openFullscreen:()=>events.push('open'),nextTick:async()=>events.push('mounted'),CustomEvent:class {constructor(type,options){this.type=type;this.detail=options.detail}},window:{dispatchEvent:event=>events.push(event)}})
+    await runInNewContext(method+';openHeaderChat(event)', {event:{target:{closest:selector=>badge && selector==='.el-badge__content'}},route:{meta:{}},chatEntryContext:()=>'translation',chatMentionTotal:{value:count},openFullscreen:()=>events.push('open'),nextTick:async()=>events.push('mounted'),CustomEvent:class {constructor(type,options){this.type=type;this.detail=options.detail}},window:{dispatchEvent:event=>events.push(event)}})
     assert.equal(events[0],'open');assert.equal(events[1],'mounted')
     assert.equal(events[2].type,'chat-show-messages');assert.equal(events[2].detail.mentions,count>0)
+    assert.equal(events[2].detail.context,badge?undefined:"translation")
   }
 })
 

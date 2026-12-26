@@ -1,6 +1,6 @@
 <template>
   <DraggableFormDialog :model-value="true" title="开发笔记" width="min(1440px, calc(100vw - 32px))" top="4vh" append-to-body :close-on-click-modal="false" :before-close="close" @update:model-value="value=>{if(!value)close()}">
-    <CollapsibleHint><p class="development-notes-hint">仅赵震锋、黄运坚可查看。各自编辑自己的区域；支持多个编辑框、截图和附件，每次保存保留历史版本与时间。</p></CollapsibleHint>
+    <CollapsibleHint><p class="development-notes-hint">仅赵震锋、黄运坚可查看。赵震锋可在两人的区域创建、编辑和删除笔记，黄运坚可编辑自己的区域。保存历史记录实际保存人、版本与时间。</p></CollapsibleHint>
     <el-alert v-if="error" :title="error" type="error" :closable="false"><el-button link @click="load">重新加载</el-button></el-alert>
     <nav v-if="owners.length===2" class="note-layout" aria-label="笔记区域显示">
       <el-radio-group v-model="solo" size="small">
@@ -18,7 +18,7 @@
         @pointerdown.stop.prevent="startResize" @pointermove="resize"
         @keydown.left.prevent="setWidth(width-2)" @keydown.right.prevent="setWidth(width+2)" @keydown.home.prevent="resetLayout" />
       <section v-show="!solo || solo===owner.id" :aria-label="owner.name+'的开发笔记'">
-        <header><strong>{{owner.name}}</strong><el-tag size="small" :type="owner.can_edit?'primary':'info'">{{owner.can_edit?'我的区域':'只读区域'}}</el-tag>
+        <header><strong>{{owner.name}}</strong><el-tag size="small" :type="owner.can_edit?'primary':'info'">{{owner.is_self?'我的区域':owner.can_edit?'可编辑':'只读区域'}}</el-tag>
           <el-button v-if="owners.length===2" link :aria-label="solo?'恢复双栏':'收起'+owner.name+'的区域'" @click="solo=solo?'':owners[1-index].id">{{solo?'恢复双栏':'收起'}}</el-button>
           <el-button v-if="owner.can_edit" type="primary" plain size="small" :disabled="busyIds.size>0||adding" @click="add(owner)">增加编辑框</el-button></header>
         <el-empty v-if="!owner.blocks.length" description="暂无笔记" :image-size="60" />
@@ -51,10 +51,22 @@ function resize(event){
   const divider=event.currentTarget.offsetWidth
   if(bounds.width>divider)setWidth(100*(event.clientX-bounds.left-divider/2)/(bounds.width-divider))
 }
-let addRequest,controller
+const addRequests=new Map()
+let controller
 function setBusy(id,value){const set=new Set(busyIds.value);if(value)set.add(id);else set.delete(id);busyIds.value=set}
 async function load(){controller?.abort();controller=new AbortController();loading.value=true;error.value='';try{owners.value=(await api.get('/development-notes',{signal:controller.signal})).owners}catch(e){if(e.code!=='ERR_CANCELED')error.value=e.detail||'开发笔记加载失败'}finally{loading.value=false}}
-async function add(owner){if(adding.value)return;adding.value=true;error.value='';addRequest||=createUuid();try{const note=await api.post('/development-notes/blocks',{request_id:addRequest});owner.blocks.push(note);addRequest=undefined}catch(e){error.value=e.detail||'增加编辑框失败'}finally{adding.value=false}}
+async function add(owner){
+  if(adding.value || !owner.can_edit)return
+  adding.value=true
+  error.value=''
+  try{
+    if(!addRequests.has(owner.id))addRequests.set(owner.id,createUuid())
+    const note=await api.post('/development-notes/blocks',{request_id:addRequests.get(owner.id),owner_id:owner.id})
+    if(!owner.blocks.some(item=>item.id===note.id))owner.blocks.push(note)
+    addRequests.delete(owner.id)
+  }catch(e){error.value=e.detail||'增加编辑框失败'}
+  finally{adding.value=false}
+}
 function close(done){if(busyIds.value.size||adding.value){ElMessage.warning('正在保存或上传，请稍候');return}if(typeof done==='function')done();emit('close')}
 onMounted(load)
 onBeforeUnmount(()=>controller?.abort())

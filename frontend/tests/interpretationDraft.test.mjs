@@ -16,3 +16,11 @@ test('真实未保存的更换、增加和删除不被恢复覆盖',()=>{
  assert.equal(restore([...saved,...local],saved,saved,true).length,2)
 })
 test('新版未改人选时带出他处保存的新译员',()=>{assert.deepEqual(restore([],saved,[],true),saved)})
+
+
+test('安排备注独立恢复，旧草稿补齐服务器备注，本人未保存修改优先保留',()=>{
+ const baseline=[{...saved[0],assignmentNote:'原备注'}],fresh=[{...saved[0],assignmentNote:'新备注',evaluationNote:'客户意见'}]
+ assert.equal(restore(baseline,fresh,baseline,true)[0].assignmentNote,'新备注')
+ assert.equal(restore([{...baseline[0],assignmentNote:'未保存安排备注'}],fresh,baseline,true)[0].assignmentNote,'未保存安排备注')
+ assert.equal(restore(saved,fresh,undefined,false)[0].assignmentNote,'新备注')
+})

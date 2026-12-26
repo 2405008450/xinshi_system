@@ -1,0 +1,85 @@
+import pytest
+import hr_access
+import incoming_payments
+from payment_proof_comparison import Comparison, compare_proofs, minute, normalized_amount
+
+
+def test_normalization():
+    assert minute('2026年12月15日 9时03分25秒') == '2026-12-15T09:03+08:00'
+    assert minute('2026-12-15T01:03:55.999Z') == '2026-12-15T09:03+08:00'
+    assert minute('2026.12.15 09:03') == '2026-12-15T09:03+08:00'
+    assert minute('2026/12/15') is None
+    assert minute('2026/02/30 11:01') is None
+    assert normalized_amount('−1,230.4000') == '1230.40'
+    assert normalized_amount('＋￥1,230.40') == '1230.40'
+    assert normalized_amount('1,23.50') is None
+    assert normalized_amount('12.355') is None
+
+
+def test_match(monkeypatch):
+    monkeypatch.setattr(hr_access,'can_manage_hr',lambda *_:True)
+    data = dict(name='Ａ B C',currency='RMB',amount='-1,200.000',day='2026/12/15',
+                clock='09:03:01',timestamp=None)
+    row = dict(account='zzf_boc',amount='1200',at='2026-12-15T09:03:59+08:00',
+               payer='abc',currency='CNY',transaction_no=3)
+    rows = [row,dict(row,currency='USD'),dict(row,excluded=True),dict(row,date_only=True),
+            dict(row,at='2026-12-15T09:06:02+08:00'),dict(row,account='alipay')]
+    monkeypatch.setattr(incoming_payments,'records',lambda _: rows)
+    def check(**overrides):
+        payload = Comparison(method='赵震锋中行',transactions=[dict(data,**overrides)])
+        return compare_proofs(None,None,payload)[0]
+    assert check()['status'].startswith('三项相符')
+    assert check()['matches'][0]['number']==3
+    assert check(name='*Bc')['matches'][0]['review']
+    assert not check(name='*aC')['matches']
+    assert check(currency='$')['matches'][0]['review']
+    assert '不完整' in check(clock=None)['status']
+    rows.append(row)
+    assert '人工核实' in check()['status']
+    monkeypatch.setattr(hr_access,'can_manage_hr',lambda *_:False)
+    monkeypatch.setattr(incoming_payments,'records',lambda _:pytest.fail('未授权访问'))
+    assert 'matches' not in check()
+
+
+def test_read_table_migration_and_replacement():
+    from uuid import uuid4
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from tools.apply_payment_proof_read_migration import apply_migration
+    from payment_proof_store import EditorScreenshot, save_read, documents, available
+    engine=create_engine("sqlite://")
+    with engine.begin() as connection:
+        EditorScreenshot.__table__.create(connection)
+        apply_migration(connection)
+        apply_migration(connection)
+    with Session(engine) as db:
+        image, user = uuid4(), uuid4()
+        db.add(EditorScreenshot(id=image, blob_sha256="a"*64, uploaded_by=user))
+        db.commit()
+        assert available(db)
+        for n in [1,2]:
+            save_read(db,image,"a"*64,{"n":n},user)
+            assert documents(db,[image])=={str(image):{"n":n}}
+
+
+def test_two_proof_names_and_business_day():
+    from payment_proof_comparison import proof_name_basis, transaction_day
+    assert transaction_day("2026/12/17")=="2026-12-17"
+    assert transaction_day("2026-12-16T16:30:00Z")=="2026-12-17"
+    assert not transaction_day("2026/2/29")
+    assert proof_name_basis(" ＡＢ C","abc")
+    assert proof_name_basis("**星","一番星")
+    assert proof_name_basis("O.ALEXANDRA","Alexandra（2）")
+    assert not proof_name_basis("**星","星一番")
+    assert not proof_name_basis("***","一番星")
+    assert not proof_name_basis("[UNK]星","一番星")
+
+
+def test_proof_account_channels():
+    from payment_proof_comparison import proof_accounts
+    from finance_payment_screenshots import ACCOUNTS
+    for group in ACCOUNTS.values():
+        for channel, label in group.items():
+            assert proof_accounts(label) == {channel}
+    assert proof_accounts('深圳公司公账') == {'sz_pa_mobile', 'sz_pa_web'}
+    assert not proof_accounts('未知方式')

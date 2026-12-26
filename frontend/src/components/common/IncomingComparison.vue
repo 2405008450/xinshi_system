@@ -6,6 +6,10 @@
     </div>
     <p v-if="!data.saved">查询结果仅在当前窗口内复用，可能与原核对数量不同。未改写流水或付款记录。</p>
     <p v-if="data.restricted">仅显示当前权限范围内的项目和数量。</p>
+    <details class="explanation">
+      <summary>1225水单新增</summary>
+      <p v-for="line in proofDec25.steps" :key="line">{{line}}</p>
+    </details>
     <nav>
       <button v-for="key in tabs" :key="key" type="button" :aria-pressed="active===key"
         :disabled="disabledTab(key)" :title="disabledTab(key)?'此账户未提供客户名':undefined"
@@ -20,7 +24,11 @@
     </div>
     <p v-if="withoutPayerName">此账户未提供客户名，灰色选项卡不可用。</p>
     <template v-if="rankedComparison">
-      <p v-if="active==='near'">按金额差额从小到大排列。</p>
+      <p v-if="active.startsWith('proof_')">
+        {{active==='proof_direct'?'水单付款户名与流水对方户名相符，可代付。仍须同日相差不超过 3 分钟，排除整百限制、多笔命中和重复关联。':active==='proof_exact'?'同日相差不超过 3 分钟，仍须排除整百、重复关联和多笔命中。':active==='proof_time'?'金额和时间符合，流水或水单户名待核实。':'请核实水单及收款账户，具体原因见各笔。'}}
+        <el-button v-if="data.saved" link type="primary" @click.stop="emit('current')">按当前台账查询</el-button>
+      </p>
+      <p v-else-if="active==='near'">按金额差额从小到大排列。</p>
       <p v-else-if="active==='projects'">
         <template v-if="data.name_threshold">相似度 ≥ 50% 的近似名称仅供人工核对。按相似度从高到低排列，同分时待收金额更接近的优先。</template>
         <template v-else>此记录保存于匹配规则更新前。</template>
@@ -87,6 +95,14 @@
         </strong>
       </div>
       <div>账期 {{item.period||'—'}} · 来单 {{item.date||'—'}} · 建单 {{item.created?formatBusinessDateTime(item.created):'—'}}</div>
+      <template v-if="item.proof&&active.startsWith('proof_')">
+        <div v-if="item.proof.number">水单 {{item.proof.image}} · 第 {{item.proof.number}} 笔 · {{item.proof.name||'户名未识别'}} · {{item.proof.currency}} {{item.proof.amount}} · {{item.proof.at?formatBusinessDateTime(item.proof.at):item.proof.day||'时间待核实'}}</div>
+        <div v-if="item.proof.gap!=null">与流水相差 {{Math.floor(item.proof.gap/60)}} 分 {{Number((item.proof.gap%60).toFixed(3))}} 秒</div>
+        <div v-if="item.proof.issues.length" class="warn">{{item.proof.issues.join(' · ')}}</div>
+        <div v-else-if="item.proof.group==='proof_direct'" class="ok">水单与流水户名、金额、日期和时间符合</div>
+        <div v-else class="ok">客户名、金额、日期和时间符合</div>
+        <div v-if="item.proof.name_basis">户名依据 · {{ item.proof.name_basis }}</div>
+      </template>
       <template v-if="item.date_status&&!item.registration_only">
         <div>{{item.method||'未填收款账户'}} · {{item.stage_label}} · {{data.currency}} {{item.amount}}</div>
         <div>登记日期 {{item.start_date||'—'}}{{item.end_date&&item.start_date!==item.end_date?' 至 '+item.end_date:''}} · {{titles[item.date_status]}}</div>
@@ -129,6 +145,7 @@ import {ElMessage} from 'element-plus'
 import IncomingOrderNumber from './IncomingOrderNumber.vue'
 import {formatBusinessDateTime} from '@/utils/dateTime'
 import IncomingOriginal from './IncomingOriginal.vue'
+import {proofDec25} from '@/utils/paymentProofHelp'
 import {candidateBasis,matchesComparison,rankedComparisonGroups,rankedComparisonTabs,comparisonTitles,disabledComparisonTab} from '@/utils/incomingComparisonGroups.js'
 import {accountsWithoutPayerName} from '@/utils/incomingAccounts'
 const emit=defineEmits(['viewing','price','current'])

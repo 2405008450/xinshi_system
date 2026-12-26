@@ -200,10 +200,24 @@ def catalog(db, user, *, recent_only=False, room_ids=None):
     if not members:
         return []
     rooms = visible_room_specs(db, user, [row for row in specs if row['id'] in members])
+    thread_mentions = {}
+    finance_ids = [UUID(row['id']) for row in rooms if row['name'].strip() == '内部财务群']
+    if finance_ids:
+        from models import AppNotification as Notice
+        from incoming_threads import REPLY_MENTION
+        for rid,root,nid in db.query(Message.room_id,Message.id,Notice.id).join(
+                Notice,Notice.related_entity_id==Message.client_message_id).filter(
+                Message.room_id.in_(finance_ids),Message.recalled_at.is_(None),
+                Notice.notification_type==REPLY_MENTION,Notice.recipient_user_id==user.id,
+                Notice.is_read.is_not(True)).order_by(Notice.created_at,Notice.id):
+            key=str(rid)
+            entry=thread_mentions.setdefault(key,dict(thread_mention_unread=0,
+                thread_root_id=str(root),thread_notice_id=str(nid)))
+            entry['thread_mention_unread']+=1
     if recent_only:
         from chat_session_activity import active_discussion_ids
         active = active_discussion_ids(db, user.id, room_ids=room_ids)
-        rooms = [row for row in rooms if row['id'] in active or
+        rooms = [row for row in rooms if row['id'] in active or row['id'] in thread_mentions or
                  members[row['id']].pinned or members[row['id']].starred]
     if not rooms:
         return []
@@ -260,6 +274,11 @@ def catalog(db, user, *, recent_only=False, room_ids=None):
                               created_at=business_iso(last.created_at),mentions_me=mid in latest_mentions, mention_all=latest_mentions.get(mid, False)) if last else None))
     from chat_mention_history import attach_unread_previews
     attach_unread_previews(db, rows, Message, int)
+    for row in rows:
+        extra=thread_mentions.get(row['project_id'])
+        if extra:
+            row.update(extra)
+            row['mention_unread']+=extra['thread_mention_unread']
     return rows
 
 

@@ -26,6 +26,21 @@ function harness(sessions,hidden=[]){
   })
   return {...api,openFolderUnread,context,events}
 }
+test('消息入口及分组红数保留进账子会话根消息与具体提及编号',()=>{
+  const finance={key:'discussion:finance',projectType:'discussion',projectId:'finance',folder:'f',
+    mentionUnread:2,threadMentionUnread:2,threadRootId:'151',threadNoticeId:'reply-notice'}
+  const h=harness([finance])
+  h.context.projectMine={};h.context.projectMenuVisible={}
+  const select=workspace.match(/function selectPane\(key\) \{[\s\S]*?\n\}/)[0]
+  runInNewContext(functions+'\n'+select+'\nbadgeClick("messages")',h.context)
+  h.openFolderUnread('f')
+  const targets=h.events.filter(([name])=>name==='locate-mention')
+  assert.equal(targets.length,2)
+  for(const [,target] of targets){
+    assert.equal(target.messageId,'151')
+    assert.equal(target.locateThreadNoticeId,'reply-notice')
+  }
+})
 test('分组红色数字定位子订单中的具体未读消息，排除其他分组',()=>{
   const parent={key:'annotation:parent',projectType:'annotation',subtitle:'AP-261027-001',folder:'annotation',mentionUnread:0}
   const child={key:'annotation:child',projectId:'child',projectType:'annotation',subtitle:'AP-261027-001.001',folder:'annotation',mentionUnread:2,mentionMessageIds:['exact-message']}

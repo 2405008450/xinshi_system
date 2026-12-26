@@ -1,10 +1,12 @@
 import { nextTick, ref } from 'vue'
 
-// 所有下拉共用同一份临时选择：确认前不触发业务 update/change。
+// 单选点击即确认；多选共用临时选择，Enter 确认前不触发业务 update/change。
 export function useSelectConfirmation(control, attrs, kind) {
   const active = ref(false), draft = ref(), choosing = ref(false)
   let highlighted = false, listening = false, restoring = false, disposed = false
   const current = () => attrs.modelValue ?? attrs['model-value']
+  const multiple = () => kind === 'cascader' ? attrs.props?.multiple === true
+    : attrs.multiple !== undefined && attrs.multiple !== false
   const clone = value => Array.isArray(value) ? value.map(clone) : value
   const call = (name, ...args) => {
     const handlers = attrs[name]
@@ -53,14 +55,18 @@ export function useSelectConfirmation(control, attrs, kind) {
   function update(value) {
     if (!active.value) { call('onUpdate:modelValue', value); return }
     draft.value = clone(value)
+    choosing.value = true
     highlighted = false
-    void reopen()
+    if (multiple()) void reopen()
+    else void confirm()
   }
   function change(value) {
     if (!active.value) { call('onChange', value); return }
     draft.value = clone(value)
+    choosing.value = true
     highlighted = false
-    void reopen()
+    if (multiple()) void reopen()
+    else void confirm()
   }
   function visible(value) {
     if (value) {

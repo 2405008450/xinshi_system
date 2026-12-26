@@ -1,3 +1,4 @@
+import { thread25, audience25 } from './dec25OperationsHelp.js'
 import { payerDec24, threadDec24, reviewDec24, shot24 } from './dec24OperationsHelp.js'
 import {shot23,pictureDec23} from './dec23OperationsHelp.js'
 import {chatDec22,reviewDec22} from './dec22OperationsHelp.js'
@@ -20,9 +21,9 @@ import {mentionSenderWorkflowHelp,taskProgressWorkflowHelp,filePreviewWorkflowHe
 import {translationDeadlineHelpSection} from './nov30HelpContent.js'
 import {linkedClockCorrectionHelp} from './dec01HelpContent.js'
 import {chatShiftHelpSection,chatAcknowledgementHelpSection,selectedMentionHelpSection} from './nov30HelpContent.js'
-export const chatNavigationHelpUpdatedAt='2026-12-24'
+export const chatNavigationHelpUpdatedAt='2026-12-25'
 export const chatNavigationHelpSections=[
- chatDec22,pictureDec23,reviewDec22,reviewDec24,payerDec24,threadDec24,departmentHelp,projectChatFinanceHelp,
+ thread25,audience25,chatDec22,pictureDec23,reviewDec22,reviewDec24,payerDec24,threadDec24,departmentHelp,projectChatFinanceHelp,
  weekendHelp,
  incomingThreadHelp,
  chatDec17Help,
@@ -136,7 +137,7 @@ chatNavigationHelpSections.push(
    shot23('split','点笔记标题展开，拖动分隔线调节两栏宽度'),shot23('note','在本人笔记中保存、查看历史或删除笔记'),shot23('delete','确认删除前核对笔记标题和删除范围')
  ],paragraphs:[
    '笔记默认折叠，点标题展开。拖动中间分隔线调整两栏宽度，点“默认宽”复位。点“收起”专看另一栏，点“恢复双栏”返回。',
-   '本人区域可点“增加编辑框”。点“删除笔记”后先核对标题，点“取消”保留。点“确认删除”会同时删除正文、草稿、历史版本和附件，无法恢复。其他人的笔记只读。',
+   '有编辑权限的区域可点“增加编辑框”。点“删除笔记”后先核对标题，点“取消”保留。点“确认删除”会同时删除正文、草稿、历史版本和附件，无法恢复。获授权管理两个区域的账号也可在另一栏创建、编辑及删除笔记。操作前先核对所属区域，保存历史记录实际保存人。',
    '已授权账号可从会话导航进入开发笔记。支持文字格式、截图和文件，点击保存笔记保存正文，保存历史用于核对每次保存的内容。','入口和编辑权限按账号授权，未授权账号不会因为打开帮助而取得笔记访问权限。未保存提示及本机草稿不代表已经保存到正式记录。']})
 
 chatNavigationHelpSections.push({id:'chat-work-report-entry',group:'通知与协作',title:'会话工作报告按钮与带入确认',paragraphs:['群聊、项目沟通、单聊的顶部工具栏提供工作报告按钮。点击后先选择自动带入或空白填写。项目会话带入真实关联项目的订单号、项目名称和客户名称。','没有关联项目或开发任务的群聊按「沟通与协作 → 系统群聊沟通」填写，单聊按「沟通与协作」填写。系统把会话名称填入具体任务，请核对内容并填写工作量、单位和耗时。','合并会话、小窗和平铺窗口的置顶、收藏、已读工具各显示一组。工作报告弹窗停止编辑400毫秒后本机保存草稿、约3秒同步云端；正式确认前仍需核对实际内容。']})

@@ -1,3 +1,5 @@
+import { thread25, audience25, talent25, clear25, lunch25 } from './dec25OperationsHelp.js'
+import { proofDec25 } from './paymentProofHelp.js'
 import { payerDec24, threadDec24, reviewDec24 } from './dec24OperationsHelp.js'
 import { selectConfirmationHelp } from './selectConfirmationHelp.js'
 import {priceDec23,clientPriceDec23,pictureDec23} from './dec23OperationsHelp.js'
@@ -96,6 +98,11 @@ export function buildModuleHelp(path,title,context={}){
  if(/recruitment/.test(path)||/招聘/.test(currentTitle))sections.push(...(/finance|invoice|statement|对账|发票|价格与付/.test(path+currentTitle)?[]:[recruitmentSalaryHelpSection]),recruitmentSourceHelp)
  if(/会话|消息|沟通/.test(currentTitle)||/chat/.test(path))sections.push(translationDeadlineHelpSection)
  const allSections=[
+ ...(/finance|incoming|payment|translation|interpretation|annotation|recruitment|财务|进账|付款|笔译|口译|标注|招聘/.test(path+currentTitle)?[proofDec25]:[]),
+ ...(/chat|finance|incoming|会话|聊天|进账|财务/.test(path+currentTitle)?[thread25]:[]),
+ ...(/chat|resource|project|summary|会话|聊天|项目|总结/.test(path+currentTitle)?[audience25]:[]),
+ ...(/interpretation|口译/.test(path+currentTitle)?[talent25,clear25]:/talent|resource|人才|译员/.test(path+currentTitle)?[talent25]:[]),
+ ...(/work-report|daily-report|工作报告/.test(path+currentTitle)?[lunch25]:[]),
  selectConfirmationHelp,
  ...(/finance|incoming|chat|财务|进账|查账|聊天|会话/.test(path+currentTitle)?[reviewDec24,payerDec24,threadDec24]:[]),
  ...(/chat|聊天|会话|translation|annotation|interpretation|recruitment|笔译项目|口译项目|标注项目|招聘项目/.test(path+currentTitle)?[projectChatFinanceHelp]:[]),

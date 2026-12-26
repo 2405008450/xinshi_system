@@ -108,6 +108,11 @@ function searchableControl(name, component, defaults) {
             return [slots.footer?.(), h(MultiSelectSummary, { labels, optionCount, onConfirm: confirm })]
           } }
         }
+        if (selection && !multiple) {
+          content = { ...content, footer: () => [slots.footer?.(),
+            h('div', { class: 'select-enter-hint', style: { padding: '8px 14px', fontSize: '12px', color: 'var(--el-text-color-secondary)' } }, '左键点击选项即可选定；也可按 Enter 确认'),
+          ] }
+        }
         const selected = confirmable?.active.value ? confirmable.draft.value : attrs.modelValue ?? attrs['model-value']
         const values = multiple ? (Array.isArray(selected) ? selected : []) : selected == null || selected === '' ? [] : [selected]
         const title = values.map(value => {
