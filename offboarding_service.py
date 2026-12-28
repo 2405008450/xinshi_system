@@ -34,6 +34,7 @@ from offboarding_scan_service import (
 from offboarding_schemas import (
     ChecklistItemCreate,
     ChecklistItemUpdate,
+    ChecklistItemsBatchCompletePayload,
     ChecklistTemplateCreate,
     ChecklistTemplateUpdate,
     CleanFutureShiftsPayload,
@@ -1205,6 +1206,61 @@ def update_checklist_item(db: Session, item_id: UUID, current_user: AppUser, pay
         'checklist_updated',
         current_user,
         f'交接项「{item.title}」{status_map.get(item.status, item.status)}。{item.note or ""}'.strip(),
+    )
+    db.commit()
+    return serialize_case_detail(db, _load_case(db, case.id), current_user)
+
+
+def batch_complete_checklist_items(
+    db: Session,
+    case_id: UUID,
+    current_user: AppUser,
+    payload: ChecklistItemsBatchCompletePayload,
+) -> dict:
+    case = _load_case(db, case_id, for_update=True)
+    if case.status not in ('handover_in_progress', 'deactivated'):
+        raise HTTPException(400, '当前离职单状态不可更新交接项')
+
+    hr_flag = is_hr_admin(db, current_user)
+    all_items = list(case.checklist_items or [])
+    operable_items = (
+        all_items
+        if hr_flag
+        else [item for item in all_items if item.assignee_user_id == current_user.id]
+    )
+    if not hr_flag and not operable_items:
+        raise HTTPException(403, '仅交接项经办人或行政与财务部可执行一键办结')
+
+    pending_items = [item for item in operable_items if item.status == 'pending']
+    if not pending_items:
+        raise HTTPException(400, '当前没有待处理的交接项')
+
+    moment = hk_now()
+    note_text = (payload.note or '').strip()
+    for item in pending_items:
+        item.status = 'completed'
+        item.completed_by = current_user.id
+        item.completed_at = moment
+        item.updated_at = moment
+        if note_text:
+            item.note = note_text
+
+    case.updated_at = moment
+    titles = [item.title for item in pending_items]
+    preview = '、'.join(titles[:5]) + (' 等' if len(titles) > 5 else '')
+    detail_text = f'一键办结 {len(pending_items)} 项待处理交接事项：{preview}。'
+    if note_text:
+        detail_text += f' 备注：{note_text}'
+    _add_log(
+        db,
+        case,
+        'checklist_batch_completed',
+        current_user,
+        detail_text,
+        metadata={
+            'completed_count': len(pending_items),
+            'item_ids': [str(item.id) for item in pending_items],
+        },
     )
     db.commit()
     return serialize_case_detail(db, _load_case(db, case.id), current_user)

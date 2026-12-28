@@ -238,3 +238,34 @@ def test_company_overtime_never_overlaps_open_normal_shift(office,monkeypatch):
     import attendance_service
     report=attendance_service.attendance_report(db,person,date(2026,10,28),'month')
     assert report['records'][0]['shift']['code']=='early' and report['totals']['overtime_minutes']==90
+
+def test_monthly_usage(office,monkeypatch):
+    db,(admin,person,_)=office
+    monkeypatch.setattr(service,'now',lambda:at('2026-12-27T10:00'))
+    hours=[0,0,3,0,0,3,3,3,8,0,8,0]
+    def save(rev,values):
+        service.save_usage(db,admin,service.UsageWrite(user_id=person.id,year=2026,revision=rev,monthly_hours=values))
+    save(1,hours)
+    view=service.overview(db,person,date(2026,9,1))
+    assert (view['month_hours'],view['quarter_used'],view['half_used'])==(8,1.75,2.75)
+    assert (view['annual_used'],view['annual_remaining'])==(3.5,8.5)
+    assert view['monthly_hours']==hours and view['quota_available']
+    with pytest.raises(HTTPException):save(1,hours)
+    save(2,[16,12]+[0]*10)
+    assert not service.quota(db,person,date(2026,1,1))['quota_available']
+    row=db.get(service.AnnualUsage,(person.id,2026))
+    assert row.revision==3 and row.history[-1]['before_monthly_hours']==hours
+    with pytest.raises(HTTPException):
+        service.save_usage(db,admin,service.UsageWrite(user_id=person.id,year=2026,revision=3,used_days=0))
+    for bad in [[0]*11,[-1]*12,[1.5]*12,[True]*12,[31*8]*12]:
+        with pytest.raises(ValidationError):save(3,bad)
+
+
+def test_legacy_and_monthly(office):
+    db,(admin,person,_)=office
+    def save(hours):
+        service.save_usage(db,admin,service.UsageWrite(user_id=person.id,year=2026,revision=1,monthly_hours=hours,unallocated_days=2))
+    with pytest.raises(HTTPException):save([0]*11+[1])
+    save([0]*9+[3,0,0])
+    view=service.overview(db,person)
+    assert view['annual_used']==2.375 and view['month_hours']==3 and view['unallocated_days']==2

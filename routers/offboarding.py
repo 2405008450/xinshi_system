@@ -17,6 +17,7 @@ from offboarding_scan_service import scan_employee_business
 from offboarding_schemas import (
     ChecklistItemCreate,
     ChecklistItemUpdate,
+    ChecklistItemsBatchCompletePayload,
     ChecklistTemplateCreate,
     ChecklistTemplateUpdate,
     CleanFutureShiftsPayload,
@@ -34,6 +35,7 @@ from offboarding_service import (
     _load_case,
     add_checklist_item,
     approve_offboarding_case,
+    batch_complete_checklist_items,
     can_view_case,
     cancel_offboarding_case,
     complete_offboarding_case,
@@ -292,6 +294,16 @@ def create_case_checklist_item(
     current_user: AppUser = Depends(get_current_user),
 ):
     return add_checklist_item(db, case_id, current_user, payload)
+
+
+@router.post('/cases/{case_id}/checklist-items/complete-all')
+def complete_all_case_checklist_items(
+    case_id: UUID,
+    payload: ChecklistItemsBatchCompletePayload,
+    db: Session = Depends(get_db),
+    current_user: AppUser = Depends(get_current_user),
+):
+    return batch_complete_checklist_items(db, case_id, current_user, payload)
 
 
 @router.patch('/checklist-items/{item_id}')

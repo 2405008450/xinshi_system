@@ -439,9 +439,21 @@
                     办结前必办剩余 {{ detail.checklist_progress.required_pending }} 项 · 停用前必办剩余 {{ detail.checklist_progress.deactivate_blocker_pending }} 项
                   </span>
                 </div>
-                <el-button v-if="detail.permissions?.can_manage_handover" type="primary" plain size="small" @click="addItemVisible = true">
-                  增补临时交接项
-                </el-button>
+                <div v-if="canBatchCompleteChecklist || detail.permissions?.can_manage_handover" class="checklist-actions">
+                  <el-button
+                    v-if="canBatchCompleteChecklist"
+                    type="success"
+                    size="small"
+                    :disabled="pendingOperableChecklistItems.length === 0"
+                    :loading="actionLoading"
+                    @click="handleBatchCompleteChecklist"
+                  >
+                    {{ pendingOperableChecklistItems.length ? `一键办结（${pendingOperableChecklistItems.length}）` : '一键办结' }}
+                  </el-button>
+                  <el-button v-if="detail.permissions?.can_manage_handover" type="primary" plain size="small" @click="addItemVisible = true">
+                    增补临时交接项
+                  </el-button>
+                </div>
               </div>
 
               <div class="surface-card__table">
@@ -571,6 +583,7 @@ import { buildOffboardingTimeline, formatReasonMultiline } from '@/utils/offboar
 import {
   addOffboardingChecklistItem,
   approveOffboardingCase,
+  batchCompleteOffboardingChecklistItems,
   cancelOffboardingCase,
   cleanOffboardingFutureShifts,
   completeOffboardingCase,
@@ -735,6 +748,15 @@ const filteredManagerProjects = computed(() => {
 const handoverCandidates = computed(() =>
   peopleOptions.value.filter((p) => p.id !== detail.value?.employee_id)
 )
+const operableChecklistItems = computed(() =>
+  (detail.value?.checklist_items || []).filter((item) => item.can_operate)
+)
+const pendingOperableChecklistItems = computed(() =>
+  operableChecklistItems.value.filter((item) => item.status === 'pending')
+)
+const canBatchCompleteChecklist = computed(() =>
+  Boolean(detail.value?.permissions?.can_manage_handover || operableChecklistItems.value.length > 0)
+)
 
 const handleManagerSelectionChange = (rows) => {
   selectedManagerRows.value = Array.isArray(rows) ? rows : []
@@ -865,6 +887,31 @@ const handleCheckItem = async (row, nextStatus) => {
     applyUpdated(updated, '交接项状态已更新')
   } catch (err) {
     if (err !== 'cancel') ElMessage.error(err?.response?.data?.detail || '更新失败')
+  }
+}
+
+const handleBatchCompleteChecklist = async () => {
+  const count = pendingOperableChecklistItems.value.length
+  if (count === 0) return
+  try {
+    const { value } = await ElMessageBox.prompt(
+      `确认将当前 ${count} 项待处理交接事项全部标记为「已完成」？可填写统一办理备注（选填）`,
+      '一键办结交接项',
+      {
+        confirmButtonText: '确认一键办结',
+        cancelButtonText: '取消',
+        inputPlaceholder: '例如：已统一核实完成',
+      }
+    )
+    actionLoading.value = true
+    const updated = await batchCompleteOffboardingChecklistItems(props.caseId, {
+      note: value?.trim() || undefined,
+    })
+    applyUpdated(updated, `已一键办结 ${count} 项交接事项`)
+  } catch (err) {
+    if (err !== 'cancel') ElMessage.error(err?.response?.data?.detail || '一键办结失败')
+  } finally {
+    actionLoading.value = false
   }
 }
 
@@ -1253,6 +1300,12 @@ watch(
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
+}
+.checklist-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 .audit-list {
   display: flex;

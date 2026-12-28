@@ -5,7 +5,7 @@ from datetime import date,datetime,timedelta
 from uuid import UUID,uuid4
 from typing import Literal
 from fastapi import HTTPException
-from pydantic import BaseModel,Field,field_validator
+from pydantic import BaseModel,Field,field_validator,model_validator,StrictInt
 from sqlalchemy import inspect,text
 from models import AppUser,AppNotification
 from department_models import Department,DepartmentMember
@@ -43,9 +43,35 @@ class ApplicationWrite(BaseModel):
 class UsageWrite(BaseModel):
     user_id:UUID
     year:int=Field(ge=2000,le=9999)
-    used_days:int=Field(ge=0,le=366)
+    used_days:StrictInt|None=Field(default=None,ge=0,le=366)
+    monthly_hours:list[StrictInt]|None=Field(default=None,min_length=12,max_length=12)
+    unallocated_days:StrictInt=Field(default=0,ge=0,le=366)
     revision:int=Field(ge=0)
     note:str=Field(default='',max_length=500)
+
+
+    @model_validator(mode='after')
+    def validate_usage(self):
+        if self.monthly_hours is None:
+            if self.used_days is None or self.unallocated_days:
+                raise ValueError('请填写补录天数或各月小时数')
+        elif self.used_days is not None or any(
+            hours < 0 or hours > calendar.monthrange(self.year, month)[1]*8
+            for month,hours in enumerate(self.monthly_hours,1)
+        ) or self.total_days > 366:
+            raise ValueError('请按月填写有效的整小时数，每天最多8小时，勿重复提交年度天数')
+        return self
+
+    @property
+    def total_days(self):
+        if self.monthly_hours is None:
+            return self.used_days
+        return self.unallocated_days + sum(self.monthly_hours)/8
+
+
+def usage_breakdown(row):
+    hours = row.monthly_hours if row and row.monthly_hours else [0]*12
+    return {'monthly_hours':hours, 'unallocated_days':int(row.used_days-sum(hours)/8) if row else 0}
 
 
 class RestrictionWrite(BaseModel):
@@ -247,6 +273,12 @@ def quota(db,user,day):
     quarter=(day.month-1)//3;half=(day.month-1)//6
     quarter_minutes=sum(row['minutes'] for row in values if row['requested_date'].year==day.year and (row['requested_date'].month-1)//3==quarter)
     half_minutes=sum(row['minutes'] for row in values if row['requested_date'].year==day.year and (row['requested_date'].month-1)//6==half)
+    breakdown = usage_breakdown(manual)
+    hours = breakdown['monthly_hours']
+    # 月汇总没有单次时长信息，仅扣减周期时长，不推断申请次数。
+    month_minutes += hours[day.month-1]*60
+    quarter_minutes += sum(hours[quarter*3:quarter*3+3])*60
+    half_minutes += sum(hours[half*6:half*6+6])*60
     messages=[]
     if not manual_ready:messages.append('请先联系行政与财务部补录今年已居家天数（含0天）')
     if month_minutes>=960:messages.append('本月16小时已满')
@@ -262,7 +294,7 @@ def quota(db,user,day):
         options.append(minutes)
     if not options and not messages:messages.append('本月剩余时长不满足申请组合或周期剩余额度不足')
     reason='；'.join(messages)+'，不能再申请' if messages else None
-    return {'month_limit':2,'month_used':month_minutes/480,'month_hours':month_minutes/60,'month_hour_limit':16,'partial_hours':partial/60,'two_hour_count':two_count,'full_day_count':full_count,'allowed_minutes':options if manual_ready else [],'quarter_limit':4,'quarter_used':quarter_minutes/480,'half_limit':8,'half_used':half_minutes/480,'annual_limit':limit,'annual_used':annual_minutes/480,'manual_used_days':manual_days if manual_ready else None,'manual_usage_ready':manual_ready,'system_used_days':year_minutes/480,'annual_remaining':max(0,(limit*480-annual_minutes)/480),'limit_message':reason,'quota_available':reason is None,
+    return {**breakdown,'month_limit':2,'month_used':month_minutes/480,'month_hours':month_minutes/60,'month_hour_limit':16,'partial_hours':partial/60,'two_hour_count':two_count,'full_day_count':full_count,'allowed_minutes':options if manual_ready else [],'quarter_limit':4,'quarter_used':quarter_minutes/480,'half_limit':8,'half_used':half_minutes/480,'annual_limit':limit,'annual_used':annual_minutes/480,'manual_used_days':manual_days if manual_ready else None,'manual_usage_ready':manual_ready,'system_used_days':year_minutes/480,'annual_remaining':max(0,(limit*480-annual_minutes)/480),'limit_message':reason,'quota_available':reason is None,
             'quota_reduction_days': reduction_days, 'quota_reduction_reason': reduction.reason if reduction_days else None}
 
 
@@ -361,7 +393,7 @@ def company(db,user):
     overtime_records=[{'id':row.id,'user_id':str(row.user_id),'name':people.get(str(row.user_id),{}).get('name','已删除人员'),'day':row.day,'check_in':row.check_in,'check_out':row.check_out,'invalid_minutes':row.confirmations.get('invalid_minutes',0),'invalid_reason':row.confirmations.get('invalid_reason','')} for row in overtime]
     applications=application_values(db,db.query(Application).order_by(Application.created_at.desc()).limit(500).all())
     for item in applications:item['name']=people.get(item['user_id'],{}).get('name','已删除人员')
-    return api_time({'company_overtime':overtime_records,'year':now().year,'usage_people':usage_people(db,people),'applications':applications,'can_manage_restrictions':True,
+    return api_time({'company_overtime':overtime_records,'year':now().year,'current_month':now().month,'usage_people':usage_people(db,people),'applications':applications,'can_manage_restrictions':True,
         'qualification_requests':[{'id':row.id,'user_id':str(row.user_id),'name':people.get(str(row.user_id),{}).get('name','已删除人员'),'reason':row.reason,'status':row.status,'created_at':row.created_at} for row in db.query(Qualification).order_by(Qualification.created_at.desc()).limit(500).all()],'approval_note':'审批：待开发'})
 
 
@@ -373,7 +405,7 @@ def usage_people(db,people):
     system={}
     requests=db.query(Application).filter(Application.user_id.in_(ids),Application.requested_date>=date(year,1,1),Application.requested_date<date(year+1,1,1),Application.status.in_(['pending','approved'])).all() if ids else []
     for item in application_values(db,requests):system[item['user_id']]=system.get(item['user_id'],0)+item['minutes']/480
-    return [{'user_id':uid,'name':person['name'],'year':year,'hire_date':hires.get(uid),'manual_used_days':usage[uid].used_days if uid in usage else None,'revision':usage[uid].revision if uid in usage else 0,'system_used_days':system.get(uid,0),'annual_limit':max(0,annual_limit(hires.get(uid),year)-reductions.get(uid,0)),'annual_used':(usage[uid].used_days if uid in usage else 0)+system.get(uid,0),'history':usage[uid].history if uid in usage else []} for uid,person in people.items()]
+    return [{**usage_breakdown(usage.get(uid)),'user_id':uid,'name':person['name'],'year':year,'hire_date':hires.get(uid),'manual_used_days':usage[uid].used_days if uid in usage else None,'revision':usage[uid].revision if uid in usage else 0,'system_used_days':system.get(uid,0),'annual_limit':max(0,annual_limit(hires.get(uid),year)-reductions.get(uid,0)),'annual_used':(usage[uid].used_days if uid in usage else 0)+system.get(uid,0),'history':usage[uid].history if uid in usage else []} for uid,person in people.items()]
 
 
 def save_usage(db,user,payload):
@@ -384,11 +416,22 @@ def save_usage(db,user,payload):
     if not target:raise HTTPException(404,'人员不存在')
     lock(db,target);row=db.query(AnnualUsage).filter_by(user_id=target.id,year=payload.year).with_for_update().populate_existing().first()
     if payload.revision!=(row.revision if row else 0):raise HTTPException(409,'已居家天数已被其他人修改，请刷新后重试')
-    if row and row.used_days==payload.used_days:return {'message':'已居家天数未变化'}
-    before=row.used_days if row else None;history=list(row.history) if row else []
-    moment=now();history.append({'before':before,'after':payload.used_days,'note':payload.note.strip(),'actor_name':user.full_name or user.username,'actor_id':str(user.id),'at':moment.isoformat()})
+    if row and row.monthly_hours is not None and payload.monthly_hours is None:
+        raise HTTPException(409,'已有按月补录明细，请刷新页面后按月修改')
+    if row and row.used_days==payload.total_days and row.monthly_hours==payload.monthly_hours:
+        return {'message':'已居家天数未变化'}
+    moment=now()
+    if payload.monthly_hours and any(payload.monthly_hours[moment.month:]):
+        raise HTTPException(422,'不能补录未来月份')
+    history=list(row.history) if row else []
+    history.append({'before':row.used_days if row else None,'after':payload.total_days,
+                    'before_monthly_hours':row.monthly_hours if row else None,
+                    'monthly_hours':payload.monthly_hours,'unallocated_days':payload.unallocated_days if payload.monthly_hours else payload.used_days,
+                    'note':payload.note.strip(),'actor_name':user.full_name or user.username,
+                    'actor_id':str(user.id),'at':moment.isoformat()})
     if not row:row=AnnualUsage(user_id=target.id,year=payload.year,revision=0);db.add(row)
-    row.used_days=payload.used_days;row.revision+=1;row.history=history;row.updated_by=user.id;row.updated_at=moment;db.commit()
+    row.monthly_hours=payload.monthly_hours
+    row.used_days=payload.total_days;row.revision+=1;row.history=history;row.updated_by=user.id;row.updated_at=moment;db.commit()
     # 广播仅刷新本人工作台；失败不回滚已入库数据。
     try:dispatch_personal_message(target.id,{'type':'home_office_usage_changed','year':payload.year})
     except Exception:pass

@@ -125,6 +125,10 @@ class ChecklistItemUpdate(BaseModel):
     is_required_before_deactivate: Optional[bool] = None
 
 
+class ChecklistItemsBatchCompletePayload(BaseModel):
+    note: Optional[str] = Field(default=None, max_length=1000)
+
+
 class TransferWorkflowTasksPayload(BaseModel):
     target_user_id: UUID
     workflow_instance_ids: list[UUID] = Field(default_factory=list)

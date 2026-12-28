@@ -618,3 +618,78 @@ def test_offboarding_manager_transfer_aligns_annotation_and_client_manager_logs(
     )
     assert latest_tp_cm.new_manager_id == users['bob'].id
     assert '离职统一交接给 Bob' in latest_tp_cm.reason
+
+
+def test_batch_complete_checklist_items(test_env):
+    client = test_env['client']
+    users = test_env['users']
+    tokens = test_env['tokens']
+
+    last_day = (hk_now().date() + timedelta(days=3)).isoformat()
+    resp = client.post(
+        '/api/offboarding/cases',
+        headers=_auth(tokens['hr']),
+        json={
+            'initiate_source': 'hr_direct',
+            'employee_id': str(users['emp'].id),
+            'manager_approver_id': str(users['manager'].id),
+            'resignation_type': 'voluntary',
+            'last_working_date': last_day,
+        },
+    )
+    assert resp.status_code == 201, resp.text
+    detail = resp.json()
+    case_id = detail['id']
+    total_items = detail['checklist_progress']['total']
+    assert total_items >= 8
+    assert detail['checklist_progress']['completed'] == 0
+
+    # 1. 无关人员（既非行政也非任何交接项经办人）不可一键办结
+    resp_forbidden = client.post(
+        f'/api/offboarding/cases/{case_id}/checklist-items/complete-all',
+        headers=_auth(tokens['bob']),
+        json={'note': '越权尝试'},
+    )
+    assert resp_forbidden.status_code == 403
+
+    # 2. 直属主管（作为部分交接项经办人）仅能一键办结指派给自己的待办项
+    mgr_items = [
+        item for item in detail['checklist_items']
+        if item['assignee_user_id'] == str(users['manager'].id)
+    ]
+    assert len(mgr_items) >= 1
+    resp_mgr = client.post(
+        f'/api/offboarding/cases/{case_id}/checklist-items/complete-all',
+        headers=_auth(tokens['manager']),
+        json={'note': '主管统一确认'},
+    )
+    assert resp_mgr.status_code == 200, resp_mgr.text
+    after_mgr = resp_mgr.json()
+    assert after_mgr['checklist_progress']['completed'] == len(mgr_items)
+    for item in after_mgr['checklist_items']:
+        if item['assignee_user_id'] == str(users['manager'].id):
+            assert item['status'] == 'completed'
+            assert item['note'] == '主管统一确认'
+        else:
+            assert item['status'] == 'pending'
+
+    # 3. 行政一键办结剩余全部待处理项
+    resp_hr = client.post(
+        f'/api/offboarding/cases/{case_id}/checklist-items/complete-all',
+        headers=_auth(tokens['hr']),
+        json={'note': '行政统一办结'},
+    )
+    assert resp_hr.status_code == 200, resp_hr.text
+    after_hr = resp_hr.json()
+    assert after_hr['checklist_progress']['completed'] == total_items
+    assert after_hr['checklist_progress']['required_pending'] == 0
+    assert after_hr['checklist_progress']['deactivate_blocker_pending'] == 0
+    assert any(log['action'] == 'checklist_batch_completed' for log in after_hr['action_logs'])
+
+    # 4. 已全部完成时再次一键办结返回 400
+    resp_again = client.post(
+        f'/api/offboarding/cases/{case_id}/checklist-items/complete-all',
+        headers=_auth(tokens['hr']),
+        json={},
+    )
+    assert resp_again.status_code == 400

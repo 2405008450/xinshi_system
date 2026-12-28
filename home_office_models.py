@@ -1,7 +1,7 @@
 """居家资格与逐日申请；审批未开发时只记录待审批。"""
 from datetime import date,datetime
 from uuid import UUID,uuid4
-from sqlalchemy import Uuid,Date,DateTime,String,Text,ForeignKey,UniqueConstraint,Index,Integer,JSON,Boolean,CheckConstraint
+from sqlalchemy import Uuid,Date,DateTime,String,Text,ForeignKey,UniqueConstraint,Index,Integer,Float,JSON,Boolean,CheckConstraint
 from sqlalchemy.orm import Mapped,mapped_column
 from models import Base
 from chat_time import now
@@ -35,7 +35,8 @@ class HomeOfficeAnnualUsage(Base):
     __tablename__='home_office_annual_usage'
     user_id:Mapped[UUID]=mapped_column(Uuid,ForeignKey('app_user.id'),primary_key=True)
     year:Mapped[int]=mapped_column(Integer,primary_key=True)
-    used_days:Mapped[int]=mapped_column(Integer,nullable=False)
+    used_days:Mapped[float]=mapped_column(Float,nullable=False)
+    monthly_hours:Mapped[list[int]|None]=mapped_column(JSON(none_as_null=True),nullable=True)
     revision:Mapped[int]=mapped_column(Integer,nullable=False,default=1)
     history:Mapped[list]=mapped_column(JSON,nullable=False,default=list)
     updated_by:Mapped[UUID]=mapped_column(Uuid,ForeignKey('app_user.id'),nullable=False)

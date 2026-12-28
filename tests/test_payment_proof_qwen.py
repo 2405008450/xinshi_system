@@ -10,6 +10,15 @@ from fastapi import HTTPException
 import payment_proof_qwen as proof
 
 
+def test_single_json_fence():
+    raw = json.dumps(proof.DOCUMENT)
+    fenced = f"```json\n{raw}\n```"
+    assert proof.parse_document(fenced) == proof.DOCUMENT
+    for invalid in ("prefix" + fenced, fenced + fenced, "```json\n{}\n```"):
+        with pytest.raises(ValueError):
+            proof.parse_document(invalid)
+
+
 def test_image_request_and_two_transactions(monkeypatch):
     monkeypatch.setenv('QWEN_BASE_URL', 'http://xinshi-qwen:8080/v1/')
     monkeypatch.setenv('QWEN_API_KEY', 'test-only')

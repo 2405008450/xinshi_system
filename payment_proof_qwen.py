@@ -67,6 +67,10 @@ def _fields(value, schema, prefix, paths):
 
 
 def parse_document(content):
+    if isinstance(content, str):
+        fenced = re.fullmatch(r"```(?:json)?[ \t]*\r?\n(.*?)\r?\n```", content.strip(), re.I | re.S)
+        if fenced:
+            content = fenced.group(1)
     doc = json.loads(content)
     common = {}
     _fields(doc, DOCUMENT, "", common)

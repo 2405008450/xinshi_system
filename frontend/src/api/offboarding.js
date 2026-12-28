@@ -51,6 +51,9 @@ export const completeOffboardingCase = (caseId, data = {}) =>
 export const addOffboardingChecklistItem = (caseId, data) =>
   api.post(`/offboarding/cases/${caseId}/checklist-items`, data)
 
+export const batchCompleteOffboardingChecklistItems = (caseId, data = {}) =>
+  api.post(`/offboarding/cases/${caseId}/checklist-items/complete-all`, data)
+
 export const updateOffboardingChecklistItem = (itemId, data) =>
   api.patch(`/offboarding/checklist-items/${itemId}`, data)
 
