@@ -280,6 +280,17 @@ def test_statement_routing_does_not_capture_unrelated_paths():
         assert route('GET',path,'off')=='lan'
 
 
+@pytest.mark.parametrize("split", ["on", "off"])
+def test_office_preview_uses_cloud_without_affecting_edit_sessions(split):
+    base = "/api/file-preview/office/"
+    for suffix in ("", "/"):
+        assert route("POST", base + "sessions" + suffix, split) == "cloud_statement"
+        assert route("GET", base + "content/" + "a" * 32 + suffix, split) == "cloud_statement"
+    assert route("POST", base + "sessions/other", split) == "lan"
+    assert route("POST", "/api/projects/annotation/550e8400-e29b-41d4-a716-446655440000/office/sessions", split) == "lan"
+    assert route("POST", "/api/file-preview/document", split) == "lan"
+
+
 def test_statement_gateway_failure_does_not_fall_back_to_unstamped_local_service():
     block=re.search(r'location \^~ /__xinshi_cloud_statement/ \{(.*?)\n        \}',TEXT,re.S).group(1)
     assert 'client_max_body_size 52m;' in block

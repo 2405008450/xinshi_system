@@ -347,6 +347,7 @@ Nginx 由 `SYSTEM` 计划任务启动。SSH 管理员会话直接执行 `nginx -
 | GET 路径中含 `attachments`、`files`、`images`、`materials`、`task-images`、`custom-field-images`、`content`、`download`、`original-data` 段 | 本机 8000 |
 | GET 路径段含 `export`、`template`、`excel`、`xlsx`、`pdf`（耗时长、依赖本机字体） | 本机 8000 |
 | 未单独指定的 GET 查询（列表、详情、统计、选项等） | 分流开启时走云端 `https://www.oa.xinshify.com.cn/api/`，关闭时走本机 |
+| 通用 Office 预览 POST `/api/file-preview/office/sessions` 和 GET `/api/file-preview/office/content/{32位十六进制ID}` | 始终经校验证书的云端 HTTPS 通道处理，保留签名查询串，不重试、不回退。标注资料编辑与回调仍沿用原路由 |
 
 共享目录读取（`/project-files/source-path/inspect`、`/sub-orders/source-files`）以及稿件安排的新建、修改、确认、改派、选择文件、发送均为写请求，天然留在本机；稿件安排的列表与上下文查询走云端。响应头 `X-Xinshi-Api-Route` 显示 `lan`、`cloud` 或 `lan-fallback`，访问日志的 `upstream=` 记录实际上游。
 

@@ -1,19 +1,21 @@
 """真实渠道仅通过服务端注册。没有模拟付款 HTTP 接口。"""
+from base64 import b64encode
 from io import BytesIO
 from os import getenv
 from typing import Literal, Protocol
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import desc
 from starlette.concurrency import run_in_threadpool
 
 from database import get_db
-from routers.auth import require_any_permission
+from routers.auth import require_any_permission, require_super_admin
 from routers import alipay_sandbox
-from chat_time import api_time
+from chat_time import api_time, now
 import payment_center as core
+import wechat_native
 from payment_center import Order, Event
 
 router = APIRouter(prefix='/pay', tags=['支付中心'])
@@ -37,14 +39,20 @@ class Create(Strict):
 
 
 class Verified(Strict):
-    kind: Literal['payment','refund']
+    kind: Literal['payment','refund','refund_closed','refund_abnormal']
     number: str
     serial: str = Field(min_length=1, max_length=128)
     cents: int = Field(strict=True, gt=0)
     currency: Literal['CNY']
-    paid: AwareDatetime
+    paid: AwareDatetime | None
     original: str | None = None
     refund: str | None = None
+
+    @model_validator(mode='after')
+    def check_success_time(self):
+        if self.kind in ('payment','refund') and self.paid is None:
+            raise ValueError('成功交易缺少渠道时间')
+        return self
 
 
 class Channel(Protocol):
@@ -53,10 +61,13 @@ class Channel(Protocol):
     def checkout(self, number, cents, expires) -> str: ...
     def verify(self, headers, body: bytes) -> Verified: ...
     def acknowledge(self) -> Response: ...
-    def refund(self, number, serial, request_id, cents) -> None: ...
+    def refund(self, number, serial, request_id, cents) -> dict | None: ...
 
 
 channels: dict[str, Channel] = {}
+wechat = wechat_native.configured()
+if wechat:
+    channels['wechat'] = wechat
 
 
 def gateway(name, merchant=None):
@@ -88,7 +99,9 @@ def internal(o):
     return dict(**summary(o), created=api_time(o.created), project=o.target.get('orderNo'),
                 client=o.target.get('clientName'), channel=o.channel, serial=o.serial,
                 paid=api_time(o.paid), fee=o.fee, settlement=o.settlement, refund=o.refund,
-                can_query_refund=o.state=='refunding' and callable(getattr(channels.get(o.channel),'query_refund',None)),
+                can_query_payment=o.state=='pending' and callable(getattr(channels.get(o.channel),'query_payment',None)),
+                can_wechat=o.status=='pending' and o.channel in (None,'wechat') and 'wechat' in channels,
+                can_query_refund=o.state in core.REFUND_STATES and callable(getattr(channels.get(o.channel),'query_refund',None)),
                 link=link(o) if o.status=='pending' and channels else None)
 
 
@@ -135,6 +148,35 @@ def qr(number:str, db=Depends(database), actor=Depends(read)):
     return Response(stream.getvalue(),media_type='image/png',headers={'Cache-Control':'no-store'})
 
 
+@router.post('/orders/{number}/payment-query')
+def payment_query(number:str, db=Depends(database), actor=Depends(write)):
+    order = db.get(Order, number)
+    if not order or order.state!='pending':
+        raise HTTPException(409,'订单已变更，请刷新')
+    channel, merchant = order.channel, order.merchant
+    query = getattr(gateway(channel,merchant),'query_payment',None)
+    if not callable(query):
+        raise HTTPException(409,'该渠道不支持主动查单')
+    db.commit()
+    result = query(number)
+    if result is not None:
+        event = Verified.model_validate(result)
+        if event.kind!='payment' or event.number!=number:
+            raise HTTPException(409,'查单结果与原订单不一致')
+        core.apply_verified(db,channel,merchant,event)
+        db.commit()
+    db.refresh(order)
+    return {'status':order.status}
+
+
+@router.post('/orders/{number}/wechat-qr')
+def wechat_qr(number:str, db=Depends(database), actor=Depends(write)):
+    provider = gateway('wechat')
+    order = core.locked(db,number)
+    code = checkout(db,order,'wechat',provider)
+    return Response(provider.png(code),media_type='image/png',headers={'Cache-Control':'no-store'})
+
+
 @router.post('/orders/{number}/close')
 def close(number:str, db=Depends(database), actor=Depends(write)):
     o = core.locked(db,number)
@@ -147,28 +189,30 @@ def close(number:str, db=Depends(database), actor=Depends(write)):
 
 
 @router.post('/orders/{number}/refund')
-def refund(number:str, db=Depends(database), actor=Depends(write)):
+def refund(number:str, actor=Depends(require_super_admin), db=Depends(database)):
     o = core.locked(db,number)
     if o.state not in ('paid','refunding'):
         raise HTTPException(409,'当前状态无法退款')
     provider = gateway(o.channel,o.merchant)
     if o.project and db.query(Order).filter(Order.project==o.project, Order.created>o.created,
-            Order.state.in_(['pending','paid','refunding','review'])).first():
+            ((Order.state=='pending') & (Order.expires>now())) |
+            Order.state.in_(['paid',*core.REFUND_STATES,'review'])).first():
         raise HTTPException(409,'请先处理后续收款单')
     if not o.refund:
         o.refund='RF'+uuid4().hex
         o.state='refunding'
         db.add(Event(number=number,kind='refund_requested',actor=actor.id,cents=o.cents))
     args = (number,o.serial,o.refund,o.cents)
+    channel, merchant = o.channel, o.merchant
     db.commit()
-    provider.refund(*args)
-    return {'status':'refunding'}
+    result = provider.refund(*args)
+    return refund_result(db, o, channel, merchant, args, result)
 
 
 @router.post('/orders/{number}/refund-query')
 def refund_query(number:str, db=Depends(database), actor=Depends(write)):
     order = db.get(Order, number)
-    if not order or not order.refund or order.state not in ('refunding','refunded'):
+    if not order or not order.refund or order.state not in (*core.REFUND_STATES,'refunded'):
         raise HTTPException(409,'没有可查询的退款')
     if order.state=='refunded':
         return {'status':'refunded'}
@@ -178,17 +222,19 @@ def refund_query(number:str, db=Depends(database), actor=Depends(write)):
     if not callable(query):
         raise HTTPException(503,'该渠道暂不支持主动查询退款')
     db.commit()  # 不跨渠道请求持有数据库连接或行锁。
-    result = query(number, serial, request_id, amount)
-    if result is None:
-        db.refresh(order)
-        return {'status':order.state}
-    event = Verified.model_validate(result)
-    if (event.kind,event.number,event.original,event.refund,event.cents)!=(
-            'refund',number,serial,request_id,amount):
-        raise HTTPException(409,'退款结果与原申请不一致')
-    core.apply_verified(db,channel,merchant,event)
-    db.commit()
-    return {'status':'refunded'}
+    args = (number, serial, request_id, amount)
+    return refund_result(db, order, channel, merchant, args, query(*args))
+
+
+def refund_result(db, order, channel, merchant, args, result):
+    if result is not None:
+        event = Verified.model_validate(result)
+        if event.kind=='payment' or (event.number,event.original,event.refund,event.cents)!=args:
+            raise HTTPException(409,'退款结果与原申请不一致')
+        core.apply_verified(db,channel,merchant,event)
+        db.commit()
+    db.refresh(order)
+    return {'status':order.state}
 
 
 class Settlement(Strict):
@@ -227,15 +273,40 @@ def status(ticket:Ticket, response:Response, db=Depends(database)):
 
 
 @router.post('/public/start')
-def start(data:Start, db=Depends(database)):
+def start(data:Start, response:Response, db=Depends(database)):
     provider=gateway(data.channel)
     o=db.query(Order).filter_by(token=data.token).with_for_update().first()
-    if not o or o.status!='pending' or (o.channel and (o.channel,o.merchant)!=(data.channel,provider.merchant)):
+    url=checkout(db,o,data.channel,provider)
+    response.headers['Cache-Control']='no-store'
+    if data.channel=='wechat':
+        return dict(qr=b64encode(provider.png(url)).decode('ascii'))
+    return dict(url=url)
+
+
+def checkout(db,o,channel,provider):
+    if not o or o.status!='pending' or (o.channel and (o.channel,o.merchant)!=(channel,provider.merchant)):
         raise HTTPException(409,'订单状态或支付渠道已变更')
-    o.channel,o.merchant=data.channel,provider.merchant
+    if not core.project_unchanged(db, o):
+        raise HTTPException(409,'项目应收已变化，请联系业务员核实后重新开单')
+    first = not o.channel
+    o.channel,o.merchant=channel,provider.merchant
     args=(o.number,o.cents,api_time(o.expires))
+    attempt = uuid4()
+    db.add(Event(id=attempt, number=o.number, kind='checkout', channel=channel, merchant=o.merchant))
     db.commit()
-    return dict(url=provider.checkout(*args))
+    try:
+        return provider.checkout(*args)
+    except wechat_native.CheckoutRejected:
+        # 其他请求可能已拿到付款码。仅首次明确拒单且无并发尝试时解除绑定。
+        current = core.locked(db,args[0])
+        entry = db.get(Event,attempt)
+        entry.kind='checkout_rejected'
+        if (first and current.state=='pending' and current.channel==channel
+                and current.merchant==provider.merchant and not db.query(Event).filter(
+                    Event.number==args[0], Event.kind=='checkout', Event.id!=attempt).first()):
+            current.channel=current.merchant=None
+        db.commit()
+        raise
 
 
 @router.post('/notify/{channel}')

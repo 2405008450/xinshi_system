@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'self'; script-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; connect-src 'self'; script-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>信实翻译 · 收银台</title>
 <style>
 *{box-sizing:border-box}
@@ -20,6 +20,7 @@ dt{color:#60768a}dd{margin:0;text-align:right;overflow-wrap:anywhere}
 button{display:block;width:100%;padding:13px;margin-top:12px;border-radius:11px;border:none;background:#1755b6;color:white;font:inherit;font-weight:600;cursor:pointer}
 button:disabled{opacity:.6}#refresh{background:#eef4fc;color:#1755b6}
 footer{text-align:center;margin-top:20px}p{font-weight:600}
+#wechat{width:100%;max-width:320px;height:auto;margin:auto;display:block}
 </style>
 </head>
 <body><main>
@@ -30,6 +31,7 @@ footer{text-align:center;margin-top:20px}p{font-weight:600}
 <dl><dt>收款类型</dt><dd id="stage"></dd><dt>收款单号</dt><dd id="number"></dd><dt>有效期至</dt><dd id="expires"></dd></dl>
 </div>
 <p id="status" role="status">正在核对订单…</p>
+<div id="scan" hidden><img id="wechat" alt="微信支付二维码"><small>请在电脑上展示此码，使用手机微信扫一扫。付款后点击下方按钮查询结果。</small></div>
 <div id="methods"></div>
 <button id="refresh">刷新付款状态</button>
 </section>

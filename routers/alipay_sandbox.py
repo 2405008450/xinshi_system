@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from chat_time import BUSINESS_TIMEZONE
-from routers.auth import require_any_permission
+from routers.auth import require_any_permission, require_super_admin
 
 write = require_any_permission('finance:write')
 router = APIRouter(prefix='/sandbox/alipay', dependencies=[Depends(write)])
@@ -136,7 +136,7 @@ def query(data: Reference):
                 paid=timestamp(raw.get('send_pay_date')), serial=raw['trade_no'])
 
 
-@router.post('/refund')
+@router.post('/refund', dependencies=[Depends(require_super_admin)])
 def refund(data: Refund):
     from alipay.aop.api.request.AlipayTradeRefundRequest import AlipayTradeRefundRequest
     trade = query(data)

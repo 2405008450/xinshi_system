@@ -21,6 +21,7 @@ def http(monkeypatch):
     app = FastAPI()
     app.include_router(api.router)
     app.dependency_overrides[sb.write] = lambda: True
+    app.dependency_overrides[sb.require_super_admin] = lambda: True
     monkeypatch.delenv('PAY_ALIPAY_SANDBOX_DPAPI', raising=False)
     for key in sb.ENV:
         monkeypatch.delenv(key, raising=False)

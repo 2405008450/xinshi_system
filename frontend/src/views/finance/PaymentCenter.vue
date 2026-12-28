@@ -42,7 +42,7 @@
       <el-table-column label="项目订单" min-width="150" show-overflow-tooltip><template #default="{row}">{{row.project||'独立收款'}}</template></el-table-column>
       <el-table-column label="类型" width="75"><template #default="{row}">{{labels[row.stage]}}</template></el-table-column>
       <el-table-column label="收款金额" align="right" width="140"><template #default="{row}"><b>{{yuan(row.cents)}}</b></template></el-table-column>
-      <el-table-column label="状态" width="105"><template #default="{row}">
+      <el-table-column label="状态" width="120"><template #default="{row}">
         <el-tag :type="colors[row.status]||'info'">{{labels[row.status]}}</el-tag>
       </template></el-table-column>
       <el-table-column label="创建时间" width="190"><template #default="{row}">{{date(row.created)}}</template></el-table-column>
@@ -60,12 +60,14 @@
       <el-table-column label="操作" fixed="right" width="240"><template #default="{row}">
         <template v-if="row.link">
           <el-button type="primary" link @click="copy(row)">复制链接</el-button>
-          <el-button type="primary" link @click="qr(row)">下载二维码</el-button>
+          <el-button type="primary" link @click="qr(row)">{{row.can_wechat?'收银台码':'下载二维码'}}</el-button>
         </template>
+        <el-button v-if="write && row.can_wechat" type="primary" link :disabled="!!acting" @click="qr(row,true)">微信收款码</el-button>
+        <el-button v-if="write && row.can_query_payment" type="primary" link :disabled="!!acting" @click="act(row,'payment-query')">查支付</el-button>
         <el-button v-if="write && row.status==='pending' && !row.channel" type="danger" link @click="act(row,'close')">关闭</el-button>
         <el-button v-if="write && row.status==='paid' && !row.settlement" link type="primary" @click="settle(row)">核对结算</el-button>
         <el-button v-if="write && row.can_query_refund" link type="primary" :loading="acting===row.number" @click="act(row,'refund-query')">查询退款</el-button>
-        <el-button v-if="write && ['paid','refunding'].includes(row.status)" type="danger" link :disabled="!!acting" @click="act(row,'refund')">{{row.status==='paid'?'全额退款':'重试原退款'}}</el-button>
+        <el-button v-if="isSuperAdmin() && ['paid','refunding'].includes(row.status)" type="danger" link :disabled="!!acting" @click="act(row,'refund')">{{row.status==='paid'?'全额退款':'重试原退款'}}</el-button>
       </template></el-table-column>
     </el-table>
     <el-pagination layout="total, prev, pager, next" :page-size="20" :total="list.total" :current-page="page" @current-change="load"/>
@@ -78,13 +80,14 @@ import { computed, reactive, ref, onMounted, onUnmounted, watch } from 'vue'
 import AlipaySandbox from './AlipaySandbox.vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import api from '@/api'
-import { hasPermission } from '@/utils/permission'
+import { hasPermission, isSuperAdmin } from '@/utils/permission'
 import { formatBusinessDateTime as date } from '@/utils/dateTime'
 import ReadonlyField from '@/components/common/ReadonlyField.vue'
 
 const modules={none:'独立收款',translation:'笔译项目',interpretation:'口译项目',annotation:'标注项目',recruitment:'招聘项目'}
 const labels={full:'全款',deposit:'定金',final:'尾款',pending:'待支付',expired:'已过期',closed:'已关闭',paid:'已收款',review:'待核实',refunding:'退款中',refunded:'已退款',created:'创建收款单',payment:'支付通知',refund:'退款成功',refund_requested:'发起退款',settled:'结算净额'}
-const colors={pending:'warning',paid:'success',review:'danger',refunding:'warning'}
+Object.assign(labels,{checkout:'请求付款码',checkout_rejected:'渠道拒绝下单',refund_closed:'退款已关闭',refund_abnormal:'退款异常'})
+const colors={pending:'warning',paid:'success',review:'danger',refunding:'warning',refund_closed:'danger',refund_abnormal:'danger'}
 const write=computed(()=>hasPermission('finance:write'))
 const sandbox=ref(false),visited=ref(false),acting=ref('')
 watch(sandbox,value=>{if(value)visited.value=true;else load()})
@@ -142,21 +145,26 @@ async function history(r){
 async function copy(r){
   try{await navigator.clipboard.writeText(r.link);ElMessage.success('付款链接已复制')}catch{ElMessage.error('复制失败，请检查剪贴板权限')}
 }
-async function qr(r){
-  try{
-    const blob=await api.get('/pay/orders/'+r.number+'/qr',{responseType:'blob'})
-    const a=document.createElement('a')
-    a.href=URL.createObjectURL(blob);a.download=r.number+'.png';a.click()
-    setTimeout(()=>URL.revokeObjectURL(a.href),5000)
-  }catch(e){error(e)}
-}
-async function act(r,action){
+async function qr(r,wechat=false){
   if(acting.value)return
   acting.value=r.number
   try{
-    if(action!=='refund-query')await ElMessageBox.confirm(r.number+'　'+yuan(r.cents)+(r.refund?'　沿用退款单号 '+r.refund:''),action==='close'?'确认关闭收款单？':'确认原路全额退款？',{type:'warning'})
+    if(wechat)await ElMessageBox.confirm(r.number+'　'+yuan(r.cents)+'，将使用正式商户下单并锁定微信渠道。扫码付款会产生真实交易。','下载微信收款码？',{type:'warning'})
+    const blob=wechat?await api.post('/pay/orders/'+r.number+'/wechat-qr',null,{responseType:'blob'}):await api.get('/pay/orders/'+r.number+'/qr',{responseType:'blob'})
+    const a=document.createElement('a')
+    a.href=URL.createObjectURL(blob);a.download=r.number+(wechat?'-wechat':'')+'.png';a.click()
+    setTimeout(()=>URL.revokeObjectURL(a.href),5000)
+  }catch(e){error(e)}finally{acting.value='';if(wechat)load()}
+}
+async function act(r,action){
+  if(acting.value || (action==='refund' && !isSuperAdmin()))return
+  acting.value=r.number
+  try{
+    if(!action.endsWith('-query'))await ElMessageBox.confirm(r.number+'　'+yuan(r.cents)+(r.refund?'　沿用退款单号 '+r.refund:''),action==='close'?'确认关闭收款单？':'确认原路全额退款？',{type:'warning'})
     const result=await api.post('/pay/orders/'+r.number+'/'+action)
-    if(action==='refund-query' && result.status!=='refunded')ElMessage.info('渠道尚未确认退款成功')
+    if(['refund_closed','refund_abnormal'].includes(result.status))ElMessage.warning(labels[result.status]+'，请核对渠道账单，原收款仍保留')
+    else if(action==='payment-query')ElMessage.info('查单结果：'+(labels[result.status]||result.status))
+    else if(action==='refund-query' && result.status!=='refunded')ElMessage.info('渠道尚未确认退款成功')
     else ElMessage.success(action==='close'?'收款单已关闭':result.status==='refunded'?'已确认原路退款成功':'退款请求已提交')
   }catch(e){error(e)}finally{acting.value='';load()}
 }

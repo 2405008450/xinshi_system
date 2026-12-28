@@ -27,6 +27,8 @@ def check():
     app=FastAPI()
     app.include_router(api.router)
     app.dependency_overrides.update({get_db:lambda:db,api.write:lambda:actor,api.read:lambda:actor})
+    app.dependency_overrides[api.require_super_admin]=lambda:actor
+    roles=['超级管理员']
     api.channels={'test':Fake()}
     os.environ['PAY_PUBLIC_ORIGIN']='https://example.invalid'
     client=TestClient(app)
@@ -39,7 +41,7 @@ def check():
         if url.hostname!='example.invalid':
             return r.abort()
         if path=='/api/auth/session':
-            return r.fulfill(json=dict(user_id=str(actor.id),username='test',permissions=['finance:write'],roles=[]))
+            return r.fulfill(json=dict(user_id=str(actor.id),username='test',permissions=['finance:write'],roles=roles))
         if path.startswith('/api/pay/sandbox/alipay/'):
             action=path.split('/')[-1]
             sandbox_calls.append(action)
@@ -115,6 +117,57 @@ def check():
                                       kind='payment',currency='CNY',cents=38050)).is_success
             page.get_by_text('刷新付款状态').click()
             page.get_by_text('支付成功',exact=False).wait_for()
+            from wechat_native import Native
+            class TestWechat(Fake):
+                label='微信支付（扫码）'
+                png=staticmethod(Native.png)
+                def query_refund(self,*args):
+                    return None
+                def checkout(self,*args):
+                    return 'https://example.invalid/offline-qr'
+            api.channels={'wechat':TestWechat()}
+            wx=client.post('/pay/orders',json={'stage':'full','cents':1}).json()
+            page.goto('https://example.invalid/payment-center')
+            page.get_by_text('微信收款码',exact=True).click()
+            with page.expect_download() as download:
+                page.locator('.el-message-box .el-button--primary').click()
+            assert download.value.path().read_bytes().startswith(b'\x89PNG')
+            page.goto(wx['link'])
+            page.get_by_text(TestWechat.label,exact=True).click()
+            page.locator('#scan').wait_for()
+            page.wait_for_function("document.querySelector('#wechat').naturalWidth > 0")
+            assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+            assert client.post('/pay/notify/wechat',headers={'test-signature':'ok'},
+                json=dict(number=wx['number'],serial='T2',paid=now().isoformat(),
+                          kind='payment',currency='CNY',cents=1)).is_success
+            page.get_by_text('刷新付款状态').click()
+            page.get_by_text('支付成功',exact=False).wait_for()
+            assert not page.locator('#scan').is_visible()
+            page.set_viewport_size(dict(width=1420,height=850))
+            page.goto('https://example.invalid/payment-center')
+            page.get_by_text('全额退款',exact=True).first.wait_for()
+            assert client.post('/pay/orders/'+wx['number']+'/refund').is_success
+            page.reload()
+            page.get_by_text('重试原退款',exact=True).wait_for()
+            for kind,label in [('refund_abnormal','退款异常'),('refund_closed','退款已关闭')]:
+                assert client.post('/pay/notify/wechat',headers={'test-signature':'ok'},
+                    json=dict(number=wx['number'],serial='R2',original='T2',paid=None,
+                              refund=api.channels['wechat'].last_refund[2],kind=kind,currency='CNY',cents=1)).is_success
+                page.reload()
+                page.get_by_text(label,exact=True).wait_for()
+                assert not page.get_by_text('重试原退款',exact=True).count()
+                page.goto(wx['link'])
+                page.locator('#status').filter(has_text=label).wait_for()
+                assert not page.locator('#scan').is_visible()
+                page.goto('https://example.invalid/payment-center')
+            roles.clear()
+            page.reload()
+            page.get_by_text('查询退款',exact=True).wait_for()
+            for label in ('重试原退款','全额退款'):
+                assert not page.get_by_text(label,exact=True).count()
+            page.get_by_text('支付宝沙箱',exact=True).click()
+            page.get_by_text('生成测试码',exact=True).wait_for()
+            assert not page.get_by_text('原路全额退款',exact=True).count()
             print('Payment UI OK')
         except Exception:
             print(ascii(page.locator('body').inner_text()[:800]))

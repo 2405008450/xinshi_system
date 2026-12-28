@@ -22,7 +22,7 @@
         <div class="actions">
           <el-button :disabled="!valid" @click="query">查询支付</el-button>
           <el-button :disabled="!valid" @click="checkRefund">查询退款</el-button>
-          <el-button type="danger" plain :disabled="!canRefund" @click="refund">原路全额退款</el-button>
+          <el-button v-if="isSuperAdmin()" type="danger" plain :disabled="!canRefund" @click="refund">原路全额退款</el-button>
         </div>
         <div class="results" aria-live="polite">
           <p v-if="busy">正在请求支付宝沙箱…</p>
@@ -61,6 +61,7 @@
 import {ref,reactive,computed,onMounted,watch} from 'vue'
 import {ElMessageBox} from 'element-plus'
 import api from '@/api'
+import {isSuperAdmin} from '@/utils/permission'
 import {formatBusinessDateTime as date} from '@/utils/dateTime'
 
 const base='/pay/sandbox/alipay/'
@@ -128,7 +129,7 @@ async function refreshRefund(){
 }
 function checkRefund(){if(valid.value)run(refreshRefund)}
 function refund(){
-  if(!canRefund.value)return
+  if(!isSuperAdmin() || !canRefund.value)return
   run(async()=>{
     const cents=trade.value.cents
     await ElMessageBox.confirm(form.number+'，将 '+money(cents)+' 模拟资金退回原沙箱买家。','确认沙箱全额退款？',{type:'warning'})

@@ -10,6 +10,9 @@ from sqlalchemy.orm import DeclarativeBase
 
 from chat_time import api_time, now
 
+REFUND_STATES = ('refunding', 'refund_closed', 'refund_abnormal')
+REFUND_WARNINGS = {'refund_closed': '退款已关闭', 'refund_abnormal': '退款异常，请核实渠道账单'}
+
 
 class Base(DeclarativeBase):
     pass
@@ -91,7 +94,7 @@ def create(db, actor, data):
     if data.project:
         target = project_target(db, actor, data.module, data.project)
         active = db.query(Order).filter(Order.project==data.project)
-        if active.filter(Order.state.in_(['refunding','review'])).first():
+        if active.filter(Order.state.in_([*REFUND_STATES,'review'])).first():
             raise HTTPException(409, '项目存在退款或待核实交易，请先处理')
         if active.filter(Order.state=='pending', Order.expires>now()).first():
             raise HTTPException(409, '项目已有待支付收款单，请先关闭原单')
@@ -128,10 +131,29 @@ def inform(db, order, event, title):
                            created_at=now().replace(tzinfo=None), is_read=False))
 
 
+def project_unchanged(db, order):
+    from models import AppUser
+    if not order.project:
+        return True
+    actor = db.get(AppUser, order.creator)
+    if not actor or not actor.is_active:
+        return False
+    try:
+        current = project_target(db, actor, order.target['module'], order.project)
+    except HTTPException as exc:
+        if exc.status_code not in (404,409,403):
+            raise
+        return False
+    return all(current.get(k)==order.target[k] for k in ('key','client','amount','remaining','period'))
+
+
 def apply_verified(db, channel, merchant, message):
     """仅接受渠道适配器验签、核对商户和币种后归一化的成功事件。"""
-    from models import AppUser
     order = locked(db, message.number)
+    matches = (order.channel, order.merchant, order.cents)==(channel, merchant, message.cents)
+    if message.kind != 'payment' and (
+            not matches or not order.refund or message.refund!=order.refund or message.original!=order.serial):
+        raise HTTPException(409, '退款与原交易不一致')
     existing = db.query(Event).filter_by(channel=channel, merchant=merchant, kind=message.kind,
                                         serial=message.serial).first()
     if existing:
@@ -141,9 +163,19 @@ def apply_verified(db, channel, merchant, message):
     event = Event(number=order.number, kind=message.kind, channel=channel, merchant=merchant,
                   serial=message.serial, cents=message.cents)
     db.add(event)
-    matches = (order.channel, order.merchant, order.cents)==(channel, merchant, message.cents)
+    if message.kind in REFUND_WARNINGS:
+        # 迟到的异常通知不得覆盖已经核验的成功退款。
+        if order.state=='refunded':
+            event.note = '退款已成功，忽略迟到通知'
+            return
+        if order.state not in REFUND_STATES:
+            raise HTTPException(409, '退款状态不一致')
+        order.state = message.kind
+        event.note = REFUND_WARNINGS[message.kind]
+        inform(db, order, event, event.note)
+        return
     if message.kind=='refund':
-        if not matches or order.state!='refunding' or message.refund!=order.refund or message.original!=order.serial:
+        if order.state not in REFUND_STATES:
             raise HTTPException(409, '退款与原交易不一致')
         order.state = 'refunded'
         inform(db, order, event, '原路退款成功')
@@ -155,19 +187,11 @@ def apply_verified(db, channel, merchant, message):
         inform(db, order, event, '收款异常，请复核')
         return
     order.serial, order.paid = message.serial, api_time(message.paid)
-    if order.project:
-        try:
-            actor = db.get(AppUser, order.creator)
-            current = project_target(db, actor, order.target['module'], order.project) if actor and actor.is_active else {}
-        except HTTPException as exc:
-            if exc.status_code not in (404,409,403):
-                raise
-            current = {}
-        if any(current.get(k)!=order.target[k] for k in ('key','client','amount','remaining','period')):
-            order.state = 'review'
-            event.note = '项目应收已变化，暂未登记'
-            inform(db, order, event, '收款待核实')
-            return
+    if not project_unchanged(db, order):
+        order.state = 'review'
+        event.note = '项目应收已变化，暂未登记'
+        inform(db, order, event, '收款待核实')
+        return
     order.state = 'paid'
     inform(db, order, event, '收款成功')
 
@@ -176,7 +200,7 @@ def entries(db, ids=None):
     """与截图进账共用财务视图，退款成功后撤销投影，保留交易日志。"""
     if not ready(db):
         return
-    query = db.query(Order).filter(Order.project.isnot(None), Order.state.in_(['paid','refunding']))
+    query = db.query(Order).filter(Order.project.isnot(None), Order.state.in_(['paid',*REFUND_STATES]))
     if ids is not None:
         query = query.filter(Order.project.in_([UUID(str(i)) for i in ids]))
     for o in query:

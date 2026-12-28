@@ -1,4 +1,5 @@
 """口译合同、译员方向及单价扩展；只使用独立附加表，不改动既有业务表。"""
+import re
 from copy import deepcopy
 from datetime import timedelta
 from uuid import uuid4,uuid5,NAMESPACE_URL
@@ -54,6 +55,19 @@ def auto_direction(db,translator,directions,people=None):
     matches=[row for row in directions if set(map(str,row.language_ids))<=languages]
     return list(map(str,matches[0].language_ids)) if len(matches)==1 else []
 
+def _validate_assignment_rates(rates, allowed, message):
+    from fastapi import HTTPException
+    for rate in rates:
+        label = rate.get('direction') or ''
+        if label in allowed:
+            continue
+        # 旧版使用项目展示文本，人数变更后仍按原语种组合匹配。
+        legacy = re.fullmatch(r'(.+)（(?:[1-9][0-9]*人|人数待补充)）', label)
+        if not legacy or legacy[1] not in allowed:
+            raise HTTPException(422, message)
+        rate['direction'] = legacy[1]
+
+
 def save_assignments(db,project,payload_items,id_map):
     from fastapi import HTTPException
     if not ready(db):
@@ -80,12 +94,17 @@ def save_assignments(db,project,payload_items,id_map):
         if not chosen:chosen=auto_direction(db,db.get(Translator,id_map[item.translator_id]),project.language_directions)
         if chosen and chosen not in directions:raise HTTPException(422,'译员口译方向必须从当前项目方向中选择')
         details['language_ids']=chosen
-        allowed={row.display for row in project.language_directions if list(map(str,row.language_ids))==chosen}
-        if any(rate.get('direction') not in allowed for rate in details.get('rates',[])):raise HTTPException(422,'译员组合单价必须使用已选择的口译方向')
+        allowed = {' ↔ '.join(row.language_labels) for row in project.language_directions
+                   if list(map(str, row.language_ids)) == chosen}
+        _validate_assignment_rates(details.get('rates', []), allowed, '译员组合单价必须使用已选择的口译方向')
         overtime=details.get('overtime') or {}
         if details.get('has_overtime'):
             if not overtime:raise HTTPException(422,'请填写译员加班费')
-            if overtime.get('pricing_mode')=='rates' and (not overtime.get('rates') or any(rate.get('direction') not in allowed for rate in overtime['rates'])):raise HTTPException(422,'译员加班费组合单价必须使用已选择的口译方向')
+            if overtime.get('pricing_mode') == 'rates':
+                message = '译员加班费组合单价必须使用已选择的口译方向'
+                if not overtime.get('rates'):
+                    raise HTTPException(422, message)
+                _validate_assignment_rates(overtime['rates'], allowed, message)
             if overtime.get('pricing_mode')=='multiplier' and not overtime.get('base_unit') and overtime.get('base_rate_index',0)>=len(details.get('rates',[])):raise HTTPException(422,'请填写译员加班费基准单价')
         data[key]=details
     record.assignment_data=data
