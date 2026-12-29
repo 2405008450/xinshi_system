@@ -74,7 +74,14 @@ with engine.begin() as connection:
     connection.execute(text('CREATE EXTENSION IF NOT EXISTS pg_trgm'))
     connection.execute(text('CREATE SEQUENCE chat_message_sequence'))
 # 迁移负责创建新表及其SQL默认值，不能先让ORM创建同名表。
-Base.metadata.create_all(engine,tables=[table for table in Base.metadata.sorted_tables if table.name not in ('resource_development_issue','resource_development_issue_task','resource_issue_audience','chat_topic','chat_message_topic','chat_topic_audit','chat_session_category','chat_session_category_link','chat_session_category_folder','chat_discussion_message','chat_discussion_member','chat_discussion_mention')])
+deferred={'resource_development_issue','resource_development_issue_task','resource_issue_audience',
+          'chat_topic','chat_message_topic','chat_topic_audit','chat_session_category','chat_session_category_link',
+          'chat_session_category_folder','chat_discussion_message','chat_discussion_member','chat_discussion_mention'}
+# 依赖迁移建表的投递、确认等子表也必须等外键目标就绪，后面的 create_all 统一补建。
+for table in Base.metadata.sorted_tables:
+    if any(fk.column.table.name in deferred for fk in table.foreign_keys):
+        deferred.add(table.name)
+Base.metadata.create_all(engine,tables=[table for table in Base.metadata.sorted_tables if table.name not in deferred])
 sql=Path('data/migrations/20261012_resource_development_issues.sql').read_text(encoding='utf-8')
 with engine.connect().execution_options(isolation_level='AUTOCOMMIT') as connection:
     connection.exec_driver_sql(sql)

@@ -1,5 +1,5 @@
 """实际阅读回执、单条收到确认或引用回复视为已读，不推进会话游标或清除其他消息。"""
-from sqlalchemy import inspect, or_, false, select, cast, String, func
+from sqlalchemy import inspect, or_, false, select, cast, String, func, tuple_
 from sqlalchemy.orm import aliased
 
 
@@ -7,13 +7,18 @@ def viewed(db, message, user_id, discussion=False):
     from chat_message_view_models import ChatMessageView as View
     from chat_metadata_cache import cached_has_table
     if not cached_has_table(db, View.__tablename__):return false()
-    conversation = message.room_id if discussion else func.coalesce(message.annotation_project_id, message.project_id, message.direct_conversation_id)
+    if discussion:
+        return tuple_(message.room_id, cast(message.id, String)).in_(
+            select(View.conversation_id, View.message_id).where(
+                View.user_id == user_id, View.conversation_kind == 'discussion'
+            ).correlate(None))
+    conversation = func.coalesce(message.annotation_project_id, message.project_id, message.direct_conversation_id)
     match_id=View.message_id==cast(message.id,String)
-    if db.get_bind().dialect.name=='sqlite' and not discussion:
+    if db.get_bind().dialect.name=='sqlite':
         match_id=func.replace(View.message_id,'-','')==cast(message.id,String)
     return select(View.message_id).where(View.user_id==user_id,match_id,
         View.conversation_id==conversation,
-        View.conversation_kind=='discussion' if discussion else View.conversation_kind!='discussion').exists()
+        View.conversation_kind!='discussion').exists()
 
 
 def received(db, message, user_id, discussion=False):
@@ -21,11 +26,20 @@ def received(db, message, user_id, discussion=False):
     if discussion:
         from discussion_message_actions import ready
         from discussion_chat_models import DiscussionMessage as Message, DiscussionMessageAction as Action, DiscussionMention as Mention
-        ack = select(Action.message_id).where(Action.message_id == message.id, Action.user_id == user_id, Action.acknowledged_at.is_not(None)).exists() if ready(db) else false()
+        # 讨论消息 ID 跨群唯一。先按账号算出集合，避免目录中为每条候选消息做相关查询。
+        # 外层提及列表也引用 Mention，显式禁止自动关联。NOT IN 集合不能含 NULL。
+        ack = message.id.in_(select(Action.message_id).where(
+            Action.user_id == user_id, Action.acknowledged_at.is_not(None)
+        ).correlate(None)) if ready(db) else false()
         from discussion_mentions import ready as mentions_ready
-        read = select(Mention.message_id).join(AppNotification, AppNotification.id == Mention.notification_id).where(Mention.message_id == message.id, Mention.user_id == user_id, AppNotification.recipient_user_id == user_id, AppNotification.is_read.is_(True)).exists() if mentions_ready(db) else false()
+        read = message.id.in_(select(Mention.message_id).join(
+            AppNotification, AppNotification.id == Mention.notification_id
+        ).where(Mention.user_id == user_id, AppNotification.recipient_user_id == user_id,
+                AppNotification.is_read.is_(True)).correlate(None)) if mentions_ready(db) else false()
         Reply = aliased(Message)
-        replied = select(Reply.id).where(Reply.reply_to_id == message.id, Reply.sender_id == user_id, Reply.recalled_at.is_(None)).exists()
+        replied = message.id.in_(select(Reply.reply_to_id).where(
+            Reply.reply_to_id.is_not(None), Reply.sender_id == user_id, Reply.recalled_at.is_(None)
+        ).correlate(None))
     else:
         from models import ChatProjectMessage, ChatProjectMessageAcknowledgement as Ack, ChatMentionNotificationTarget as Target
         from chat_schema import phase_one_ready

@@ -131,7 +131,7 @@ def test_project_discussions_share_source_status_and_my_project_filter(environme
     assert list_sessions(db, outsider, mine=True)['total'] == 0
 
 
-def test_translation_manager_change_overrides_legacy_client_name(environment):
+def test_translation_mine_uses_assigned_accounts_not_legacy_client_name(environment):
     from uuid import uuid4
     from models import Client, TranslationProject
     from project_client_manager import ProjectClientManagerChange
@@ -147,7 +147,16 @@ def test_translation_manager_change_overrides_legacy_client_name(environment):
             new_manager_id=outsider.id, new_manager_name=outsider.full_name))
     db.commit()
     owned = {pid for pid, in db.query(TranslationProject.id).filter(mine_condition(db, 'translation', TranslationProject, member))}
-    assert owned == {projects[0].id, projects[2].id}
+    # 客户档案同名、项目创建人都不能代替项目经理或项目客户经理账号。
+    assert owned == {projects[2].id}
+    assigned = {pid for pid, in db.query(TranslationProject.id).filter(
+        mine_condition(db, 'translation', TranslationProject, outsider))}
+    assert assigned == {projects[1].id, projects[2].id}
+    db.add(ProjectClientManagerChange(id=uuid4(), project_type='translation', project_id=projects[1].id,
+        revision=2, new_manager_id=member.id, new_manager_name=member.full_name))
+    db.commit()
+    assert {pid for pid, in db.query(TranslationProject.id).filter(
+        mine_condition(db, 'translation', TranslationProject, member))} == {projects[1].id, projects[2].id}
 
 
 def test_groups_only_excludes_direct_from_total_and_pages(environment):

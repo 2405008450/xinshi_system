@@ -1,0 +1,27 @@
+# 仅供 GET /api/chat/sessions 首次连接和一次重连共用。两次建连预算合计 2.8 秒。
+proxy_pass https://xinshi_cloud_api;
+proxy_http_version 1.1;
+proxy_set_header Connection "";
+proxy_set_header Host www.oa.xinshify.com.cn;
+proxy_set_header X-Real-IP $remote_addr;
+proxy_set_header X-Request-ID $request_id;
+proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+proxy_set_header X-Forwarded-Proto https;
+proxy_ssl_server_name on;
+proxy_ssl_name www.oa.xinshify.com.cn;
+proxy_ssl_verify on;
+proxy_ssl_verify_depth 3;
+proxy_ssl_trusted_certificate E:/xinshi_system/.conda_env/Lib/site-packages/certifi/cacert.pem;
+proxy_ssl_session_reuse on;
+proxy_connect_timeout 1400ms;
+proxy_read_timeout 60s;
+proxy_send_timeout 60s;
+proxy_next_upstream off;
+proxy_intercept_errors off;
+proxy_hide_header Strict-Transport-Security;
+proxy_hide_header Content-Security-Policy;
+proxy_hide_header X-Content-Type-Options;
+proxy_hide_header X-Frame-Options;
+proxy_hide_header Referrer-Policy;
+proxy_hide_header Permissions-Policy;
+add_header X-Xinshi-Api-Route cloud always;

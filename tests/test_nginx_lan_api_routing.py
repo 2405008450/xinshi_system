@@ -139,7 +139,6 @@ def test_switch_off_keeps_ordinary_queries_on_lan():
     "/api/chat/conversations/discussion/11111111-1111-1111-1111-111111111111/progress-context",
     "/api/work-items/project-tasks",
     "/api/work-items/my-projects",
-    "/api/chat/sessions",
     "/api/chat/sessions/history",
     "/api/chat/sessions/updates",
 ])
@@ -148,6 +147,27 @@ def test_chat_database_reads_route_to_cloud_even_when_split_off(path):
         assert route("GET", path, split) == route("GET", path + "/", split) == "cloud"
         for method in ("POST", "PUT", "PATCH", "DELETE"):
             assert route(method, path, split) == "lan"
+
+
+def test_only_catalog_get_can_reconnect_before_tls_completes():
+    for split in ('off', 'on'):
+        for path in ('/api/chat/sessions', '/api/chat/sessions/'):
+            assert route('GET', path, split) == 'catalog'
+            for method in ('POST', 'PUT', 'DELETE', 'PATCH', 'HEAD', 'OPTIONS'):
+                assert route(method, path, split) == 'lan'
+    assert 'map $upstream_connect_time $xinshi_catalog_failure' in TEXT
+    rules = _map_block('xinshi_catalog_failure')
+    assert re.search(r'"-"\s+@xinshi_catalog_reconnect;', rules)
+    assert 'default @xinshi_lan_read_fallback;' in rules
+    inc = CONFIG.with_name('nginx-lan-catalog.inc').read_text(encoding='utf-8')
+    assert TEXT.count('include E:/xinshi_system/deploy/nginx-lan-catalog.inc;') == 2
+    for directive in ('proxy_next_upstream off;', 'proxy_intercept_errors off;',
+                      'proxy_ssl_verify on;', 'proxy_ssl_name www.oa.xinshify.com.cn;',
+                      'proxy_set_header X-Request-ID $request_id;', 'proxy_connect_timeout 1400ms;'):
+        assert directive in inc
+    retry = re.search(r'location @xinshi_catalog_reconnect \{(.*?)\n        \}', TEXT, re.S).group(1)
+    assert 'error_page 502 504 = @xinshi_lan_read_fallback;' in retry
+    assert '$xinshi_catalog_failure' not in retry
 
 
 @pytest.mark.parametrize("split", ["off", "on"])

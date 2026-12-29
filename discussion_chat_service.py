@@ -126,7 +126,8 @@ def room_specs(db, room_ids=None):
         technical.update(development_specs(db, ids))
         rows = [{**row, **technical.get(row['id'], {})} for row in rows]
         from translation_chat_delivery import aliases as translation_aliases
-        titles = translation_aliases(db, ids)
+        # 全目录与分类栏使用相同的调用参数，命中同一次读取中的标题缓存。
+        titles = translation_aliases(db) if ids is None else translation_aliases(db, ids)
         for row in rows:
             row['name'] = titles.get(row['id'], row['name'])
             row['deletion_protected'] = row['id'] in titles
@@ -226,7 +227,10 @@ def catalog(db, user, *, recent_only=False, room_ids=None):
     if ready:
         ids = [UUID(row['id']) for row in rooms]
         maxima = db.query(Message.room_id, func.max(Message.id).label('last_id')).filter(Message.room_id.in_(ids)).group_by(Message.room_id).subquery()
-        latest = {str(row.room_id): row for row in db.query(Message).join(maxima, Message.id == maxima.c.last_id)}
+        latest = {str(row.room_id): row for row in db.query(
+            Message.room_id, Message.id, Message.sender_name, Message.recalled_at,
+            Message.created_at, func.substr(Message.content, 1, 140).label('content')
+        ).join(maxima, Message.id == maxima.c.last_id)}
         from chat_receipt_read import received as is_received
         # 使用 JOIN chat_discussion_member 按 last_read_id 过滤，避免拼接数百个 OR 触发 PostgreSQL JIT（3~4 秒慢查询）。
         unread = {

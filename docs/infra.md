@@ -332,7 +332,8 @@ Nginx 由 `SYSTEM` 计划任务启动。SSH 管理员会话直接执行 `nginx -
 | --- | --- |
 | 开拓须知的 `/api/project-notices/development/sections/{id}/attachments` 及其附件详情路径 | 云端 HTTPS，独立于只读分流开关 |
 | GET 进账核对列表及 comparison、笔译项目 UUID 详情、考勤 today 和 mine | 云端，独立于只读分流开关，沿用 GET 网关故障回退。原图、回执、打卡按原规则处理 |
-| GET 工作台 `work-items/project-tasks`、`work-items/my-projects`，聊天目录 `chat/sessions` 及 `history`、`updates` | 云端，独立于只读分流开关 |
+| GET 工作台 `work-items/project-tasks`、`work-items/my-projects`，聊天目录 `chat/sessions/history`、`chat/sessions/updates` | 云端，独立于只读分流开关 |
+| GET `chat/sessions`（含尾斜杠） | 首次未连上云端时允许重连一次，每次建连上限 1.4 秒。两次均未连通则回退局域网。已建立连接后发生的本地网关 502/504 直接按原规则回退。上游返回的 HTTP 状态原样透传 |
 | GET `chat/mentions`、`chat/mentions/senders`、讨论群 `deadline-context`、`project-context`、`progress-context` | 云端，独立于只读分流开关，沿用 GET 网关故障回退 |
 | GET 标注群和讨论群 `group`、`chat/messages/search`、`chat/topics` | 云端 `backend-chat`，沿用 GET 网关故障回退 |
 | GET `notifications/`、`notifications/page`、`notifications/filter-options`、`notifications/unread-count` | 云端业务 `backend`，沿用 GET 网关故障回退。单条已读走云端，批量已读留本机 |
@@ -358,6 +359,12 @@ Nginx 由 `SYSTEM` 计划任务启动。SSH 管理员会话直接执行 `nginx -
 Windows 后端将超过 5 秒的 GET 记录到 `logs/slow-reads.log`（5 MiB 轮转，保留两份备份），云端沿用容器日志。第 5 秒与第 11 秒仍未响应时记录 `request_pending`。按 `request_id` 与网关日志关联，网关 499 表示客户端已断开，后端状态只代表服务端处理结果。计时快照的 `db_ms` 仅累计已结束的 SQL，执行中的语句另记 `active_sql_ms`。
 
 **维护约定**：新增读取共享目录、本机磁盘文件、本机环境配置（SMTP、密钥、字体等）或依赖进程内状态的 **GET** 接口时，必须在 map 中补充例外，并在 `tests/test_nginx_lan_api_routing.py` 增加用例；写接口无需处理。反之，在 `$xinshi_cloud_read_split` 仍为 `off` 期间，若合并或新增了**纯数据库高开销只读 GET 接口**（例如财务台账、开票结算单元、统计汇总等），必须在 `deploy/nginx-lan.conf` 的 `~^(?:on|off) GET ... cloud;` 白名单中同步纳入并在 `tests/test_nginx_lan_api_routing.py` 补齐测试，避免请求落回局域网 `127.0.0.1:8000` 经公网逐条查库放大为分钟级长事务。
+
+**会话目录故障排查**
+
+同步局域网网关时一起部署 `deploy/nginx-lan.conf` 和 `deploy/nginx-lan-catalog.inc`。首次连接、重连共用云端 TLS 校验及同一请求 ID。重连返回响应时可见 `X-Xinshi-Catalog-Reconnect: 1`，最终回退看 `X-Xinshi-Api-Route: lan-fallback`。日志中 `upstream_connect=-` 表示没有完成建连，结合错误日志区分连接超时和其他故障。按冒号分隔的上游地址及耗时依次对应各次尝试。建连上限不含后端查询和浏览器传输时间。429、503 等业务响应不会触发网关重试，原有并发限制保持不变。
+
+可将 `XINSHI_TEST_NGINX` 设为本机测试用 Nginx 可执行文件路径，用项目虚拟环境运行 `tests/test_lan_catalog_reconnect.py`，在回环地址模拟握手超时和云端 HTTP 错误。测试不连接业务服务。
 
 **双端发布顺序与局域网现场配置保留**（供负责更新、构建与部署的 Agent 严格遵循）：
 

@@ -7,7 +7,7 @@ from pydantic import BaseModel
 from pydantic import Field
 from sqlalchemy import BigInteger, column as sql_column, func, or_, and_, values
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.orm import Session, undefer, joinedload
+from sqlalchemy.orm import Session, undefer, joinedload, load_only
 from database import get_db
 from routers.auth import get_current_user
 from models import (AppUser, AnnotationChatMember, ChatDirectConversation, ChatDirectMember,
@@ -512,11 +512,14 @@ def mention_session_counts(stats):
 
 def session_rows(db, user, ready, *, recent_only, scope=None):
     from chat_session_activity import active_project_scope
+    from models import Client
     import discussion_chat_service
 
     rows = []
     if (scope is None or 'annotation' in scope) and annotation.can_view(db, user):
-        projects_query = annotation_sessions_query(db, user, ready)
+        projects_query = annotation_sessions_query(db, user, ready).options(load_only(
+            AnnotationProject.id, AnnotationProject.project_name, AnnotationProject.order_no,
+            AnnotationProject.project_status, AnnotationProject.created_by, AnnotationProject.client_manager_id))
         if scope is not None:
             projects_query = projects_query.filter(AnnotationProject.id.in_(scope['annotation']))
         if recent_only:
@@ -533,7 +536,9 @@ def session_rows(db, user, ready, *, recent_only, scope=None):
                 following=bool(m and m.following), pinned=bool(ready and m and m.pinned), starred=bool(ready and m and m.starred), is_creator=user.id in (p.created_by, p.client_manager_id), **stats[p.id]))
     if ready and (scope is None or 'translation' in scope) and annotation.can_view(db, user):
         projects_query = (translation_sessions_query(db, user)
-            .options(joinedload(TranslationProject.client))
+            .options(load_only(TranslationProject.id, TranslationProject.order_no, TranslationProject.project_name,
+                               TranslationProject.created_by, TranslationProject.project_manager_id),
+                     joinedload(TranslationProject.client).load_only(Client.client_short_name, Client.client_name))
             .outerjoin(ChatProjectMemberPref, and_(
                 ChatProjectMemberPref.project_id == TranslationProject.id,
                 ChatProjectMemberPref.user_id == user.id))
@@ -566,7 +571,8 @@ def session_rows(db, user, ready, *, recent_only, scope=None):
                 starred=ChatDirectMember.starred))
         conversations = conversations_query.all()
         target_ids = [p.user_high_id if p.user_low_id == user.id else p.user_low_id for p, m in conversations]
-        targets = {u.id: u for u in db.query(AppUser).filter(AppUser.id.in_(target_ids))} if target_ids else {}
+        targets = {u.id: u for u in db.query(AppUser.id, AppUser.full_name, AppUser.username,
+            AppUser.department, AppUser.is_active).filter(AppUser.id.in_(target_ids))} if target_ids else {}
         stats = summaries(db, ChatProjectMessage.direct_conversation_id, [p.id for p, m in conversations], {p.id: m.last_read_sequence for p, m in conversations}, user.id)
         for p, m in conversations:
             target = targets[p.user_high_id if p.user_low_id == user.id else p.user_low_id]

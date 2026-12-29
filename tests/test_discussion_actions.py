@@ -7,6 +7,30 @@ from test_chat_mentions_all import chat_env, setup_discussion
 from test_chat_participant_access import environment
 
 
+def test_received_sets_do_not_leak_or_drop_unread_messages(chat_env):
+    from chat_message_view_models import ChatMessageView
+    from chat_receipt_read import received
+    from chat_time import now
+    from discussion_chat_models import DiscussionMessage as Message, DiscussionMessageAction as Action
+    db, (sender, reader, other) = chat_env
+    room = setup_discussion(db, [sender, reader])
+    for mid, reply, recalled in [(1, None, False), (2, None, False), (3, None, False),
+                                 (4, None, False), (5, 2, False), (6, 3, True), (7, None, False)]:
+        actor = reader if mid >= 5 else sender
+        db.add(Message(id=mid, room_id=room, sender_id=actor.id, sender_name='测试',
+                       client_message_id=uuid4(), content='消息', reply_to_id=reply,
+                       recalled_at=now() if recalled else None))
+    db.add(Action(message_id=1, user_id=reader.id, user_name='测试', acknowledged_at=now()))
+    db.add(Action(message_id=3, user_id=other.id, user_name='其他', acknowledged_at=now()))
+    for mid, rid in [(3, uuid4()), (4, room)]:
+        db.add(ChatMessageView(conversation_kind='discussion', conversation_id=rid,
+                               message_id=str(mid), user_id=reader.id))
+    db.flush()
+    flag = received(db, Message, reader.id, discussion=True)
+    assert {mid for mid, in db.query(Message.id).filter(flag)} == {1, 2, 4}
+    assert {mid for mid, in db.query(Message.id).filter(~flag)} == {3, 5, 6, 7}
+
+
 def test_recall_boundary_and_no_admin_bypass():
     from chat_time import now
     from chat_recall_policy import can_recall_own

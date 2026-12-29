@@ -23,6 +23,11 @@ def seed(db):
     direct = ChatDirectConversation(id=uuid4(),user_low_id=low,user_high_id=high)
     db.add_all([translation,annotation,direct]); db.flush()
     db.add(ChatProjectEnabled(project_id=translation.id,enabled=True))
+    # 项目查看权限不再自动授予会话访问权。显式创建场景中的参与人，保留未关注状态。
+    from models import ChatProjectMemberPref, AnnotationChatMember
+    for key in ('collector', 'proposer', 'manager', 'admin'):
+        db.add(ChatProjectMemberPref(project_id=translation.id, user_id=users[key].id))
+        db.add(AnnotationChatMember(project_id=annotation.id, user_id=users[key].id, following=False))
     db.add_all(ChatDirectMember(conversation_id=direct.id,user_id=u.id) for u in (users['collector'],users['proposer']))
     messages={}
     for key,fields in [('translation',dict(project_id=translation.id)),('annotation',dict(annotation_project_id=annotation.id)),('direct',dict(direct_conversation_id=direct.id))]:
