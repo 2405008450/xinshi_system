@@ -8,6 +8,34 @@ import vm from 'node:vm'
 import {sameSavedFieldValue} from '../src/utils/savedDataMerge.js'
 import {reactive,ref,markRaw,unref,isRef,isReadonly} from 'vue'
 
+test('重复读取旧云端草稿不会回退客户地区编辑版本，正式详情仍能同步',()=>{
+ const source=readFileSync(new URL('../src/utils/savedDataRegistry.js',import.meta.url),'utf8').replace(/^import .*$/gm,'').replace(/^export /gm,'')
+ const env={...mergeTools,reactive,ref,markRaw,unref,isRef,isReadonly,Element:class{},localStorage:{getItem:()=>'tester'}}
+ // 与合并工具共用 Object 原型，确保普通对象能通过记录识别。
+ const registry=vm.compileFunction(source+'\nreturn {views,rememberSavedRead,sources}',Object.keys(env))(...Object.values(env))
+ const current='2026-12-29T16:23:12.213517+08:00'
+ const client={id:'sample',city:'上海',updated_at:current}
+ const form=reactive({...client})
+ registry.views.set(1,{active:true,instance:{setupState:{form}}})
+ const detail=data=>registry.rememberSavedRead({config:{method:'get',url:'/clients/sample'},data})
+ const draft=()=>registry.rememberSavedRead({
+   config:{method:'get',url:'/editor-drafts',params:{namespace:'form:client',key:'edit:sample'}},
+   data:{revision:2,payload:{form:{...client,updated_at:'2026-11-06T07:05:40.341067+08:00'}}}
+ })
+ detail(client)
+ draft()
+ Object.assign(form,{country:'中国',province:'上海市',city:'市辖区',full_address:'中国 上海市 市辖区'})
+ const response=draft()
+ assert.equal(form.updated_at,current)
+ assert.equal(form.city,'市辖区')
+ assert.equal(response.payload.form.city,'上海')
+ assert.deepEqual([...registry.sources.values()].map(entry=>entry.url),['/clients/sample'])
+ const latest='2026-12-29T16:45:00+08:00'
+ detail({...client,updated_at:latest})
+ assert.equal(form.updated_at,latest)
+ assert.equal(form.city,'市辖区')
+})
+
 test('空白组合行不会产生差异，已填写的零单价仍保留',()=>{
  const blank={direction:'中英',currency:'CNY',unit:'天',quantity:1,hours:8,taxPrices:{}}
  assert.equal(sameSavedFieldValue('rates',[blank],[]),true)
