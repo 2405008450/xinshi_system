@@ -18,17 +18,21 @@ def _rules():
     body = _map_block("xinshi_api_target")
     default = re.search(r"^\s*default\s+(\w+);", body, re.M).group(1)
     rules = [(re.compile(pattern), value)
-             for pattern, value in re.findall(r'^\s*"~([^"]+)"\s+(\w+);', body, re.M)]
+             for pattern, value in re.findall(r'^\s*"~([^"]+)"\s+(\$?\w+);', body, re.M)]
     assert rules, "分流 map 中没有正则规则"
     return default, rules
 
 
-def route(method, uri, split="on"):
+def route(method, uri, split="on", database_only=None):
     """按 nginx map 语义：正则按书写顺序匹配，首个命中生效，否则取 default。"""
     default, rules = _rules()
     key = f"{split} {method} {uri}"
     for pattern, value in rules:
         if pattern.search(key):
+            if value == '$xinshi_translation_write':
+                block = _map_block('xinshi_translation_write')
+                assert 'default lan;' in block and '"1" cloud_statement;' in block
+                return 'cloud_statement' if database_only == '1' else 'lan'
             return value
     return default
 
@@ -193,7 +197,7 @@ def test_chat_batches_and_receipts_use_cloud_without_replay(method, path, split)
 
 
 def test_chat_and_workbench_exceptions_remain_narrow():
-    for path in ("work-items/my", "chat/mentions-extra", "chat/mentions/senders/extra",
+    for path in ("work-items/my-extra", "chat/mentions-extra", "chat/mentions/senders/extra",
                  "chat/conversations/direct/abcd/deadline-context", "notifications-extra",
                  "notifications/unread-count/extra", "chat/topics/extra", "chat/messages/search/extra",
                  "chat/direct/abcd/group", "chat/discussions/abcd/group/extra"):
@@ -232,8 +236,9 @@ def test_finance_database_reads_use_cloud_with_general_split_off(path):
     expected='cloud_statement' if path.startswith(('/api/translation-statements/','/api/translation-statement-workspaces/')) else 'cloud'
     assert route("GET", path, split="off") == expected
     assert route("GET", path + "/", split="off") == expected
-    expected_write = "cloud_statement" if path.startswith("/api/translation-statement-workspaces/") else "lan"
     for method in ("POST", "PUT", "PATCH", "DELETE"):
+        expected_write = "cloud_statement" if (path.startswith("/api/translation-statement-workspaces/") or
+            (method == 'PUT' and path.endswith('550e8400-e29b-41d4-a716-446655440000'))) else "lan"
         assert route(method, path, split="off") == expected_write
 
 
@@ -373,11 +378,31 @@ def test_business_finance_and_invoice_party_reads_go_to_cloud(path, split):
 
 @pytest.mark.parametrize("split", ["on", "off"])
 @pytest.mark.parametrize("method,path", [
-    ("PUT", "/api/invoice-parties/settlement-units/annotation/550e8400-e29b-41d4-a716-446655440000"),
     ("POST", "/api/incoming-assignments/dispatch"),
     ("POST", "/api/attendance/check-in"),
     ("PUT", "/api/projects/translation/550e8400-e29b-41d4-a716-446655440000"),
-    ("PUT", "/api/business-finance/annotation/project/550e8400-e29b-41d4-a716-446655440000"),
 ])
 def test_business_finance_and_invoice_party_writes_stay_on_lan(method, path, split):
     assert route(method, path, split) == "lan"
+
+
+@pytest.mark.parametrize('split', ['on', 'off'])
+def test_database_only_writes_are_explicit_and_never_replayed(split):
+    uid = '550e8400-e29b-41d4-a716-446655440000'
+    for method, uri in [('POST', '/api/projects/translation/'), ('PUT', '/api/projects/translation/'+uid)]:
+        assert route(method, uri, split) == route(method, uri, split, '0') == 'lan'
+        assert route(method, uri, split, '1') == 'cloud_statement'
+    for path in ('project-files/source-path/inspect', 'sub-orders/source-files',
+                 'projects/translation/import-folders', 'project-mails/'):
+        assert route('POST', '/api/'+path, split, '1') == 'lan'
+    base = f'invoice-workflow/requests/{uid}/projects/{uid}/'
+    for method, path in [('GET','work-items/my'), ('POST','invoice-workflow/requests/batch'),
+                         ('GET',f'editor-screenshots/{uid}'), ('POST','editor-drafts/batch'),
+                         ('POST',f'translation-customer-finance/project/{uid}/sync-orders/preview'),
+                         ('POST',f'notifications/{uid}/read'),
+                         ('POST','invoice-workflow/requests/preview'), ('GET',base+'invoice'),
+                         ('PUT',base+'invoice'), ('POST',base+'deliver'),
+                         ('PUT',f'invoice-parties/settlement-units/annotation/{uid}'),
+                         ('PUT',f'business-finance/annotation/project/{uid}'),
+                         ('PATCH',f'translation-customer-finance/project/{uid}/table')]:
+        assert route(method,'/api/'+path,split) == 'cloud_statement'

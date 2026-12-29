@@ -135,7 +135,15 @@ def test_statement_request_upload_writes_the_same_invoice_unit(setup,monkeypatch
     uid=UUID(sent['id']);anchor=UUID(sent['snapshot']['projects'][0]['project_id'])
     workflow.confirm_receipt(uid,workflow.ReceiptWrite(),db,actor)
     invoice=workflow.read_request_invoice(uid,anchor,db,actor)
+    from unittest.mock import Mock
+    ledger = Mock(wraps=service.ledger)
+    monkeypatch.setattr(service,'ledger',ledger)
     saved=workflow.save_request_invoice(uid,anchor,InvoiceWrite(version=invoice['version'],invoice_status='issued',proofs='测试单据发票'),db,actor)
+    assert ledger.call_count == 2  # 客户锁内核对一次，提交后回读一次
+    with pytest.raises(HTTPException) as stale:
+        workflow.save_request_invoice(uid,anchor,InvoiceWrite(version=invoice['version'],invoice_status='issued',proofs='旧版本'),db,actor)
+    assert stale.value.status_code == 409
+    db.rollback()
     assert saved['invoice_status']=='issued'
     actual=service.present(db,'translation',service.ledger(db,actor,'translation'))[0]
     assert actual['unit_invoice']['proofs']=='测试单据发票'

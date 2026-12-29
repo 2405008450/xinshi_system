@@ -8,6 +8,34 @@ from sqlalchemy import event
 from tests.test_translation_direction_children import environment, case
 
 
+def test_twelve_prefilled_files_use_batch(case):
+    from schemas import TranslationProjectCreate
+    from workflow_models import WorkflowInstance
+    db, user, crud = case
+    db.info['number_actor'] = user.id
+    names = [f'file{i}.pdf' for i in range(1, 13)]
+    details = {f'{i:03}': {'sub_project_name': name, 'language_pair': '中文→英语',
+                            'word_count_matrix': {'company': {'words': i}}}
+               for i, name in enumerate(names, 1)}
+    payload = TranslationProjectCreate(project_name='资料', created_by=user.id, language_pair='中文→英语',
+        initial_sub_order_names=names, initial_sub_order_details=details,
+        submission_mode='normal_children', sub_orders_reviewed=True)
+    counts = Counter()
+    def count(conn, cursor, sql, *args):
+        counts[sql.split()[0]] += 1
+    event.listen(db.bind, 'before_cursor_execute', count)
+    try:
+        root = crud.create_translation_project(db, payload, order_no='TP-261217-017')
+    finally:
+        event.remove(db.bind, 'before_cursor_execute', count)
+    print('12 files:', counts)
+    rows = sorted(root.sub_orders, key=lambda r: r.sub_order_no)
+    assert [r.sub_project_name for r in rows] == names
+    assert [r.word_count_matrix['company']['words'] for r in rows] == list(range(1, 13))
+    assert db.query(WorkflowInstance).count() == 13
+    assert counts['SELECT'] < 200
+
+
 def test_bulk_create(case):
     from schemas import TranslationProjectCreate
     from workflow_models import WorkflowInstance, WorkflowLog

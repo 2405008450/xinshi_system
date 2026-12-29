@@ -218,7 +218,7 @@ async function save(deliver = false, keepOpen = false) {
     const projectId = props.context.projectId
     const data = camel(await api.put(invoiceUrl.value, {
       version, invoice_status:form.invoiceStatus, proofs:form.proofs,
-    }, {params:invoiceParams.value}))
+    }, {params:invoiceParams.value,timeout:60000}))
     version = data.version
     info.value = {...info.value, ...data}
     original = signature()
@@ -227,14 +227,16 @@ async function save(deliver = false, keepOpen = false) {
       const notifyUrl = props.requestId
         ? `/invoice-workflow/requests/${props.requestId}/projects/${projectId}/deliver`
         : `/invoice-workflow/projects/${props.special?props.context.orderId||projectId:projectId}/notify-issued`
-      await api.post(notifyUrl, {version}, {params:workflowParams.value})
+      await api.post(notifyUrl, {version}, {params:workflowParams.value,timeout:60000})
     }
     emit('saved', data)
     ElMessage.success(deliver ? '开票完成通知已发送' : '发票信息已保存')
     if(props.persistentInline)await load()
     else if(!keepOpen)emit('update:modelValue', false)
   } catch (e) {
-    error.value = getLocalizedErrorMessage(e, deliver ? '发票发送失败' : '发票保存失败')
+    error.value = savedProjectId && deliver
+      ? '发票已保存，开票通知未确认。请先查看交付记录。' + getLocalizedErrorMessage(e, '通知发送异常')
+      : getLocalizedErrorMessage(e, '发票保存失败')
   } finally {
     if (savedProjectId) {
       notifyInvoiceParties({kind:'records', clientId:String(info.value.clientId || ''), projectId:savedProjectId,requestId:props.requestId})

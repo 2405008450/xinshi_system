@@ -335,12 +335,16 @@ Nginx 由 `SYSTEM` 计划任务启动。SSH 管理员会话直接执行 `nginx -
 | GET 工作台 `work-items/project-tasks`、`work-items/my-projects`，聊天目录 `chat/sessions` 及 `history`、`updates` | 云端，独立于只读分流开关 |
 | GET `chat/mentions`、`chat/mentions/senders`、讨论群 `deadline-context`、`project-context`、`progress-context` | 云端，独立于只读分流开关，沿用 GET 网关故障回退 |
 | GET 标注群和讨论群 `group`、`chat/messages/search`、`chat/topics` | 云端 `backend-chat`，沿用 GET 网关故障回退 |
-| GET `notifications/`、`notifications/page`、`notifications/filter-options`、`notifications/unread-count` | 云端业务 `backend`，沿用 GET 网关故障回退。通知标记已读仍走本机 |
+| GET `notifications/`、`notifications/page`、`notifications/filter-options`、`notifications/unread-count` | 云端业务 `backend`，沿用 GET 网关故障回退。单条已读走云端，批量已读留本机 |
+| 笔译项目 POST 新增、PUT 编辑 | 仅带 `X-Xinshi-Database-Only: 1` 时走云端。含 UNC、目录导入、选择源文件或证件拆分任务时前端不加标记。旧页面默认本机。该标记仅用于路由，不能代替业务鉴权 |
+| 开票需求预览、发送、回执、发票读写与交付、结算单元开票、笔译财务保存、表格修改、同步订单、业务财务保存 | 按网关白名单走云端 `cloud_statement`，验证证书，禁止自动重试和本机回退 |
+| 工作台 `work-items/my`、数据库截图按 UUID 下载、草稿批量保存、标注状态提醒、单条已读 | 同上。部分 GET 有维护任务或续授权副作用，不能重放 |
+| 笔译 list-page、标注详情、客户分页及经理选项、部门、草稿查询、会议摘要及日报预览等 | 白名单只读 GET 走云端，可按既有网关规则回退 |
 | POST 标注群和讨论群 `messages`、`chat/presence/heartbeat`，PUT/DELETE 项目消息和讨论群消息的 `acknowledgement` | 云端 `backend-chat`，禁用网关重试和本机回退。POST `chat/presence` 查询仍走本机 |
 | POST 标注群 `refresh`，标注群、讨论群 `message-stats` 和 `message-views`，PUT 讨论群 `preferences` | 云端 `backend-chat`，独立于只读分流开关，禁用重试及本机回退 |
 | 未单独指定的 POST/PUT/PATCH/DELETE 等写操作、HEAD/OPTIONS | 本机 8000 |
 | `/api/notifications/ws` | 本机 8000，聊天事件通过 Redis 跨端转发 |
-| GET `/api/auth`、`/push`、`/health`、`/mail-settings`、`/project-mails`、`/mail-inline-images`、`/editor-screenshots` | 本机 8000 |
+| GET `/api/auth`、`/push`、`/health`、`/mail-settings`、`/project-mails`、`/mail-inline-images`、未单独指定的 `/editor-screenshots` | 本机 8000 |
 | GET `/api/projects/annotation/office/*` | 本机 8000 |
 | GET 稿件安排的 `projects/{id}/dispatch-files`（读共享目录）、`mail-status`、`mail-preview` | 本机 8000 |
 | GET `/api/talents/duplicate-review/*`（读本机 `outputs` 文件） | 本机 8000 |
@@ -358,7 +362,7 @@ Windows 后端将超过 5 秒的 GET 记录到 `logs/slow-reads.log`（5 MiB 轮
 **双端发布顺序与局域网现场配置保留**（供负责更新、构建与部署的 Agent 严格遵循）：
 
 1. **发布顺序**：涉及新增/优化纯数据库只读接口及分流规则时，**先更新云端后端**并验证 `/api/health/db` 与目标接口正常，**再更新局域网后端并同步 `deploy/nginx-lan.conf`**，防止局域网先把流量切到尚未上线的云端接口。
-2. **核对局域网现场配置**：工作台项目任务和聊天目录的现场分流已纳入仓库。同步前比较差异，保留其他现场定制及开关值。工作台 `work-items/my` 会处理委派与周期任务，通用分流关闭时仍走本机。
+2. **核对局域网现场配置**：同步前比较差异，保留其他现场定制及开关值。核验普通笔译新增走云端，未标记请求及共享目录操作走本机。工作台 `work-items/my` 会处理委派与周期任务，必须禁止回放。
    同步配置后必须先执行 `nginx -t` 校验，再通过 `XinshiLanProductionFrontend` 计划任务重启 Nginx，并抽检关键接口响应头 `X-Xinshi-Api-Route` 确认为 `cloud`。
 3. **2026-12-09 生产止血与同步备忘**：
    - 云端生产库已完成 `data/migrations/20261126_narrow_talent_review_lock_triggers.sql` 触发器收敛（`trg_talent_review_lock` 从 87 张表收敛为 32 个直接外键表触发器，已解除聊天/通知/草稿/标注主表等 63 张表的全局锁 `724092401` 阻塞；迁移前全量备份与触发器回滚 SQL 保存在云端 `backups/migrations/narrow-talent-lock-20261209-152548/`）。

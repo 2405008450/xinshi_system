@@ -457,13 +457,17 @@ def invoice_identity(project):
     return (UUID(root_id) if root_id else order_id), order_id, bool(root_id)
 
 
-def group_invoice(db, projects, *, lock=False, display_only=False, request_number=None):
-    from translation_project_invoices import read
+def settlement_scope(db, projects):
     # Historical special requests identify their original board rather than a ledger unit.
     if projects[0].get('statement_board_id') and not projects[0].get('settlement_unit'):
         from invoice_special_units import scope_for_document
         projects[0]['settlement_unit']=scope_for_document(db,'translation',projects[0]['client_id'],projects[0]['statement_board_id'])
-    if projects[0].get('settlement_unit'):
+    return projects[0].get('settlement_unit')
+
+
+def group_invoice(db, projects, *, lock=False, display_only=False, request_number=None):
+    from translation_project_invoices import read
+    if settlement_scope(db, projects):
         from invoice_settlement_units import current_request_unit
         unit=current_request_unit(db,None,projects[0]['settlement_unit'])
         record={**read(db,UUID(projects[0].get('root_id') or projects[0].get('anchor_id') or projects[0]['project_id']),**({'invoice_only':True} if display_only else {})),'version':unit['invoice_version'],
@@ -744,22 +748,22 @@ def save_request_invoice(request_id: UUID, project_id: UUID, payload: InvoiceWri
     if str(actor.id) not in row.snapshot.get('request_receipts', {}):
         raise HTTPException(409, '请先发送开票需求的收到回执')
     projects = invoice_group(row, project_id, combined)
-    current, records = group_invoice(db, projects, lock=True)
-    if current['version'] != payload.version:
-        raise HTTPException(409, '发票信息已更新，请重新加载后核对')
-    if projects[0].get('settlement_unit'):
+    scope = settlement_scope(db, projects)
+    if scope:
         from invoice_settlement_units import save_unit,UnitWrite
-        scope=projects[0]['settlement_unit']
-        from invoice_settlement_units import current_request_unit
-        unit=current_request_unit(db,None,scope)
-        current_number=unit['unit_invoice'].get('pending_issue_request') or unit['unit_invoice'].get('request_number')
-        if current_number and row.snapshot.get('request_number')!=current_number:raise HTTPException(409,'当前发票已进入另一轮开票需求，请打开对应的新需求')
+        if len(payload.version) != 64:
+            raise HTTPException(409, '发票信息已更新，请重新加载后核对')
+        # 在客户锁内对同一份台账核对范围、轮次和版本。提交后统一回读。
         save_unit(db,actor,'translation',UUID(scope['client_id']),UnitWrite(unit_id=scope['unit_id'],version=payload.version,
-                  invoice_status=payload.invoice_status,proofs=payload.proofs,
-                  customer_sent=bool(unit['unit_invoice'].get('customer_sent'))),commit=False)
-    for project, record in ([] if projects[0].get('settlement_unit') else zip(projects, records)):
-        root, order, special = invoice_identity(project)
-        save(db, root, payload.model_copy(update={'version':record['version']}), actor.id, order, special=special, commit=False)
+                  invoice_status=payload.invoice_status,proofs=payload.proofs),commit=False,
+                  request_scope=scope,request_number=row.snapshot.get('request_number'))
+    else:
+        current, records = group_invoice(db, projects, lock=True)
+        if current['version'] != payload.version:
+            raise HTTPException(409, '发票信息已更新，请重新加载后核对')
+        for project, record in zip(projects, records):
+            root, order, special = invoice_identity(project)
+            save(db, root, payload.model_copy(update={'version':record['version']}), actor.id, order, special=special, commit=False)
     uploaded = dict(row.snapshot.get('uploaded_invoices', {}))
     for project in projects:
         key = project['project_id']

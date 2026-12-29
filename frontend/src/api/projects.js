@@ -87,13 +87,22 @@ export async function createWithRecovery(payload, key, onChecking) {
     }
 }
 
+// 只有明确不依赖共享目录的提交才允许分流。旧客户端没有标记时仍由局域网处理。
+function translationWriteHeaders(payload) {
+    const needsLocal = value => typeof value === 'string'
+        ? /^\s*[\\/]{2}/.test(value)
+        : value && typeof value === 'object' && (value.identity_split || Object.values(value).some(needsLocal))
+    if (payload.initial_folder_import || payload.selected_source_files?.length || needsLocal(payload)) return {}
+    return { 'X-Xinshi-Database-Only': '1' }
+}
+
 export const createProject = async (data, idempotencyKey) => {
     const payload = convertKeys(data, toSnakeCase)
     const key = resolveIdempotencyKey(projectCreateState, payload, idempotencyKey)
     const response = await api.post('/projects/translation/', payload, {
         // 母单、目录子单及工作流在同一事务写入，不能沿用列表查询的10秒限制。
         timeout: 120000,
-        headers: { 'X-Idempotency-Key': key },
+        headers: { 'X-Idempotency-Key': key, ...translationWriteHeaders(payload) },
     })
     clearIdempotencyKey(projectCreateState, key)
     invalidateOptionCache('source-projects:translation:')
@@ -101,7 +110,8 @@ export const createProject = async (data, idempotencyKey) => {
 }
 
 export const updateProject = (id, data) => {
-    return api.put(`/projects/translation/${id}`, convertKeys(data, toSnakeCase), { timeout: 120000 }).then(res => {
+    const payload = convertKeys(data, toSnakeCase)
+    return api.put(`/projects/translation/${id}`, payload, { timeout: 120000, headers: translationWriteHeaders(payload) }).then(res => {
         invalidateOptionCache('source-projects:translation:')
         return convertKeys(res, toCamelCase)
     })

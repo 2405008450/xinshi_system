@@ -4403,7 +4403,9 @@ def _new_file_batch(db, root, parent, orders, pending):
         suffix = f'{prefix}{i:03d}'[len(root.order_no)+1:]
         details = pending.get(suffix, {})
         if (details.get('certificate') or details.get('translator_id') or details.get('customer_charge_items')
-                or 'sub_project_name' in details or 'language_pair' in details
+                # 表单经常回传文件名及单语向。只有改名或需要拆方向时才走逐行更新。
+                or details.get('sub_project_name', order.sub_project_name) != order.sub_project_name
+                or ('language_pair' in details and details['language_pair'] != order.language_pair)
                 or not details.keys() <= TranslationSubOrderCreate.model_fields.keys()):
             return None
         if details:

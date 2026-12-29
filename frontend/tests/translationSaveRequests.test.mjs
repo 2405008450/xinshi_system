@@ -32,6 +32,16 @@ test('笔译保存独立等待120秒；创建超时重试沿用同一个幂等�
   await api.updateProject('p1',{projectName:'更新.docx',optionalField:undefined,initialSubOrderDetails:{'001':{translatorId:undefined,languagePair:'中文→韩语'}}})
   assert.equal(calls[2][2].timeout,120000);assert.equal(calls[2][1].project_name,'更新.docx')
   assert.equal(calls[2][1].initial_sub_order_details['001'].language_pair,'中文→韩语')
+  const marker='X-Xinshi-Database-Only'
+  assert.equal(calls[0][2].headers[marker],undefined)
+  assert.equal(calls[2][2].headers[marker],'1')
+  await api.createProject({projectName:'普通项目',initialSubOrderNames:['a.pdf','b.pdf']})
+  assert.equal(calls.at(-1)[2].headers[marker],'1')
+  for (const local of [{networkFilePath:'//Win-server/share/a'}, {selectedSourceFiles:[{name:'a'}]},
+      {initialSubOrderDetails:{'001':{certificate:{identitySplit:{jobId:'job'}}}}}]) {
+    await api.createProject(local)
+    assert.equal(calls.at(-1)[2].headers[marker],undefined)
+  }
   for (const failure of [{code:'ECONNABORTED'}, {response:{status:504}}]) {
     let writes=0, checks=0
     const key='restored-creation-key'

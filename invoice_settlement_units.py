@@ -214,7 +214,7 @@ def install(router):
         return remove_cycle(db,user,module,client_id,data)
 
 
-def save_unit(db,user,module,client_id,data,*,commit=True):
+def save_unit(db,user,module,client_id,data,*,commit=True,request_scope=None,request_number=None):
     from models import Client
     from customer_statement_workspace import StatementWorkspace, StatementWorkspaceHistory, empty_payload
     from statement_special_documents import validate_invoice_proofs
@@ -222,6 +222,13 @@ def save_unit(db,user,module,client_id,data,*,commit=True):
     if not db.query(Client).filter_by(id=client_id).with_for_update().first():raise HTTPException(404,'客户不存在')
     units=present(db,module,ledger(db,user,module,client_id=client_id))
     unit=next((row for row in units if str(row['id'])==data.unit_id),None)
+    if request_scope is not None:
+        validate_request_unit(unit, request_scope)
+        invoice = unit['unit_invoice']
+        current_number = invoice.get('pending_issue_request') or invoice.get('request_number')
+        if current_number and request_number != current_number:
+            raise HTTPException(409,'当前发票已进入另一轮开票需求，请打开对应的新需求')
+        data = data.model_copy(update={'customer_sent':bool(invoice.get('customer_sent'))})
     if not unit or str(unit.get('client_id'))!=str(client_id):raise HTTPException(409,'结算范围已变化，请重新加载')
     if unit['invoice_version']!=data.version:raise HTTPException(409,'单据、金额或发票已变化，请重新加载')
     if unit['unit_invoice'].get('multi_request_id'):
@@ -249,6 +256,8 @@ def save_unit(db,user,module,client_id,data,*,commit=True):
         clear_open_request(db,user,module,unit)
     if commit:db.commit()
     else:db.flush()
+    if request_scope is not None and not commit:
+        return
     return next(row for row in present(db,module,ledger(db,user,module,client_id=client_id)) if row['id']==unit['id'])
 
 
@@ -503,6 +512,10 @@ def record_project_invoice_write(db,user,module,project_id,client_id,before,data
 
 def current_request_unit(db,user,scope):
     unit=next((row for row in present(db,scope['module'],ledger(db,user,scope['module'],client_id=UUID(scope['client_id']))) if str(row['id'])==scope['unit_id']),None)
+    validate_request_unit(unit, scope)
+    return unit
+
+
+def validate_request_unit(unit, scope):
     if not unit or set(unit['ledger_root_ids'])!=set(scope['project_ids']) or unit.get('ledger_amounts',{})!=scope['amounts']:
         raise HTTPException(409,'开票需求对应的结算范围或金额已变化，请先核对单据')
-    return unit
