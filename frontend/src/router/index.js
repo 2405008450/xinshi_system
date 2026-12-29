@@ -58,7 +58,7 @@ const routes = [
         meta:{title:'对账单',permissions:['projects:read']},
       },
       {
-        path: 'finance-management/:module(translation|interpretation|annotation|recruitment|payments|permissions|notices)',
+        path: 'finance-management/:module(translation|interpretation|annotation|recruitment|development|payments|permissions|notices)',
         name: 'FinanceManagement',
         component: () => import('../views/project/FinanceWorkspace.vue'),
         meta: { title: '财务管理', permissions: ['projects:read'] },
@@ -198,6 +198,12 @@ const routes = [
         path: 'resource-requests',
         name: 'ResourceRequests',
         redirect: resourceRequestsLocation,
+      },
+      {
+        path: 'development-details',
+        name: 'DevelopmentProjectDetails',
+        component: () => import('../views/project/DevelopmentProjects.vue'),
+        meta: { title: '开发/AI项目管理', permissions: ['projects:read'] }
       },
       {
         path: 'recruitment',
@@ -582,6 +588,7 @@ router.beforeEach(async (to, from, next) => {
     InterpretationProjectDetails: 'interpretation',
     AnnotationProjectDetails: 'annotation',
     RecruitmentProjectDetails: 'recruitment',
+    DevelopmentProjectDetails: 'development',
   }
   if (to.query.section === 'customer-finance' && legacyFinanceModules[to.name]) {
     const query = { ...to.query }

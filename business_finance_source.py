@@ -9,7 +9,7 @@ from uuid import UUID
 MODULE=ContextVar('finance_source_module',default='interpretation')
 
 
-async def select_module(module:Literal['interpretation','annotation','recruitment']=Query('interpretation')):
+async def select_module(module:Literal['interpretation','annotation','recruitment','development']=Query('interpretation')):
     token=MODULE.set(module)
     try:yield module
     finally:MODULE.reset(token)
@@ -112,7 +112,12 @@ def lines(project,payload,basis):
                 difference=Decimal(total) if incomplete else Decimal(total)-sum((Decimal(str(row['subtotal'])) for row in matching),Decimal(0))
                 if difference or incomplete:rows.append({**matching[0],'source_project_id':str(entity.id),'task_id':str(entity.id),'counted_in_total':True,'line_id':f'{entity.id}:adjustment:{code}','project_name':entity.project_name,'order_no':entity.order_no,'basis':'结算调整','quantity':None,'unit_price':None,'subtotal':format(difference,'.2f')})
         return rows
-    return collect(project,context,str(project.id))
+    result = collect(project,context,str(project.id))
+    if MODULE.get() == 'development':
+        from annotation_progress_time import business_datetime
+        for line in result:
+            line['received_date'] = business_datetime(project.customer_consultation_time).date().isoformat()
+    return result
 
 
 def template(db,target,month):
@@ -128,5 +133,5 @@ def template(db,target,month):
     private=statements.private_statement_settings_available()
     settings=statements.settings_value(setting_row,company,db=db) if private else {}
     from statement_subjects import subject_key as resolve_subject
-    return dict(module=MODULE.get(),subject_key=subject_key or resolve_subject(company),company=company,title={'annotation':'标注','recruitment':'招聘'}[MODULE.get()]+'对账单',client_name=client.client_name if client else '',client_short_name=client.client_short_name if client else '',month=month,
+    return dict(module=MODULE.get(),subject_key=subject_key or resolve_subject(company),company=company,title={'annotation':'标注','recruitment':'招聘', 'development': '开发/AI'}[MODULE.get()]+'对账单',client_name=client.client_name if client else '',client_short_name=client.client_short_name if client else '',month=month,
                 issue_date=business_now().date().isoformat(),tax_included=False,scope='settlement',rows=[],totals={},pending=[],private_settings_available=private,settings={key:settings[key] for key in statements.PAYMENT_ACCOUNT_FIELDS} if private else {},logo_image=settings.get('logo_image') if private else None,stamp_image=(settings['stamp_image'] or settings['default_stamp']) if private else None)

@@ -19,7 +19,7 @@ def project(db, project_id, lock=False):
 
 
 @router.get('/transfer/projects')
-def transfer_projects(module: Literal['translation', 'interpretation', 'annotation', 'recruitment'],
+def transfer_projects(module: Literal['translation', 'interpretation', 'annotation', 'recruitment','development'],
                       keyword: str = Query('', max_length=300), offset: int = Query(0, ge=0),
                       db=Depends(get_db), actor=Depends(require_any_permission(
                           'projects:read', 'projects:write', 'finance:read', 'finance:write'))):

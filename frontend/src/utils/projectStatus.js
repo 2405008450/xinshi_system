@@ -76,6 +76,7 @@ export const PROJECT_STATUS_OPTIONS = {
     { value: 'actively_abandoned', label: '主动放弃' },
     { value: 'ended', label: '已结束' },
   ],
+  development: ['待启动','进行中','待验收','已交付','已暂停','已取消'].map(value=>({value,label:value})),
   recruitment: [
     { value: 'pending_setup', label: '新建待立项' },
     { value: 'sourcing', label: '立项启动（寻访阶段）' },

@@ -20,7 +20,8 @@ export const WORKBENCH_PROJECT_TYPE_OPTIONS = Object.freeze([
   { label: '笔译项目', value: 'translation' },
   { label: '口译项目', value: 'interpretation' },
   { label: '标注项目', value: 'annotation' },
-  { label: '招聘项目', value: 'recruitment' }
+  { label: '招聘项目', value: 'recruitment' },
+  { label: '开发/AI项目', value: 'development' }
 ])
 
 export const WORKBENCH_PROJECT_TYPE_VALUES = Object.freeze(

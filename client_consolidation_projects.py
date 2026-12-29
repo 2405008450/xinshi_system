@@ -7,13 +7,14 @@ from sqlalchemy import or_, update
 from annotation_models import AnnotationProject
 from interpretation_models import InterpretationProject
 from models import SubClient, TranslationProject
+from development_models import DevelopmentProject
 from recruitment_models import RecruitmentProject
 from resource_request_models import ResourceRequest
 from sub_client_hierarchy import attach_hierarchy
 
 TYPES = {
     'translation': ('笔译', TranslationProject), 'interpretation': ('口译', InterpretationProject),
-    'annotation': ('标注', AnnotationProject), 'recruitment': ('招聘', RecruitmentProject),
+    'annotation': ('标注', AnnotationProject), 'recruitment': ('招聘', RecruitmentProject), 'development': ('开发/AI', DevelopmentProject),
 }
 
 
@@ -138,9 +139,12 @@ def transfer(db, target, moves, changes, stamp):
         sub = db.get(SubClient, sub_id) if sub_id else None
         when = stamp if model.updated_at.type.timezone else stamp.replace(tzinfo=None)
         count = db.execute(update(model.__table__).where(model.id.in_(ids)).values(
-            client_id=target.id, sub_client_id=sub_id, updated_at=when)).rowcount
+            client_id=target.id, sub_client_id=sub_id, updated_at=when,
+            **({'revision': model.revision + 1} if module == 'development' else {}))).rowcount
         if count != len(ids):
             raise HTTPException(409, '订单已变化，请重新核对')
+        if module == 'development':
+            continue
         ref = getattr(ResourceRequest, module + '_project_id')
         owner = ResourceRequest.client_id == old_id
         if old_sub_id:

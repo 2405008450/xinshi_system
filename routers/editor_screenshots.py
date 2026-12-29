@@ -1,4 +1,5 @@
 from uuid import UUID
+from time import perf_counter
 from fastapi import APIRouter,Depends,File,Form,UploadFile,Request,HTTPException,Query
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
@@ -31,19 +32,25 @@ def payment_vision(image_id: UUID, request: Request, db: Session = Depends(get_d
     content, mime, digest = image
     uid = user.id
     db.rollback()
-    document = read_image(content, mime)
-    save_read(db, image_id, digest, document, uid)
-    return document
+    started = perf_counter()
+    try:
+        document = read_image(content, mime)
+    except HTTPException as exc:
+        save_read(db, image_id, digest, None, uid, duration_ms=round((perf_counter()-started)*1000),
+                  error=str(exc.detail))
+        raise
+    metadata = save_read(db, image_id, digest, document, uid, duration_ms=round((perf_counter()-started)*1000))
+    return dict(document,extraction=metadata)
 
 
 @router.get('/{image_id}/payment-vision')
 def saved_payment_vision(image_id: UUID, request: Request, db: Session = Depends(get_db),
                          user: AppUser = Depends(require_any_permission('projects:write', 'finance:write'))):
-    from payment_proof_store import documents
+    from payment_proof_store import saved_read
     grants = request.headers.get('x-screenshot-grants', '').split(',')
     if image_id not in service.permitted_ids(db, user.id, [image_id], grants):
         raise HTTPException(403, '无权读取该付款截图')
-    return documents(db, [image_id]).get(str(image_id))
+    return saved_read(db, image_id)
 
 
 @router.post('/payment-comparison')

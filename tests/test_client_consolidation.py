@@ -86,7 +86,7 @@ def test_compare_multi_source_and_projects(api):
     req = next(i for i in items if i['key'].startswith('extra:'))
     data = plan(target, (a, 'remarks'), (b, 'remarks'), (b, 'city'), (a, contact['key']), (a, req['key']))
     changes = preview(http, data)['changes']
-    assert len([c for c in changes if c['section'] == '关联项目']) == 4
+    assert len([c for c in changes if c['section'] == '关联项目']) == 5
     assert target.remarks == '原文' and db.query(ClientConsolidationHistory).count() == 0
     save(http, data)
     db.expire_all()

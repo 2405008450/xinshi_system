@@ -143,7 +143,7 @@
                 <el-descriptions-item label="咨询类型">
                   <span class="detail-value">{{ consultationTypeLabel(getDetailRow(row).consultation_type) }}</span>
                 </el-descriptions-item>
-                <el-descriptions-item v-if="isSupportedProjectType(getDetailRow(row).consultation_type) || getDetailRow(row).linked_project_id" label="关联项目" :span="2">
+                <el-descriptions-item v-if="canLinkProject(getDetailRow(row).consultation_type) || getDetailRow(row).linked_project_id" label="关联项目" :span="2">
                   <div class="linked-project-detail-cell">
                     <template v-if="getDetailRow(row).linked_project_id">
                       <el-button
@@ -415,7 +415,7 @@
           @select="handleLocateConsultationField"
           @clear="clearFieldSearch"
         >
-          <template v-if="isSupportedProjectType(form.consultation_type)" #tools>
+          <template v-if="canLinkProject(form.consultation_type)" #tools>
             <el-dropdown
               v-if="currentFormLinkedProject"
               trigger="click"
@@ -926,7 +926,7 @@
         </section>
 
         <div
-          v-if="isSupportedProjectType(form.consultation_type)"
+          v-if="canLinkProject(form.consultation_type)"
           class="form-section consultation-project-intake consultation-form-section--plain"
         >
           <div class="consultation-form-section__header">
@@ -1431,7 +1431,7 @@
           :disabled="!!confirmationRecoveredProject || confirmationSubmitting || confirmationImageUploading || confirmationPreviewLoading || !confirmationPreview.order_no || !confirmationPreview.can_send || !confirmationForm.toUserIds.length || !confirmationForm.emailSubject.trim() || !confirmationForm.emailBody.trim()"
           @click="handleConfirmConsultation(true)"
         >确认建项并发送邮件</el-button>
-        <template v-if="['translation','interpretation','annotation','recruitment'].includes(confirmationPreview.project_type)">
+        <template v-if="['translation','interpretation','annotation','recruitment','development'].includes(confirmationPreview.project_type)">
           <ConversationAudiencePicker v-model="confirmationChatAudience" :disabled="confirmationSubmitting" audience-endpoint="/consultations/translation-chat/audience" />
           <el-button :loading="confirmationSubmitting&&confirmationSubmitAction==='chat'" :disabled="!!confirmationRecoveredProject||confirmationSubmitting||confirmationPreviewLoading||!confirmationPreview.order_no" @click="handleConfirmConsultation(false,true)">确认建项并发送会话</el-button>
           <el-button type="primary" :loading="confirmationSubmitting&&confirmationSubmitAction==='chat-email'" :disabled="!!confirmationRecoveredProject||confirmationSubmitting||confirmationPreviewLoading||!confirmationPreview.can_send||!confirmationForm.toUserIds.length" @click="handleConfirmConsultation(true,true)">确认建项并发送会话和邮件</el-button>
@@ -1788,6 +1788,7 @@ const linkedProjectIdFields = [
   'interpretation_project_id',
   'annotation_project_id',
   'recruitment_project_id',
+  'development_project_id',
 ]
 
 const isProtectedConsultation = (row) => (
@@ -2052,6 +2053,7 @@ const consultationTypeOptions = [
   '笔译项目',
   '口译项目',
   '招聘项目',
+  '开发/AI项目',
   '标注项目',
   '配音项目',
   '（音视频）转录/字幕项目',
@@ -2101,7 +2103,7 @@ const legacyConsultationTypeLabels = {
   simple: '简单咨询',
   translation: '笔译项目',
   interpretation: '口译项目',
-  recruitment: '招聘项目',
+  recruitment: '招聘项目', development:'开发/AI项目',
   annotation: '标注项目',
   dubbing: '配音项目',
   subtitle: '（音视频）转录/字幕项目',
@@ -2142,6 +2144,7 @@ const isCoreFieldsRequiredProjectType = (value) => (
   || isRecruitmentConsultationType(value)
   || isAnnotationConsultationType(value)
 )
+const canLinkProject = value => ['开发/AI项目','development'].includes(value) || isSupportedProjectType(value)
 const isSupportedProjectType = (value) => (
   isTranslationConsultationType(value) || isInterpretationConsultationType(value)
   || isAnnotationConsultationType(value) || isRecruitmentConsultationType(value)
@@ -2203,6 +2206,7 @@ const projectRouteName = (consultationType) => {
   if (isTranslationConsultationType(consultationType)) return 'TranslationProjectDetails'
   if (isInterpretationConsultationType(consultationType)) return 'InterpretationProjectDetails'
   if (isAnnotationConsultationType(consultationType)) return 'AnnotationProjectDetails'
+  if (['开发/AI项目','development'].includes(consultationType)) return 'DevelopmentProjectDetails'
   if (isRecruitmentConsultationType(consultationType)) return 'RecruitmentProjectDetails'
   return ''
 }
@@ -2357,7 +2361,7 @@ const applyProjectBackfill = (project) => {
 }
 
 const openLinkDialogForRow = (row) => {
-  if (!row?.id || !isSupportedProjectType(row.consultation_type)) return
+  if (!row?.id || !canLinkProject(row.consultation_type)) return
   Object.assign(linkProjectDialog, {
     visible: true,
     mode: 'row',
@@ -2371,7 +2375,7 @@ const openLinkDialogForRow = (row) => {
 }
 
 const openLinkDialogForForm = () => {
-  if (!isSupportedProjectType(form.consultation_type)) {
+  if (!canLinkProject(form.consultation_type)) {
     ElMessage.warning('请先选择笔译、口译、标注或招聘咨询类型')
     return
   }
@@ -2533,7 +2537,7 @@ const confirmationTypeLabel = computed(() => {
   const sourceType = confirmationContext.consultationPayload?.consultation_type
     || confirmationContext.row?.consultation_type
   if (sourceType) return consultationTypeLabel(sourceType)
-  return ({ translation: '笔译项目', interpretation: '口译项目', annotation: '标注项目', recruitment: '招聘项目' }[confirmationPreview.project_type] || '-')
+  return ({ translation: '笔译项目', interpretation: '口译项目', annotation: '标注项目', recruitment: '招聘项目', development:'开发/AI项目' }[confirmationPreview.project_type] || '-')
 })
 const validInternalUsers = computed(() => userOptions.value.filter((item) => item.is_active && item.email))
 const confirmationRecipientCount = computed(() => new Set([
@@ -3914,7 +3918,7 @@ const handleConfirmConsultation = async (sendEmail,sendChat=false) => {
     if (submissionStarted && ['ECONNABORTED', 'ETIMEDOUT', 'ERR_NETWORK'].includes(error?.code)) {
       try {
         const saved = await consultationApi.findSavedConfirmation(confirmationContext.consultationId, form.consultation_code)
-        for (const type of ['translation', 'interpretation', 'annotation', 'recruitment']) {
+        for (const type of ['translation', 'interpretation', 'annotation', 'recruitment','development']) {
           if (!saved?.[`${type}_project_id`]) continue
           confirmationRecoveredProject.value = { type, id: saved[`${type}_project_id`] }
           const number = saved.project_intake?.translation_draft?.conversion?.order_no || confirmationPreview.order_no

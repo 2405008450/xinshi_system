@@ -15,7 +15,7 @@ from search_matching import matches_keywords
 from incoming_project_names import compare, normalized, MIN_SIMILARITY
 
 SIZE = 10
-MODULES = dict(translation='笔译', interpretation='口译', annotation='标注', recruitment='招聘')
+MODULES = dict(translation='笔译', interpretation='口译', annotation='标注', recruitment='招聘', development='开发/AI')
 
 
 class CandidatePage(BaseModel):

@@ -8,7 +8,7 @@ from annotation_progress_time import business_now
 from customer_settlement_choices import project_choices
 
 
-MODULES = {'translation': '笔译', 'interpretation': '口译', 'annotation': '标注', 'recruitment': '招聘'}
+MODULES = {'translation': '笔译', 'interpretation': '口译', 'annotation': '标注', 'recruitment': '招聘', 'development': '开发/AI'}
 CHOICES = {
     'payment_method': 'payment_method', 'statement_subject_key': 'statement_subject_key',
     'quotation_required': 'quotation_required', 'statement_required': 'statement_required',
@@ -217,7 +217,7 @@ def write_shared(db, user, client_id, data):
         elif not profiles['translation'].get('tax_mode') or versions['translation'] == old.get('_translation_auto_tax_revision'):
             shared['customer']['_translation_auto_tax_revision'] = revision
     modules = {'all': shared}
-    for module in ('interpretation', 'annotation', 'recruitment'):
+    for module in ('interpretation', 'annotation', 'recruitment','development'):
         values = state(db, client_id, module)
         profile = update_preferences(values.get('customer', {}), changes, user)
         profile['_shared_fields'] = sorted(set(profile.get('_shared_fields', ())) | (FIELDS & changes.keys()))

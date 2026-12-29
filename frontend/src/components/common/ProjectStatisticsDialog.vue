@@ -59,7 +59,7 @@ import {getProjectStatistics} from '@/api/projectStatistics'
 import {businessDateTimeInputValue,formatBusinessDateTimeMinute} from '@/utils/dateTime'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 const props=defineProps({modelValue:Boolean,module:{type:String,default:'translation'}});
-const moduleLabel=computed(()=>({translation:'笔译',interpretation:'口译',annotation:'标注',recruitment:'招聘'}[props.module]||'项目'))
+const moduleLabel=computed(()=>({translation:'笔译',interpretation:'口译',annotation:'标注',recruitment:'招聘',development:'开发/AI'}[props.module]||'项目'))
 const showMoney=computed(()=>true)
 const hasStatusStatistics=computed(()=>true)
 const canMergeDealStatuses=computed(()=>props.module==='interpretation')

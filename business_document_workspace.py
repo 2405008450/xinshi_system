@@ -8,7 +8,7 @@ from database import get_db
 from routers.auth import get_current_user
 
 router=APIRouter(prefix='/document-workspace',tags=['项目单据工作区'])
-Module=Literal['interpretation','annotation','recruitment']
+Module=Literal['interpretation','annotation','recruitment','development']
 
 
 @router.get('/{module}/progress')

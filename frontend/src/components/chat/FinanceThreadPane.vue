@@ -105,6 +105,7 @@
       <div ref="log" class="messages" :key="'log:'+current.client_id" @scroll.passive="scheduleRead">
         <article v-for="m in current.messages" :key="m.id" :data-message="m.id" :class="{highlight:m.id===highlight}">
           <small>{{m.author}} · {{formatBusinessDateTime(m.at)}}</small>
+          <button class="pane-toggle" type="button" aria-label="子会话消息操作" title="更多操作" @click="threadMenu.open($event,m)">•••</button>
           <blockquote v-if="m.reply_to" @click="focus(current,m.reply_to)">{{quoteLabel(m.reply_to)}}</blockquote>
           <div class="bubble"><b v-if="m.mentioned" class="mention">@我 </b>
             <ChatFormattedText v-if="m.discussion" :message="m" :user-id="me" kind="discussion" />
@@ -115,6 +116,8 @@
             @reply="quote" @acknowledge="acknowledge" @references="id=>focus(current,id)" />
         </article>
       </div>
+      <ChatMessageContextMenu ref="threadMenu" project-type="discussion" :project-id="room" :thread-ref="current.client_id"
+        :active="active&&!paneCollapsed" :messages="current.messages" :current-user-id="me" :can-progress="false" :handlers="{reply:quote}"/>
       <footer :key="'composer:'+current.client_id">
         <div v-if="draft.replyTo" class="quote-preview"><span>{{quoteLabel(draft.replyTo)}}</span>
           <button type="button" aria-label="取消引用" :disabled="sending.has(current.id)" @click="cancelQuote">×</button>
@@ -143,6 +146,7 @@ import {mentionSelection,hasSelectedMention} from '@/utils/chatMentionInput'
 import {quoteSpeakerMention,clearAutomaticQuoteMention} from '@/utils/quoteSpeakerMention'
 import DiscussionMentionInput from './DiscussionMentionInput.vue'
 import ChatMessageActions from './ChatMessageActions.vue'
+import ChatMessageContextMenu from './ChatMessageContextMenu.vue'
 import ChatParticipantsPopover from './ChatParticipantsPopover.vue'
 import ChatDesktopPresence from './ChatDesktopPresence.vue'
 import ChatFormattedText from './ChatFormattedText.vue'
@@ -158,6 +162,7 @@ const props=defineProps({room:String,active:Boolean,target:String,seq:Number,not
 const emit=defineEmits(['close','open-group'])
 const standaloneError=ref('')
 const paneCollapsed=ref(false)
+const threadMenu=ref()
 const overlayZ=ref(3000)
 function raiseOverlay(event){
   overlayZ.value=Math.max(overlayZ.value,chatOverlayZIndex(event.currentTarget))

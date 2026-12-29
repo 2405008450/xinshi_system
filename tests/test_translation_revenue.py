@@ -292,7 +292,7 @@ def test_current_period_order_details_and_project_type_comparison(context):
     base = {'anchor': '2026-11-10', 'project_type': 'all'}
     comparison = http.get('/translation-revenue', params=base).json()['project_type_totals']
     assert comparison[0] == {'module': 'translation', 'customers': 2, 'orders': 2, 'amount': '1000.00'}
-    assert [item['module'] for item in comparison[1:]] == ['interpretation', 'annotation', 'recruitment']
+    assert [item['module'] for item in comparison[1:]] == ['interpretation', 'annotation', 'recruitment', 'development']
     assert all(item['orders'] == 0 for item in comparison[1:])
     params = {**base, 'detail_client': str(clients[0].id)}
     response = http.get('/translation-revenue', params=params)

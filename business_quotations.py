@@ -32,7 +32,7 @@ def context(db,module,project,saved):
         current=finance.context(db,module,project,stored=saved)
         payload=current['payload'];basis=payload['settlement'].get('tax_basis','legacy')
         name=(getattr(project,'position_title',None) if module=='recruitment' else None) or project.project_name
-        title={'annotation':'标注服务报价单','recruitment':'招聘服务报价单'}[module]
+        title={'annotation':'标注服务报价单','recruitment':'招聘服务报价单','development':'开发/AI服务报价单'}[module]
         notes=[{'incl_tax':'计费口径：含税','excl_tax':'计费口径：不含税','legacy':'计费口径待确认'}[basis],payload['settlement'].get('customer_explanation','')]
         items=[]
         for index,rate in enumerate(current['price_lines']):
@@ -58,17 +58,17 @@ def context(db,module,project,saved):
         if current.get('price_aggregate') or any(any(value is not None for key,value in row.items() if key!='currency') for row in payload.get('settlement_adjustments',[])):
             notes.extend(item.get('language_pair','') for item in items if item.get('language_pair'))
             items=[dict(description=(name or '')+'（子订单汇总／含结算调整）',quantity=1,unit='项',unit_price=amount,currency=currency) for currency,amount in current['billing_totals'].items()]
-        document=dict(title=title,client_name=current['sub_client_full_name'] or current['client_full_name'] or current['client_name'],items=items[:100] or [dict(description=name or '',unit='人' if module=='recruitment' else '条')],notes='\n'.join(filter(None,notes)))
+        document=dict(title=title,client_name=current['sub_client_full_name'] or current['client_full_name'] or current['client_name'],items=items[:100] or [dict(description=name or '',unit='人' if module=='recruitment' else '项' if module=='development' else '条')],notes='\n'.join(filter(None,notes)))
     return dict(order_no=project.order_no,revision=saved.revision,document=BusinessQuotation.model_validate(document).model_dump(mode='json'))
 
 
-def read(module:source.Module,uid:UUID,db=Depends(get_db),user=Depends(source.access)):
+def read(module:source.LedgerModule,uid:UUID,db=Depends(get_db),user=Depends(source.access)):
     import business_finance as finance
     project=source.owner(db,module,uid)
     return context(db,module,project,finance.record(db,module,uid))
 
 
-def write(module:source.Module,uid:UUID,data:Write,db=Depends(get_db),user=Depends(source.access)):
+def write(module:source.LedgerModule,uid:UUID,data:Write,db=Depends(get_db),user=Depends(source.access)):
     from permission_service import user_has_permission
     if not user_has_permission(db,user.id,'projects:write'):raise HTTPException(403,'没有报价单编辑权限')
     import business_finance as finance

@@ -13,17 +13,33 @@
     <el-alert v-if="progressError" type="warning" :title="progressError" :closable="false"/>
     <p v-if="pending">正在加载{{pending}}，下方仅统计已加载项目。</p>
     <p>匹配 {{matched.length}} 个项目。<el-button link @click="filters.workload='missing';apply()">未填{{module==='recruitment'?'人数':'工作量'}} {{processed.filter(row=>!row.completion.workload).length}} 项</el-button><el-button link @click="filters.price='missing';apply()">未填单价 {{processed.filter(row=>!row.completion.price).length}} 项</el-button></p>
+    <LedgerColumnTools v-model:folded="folded" :columns="visibleColumns" mode="process">
+      <el-checkbox v-model="compact">精简显示</el-checkbox>
+      <el-checkbox v-model="pin">固定订单号和客户简称</el-checkbox>
+      <TableColumnSettings v-model="selectedKeys" :columns="processColumns" :settings-key="settingsKey" @reset="resetColumns"/>
+    </LedgerColumnTools>
     <el-table ref="processTable" v-loading="loading" :data="pageRows" :cell-style="cellBorder" @expand-change="expandRow" @sort-change="changeColumnSort" border row-key="id">
       <el-table-column type="index" label="序号" width="65" align="center" fixed="left" :index="index=>(page-1)*unifiedPageSize+index+1"/>
       <el-table-column v-if="module==='all'" label="项目类型" width="100"><template #default="{row}">{{ledgerTypes[row.module]}}</template></el-table-column>
-      <el-table-column v-for="column in processColumns"  :key="column.key" :prop="column.key" :label="column.label" :min-width="column.width" sortable="custom">
-        <template #header><ConfiguredColumnHeaderFilter :definition="columnDefinition(column)" :model-value="columnFilterDraft[column.key]" @update:model-value="value=>changeColumnFilter(column.key,value)" @change="applyColumnFilters" /></template>
+      <el-table-column v-for="column in visibleColumns" :key="column.key" :prop="column.key" :label="column.label"
+        :fixed="pin&&['order_no','client_name'].includes(column.key)?'left':false"
+        :class-name="folded.has(column.key)?'ledger-folded':''" :min-width="folded.has(column.key)?Math.max(70,Math.round(column.width/3)):column.width" sortable="custom">
+        <template #header><ConfiguredColumnHeaderFilter :definition="columnDefinitions[column.key]" :model-value="columnFilterDraft[column.key]" @update:model-value="value=>changeColumnFilter(column.key,value)" @change="applyColumnFilters">
+          <template #label><LedgerColumnLabel :column="column" :folded="folded.has(column.key)" @toggle="folded=toggleLedgerColumns(folded,[column.key])"/></template>
+        </ConfiguredColumnHeaderFilter></template>
         <template #default="{row}">
-          <template v-if="['order_no','project_name','client_name','manager_name'].includes(column.key)">
+          <button v-if="folded.has(column.key)&&['order_no','project_name','client_name','manager_name','boards'].includes(column.key)"
+            class="ledger-fold-preview" type="button" :title="financeProcessFieldValue(row,column.key)+'（点击展开）'"
+            @click.stop="folded.delete(column.key)">{{financeProcessFieldValue(row,column.key)||'—'}}</button>
+          <template v-else-if="['order_no','project_name','client_name','manager_name'].includes(column.key)">
             {{row[column.key]||'-'}}<FinancePageSplitHint v-if="column.key==='order_no'" :row="row" />
           </template>
-          <template v-else-if="column.key==='boards'"><span v-if="!row.statement_required">无需对账单</span><span v-else-if="!row.statement_known">待核对</span><el-button v-else-if="!row.boards.length" link type="warning" @click="emit('statement',row)">尚无有效对账单 · 打开</el-button><el-button v-for="(board,index) in row.boards" :key="board.id||board.boardId||index" link type="primary" @click="emit('statement',{...row,statementBoardId:board.id||board.boardId})">{{board.number||board.boardName||board.name||'有效对账单 '+(index+1)}}</el-button></template>
-          <template v-else><FinanceProcessCompletionCell :module="row.module" :row="row" :field="column.key" @price="emit('price',$event)"/><FinanceWorkloadConsistencyCell v-if="column.key==='workload'" :module="row.module" :row="row" @price="emit('price',$event)"/></template>
+          <template v-else-if="column.key==='boards'"><span v-if="!row.statement_required">无需对账单</span><span v-else-if="!row.statement_known">待核对</span><el-button v-else-if="!row.boards.length" link type="warning" @click="emit('statement',row)">尚无有效对账单 · 打开</el-button><el-button v-for="(board,index) in row.boards" :key="board.id||board.boardId||index" link type="primary" @click="emit('statement',{...row,statementBoardId:board.id||board.boardId})">{{financeBoardLabel(board,index)}}</el-button></template>
+          <template v-else-if="['has_payment_proof','has_incoming'].includes(column.key)">
+            <span :title="column.label+' · '+processPaymentStatus(row,column.key)+' · '+(column.key==='has_payment_proof'?'客户支付截图，纯文字备注不计入':'已关联的进账流水，未关联的付款登记不计入')"
+              :class="compact||folded.has(column.key)?'ledger-mark mark-'+processPaymentStatus(row,column.key):''">{{compact||folded.has(column.key)?({有:'✓',无:'×'}[processPaymentStatus(row,column.key)]||'?'):processPaymentStatus(row,column.key)}}</span>
+          </template>
+          <template v-else><FinanceProcessCompletionCell :compact="compact||folded.has(column.key)" :module="row.module" :row="row" :field="column.key" @price="emit('price',$event)"/><FinanceWorkloadConsistencyCell v-if="column.key==='workload'&&!folded.has(column.key)" :module="row.module" :row="row" @price="emit('price',$event)"/></template>
         </template>
       </el-table-column>
       <el-table-column label="操作" width="150" fixed="right"><template #default="{row}"><el-button v-if="(row.effective_settlement_mode||row.settlement_mode||row.paymentMethod)==='special'" link @click="emit('statement',{...row,auditStatementMode:'special'})">特殊结算</el-button><el-button v-else link @click="emit('price',row)">价格与付款</el-button></template></el-table-column>
@@ -34,7 +50,13 @@
 import {ledgerTypes,selectedModules} from '@/utils/ledgerTypes'
 import FinancePageSplitHint from './FinancePageSplitHint.vue'
 import ConfiguredColumnHeaderFilter from './ConfiguredColumnHeaderFilter.vue'
-import {financeProcessColumns,financeProcessFieldValue,arrangeFinanceProcessRows} from '@/utils/financeProcessTable'
+import {financeProcessColumns,financeBoardLabel,financeProcessColumnDefinition,arrangeFinanceProcessRows,processPaymentStatus,financeProcessFieldValue} from '@/utils/financeProcessTable'
+import LedgerColumnTools from './LedgerColumnTools.vue'
+import LedgerColumnLabel from './LedgerColumnLabel.vue'
+import TableColumnSettings from './TableColumnSettings.vue'
+import {toggleLedgerColumns} from '@/utils/ledgerColumnLayout'
+import {useTableColumns} from '@/composables/useTableColumns'
+import {useTableColumnOrder} from '@/composables/useTableColumnOrder'
 import {usePrimaryManagerRefresh} from '@/composables/usePrimaryManagerRefresh'
 import {financeCustomerCellBorder} from '@/utils/financeCustomerBorders'
 
@@ -68,6 +90,12 @@ const advancedKeys=['unitConsistency','statisticsConsistency','direction',...req
 const advancedCount=computed(()=>advancedKeys.filter(key=>!!filters[key]).length)
 const filters=reactive({keyword:'',workload:'',price:'',statement:'',unitConsistency:'',statisticsConsistency:'',direction:'',quotation:'',statementRequirement:'',tax:'',months:[]}),rows=ref([]),loading=ref(false),error=ref(''),progressError=ref(''),page=ref(1),keyword=ref('')
 const processColumns=computed(()=>financeProcessColumns.map(column=>column.key==='workload'&&props.module==='recruitment'?{...column,label:'人数填写'}:column))
+const folded=ref(new Set()),compact=ref(false),pin=ref(false)
+const settingsKey='finance-process:'+props.module
+const {selectedKeys,reset:resetSelection}=useTableColumns(settingsKey,processColumns,financeProcessColumns.map(c=>c.key))
+const {orderedColumns,resetOrder}=useTableColumnOrder(settingsKey,'main',processColumns)
+const visibleColumns=computed(()=>orderedColumns.value.filter(c=>selectedKeys.value.includes(c.key)))
+function resetColumns(){resetSelection();resetOrder();folded.value.clear();compact.value=false;pin.value=false}
 const processed=computed(()=>rows.value.flatMap(({values,module,known,documents})=>
   normalizeFinanceProcessRows(values.filter(row=>!row.billed_by_parent),module,row=>({
     ...row,module,client_name:financeClientShortName(row),
@@ -78,7 +106,17 @@ const processed=computed(()=>rows.value.flatMap(({values,module,known,documents}
 const baseMatched=computed(()=>processed.value.filter(row=>matchesSearchFields(financeProcessSearchFields(row),keyword.value)&&(!filters.months.length||filters.months.includes(row.billing_month))&&financeWorkloadMatch(row,'units',filters.unitConsistency)&&financeWorkloadMatch(row,'statistics',filters.statisticsConsistency)&&requirementFilters.every(field=>!filters[field.key]||row.requirements[field.key]===(filters[field.key]==='filled'))&&(!filters.direction||row.directionFilled===(filters.direction==='filled'))&&(!filters.workload||row.completion.workload===(filters.workload==='filled'))&&financeProcessPriceMatch(row,row.module,filters.price)&&(!filters.statement||(filters.statement==='not_required'?!row.statement_required:row.statement_required&&row.statement_known&&(row.boards.length>0)===(filters.statement==='present')))))
 const processTable=ref(),columnFilters=reactive({}),columnFilterDraft=reactive({}),columnSort=ref({});let columnTimer
 const matched=computed(()=>arrangeFinanceProcessRows(baseMatched.value,columnFilters,columnSort.value))
-function columnDefinition(column){if(['order_no','project_name','client_name','manager_name','boards'].includes(column.key))return {...column,type:'text'};const values=new Set();const visit=rows=>rows.forEach(row=>{values.add(financeProcessFieldValue(row,column.key));visit(row.children||[])});visit(processed.value);return {...column,type:'select',multiple:true,options:[...values].sort().map(value=>({label:value,value}))}}
+watch(selectedKeys,keys=>{
+  for(const key of Object.keys(columnFilterDraft))if(!keys.includes(key)){
+    delete columnFilterDraft[key]
+    delete columnFilters[key]
+    page.value=1
+  }
+  if(columnSort.value.prop&&!keys.includes(columnSort.value.prop))columnSort.value={}
+},{deep:true})
+const columnDefinitions=computed(()=>Object.fromEntries(processColumns.value.map(column=>[
+  column.key,financeProcessColumnDefinition(column,['manager_name','boards','has_payment_proof','has_incoming'].includes(column.key)?baseMatched.value:processed.value)
+])))
 function applyColumnFilters(){clearTimeout(columnTimer);Object.assign(columnFilters,columnFilterDraft);page.value=1}
 function changeColumnFilter(key,value){columnFilterDraft[key]=value;clearTimeout(columnTimer);const apply=applyColumnFilters;if(typeof value==='string'&&value.trim())columnTimer=setTimeout(apply,400);else apply()}
 function changeColumnSort(value){columnSort.value={prop:value.prop,order:value.order};page.value=1}
@@ -102,7 +140,7 @@ async function loadModule(module,params,signal,publish){
     const query={...params,skip,limit}
     const data=module==='translation'
       ?await getCustomerFinancePage({...query,load_stage:'process',group_clients:false,expand_all_orders:true},{signal})
-      :await api.get(module==='interpretation'?'/interpretation-customer-finance/page':'/business-finance/'+module+'/page',{params:query,paramsSerializer:{indexes:null},signal,timeout:60000})
+      :await api.get(module==='interpretation'?'/interpretation-customer-finance/page':'/business-finance/'+module+'/page',{params:{...query,process_payments:true},paramsSerializer:{indexes:null},signal,timeout:60000})
     values.push(...data.items)
     skip+=limit
     if(!data.items.length||skip>=data.total)break
@@ -154,6 +192,8 @@ defineExpose({reload:load})
 onBeforeUnmount(()=>{sequence++;controller?.abort();clearTimeout(timer);clearTimeout(columnTimer);refreshEvents.forEach(event=>window.removeEventListener(event,refreshSaved))})
 usePrimaryManagerRefresh(load)
 </script>
-<style scoped>.finance-process-query{min-width:0}.el-pagination{margin-top:12px}.finance-process-query :deep(.el-table__cell .el-button){white-space:normal}p{font-size:12px;color:var(--el-text-color-secondary)}</style>
+<style scoped>.finance-process-query{min-width:0}.el-pagination{margin-top:12px}.finance-process-query :deep(.el-table__cell .el-button){white-space:normal}p{font-size:12px;color:var(--el-text-color-secondary)}
+.ledger-mark{font-size:17px;font-weight:bold}.mark-有{color:#047857}.mark-无{color:#b91c1c}
+</style>
 
 <style>.finance-process-advanced{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px}.finance-process-advanced .el-form-item{margin:0;display:block}.finance-process-advanced .el-form-item__label{display:block;float:none}.finance-process-advanced .el-select{width:100%!important}</style>

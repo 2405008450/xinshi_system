@@ -335,7 +335,7 @@ const props = defineProps({
   projectType: {
     type: String,
     required: true,
-    validator: (v) => ['translation', 'interpretation', 'annotation', 'recruitment'].includes(v),
+    validator: (v) => ['translation', 'interpretation', 'annotation', 'recruitment','development'].includes(v),
   },
   projectId: {
     type: String,

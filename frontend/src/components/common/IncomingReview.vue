@@ -793,7 +793,7 @@ const registrationMode=ref(false),unpaid=ref([]),direct=ref([]),maskedNames=ref(
 const foreign=ref([]),missingRates=ref([])
 const conversionText=(payment,row,unit)=>describeConversion(payment,row,unit,draft.value.at)
 const activeCurrency=computed(()=>draft.value.currency||currency(active.value))
-const modules={translation:'笔译',interpretation:'口译',annotation:'标注',recruitment:'招聘'}
+const modules={translation:'笔译',interpretation:'口译',annotation:'标注',recruitment:'招聘', development:'开发/AI'}
 const draftStage=computed({
  get:()=>draft.value.stage==='mid'?'mid:'+draft.value.mid_no:draft.value.stage,
  set:value=>{

@@ -23,7 +23,7 @@ const detail=ref(null),users=ref([]),loading=ref(false),error=ref('')
 let sequence=0
 const statusLabels={following:'跟进中',emphasis:'重点跟进',failed:'未成交',success:'已确认'}
 const methodLabels={wechat:'微信',phone:'电话',email:'邮件',online:'在线咨询',onsite:'上门',other:'其他'}
-const typeLabels={simple:'简单咨询',translation:'笔译项目',interpretation:'口译项目',annotation:'标注项目',recruitment:'招聘项目',dubbing:'配音项目',subtitle:'（音视频）转录/字幕项目',notarization:'公证项目',certification:'认证项目',equipment_rental:'其他项目',other:'其他项目'}
+const typeLabels={simple:'简单咨询',translation:'笔译项目',interpretation:'口译项目',annotation:'标注项目',recruitment:'招聘项目', development:'开发/AI项目',dubbing:'配音项目',subtitle:'（音视频）转录/字幕项目',notarization:'公证项目',certification:'认证项目',equipment_rental:'其他项目',other:'其他项目'}
 const person=id=>{const user=users.value.find(item=>item.id===id);return user?.full_name||user?.username||'-'}
 const fields=computed(()=>{
   const row=detail.value||{},intake=row.project_intake||{}

@@ -57,7 +57,7 @@ function sourceText(key){
   }
   if (source?.kind==='project') {
     const origin=source.tie ? '并列，取最近项目' : '项目同步'
-    const type=({translation:'笔译',interpretation:'口译',annotation:'标注',recruitment:'招聘'})[source.module]
+    const type=({translation:'笔译',interpretation:'口译',annotation:'标注',recruitment:'招聘', development:'开发/AI'})[source.module]
     return [origin,`${source.count}/${source.total} 个项目`,[type,source.order_no].filter(Boolean).join(' ')].join(' · ')
   }
   if (source?.kind==='legacy') return `沿用${source.label}设置`

@@ -27,7 +27,7 @@ from receipt_payer import clean, client_key, payer_prefix
 ACCOUNT = '（广州总公司）广发网银'
 KEY = '_incoming'
 ZONE = timezone(timedelta(hours=8))
-MODULES = dict(translation='笔译', interpretation='口译', annotation='标注', recruitment='招聘')
+MODULES = dict(translation='笔译', interpretation='口译', annotation='标注', recruitment='招聘', development='开发/AI')
 
 
 def _merged_amount_header(fields):

@@ -7,6 +7,46 @@ from translation_document_requirements import save as documents
 import translation_customer_finance as finance
 
 
+def test_process_evidence_is_independent_of_payment_amount_and_notes(setup):
+    from uuid import uuid4
+    from finance_payment_screenshots import Receipt
+    from translation_payment_confirmation import TranslationPaymentConfirmation
+    http, db, clients, _, actor, *_ = setup
+    http.app.include_router(finance.router)
+    first, second = [project(db, clients[0], n, '2026-11').id for n in ('081', '082')]
+    proof = f'![截图](screenshot://{uuid4()})'
+    db.add(TranslationPaymentConfirmation(project_id=first, proofs=proof, is_paid=True))
+    db.add(TranslationPaymentConfirmation(project_id=second, proofs='已付款', is_paid=True))
+    db.add(Receipt(account='gz_gf',created_by=actor.id,content='test',results={'_incoming':[
+        {'target':{'module':'translation','roots':[str(first),str(second)]},
+         'registered_link':{'payment_id':f'translation:project:{second}:full'}},
+        {'target':{'module':'translation','roots':[str(first)]},'excluded':True,
+         'registered_link':{'payment_id':f'translation:project:{first}:full'}}
+    ]}))
+    db.commit()
+    result=http.get('/translation-customer-finance/page',params={'load_stage':'process'})
+    assert result.status_code==200, result.text
+    flags={row['id']:(row['has_payment_proof'],row['has_incoming']) for row in result.json()['items']}
+    assert flags[str(first)]==(True,False)
+    assert flags[str(second)]==(False,True)
+    assert proof not in result.text
+
+
+def test_process_evidence_business_modules(environment):
+    from uuid import uuid4
+    from finance_ledger_audit import attach_process_payments
+    db=environment[0]
+    proof=f'![截图](screenshot://{uuid4()})'
+    for module in ('interpretation','annotation','recruitment'):
+        row=dict(id=str(uuid4()), client_id=str(uuid4()), payload={'payment_registration':{
+            'confirmation':{'proofs':'纯备注','receipt_proofs':proof},'payments':[{'proofs':proof}]}})
+        attach_process_payments(db,module,[row])
+        assert row['has_payment_proof'] and not row['has_incoming']
+        row['payload']['payment_registration']['payments']=[]
+        attach_process_payments(db,module,[row])
+        assert not row['has_payment_proof']
+
+
 def query(setup,**params):
     http=setup[0]
     if not any(getattr(route,'path','')=='/translation-customer-finance/page' for route in http.app.routes):http.app.include_router(finance.router)

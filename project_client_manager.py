@@ -91,9 +91,9 @@ def apply(db, project_type, project, manager_id, reason, actor_id, *, creating=F
     manager = db.get(AppUser, manager_id) if manager_id else None
     previous = latest(db, project_type, project.id)
     old_id = previous.new_manager_id if previous else (
-        project.client_manager_id if project_type == 'recruitment' else None)
+        project.client_manager_id if project_type in ('recruitment','development') else None)
     old_name = previous.new_manager_name if previous else (
-        getattr(project, 'client_manager_name', None) if project_type == 'recruitment' else None)
+        getattr(project, 'client_manager_name', None) if project_type in ('recruitment','development') else None)
     if not creating and old_id == manager_id:
         return
     if manager_id and (not manager or not manager.is_active or manager.is_deleted) and (creating or manager_id != old_id):
@@ -112,6 +112,8 @@ def apply(db, project_type, project, manager_id, reason, actor_id, *, creating=F
         actor_user_id=actor_id, actor_name=(actor.full_name or actor.username) if actor else None,
         reason=normalized or '创建项目，默认由填写人担任客户经理', changed_at=business_now(),
     ))
+    if project_type == 'development':
+        project.client_manager_id = manager_id
     if project_type == 'recruitment':
         project.client_manager_id = manager_id
         project.client_manager_name_snapshot = (manager.full_name or manager.username) if manager else None
@@ -127,10 +129,11 @@ def history(project_type: str, project_id: UUID,
             db: Session = Depends(get_db)):
     from models import TranslationProject
     from interpretation_models import InterpretationProject
+    from development_models import DevelopmentProject
     from recruitment_models import RecruitmentProject
     from annotation_models import AnnotationProject
     model = {'translation': TranslationProject, 'interpretation': InterpretationProject,
-             'recruitment': RecruitmentProject, 'annotation': AnnotationProject}.get(project_type)
+             'development': DevelopmentProject, 'recruitment': RecruitmentProject, 'annotation': AnnotationProject}.get(project_type)
     if not model or not db.get(model, project_id):
         raise HTTPException(404, '项目不存在')
     if project_type == 'annotation':

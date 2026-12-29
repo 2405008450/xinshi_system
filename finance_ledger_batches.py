@@ -11,7 +11,7 @@ def customer_batch(db,user,module,skip,limit,only_mine,client_manager,excluded_c
     from finance_manager_scope import manager_fields
     from translation_customer_finance import page
     import crud
-    types=['translation','interpretation','annotation','recruitment'] if module=='all' else [module]
+    types=['translation','interpretation','annotation','recruitment','development'] if module=='all' else [module]
     scope=dict(only_mine=only_mine,client_manager=client_manager,excluded_customers=excluded_customers,
                manager_basis=manager_basis,manager_ids=manager_ids)
     groups={}

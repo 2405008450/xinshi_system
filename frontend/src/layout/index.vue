@@ -128,7 +128,7 @@ import { ElMessageBox } from 'element-plus'
 import { ref, computed, defineAsyncComponent, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import { installFilterSessions } from '@/composables/useFilterSession'
 import { installModuleNavigationMemory } from '@/utils/moduleNavigationMemory'
-import { User, TrendCharts, Suitcase, Connection, Avatar, Management, Postcard, Setting, Document, EditPen, Headset, OfficeBuilding, ArrowDown, DataBoard, Phone, ChatDotRound, QuestionFilled, Fold, Expand, TopRight, Cpu, Wallet } from '@element-plus/icons-vue'
+import { User, TrendCharts, Monitor, Suitcase, Connection, Avatar, Management, Postcard, Setting, Document, EditPen, Headset, OfficeBuilding, ArrowDown, DataBoard, Phone, ChatDotRound, QuestionFilled, Fold, Expand, TopRight, Cpu, Wallet } from '@element-plus/icons-vue'
 import {
   canViewTalentResourceLibrary,
   hasPermission
@@ -311,6 +311,7 @@ const sidebarGroups=computed(()=>[
     {key:'interpretation',label:'口译项目',path:'/interpretation-details',icon:SpeakingProfileIcon,allowed:canViewProjects.value},
     {key:'annotation',label:'标注项目',path:'/annotation-details',icon:Headset,allowed:canViewAnnotation.value},
     {key:'recruitment',label:'招聘项目',path:'/recruitment-details',icon:Suitcase,allowed:canViewProjects.value},
+    {key:'development',label:'开发/AI项目',path:'/development-details',icon:Monitor,allowed:canViewProjects.value},
     {key:'sales',label:'销售/营销管理',path:'/sales-management',icon:TrendCharts,allowed:canViewProjects.value},
     {key:'finance',label:'财务管理',path:'/finance-management/translation',icon:Wallet,allowed:canViewProjects.value},
     {key:'payment-center',label:'支付中心',path:'/payment-center',icon:Wallet,allowed:hasPermission(['finance:read','finance:write'])},

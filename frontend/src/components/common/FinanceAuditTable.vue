@@ -1,13 +1,20 @@
 <template>
+  <div style="min-width:0">
+  <LedgerColumnTools v-if="!customOperations" v-model:folded="folded" :columns="columns" :mode="collection?'collection':'audit'"/>
   <el-table :data="rows" row-key="id" border max-height="560" class="finance-audit-table" :span-method="span" :cell-style="cellBorder" @sort-change="emit('sort',$event)" :row-class-name="({row})=>row.customerStart?'audit-customer-start':'audit-customer-continuation'">
     <el-table-column type="index" label="序号" width="85" fixed="left" :index="index=>offset+index+1"><template #header><slot name="index-header">序号</slot></template><template #default="{row,$index}"><slot name="index" :row="row" :index="offset+$index+1">{{offset+$index+1}}</slot></template></el-table-column>
     <el-table-column v-if="module==='all'" label="项目类型" width="105"><template #default="{row}">{{ledgerTypes[row.module]}}</template></el-table-column>
     <OrderedTableColumns :settings-key="settingsKey" preserve-fixed>
-    <el-table-column v-for="column in columns" :key="column.key" :prop="column.key" :label="column.label" :min-width="column.width" sortable="custom">
-      <template #header><ConfiguredColumnHeaderFilter :model-value="columnFilters[column.key]" :definition="filterDefinition(column)" @update:model-value="emit('filter',{key:column.key,value:$event})"/></template>
+    <el-table-column v-for="column in columns" :key="column.key" :prop="column.key" :label="column.label"
+      :class-name="folded.has(column.key)?'ledger-folded':''" :min-width="folded.has(column.key)?Math.max(70,Math.round(column.width/3)):column.width" sortable="custom">
+      <template #header><ConfiguredColumnHeaderFilter :model-value="columnFilters[column.key]" :definition="filterDefinition(column)" @update:model-value="emit('filter',{key:column.key,value:$event})">
+        <template v-if="!customOperations" #label><LedgerColumnLabel :column="column" :folded="folded.has(column.key)" @toggle="folded=toggleLedgerColumns(folded,[column.key])"/></template>
+      </ConfiguredColumnHeaderFilter></template>
       <template #default="{row,$index}">
         <!-- Element Plus 注册列时会用空行和 -1 探测插槽。 -->
         <template v-if="$index===-1"></template>
+        <button v-else-if="folded.has(column.key)" type="button" class="ledger-fold-preview"
+          :title="column.label+' · '+preview(row,column.key)+'（点击展开）'" @click.stop="folded.delete(column.key)">{{preview(row,column.key)}}</button>
         <slot v-else-if="column.key==='followupCount'||column.key==='followupPeople'" :name="column.key" :row="row"/>
         <span v-else-if="column.key==='customer'">{{row.customerName}}</span>
         <div v-else-if="column.key==='subClient'"><slot name="sub-client" :row="row"><div v-for="child in row.subClients" :key="child.id">{{child.name}}</div><span v-if="!row.subClients.length">-</span></slot></div>
@@ -47,6 +54,7 @@
     <el-table-column v-if="!collection&&!customOperations" label="操作" fixed="right" width="130"><template #default="{row}"><el-button v-if="row.methods.includes('special')" link type="primary" @click="emit('statement',statementTarget(row))">特殊结算</el-button><el-button v-else link type="primary" @click="emit('price',row.projects[0])">价格与付款</el-button></template></el-table-column>
     <el-table-column v-if="!collection&&!customOperations" label="详情" fixed="right" width="100"><template #default="{row}"><el-popover trigger="click" placement="left" :width="760" :title="row.customerName+'详情'"><template #reference><el-button link>查看详情</el-button></template><div class="audit-details"><el-descriptions :column="2" border size="small"><el-descriptions-item label="客户">{{row.customerName}}</el-descriptions-item><el-descriptions-item label="子客户">{{row.subClients.map(child=>child.name).join('、')||'-'}}</el-descriptions-item><el-descriptions-item label="对账单/合并/项目">{{row.label}}</el-descriptions-item><el-descriptions-item label="项目计费金额">{{money(row,row.amounts)}}</el-descriptions-item></el-descriptions><div v-for="project in row.projects" :key="project.id" class="audit-detail-project"><span>{{project.orderNo}} · </span><el-button link type="primary" @click="emit('price',project)">{{project.projectName}}</el-button></div></div></el-popover></template></el-table-column>
   </el-table>
+  </div>
 </template>
 <script setup>
 import DispatchCycle from '@/components/common/DispatchCycle.vue'
@@ -57,7 +65,12 @@ import {ledgerTypes} from '@/utils/ledgerTypes'
 import FinancePageSplitHint from './FinancePageSplitHint.vue'
 import FinanceAmountCell from '@/components/common/FinanceAmountCell.vue'
 import {invoiceStatusLabels} from '@/utils/documentRequirements'
-import {computed,reactive} from 'vue'
+import {computed,reactive,ref} from 'vue'
+import {auditFieldValue} from '@/utils/financeAuditRows'
+import {toggleLedgerColumns} from '@/utils/ledgerColumnLayout'
+import LedgerColumnTools from './LedgerColumnTools.vue'
+import LedgerColumnLabel from './LedgerColumnLabel.vue'
+const folded=ref(new Set())
 import {auditPaymentStatus,auditNoteRows,auditCustomerSpans,auditSubClientSpans,auditOutstanding} from '@/utils/financeAuditRows'
 import {financeCustomerCellBorder} from '@/utils/financeCustomerBorders'
 import {settlementModeLabels as modes} from '@/utils/settlementModes'
@@ -78,6 +91,15 @@ const expanded=reactive({})
 const pricing=computed(()=>({fixed:'固定收费',metric:props.module==='recruitment'?'按人数':'按工作量',workload:props.module==='recruitment'?'按人数':'按工作量',aggregate:'子订单汇总'}))
 const get=(row,key)=>row[key]??row[key.replace(/[A-Z]/g,letter=>'_'+letter.toLowerCase())]
 const money=(row,values)=>formatFinanceMoney(values,row.module||props.module,'待补',row.customerId)
+function preview(row,key){
+  if(key==='amount')return money(row,row.amounts)
+  if(key==='received')return money(row,row.received)+' · 待收 '+formatFinanceGapMoney(auditOutstanding(row),row.module||props.module,'待补',row.customerId,'total','实际待收')
+  if(key==='difference')return formatFinanceGapMoney(row.difference,row.module||props.module,'待补',row.customerId)
+  if(key==='invoice')return invoiceStatusLabels[get(row.unit,'invoiceStatus')]||'—'
+  if(key==='period')return periods(row)
+  if(key.startsWith('followup')&&!row.followupKnown)return '待核对'
+  return String(auditFieldValue(row,key)).trim()||(key==='manager'?'未分配':'—')
+}
 const customerSpans=computed(()=>auditCustomerSpans(props.rows))
 const subClientSpans=computed(()=>auditSubClientSpans(props.rows))
 function span({rowIndex,column}){const count=column.property==='customer'?customerSpans.value[rowIndex]:!props.collection&&column.property==='subClient'?subClientSpans.value[rowIndex]:1;return count?[count,1]:[0,0]}

@@ -3,7 +3,7 @@ from sqlalchemy import Column, ForeignKey, String, Uuid, inspect
 from models import Base
 
 LABELS = {'clients': '客户管理', 'consultation': '新咨询', 'translation': '笔译项目',
-          'interpretation': '口译项目', 'annotation': '标注项目', 'recruitment': '招聘项目'}
+          'interpretation': '口译项目', 'annotation': '标注项目', 'recruitment': '招聘项目', 'development': '开发/AI项目'}
 
 
 class ClientRegistrationSource(Base):

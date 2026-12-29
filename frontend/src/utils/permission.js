@@ -199,7 +199,7 @@ export const TRANSLATION_PROJECT_PATHS = [
   '/translation-details',
   '/interpretation-details',
   '/annotation-details',
-  '/recruitment-details'
+  '/recruitment-details', '/development-details'
 ]
 
 /** 排班管理编辑权限：仅项目经理与超级管理员可以编辑 */

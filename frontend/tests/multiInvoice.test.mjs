@@ -4,7 +4,7 @@ import {
   combinedInvoiceTotal, compatibleInvoice, invoiceRef, invoiceRows, loadInvoiceUnits, mergeSavedInvoices,
 } from '../src/utils/multiInvoice.js'
 
-const types = ['translation', 'interpretation', 'annotation', 'recruitment']
+const types = ['translation', 'interpretation', 'annotation', 'recruitment', 'development']
 function sample(module, amount = '0.10', currency = 'CNY', client = 'parent') {
   return {
     module, id: 'statement:1', client_id: client, invoice_version: 'a'.repeat(64),
@@ -26,7 +26,7 @@ test('多类发票查询沿用同一组经理和排除客户条件，单类入�
   assert.deepEqual(units.map(row => row.module), types)
   assert.deepEqual(calls, types.map(type => '/invoice-parties/settlement-units/' + type))
   const rows = invoiceRows(units, 'multi')
-  assert.equal(new Set(rows.map(row => row.id)).size, 4)
+  assert.equal(new Set(rows.map(row => row.id)).size, types.length)
   assert.equal(invoiceRef(rows[0], true).unit_id, 'statement:1')
   assert.equal(invoiceRef(rows[0], true).module, rows[0].module)
   calls.length = 0

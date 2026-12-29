@@ -1,6 +1,6 @@
 <template>
-  <el-button link type="primary" title="只读查看整张流水截图" :loading="loading" @click.stop="preview">
-    {{compact?row.image.slice(0,8):'查看流水截图'}}{{row.transaction_no?' · 第'+row.transaction_no+'笔':''}}
+  <el-button link type="primary" :title="label||'只读查看整张流水截图'" :loading="loading" @click.stop="preview">
+    {{label||(compact?row.image.slice(0,8):'查看流水截图')}}{{row.transaction_no?' · 第'+row.transaction_no+'笔':''}}
   </el-button>
   <ElImageViewer v-if="original" teleported :url-list="[original]" :infinite="false" @close="close"/>
 </template>
@@ -11,7 +11,7 @@ import {ElImageViewer,ElMessage} from 'element-plus'
 import api from '@/api'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 
-const props=defineProps({row:{type:Object,required:true},compact:Boolean})
+const props=defineProps({row:{type:Object,required:true},compact:Boolean,label:String})
 const emit=defineEmits(['viewing'])
 const original=ref(''),loading=ref(false)
 let request

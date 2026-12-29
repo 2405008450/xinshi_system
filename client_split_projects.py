@@ -204,10 +204,11 @@ def _check_sub_dependencies(db, source, sub_ids, moving):
         if board.get('status') != 'void' and (str(board.get('sub_client_id')) in codes or (separator and uid in codes)):
             raise HTTPException(422, '该子客户仍关联有效对账单，请将子客户档案留在原客户')
     # 其余匹配的资源需求由客户梳理的项目转挂逻辑同步。
-    refs = [getattr(ResourceRequest, kind + '_project_id') for kind in projects.TYPES]
+    kinds = [kind for kind in projects.TYPES if hasattr(ResourceRequest, kind + '_project_id')]
+    refs = [getattr(ResourceRequest, kind + '_project_id') for kind in kinds]
     for row in db.query(ResourceRequest.client_id, ResourceRequest.sub_client_id, *refs).filter(
             ResourceRequest.sub_client_id.in_(sub_ids)):
-        linked = [(kind, uid) for kind, uid in zip(projects.TYPES, row[2:]) if uid]
+        linked = [(kind, uid) for kind, uid in zip(kinds, row[2:]) if uid]
         if row.client_id not in (None, source.id) or not linked or any(
                 moving[kind].get(uid) != row.sub_client_id for kind, uid in linked):
             raise HTTPException(422, '该子客户仍有关联的资源需求无法随项目转移，请先核对')

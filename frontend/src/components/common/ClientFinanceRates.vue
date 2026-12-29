@@ -11,6 +11,7 @@
       <InterpretationFinanceEditor v-else-if="module==='interpretation'" scope="client" :target-id="clientId"
         :can-write="canWrite" @saved="changed" />
       <CustomerAnnotationRates v-else-if="module==='annotation'" :client-id="clientId" :can-write="canWrite" />
+      <p v-else-if="module==='development'">按项目合同或里程碑单独报价，请在下方项目财务中维护单价和验收工作量。</p>
       <CustomerRecruitmentRates v-else :client-id="clientId" :can-write="canWrite" @saved="changed" />
       <el-card v-if="subClients.length" shadow="never" :class="{'is-folded':!childOpen}">
         <template #header>
@@ -68,7 +69,7 @@ const emit=defineEmits(['saved','expand'])
 const changed=()=>emit('saved')
 const open=ref(props.openRates),mounted=ref(false),childOpen=ref(false),childId=ref('')
 const rates=ref([]),loading=ref(false),error=ref(''),retry=ref(0)
-const directionLabel=computed(()=>({interpretation:'口译方向',annotation:'标注类型 / 语种',recruitment:'职位 / 服务费类型'})[props.module])
+const directionLabel=computed(()=>({interpretation:'口译方向',annotation:'标注类型 / 语种',recruitment:'职位 / 服务费类型',development:'服务内容'})[props.module])
 const priceColumns=[['excl_tax','不含税单价'],['incl_tax','含税单价'],['amount','未区分税口径']]
 watch(open,value=>{
   if(value && !mounted.value){mounted.value=true;emit('expand')}

@@ -8,6 +8,7 @@ from sqlalchemy import Column, String, Integer, Uuid, DateTime, JSON, ForeignKey
 from models import Base, AppUser, Client, SubClient, TranslationProject
 from annotation_models import AnnotationProject
 from interpretation_models import InterpretationProject
+from development_models import DevelopmentProject
 from recruitment_models import RecruitmentProject
 from project_client_manager import ProjectClientManagerChange
 from client_project_managers import account_manager_rows, consultation_manager_rows
@@ -15,7 +16,7 @@ from annotation_progress_time import business_now, business_datetime
 from database import get_db
 from routers.auth import get_current_user, require_permission
 
-MODELS={'translation':TranslationProject,'interpretation':InterpretationProject,'annotation':AnnotationProject,'recruitment':RecruitmentProject}
+MODELS={'translation':TranslationProject,'interpretation':InterpretationProject,'annotation':AnnotationProject,'recruitment':RecruitmentProject, 'development': DevelopmentProject}
 TERMINAL={'ended','settled','closed','cancelled','terminated','actively_abandoned','resource_sourcing_cancelled','已结束','已结款','已取消','项目结案'}
 
 class ClientPrimaryManagerChange(Base):
@@ -197,6 +198,7 @@ def summary(db,kind,uid):
 
 def unfinished(module,status):
     if status in TERMINAL:return False
+    if module == 'development' and status == '已交付':return False
     return not(module=='translation' and status in {'sent_to_client','feedback_sent_to_client','completed','已发客户','反馈后发客户'})
 
 def projects(db,kind,uid):
@@ -210,7 +212,7 @@ def projects(db,kind,uid):
     return items
 
 class ProjectRef(BaseModel):
-    module:Literal['translation','interpretation','annotation','recruitment']
+    module:Literal['translation','interpretation','annotation','recruitment','development']
     id:UUID
 
 class Change(BaseModel):
@@ -277,7 +279,11 @@ def save(db,kind,uid,data,user):
     for key in sorted(requested):
         item=allowed[key]
         module,project_id=key;project=db.get(MODELS[module],UUID(project_id))
-        if module=='annotation':
+        if module=='development':
+            from project_client_manager import apply
+            apply(db,module,project,manager.id,data.reason.strip(),user.id)
+            project.revision += 1
+        elif module=='annotation':
             from annotation_manager_change_service import record_annotation_manager_change
             log=record_annotation_manager_change(db,project=project,manager_role='client_manager',previous_manager_id=project.client_manager_id,new_manager_id=manager.id,change_mode='direct_transfer',actor_user_id=user.id,reason=data.reason.strip())
             if log is not None and log.id is None:log.id=uuid4()
@@ -285,7 +291,7 @@ def save(db,kind,uid,data,user):
         else:
             from project_client_manager import apply
             apply(db,module,project,manager.id,data.reason.strip(),user.id)
-        if hasattr(project,'updated_at'):project.updated_at=business_now().replace(tzinfo=None)
+        if hasattr(project,'updated_at'):project.updated_at=business_now() if module=='development' else business_now().replace(tzinfo=None)
         snapshots.append(item)
     record=ClientPrimaryManagerChange(owner_type=kind,owner_id=uid,revision=data.revision+1,action=data.action,previous_manager_key=old['key'] if old else None,previous_manager_name=old['name'] if old else None,previous_managers=before['primaries'],new_managers=new_managers,new_manager_id=UUID(new_managers[0]['id']) if new_managers and new_managers[0]['id'] else None,new_manager_name=new_managers[0]['name'] if new_managers else None,actor_id=user.id,actor_name=user.full_name or user.username,reason=data.reason.strip(),projects=snapshots,changed_at=business_now())
     db.add(record);db.flush()

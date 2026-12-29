@@ -49,12 +49,12 @@ const props=defineProps({clientId:[String,Number],modelValue:Boolean,projects:{t
 const emit=defineEmits(['update:modelValue','update:draft','saved'])
 const canWrite=computed(()=>!props.readOnly&&hasPermission(props.writePermission||'projects:write'))
 const isInterpretation=computed(()=>props.module==='interpretation')
-const isBusiness=computed(()=>['annotation','recruitment'].includes(props.module))
-const detailLabel=computed(()=>({interpretation:'口译方向',annotation:'标注类型／语种',recruitment:'薪资类型／计价方式'})[props.module]||'语种方向')
-const unitOptions=computed(()=>isInterpretation.value?[...interpretationUnits,'项']:props.module==='recruitment'?['人','项']:['条','个','字','页','秒','分钟','小时','项'])
+const isBusiness=computed(()=>['annotation','recruitment','development'].includes(props.module))
+const detailLabel=computed(()=>({interpretation:'口译方向',annotation:'标注类型／语种',recruitment:'薪资类型／计价方式',development:'阶段／服务内容'})[props.module]||'语种方向')
+const unitOptions=computed(()=>isInterpretation.value?[...interpretationUnits,'项']:props.module==='development'?['项','阶段','小时','人天','月']:props.module==='recruitment'?['人','项']:['条','个','字','页','秒','分钟','小时','项'])
 const currencyOptions=computed(()=>isInterpretation.value||isBusiness.value?interpretationCurrencies:['CNY','USD','HKD','EUR','GBP','JPY'])
-const defaultTitle=()=>({interpretation:'口译服务报价单',annotation:'标注服务报价单',recruitment:'招聘服务报价单'})[props.module]||'翻译服务报价单'
-const defaultUnit=()=>({interpretation:'天',annotation:'条',recruitment:'人'})[props.module]||'字'
+const defaultTitle=()=>({interpretation:'口译服务报价单',annotation:'标注服务报价单',recruitment:'招聘服务报价单',development:'开发/AI服务报价单'})[props.module]||'翻译服务报价单'
+const defaultUnit=()=>({interpretation:'天',annotation:'条',recruitment:'人',development:'项'})[props.module]||'字'
 const endpoint=id=>isBusiness.value?`/business-finance/${props.module}/quotation/project/${id}`:isInterpretation.value?`/interpretation-customer-finance/quotation/project/${id}`:`/translation-quotations/${id}`
 const managerSelection=ref(financeManagerSelection(props.query))
 const projectOption=row=>isInterpretation.value||isBusiness.value?{...row,id:row.id,orderNo:row.order_no,projectName:row.project_name,clientShortName:row.client_short_name||row.client_name,subClientShortName:row.sub_client_short_name,subClientCode:row.sub_client_code}:row

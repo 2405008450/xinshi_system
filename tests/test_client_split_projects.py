@@ -143,7 +143,7 @@ def test_both_customers_can_view_live_references_with_module_permissions(setup):
             assert 'split_reference' not in str(history_page(db, customer.id, 1, 10))
         assert http.get(f'/clients/{target.id}/projects').json() == {'groups': []}
         groups = http.get(f'/clients/{source.id}/projects').json()['groups']
-        assert len(groups) == 4 and all(len(group['items']) == 1 for group in groups)
+        assert len(groups) == 5 and all(len(group['items']) == 1 for group in groups)
         path = f'/clients/{target.id}/split-references'
         allowed.remove('projects:read')
         assert http.get(path).json()['items'] == [items[-1]]

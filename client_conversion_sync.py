@@ -10,6 +10,7 @@ from meeting_models import Meeting
 from models import Client, ClientContact, Consultation, TranslationProject, TranslationSubOrder
 from personal_daily_task import PersonalDailyTask
 from recruitment_models import RecruitmentProject
+from development_models import DevelopmentProject
 from resource_development_models import DevelopmentArrangementCell
 from resource_request_models import ResourceRequest
 from task_models import DailyReportItem
@@ -28,6 +29,7 @@ def _linked_ids(db, tables, client_id):
         (InterpretationProject, 'interpretation_project_id'),
         (AnnotationProject, 'annotation_project_id'),
         (RecruitmentProject, 'recruitment_project_id'),
+        (DevelopmentProject, None),
     ):
         if model.__tablename__ not in tables:
             continue

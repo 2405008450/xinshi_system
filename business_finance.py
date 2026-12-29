@@ -19,7 +19,7 @@ from business_finance_payment import Registration, registration, history_snapsho
 from tax_prices import TaxPrices
 from dispatch_salary import DispatchSalary
 
-Module = source.Module
+Module = source.LedgerModule
 router = APIRouter(prefix='/business-finance', tags=['标注招聘财务'])
 
 
@@ -89,7 +89,9 @@ def latest(db, module, uid):
 
 def initial(module, project):
     rates=[]
-    if module == 'annotation':
+    if module == 'development':
+        rates = [dict(direction=project.project_subtype, amount=None, currency='CNY', unit='项', quantity=1, tax_prices=None)]
+    elif module == 'annotation':
         rates=[dict(direction=row['language_display'] or row['project_type'] or '标注', project_type=row['project_type'], amount=row['amount'],
                     currency=row['currency'],unit=row['unit'] or '个',quantity=None,tax_prices=row.get('tax_prices'),source_language_id=row.get('source_language_id'),target_language_id=row.get('target_language_id')) for row in source.prices(project)]
     else:
@@ -290,6 +292,8 @@ def context(db,module,project,payload=None,stored=None,*,_ancestors=None,amounts
         value['language_directions']=[{'source_language_id':item['source_language_id'],'target_language_id':item['target_language_id'],'label':item['language_display']} for item in source.prices(project) if item['source_language_id'] or item['target_language_id']]
         from business_finance_hierarchy import attach
         attach(db,project,value,_ancestors or set())
+    if module=='development':
+        value['project_subtype'] = project.project_subtype
     if module=='recruitment':
         cycle=cycles.cycle(db, project)
         if cycle:
@@ -324,7 +328,7 @@ def append(db,module,project,payload,user,*,prior_payload=None):
 @router.get('/{module}/page')
 def page(module:Module,keyword:str='',client_id:UUID|None=None,only_mine:bool=False,client_manager:str='',excluded_customers:str='',manager_basis:Literal['customer','project','either']='customer',
          skip:int=Query(0,ge=0),limit:int=Query(20,ge=1,le=1000),db=Depends(get_db),user=Depends(source.access),manager_ids:list[UUID]|None=Query(None),summary_only:bool=False,
-         payment_status:Literal['unrecorded','deposit','partial','full','paid','full_deposit_refund']|None=None):
+         payment_status:Literal['unrecorded','deposit','partial','full','paid','full_deposit_refund']|None=None,process_payments:bool=False):
     from search_matching import keyword_any
     model=source.MODELS[module]
     query=source.project_query(db,module).outerjoin(SubClient,model.sub_client_id==SubClient.id).outerjoin(Client,func.coalesce(model.client_id,SubClient.parent_client_id)==Client.id)
@@ -357,6 +361,9 @@ def page(module:Module,keyword:str='',client_id:UUID|None=None,only_mine:bool=Fa
         items=items[skip:skip+limit]
     from client_primary_managers import attach_finance_manager_roles
     attach_finance_manager_roles(db,items)
+    if process_payments:
+        from finance_ledger_audit import attach_process_payments
+        attach_process_payments(db,module,items)
     if summary_only:
         from finance_disclosure_summary import finance_disclosure_summary
         items = [finance_disclosure_summary(item) for item in items]
@@ -714,7 +721,7 @@ def save_invoice(module:Module,uid:UUID,data:InvoiceWrite,db=Depends(get_db),use
 
 
 @router.get('/{module}/ledger')
-def ledger(module:Literal['interpretation','annotation','recruitment'],client_id:UUID|None=None,only_mine:bool=True,client_manager:str='',excluded_customers:str='',manager_basis:Literal['customer','project','either']='customer',manager_ids:list[UUID]|None=Query(None),db=Depends(get_db),user=Depends(source.access)):
+def ledger(module:Literal['interpretation','annotation','recruitment','development'],client_id:UUID|None=None,only_mine:bool=True,client_manager:str='',excluded_customers:str='',manager_basis:Literal['customer','project','either']='customer',manager_ids:list[UUID]|None=Query(None),db=Depends(get_db),user=Depends(source.access)):
     query,Model=ledger_projects(db,user,module,client_id,only_mine,client_manager,excluded_customers,manager_basis,manager_ids)
     return ledger_result(db,module,query.order_by(Model.order_no).all())
 
@@ -761,7 +768,7 @@ def ledger_result(db,module,projects):
     return {'items':result,'units':units,'covered_project_ids':covered,'audit_units':audit_units}
 
 @router.get('/ledger/customers/page')
-def ledger_page(module:Literal['all','translation','interpretation','annotation','recruitment']='all',
+def ledger_page(module:Literal['all','translation','interpretation','annotation','recruitment','development']='all',
                 skip:int=Query(0,ge=0),limit:int=Query(20,ge=1,le=100),
                 only_mine:bool=True,client_manager:str='',excluded_customers:str='',
                 manager_basis:Literal['customer','project','either']='customer',manager_ids:list[UUID]|None=Query(None),

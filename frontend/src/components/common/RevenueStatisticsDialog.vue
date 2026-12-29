@@ -139,7 +139,7 @@ import RevenuePendingOrderDetails from './RevenuePendingOrderDetails.vue'
 const props=defineProps({modelValue:Boolean,clientId:[String,Number]})
 defineEmits(['update:modelValue'])
 const body=ref(),{fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField,clearFieldSearch}=useDialogFieldSearch(body)
-const projectTypes = [{value:'all',label:'全部项目'},{value:'translation',label:'笔译'},{value:'interpretation',label:'口译'},{value:'annotation',label:'标注'},{value:'recruitment',label:'招聘'}]
+const projectTypes = [{value:'all',label:'全部项目'},{value:'translation',label:'笔译'},{value:'interpretation',label:'口译'},{value:'annotation',label:'标注'},{value:'recruitment',label:'招聘'},{value:'development',label:'开发/AI项目'}]
 const initial=()=>({projectType:'all',period:'month',anchor:businessDateTimeInputValue().slice(0,10),currency:'ALL',paymentStatus:'all',managers:{only_mine:false,manager_ids:[],manager_basis:'customer'},keyword:'',rankMin:null,rankMax:null,amountMin:null,amountMax:null})
 const response=ref(null),activeCurrency=ref(''),taxChartRevision=ref(0)
 const currencyReports=computed(()=>response.value?.currency_reports||[])

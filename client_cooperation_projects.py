@@ -7,6 +7,7 @@ from sqlalchemy import inspect, or_, select
 from models import Client, Consultation, SubClient, TranslationProject
 from interpretation_models import InterpretationProject
 from annotation_models import AnnotationProject
+from development_models import DevelopmentProject
 from recruitment_models import RecruitmentProject
 
 
@@ -15,6 +16,7 @@ _PROJECTS = (
     ('interpretation', '口译项目', InterpretationProject),
     ('annotation', '标注项目', AnnotationProject),
     ('recruitment', '招聘项目', RecruitmentProject),
+    ('development', '开发/AI项目', DevelopmentProject),
 )
 
 

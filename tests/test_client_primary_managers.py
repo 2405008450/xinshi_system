@@ -21,18 +21,18 @@ def seed(db,users):
         for index in range(3 if module=='translation' else 1):
             person=a if module in ('translation','annotation') else b
             row=model(id=uuid4(),client_id=client.id,sub_client_id=sub.id if module=='recruitment' else None,order_no=f'DEMO-{module}-{index}',project_name='演示项目',project_status='confirmed' if module=='translation' else 'in_progress')
-            if module in ('annotation','recruitment'):row.client_manager_id=person.id
+            if module in ('annotation','recruitment','development'):row.client_manager_id=person.id
             db.add(row);db.flush()
             if module in ('translation','interpretation'):db.add(ProjectClientManagerChange(project_type=module,project_id=row.id,revision=1,new_manager_id=person.id,new_manager_name=person.full_name,actor_user_id=a.id,actor_name=a.full_name,reason='创建'))
             result[(module,index)]=row
     db.commit();return client,sub,result
 
-def test_default_counts_four_modules_roll_up_child_and_finance_includes_other_registered_manager(environment):
+def test_default_counts_five_modules_roll_up_child_and_finance_includes_other_registered_manager(environment):
     db,users=environment;client,sub,rows=seed(db,users);a,b,c=users
     value=service.summary(db,'client',client.id)
     assert value['base_primaries'][0]['id']==str(a.id)
     assert {p['id'] for p in value['primaries']}=={str(a.id),str(b.id)}
-    assert value['project_count']==6
+    assert value['project_count']==7
     assert value['children'][0]['primaries'][0]['id']==str(b.id)
     for module,model in service.MODELS.items():
         query=service.financial_query(db,db.query(model),model,a,only_mine=True)
@@ -125,7 +125,7 @@ def test_selected_handover_uses_each_modules_manager_history(environment,module)
     db,users=environment;client,sub,rows=seed(db,users);a,b,c=users
     source=a if module in ('translation','annotation') else b
     kind,uid=('sub_client',sub.id) if module=='recruitment' else ('client',client.id)
-    if module=='interpretation':
+    if module in ('interpretation','development'):
         service.save(db,kind,uid,service.Change(revision=0,action='adjust',manager_ids=[b.id],reason='指定主负责'),a);db.commit()
     version=service.summary(db,kind,uid)['revision']
     row=rows[(module,0)]

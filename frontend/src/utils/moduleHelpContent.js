@@ -1,3 +1,4 @@
+import { ledger29, process29, development29, developmentLinks29, forwarding29 } from './dec29OperationsHelp.js'
 import { thread25, audience25, talent25, clear25, lunch25 } from './dec25OperationsHelp.js'
 import { proofDec25 } from './paymentProofHelp.js'
 import { payerDec24, threadDec24, reviewDec24 } from './dec24OperationsHelp.js'
@@ -42,6 +43,7 @@ import {projectConsultationHelp,interpretationEntryCleanupHelp} from './projectC
 import {paginationHelpSection,consultationFollowUpHelpSection,consultationAnalysisHelpSection,chatShiftHelpSection,chatAcknowledgementHelpSection,selectedMentionHelpSection,invoiceTaxHelpSection,interpreterPricingHelpSection} from './nov30HelpContent.js'
 // 模块帮助按完整业务流程组织，不以某次版本变更作为章节。
 export const moduleHelpProfiles=[
+ {match:/development-details/,title:'开发/AI项目',purpose:'登记客户委托的开发与 AI 服务，按任务记录进度，按合同计费。',topics:[['从订单跟进','通过项目行的跟进追加任务进度，在财务中维护收费明细。']]},
  {match:/workbench|schedule|work-schedule/,title:'工作台与排班',purpose:'工作台集中查看本人任务、任务思考、班次与考勤、工作报告及有权查看的他人报告。先确认当前账号、日期和选中的业务标签。',topics:[['任务与状态','今日任务按安排日期及本人归属展示。项目类型、状态与搜索条件共同限定列表；今日安排记录是否今日进行及预计还需时间，状态汇报用于待进行、进行中和已进行任务的操作登记。'],['任务推进与报告','待进行、进行中及已进行任务属于执行状态，不等于工作报告已提交。按实际操作填写、移动任务；加入工作报告后核对具体内容、工作量及实际耗时。'],['班次和考勤','在排班与考勤中分别查看班次、打卡、补卡／跨日、请假、加班及统计。选定日期或周期后检查班次和打卡明细；只有有权管理他人的账号才能查询他人记录。'],['报告与查看','本人工作报告按选定日期记录；草稿自动保存，确认报告才正式提交。查看他人报告受查看规则限制，可按日期、部门、人员检索并查看详情及沟通。']]},
  {match:/translation|interpretation|annotation|recruitment-details|\/other$/,title:'项目管理',purpose:'项目模块维护客户订单及其执行过程。先区分笔译、口译、标注、招聘等项目类型；母订单、子订单、安排和工作量为相关记录，不能混作同一统计口径。',topics:[['建立项目','从本页新增入口录入客户、项目名称、业务方向、时间及要求；订单号由系统规则生成。客户应从已有档案选择，新客户先在咨询或客户管理登记。'],['执行与人员','在项目详情、安排或进度入口维护具体任务、负责人、执行人员、状态与节点。调整归属、进度和取消状态按界面要求补充原因；不同项目类型的必填要求分别校验。'],['文件和工作量','工作量、文件路径、客户要求及备注按各自字段记录。可以查看或复制路径并不代表当前机器具有共享文件访问权限；实际文件读取仍按环境及权限检查。'],['沟通与协作','项目会话用于讨论及业务动态。收藏、置顶、个人目录不改变项目权限；从会话填写工作报告时核对自动带入的项目、订单和客户。'],['统计与结算','查询或统计先确认日期依据、项目层级、状态及币种。客户明细与图表须沿用同一范围；结算、对账、开票和收款在财务流程中分别处理。']]},
  {match:/clients|client-contacts|subsidiary-clients|consultations/,title:'客户与咨询',purpose:'咨询记录业务线索及接待过程，客户管理维护客户与子客户的统一档案。客户名是关联身份，不能用每次不同的自由文字代替已有客户。',topics:[['咨询受理与转交','在新咨询中填写客户、需求、负责人及沟通情况。形成项目、转交他人或补充进度时核对关联对象，避免重复创建客户或把咨询编号当订单号。'],['客户档案','客户列表可搜索全称、简称及界面声明的关联字段。新增或编辑客户时分区维护联系人、归属、业务领域、状态及结算资料；子客户与所属客户的关系要保持正确。'],['客户过程','从客户简称或详情入口查看历史业务及相关记录。名称修改、客户关系和删除记录按对应管理入口检查；资料编辑成功后重新核对关联项目。'],['外勤与报告','客户类外勤关联客户，填写外勤类型、时间、地点、陪同人、照片和补充说明。加入工作报告会带入适用内容，剩余字段仍须按实际工作补充。']]},
@@ -98,7 +100,11 @@ export function buildModuleHelp(path,title,context={}){
  if(/recruitment/.test(path)||/招聘/.test(currentTitle))sections.push(...(/finance|invoice|statement|对账|发票|价格与付/.test(path+currentTitle)?[]:[recruitmentSalaryHelpSection]),recruitmentSourceHelp)
  if(/会话|消息|沟通/.test(currentTitle)||/chat/.test(path))sections.push(translationDeadlineHelpSection)
  const allSections=[
- ...(/finance|incoming|payment|translation|interpretation|annotation|recruitment|财务|进账|付款|笔译|口译|标注|招聘/.test(path+currentTitle)?[proofDec25]:[]),
+ ...(/development-details|开发\/AI项目/.test(path+currentTitle)?[development29,developmentLinks29]:[]),
+ ...(/clients|consultations|work-report|finance-management\/development|新咨询|客户合同|工作报告/.test(path+currentTitle)?[developmentLinks29]:[]),
+ ...(/finance-management|查账|追账|财务流程查询/.test(path+currentTitle)?[ledger29,process29]:[]),
+ ...(/chat|incoming|会话|聊天|转发消息|进账/.test(path+currentTitle)?[forwarding29]:[]),
+ ...(/finance|incoming|payment|translation|interpretation|annotation|recruitment|development-details|财务|进账|付款|笔译|口译|标注|招聘/.test(path+currentTitle)?[proofDec25]:[]),
  ...(/chat|finance|incoming|会话|聊天|进账|财务/.test(path+currentTitle)?[thread25]:[]),
  ...(/chat|resource|project|summary|会话|聊天|项目|总结/.test(path+currentTitle)?[audience25]:[]),
  ...(/interpretation|口译/.test(path+currentTitle)?[talent25,clear25]:/talent|resource|人才|译员/.test(path+currentTitle)?[talent25]:[]),
