@@ -182,3 +182,52 @@ def test_self_red_credit_signed_file(context,monkeypatch):
     assert done['has_received'] and done['snapshot']['units'][0]['assigned_to_me']
     assert flow.act(uid,data,db,actor)['revision']==done['revision']
     assert db.query(AppNotification).filter_by(notification_type='invoice_adjustment_completed').count()==1
+
+@pytest.mark.parametrize('kind', ['void', 'red'])
+def test_adjustment_recipients_by_subject(context, monkeypatch, kind):
+    import invoice_workflow as workflow
+    from models import AppUser
+    http, db, clients, granted, sender = context
+    http.app.include_router(workflow.router)
+    granted.add('finance:write')
+    people = db.query(AppUser).filter(AppUser.id != sender.id).limit(2).all()
+    ids = [str(person.id) for person in people]
+    endpoint = '/invoice-workflow/adjustment-settings?subject_key=shenzhen'
+    payload = dict(revision=0, user_ids=ids)
+    assert http.put(endpoint, json=payload).json()['user_ids'] == ids
+    assert http.put(endpoint, json=payload).status_code == 409
+    assert workflow.adjustment_settings(db, 'guangzhou')['user_ids'] == []
+    assert workflow.settings(db, 'shenzhen')['scope_revision'] == 0
+    entity = translation_project(db, clients[0], 'ADJUST', fixed=True)
+    base = dict(id='statement:adjust', client_id=str(entity.client_id), client_short_name='隔离客户',
+                ledger_kind='statement', ledger_label='隔离对账单', ledger_root_ids=[str(entity.id)],
+                ledger_amounts={'CNY':'100.00'}, audit_projects=[dict(id=str(entity.id), invoice_required=True)])
+    monkeypatch.setattr(units, 'ledger', lambda *a, **kw: [deepcopy(base)])
+    monkeypatch.setattr(workflow, 'commit_notices', lambda db, notices: db.commit())
+    def current():
+        return units.present(db, 'translation', [deepcopy(base)])[0]
+    unit = current()
+    units.save_unit(db, sender, 'translation', entity.client_id, units.UnitWrite(
+        unit_id=unit['id'], version=unit['invoice_version'], invoice_status='issued', proofs='隔离原发票'))
+    unit = current()
+    invoice = deepcopy(unit['unit_invoice'])
+    issuer = dict(subject={'key':'guangzhou'}, issuer={'subject_key':'shenzhen'})
+    invoice['issuer_snapshot'] = invoice['cycles'][0]['issuer_snapshot'] = issuer
+    units.store_lifecycle(db, sender, 'translation', unit, invoice)
+    db.commit()
+    unit = current()
+    ref = units.UnitRef(client_id=entity.client_id, unit_id=unit['id'], version=unit['invoice_version'])
+    data = flow.Send(module='translation', refs=[ref], kind=kind, idempotency_key=uuid4(),
+                     request_number=reserve(db, sender, prefix='IV' if kind=='void' else 'RI'), cross_month_confirmed=True)
+    def recipients():
+        return {p['id'] for p in flow.preview_value(db, sender, data)['recipients']}
+    assert recipients() == set(ids)
+    assert http.put(endpoint, json=dict(revision=1, user_ids=[])).json()['user_ids'] == []
+    assert recipients() == {str(sender.id)}
+    assert http.put(endpoint, json=dict(revision=2, user_ids=ids)).status_code == 200
+    sent = flow.send(data, db, sender)
+    assert set(sent['recipients']) == set(ids)
+    assert {str(n.recipient_user_id) for n in db.query(AppNotification)} == set(ids)
+    assert http.put(endpoint, json=dict(revision=3, user_ids=[])).status_code == 200
+    result = flow.act(UUID(sent['id']), flow.Action(revision=1, action='receive'), db, people[0])
+    assert ids[0] in result['receipts']

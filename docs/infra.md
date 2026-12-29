@@ -80,6 +80,8 @@
 
 - 18:27（UTC+8）在基础提交 `7eb14bb` 上发布聊天目录查询热修复：未读统计以 `VALUES` 基线表关联各会话的已读序号，替代数百个 `OR` 条件；不修改表结构、业务数据或连接池大小，保持 `LOCAL_SCHEMA_MIGRATIONS_ENABLED=false`。
 - 同一只读、可重复读事务对比 465 个会话，完整返回结果一致，目录耗时从约 6368ms 降至 684ms。隔离回归 49 项通过，另有 11 项环境条件不满足而跳过。
+- 聊天目录支持 `GET /api/chat/sessions?sync=blocks1`。首次发送 32 个分组及目录元数据，后续通过 `versions` 校准，只替换变化的组（空数组代表清空）。版本绑定账号，前端只在内存保留快照。实时事件继续按会话调用 `sessions/updates`。定期校准仍查询完整可见范围，跨节点不依赖共享缓存。旧客户端不传同步参数时仍获取原格式。
+- 局域网网关使用 `deploy/nginx-lan.conf` 的访问日志记录上游字节数、上下游编码和分流结果，不记录查询串。将日志复制到本机后运行 `.\.venv\Scripts\python.exe tools/chat_transfer.py <日志文件路径> --min-body-ms 1000`，也可通过管道持续输入日志。去掉阈值可查看含失败、重试、回退在内的全部目录和增量请求。输出时间为 UTC+8，按 `request_id` 关联后端日志。JSON 中 `body_ms` 是最后一次上游响应总耗时减去该次响应头耗时，包含等待上游继续输出和代理缓冲等因素，不能直接解释为网络传输耗时。缺少响应头时为 null。
 - 云端实际网关配置 `deploy/nginx-gateway.cloud.local.conf` 对 `/api/chat/sessions` 及其尾斜杠形式单独限制最多 4 个并发，超额返回 429 与 `Retry-After: 3`，不限制消息发送。调整或撤销前先观察真实排队、429 和 503，不能直接取消全局请求保护。
 - 发布目录为云端 `backups/releases/chat-recovery-20261118-182640`，含原代码、候选代码和 `manifest.json`；旧后端镜像保留为 `xinshi_prod-backend:before-chat-20261118-182640`，新镜像为 `xinshi_prod-backend:chat-recovery-20261118-182640`。网关原配置保存在 `backups/config/chat-load-20261118-182133+0800`。
 - 回滚时先核对当前主机、提交、数据库及镜像，再恢复目录内原代码和原镜像标签，使用现有两个 Compose 配置仅重建后端；后端健康后校验并平滑加载前端 Nginx，更新其后端地址解析。无需重建 PostgreSQL，也不要覆盖云端本地 Compose 配置或清理其他服务。

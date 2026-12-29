@@ -2,6 +2,7 @@ import { reactive } from 'vue'
 import { AUTO_DRAFT_DELAY, createAutoDraftStore, draftHash, sanitizeDraft } from './autoDraftStore.js'
 import {readCloudDraft,queueCloudDraft,clearCloudDraft} from './cloudDrafts.js'
 import {withoutBusinessNumbers} from './businessNumberLeases.js'
+import { draftScope, matchesDraft } from './autoDraftScope.js'
 const entries = new Set(), managed = new WeakSet()
 const recoveryOffered = new Set()
 const transientQueryScope = '[data-auto-draft="off"],.search-form,.search-bar,.search-area,.filter-bar,.el-pagination'
@@ -50,6 +51,7 @@ function context(entry) {
   const same = entry.kind==='form'&&!record?[...entries].filter(item => item.kind === entry.kind && root(item)?.closest('.el-dialog') === dialog && (item.vm.$options.name || '') === (entry.vm.$options.name || '')):[]
   const index = entry.kind === 'form' ? same.indexOf(entry) : [...(dialog || document).querySelectorAll('input,textarea,[contenteditable="true"]')].indexOf(el?.querySelector?.('input,textarea,[contenteditable="true"]') || el)
   const identity = [path, title, entry.kind, String(record || 'new'), rowKeys.join('/'), entry.kind === 'form' ? (record?'':index) : `${field}:${rowKeys.length?'':index}`].join('|')
+    + draftScope(el, entry.vm.$, entry.kind === 'form' ? value : null)
   return { id: `${draftHash(identity)}:${identity}`, route: path, title: entry.kind === 'form' ? title : `${title} · ${field}`, record: String(record || '新建'), identity }
 }
 function effectiveEntries(target) {
@@ -76,6 +78,7 @@ function flush() {
     if (!entry.dirty || entry.recoveryPending || entry.owner !== userKey()) continue
     const value = snapshot(entry) || (entry.native ? entry.lastSnapshot : null); if (!value) { entry.dirty = false; continue }
     try {
+      if (entry.contextId !== value.id) { entry.dirty = false; continue }
       if (JSON.stringify(value.data) === entry.baseline) { if (storage.get(value.id)){storage.remove(value.id);clearCloudDraft('global',value.id)} entry.dirty = false; continue }
       storage.save(value); queueCloudDraft('global',value.id,value); entry.dirty = false; autoDraftState.error = ''
     } catch (error) { autoDraftState.error = `本机草稿未能保存：${error.message || '浏览器存储空间不足'}` }
@@ -145,7 +148,7 @@ export function completeDraftSubmit(records) {
   const storage = currentStore(); if (!storage) return
   for (const { entry, value } of records) {
     const current = snapshot(entry)
-    if (current && JSON.stringify(current.data) !== JSON.stringify(value.data)) continue
+    if (entry.owner !== userKey() || (current && (current.id !== value.id || JSON.stringify(current.data) !== JSON.stringify(value.data)))) continue
     try { storage.remove(value.id); clearCloudDraft('global',value.id);entry.dirty = false; entry.baseline = JSON.stringify(value.data);entry.stopWatch?.();entry.stopWatch=null } catch { /* 不影响业务保存 */ }
   }
   submitIntent = null; refreshAutoDrafts()
@@ -155,10 +158,10 @@ export function restoreAutoDraft(id) {
   const record = currentStore()?.get(id)
   if (!record) return false
   const entry = [...entries].find(item => !excluded(item) && context(item).id === id)
-  if (!entry) return false
+  if (!entry || !matchesDraft(context(entry), record, entry.kind === 'form' ? model(entry) : null)) return false
   entry.recoveryPending=false
   const restored = sanitizeDraft(record.data)
-  const data = entry.kind==='form'&&record.record==='新建'?withoutBusinessNumbers(model(entry),restored,true):restored
+  const data = entry.kind==='form'&&context(entry).record==='新建'?withoutBusinessNumbers(model(entry),restored,true):restored
   if (entry.kind === 'form') Object.assign(model(entry), data)
   else entry.vm.$emit('update:modelValue', data)
   entry.dirty = true; entry.owner = userKey(); clearTimeout(timer); timer = setTimeout(flush, autoDraftState.delay)
@@ -205,24 +208,31 @@ export function installAutoDrafts(app) {
 }
 
 async function recoverEntry(entry){
- if(excluded(entry)||entry.dirty||entry.recovering)return
+ if(excluded(entry))return
  if(entry.kind==='form'&&entry.vm.$options.name!=='AppForm'&&[...entries].some(parent=>parent!==entry&&parent.kind==='form'&&parent.vm.$options.name==='AppForm'&&root(parent)?.contains(root(entry))))return
  // 子输入框由所属表单整体恢复，避免同一表单重复请求与互相覆盖。
  if(entry.kind!=='form'&&[...entries].some(parent=>parent.kind==='form'&&root(parent)?.contains(root(entry))))return
  const info=context(entry),offerKey=`${userKey()}:${info.id}`
+ if(entry.contextId!==info.id){
+   forgetRecovery(entry)
+   entry.dirty=false
+ }
+ if(entry.dirty||entry.recovering?.key===offerKey)return
  if(recoveryOffered.has(offerKey))return
- offered(entry,offerKey);entry.recovering=true
+ const request={key:offerKey,owner:userKey()}
+ offered(entry,offerKey);entry.recovering=request
  const baseline=JSON.stringify(sanitizeDraft(model(entry)))
  entry.contextId=info.id;entry.baseline=baseline
- const local=currentStore()?.get(info.id)
+ const saved=currentStore()?.get(info.id)
+ const local=matchesDraft(info,saved,entry.kind==='form'?model(entry):null)?saved:null
  if(local&&JSON.stringify(local.data)!==baseline)restoreAutoDraft(info.id)
  try{
   const remote=await readCloudDraft('global',info.id)
-  if(!entries.has(entry)||excluded(entry)||context(entry).id!==info.id||entry.owner!==userKey())return
+  if(!entries.has(entry)||excluded(entry)||context(entry).id!==info.id||entry.owner!==userKey()||entry.recovering!==request||request.owner!==userKey())return
   const unchanged=JSON.stringify(sanitizeDraft(model(entry)))===(local?JSON.stringify(local.data):baseline)
-  if(remote.payload&&unchanged&&(!local||Date.parse(remote.updated_at)>local.time)){
+  if(matchesDraft(info,remote.payload,entry.kind==='form'?model(entry):null)&&unchanged&&(!local||Date.parse(remote.updated_at)>local.time)){
    currentStore()?.save({...remote.payload,time:Date.parse(remote.updated_at)})
    restoreAutoDraft(info.id)
   }
- }catch{/* 本机恢复独立于云端连接。 */}finally{entry.recovering=false}
+ }catch{/* 本机恢复独立于云端连接。 */}finally{if(entry.recovering===request)entry.recovering=null}
 }

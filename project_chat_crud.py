@@ -926,17 +926,6 @@ def create_project_chat_message(
         reply = db.query(ChatProjectMessage).filter_by(id=reply_to_message_id, project_id=project_id).first()
         if not reply or reply.recalled_at:
             raise ValueError('引用消息不存在或已撤回')
-    invite_ids = None
-    if message_type == 'user':
-        from chat_mention_recipients import resolve_mentions, department_metadata
-        if mention_departments:
-            invite_ids = set(mentioned_user_ids or [])
-            if mentioned_user_id:
-                invite_ids.add(mentioned_user_id)
-            event_data = {**(event_data or {}), **department_metadata(mention_departments, invite_ids)}
-        mentioned_user_ids = resolve_mentions(db, 'translation', project_id, sender,
-            [*(mentioned_user_ids or []), *([mentioned_user_id] if mentioned_user_id else [])], mention_all, mention_managers, mention_departments)
-        mentioned_user_id = None
     normalized_json = normalize_rich_text_json(content_json, chat_images=True)
     if normalized_json and len(json.dumps(normalized_json, ensure_ascii=False)) > 100000:
         raise ValueError('消息内容过长')
@@ -949,6 +938,20 @@ def create_project_chat_message(
     if not plain_content and not attachment_ids:
         raise ValueError('消息内容和附件不能同时为空')
 
+    invite_ids = None
+    if message_type == 'user':
+        from chat_inline_mentions import complete_mentions
+        from chat_mention_recipients import resolve_mentions, department_metadata
+        invite_ids = set(mentioned_user_ids or [])
+        if mentioned_user_id:
+            invite_ids.add(mentioned_user_id)
+        explicit = complete_mentions(db, 'translation', project_id, sender.id, plain_content, invite_ids,
+                                     mention_all=mention_all)
+        if mention_departments:
+            event_data = {**(event_data or {}), **department_metadata(mention_departments, explicit)}
+        mentioned_user_ids = resolve_mentions(db, 'translation', project_id, sender,
+            explicit, mention_all, mention_managers, mention_departments)
+        mentioned_user_id = None
     message = ChatProjectMessage(
         project_id=project_id,
         sender_user_id=sender.id,

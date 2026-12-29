@@ -18,7 +18,7 @@
         : '根文件夹作为母订单，按层级提取文件夹名、文件名、份数、页数和字数，应用后带入对应子订单的我司统计。' }}</p>
       <p v-else>当前按文件名新增。需要自动统计份数、页数或字数时，请选择本地文件夹，或在 UNC 中勾选“按文件夹层级导入”。</p>
     </template>
-    <div ref="editorBodyRef">
+    <div ref="editorBodyRef" :data-draft-scope="project.id || project.orderNo" :data-auto-draft="project.id || project.orderNo ? undefined : 'off'">
     <FolderExtractionOptions v-if="countFolderFiles" v-model="selectedExtractionMode" v-model:count-options="countOptions" :disabled="submitting" />
     <el-form-item :label="!project.id?'母订单号':'本窗口预留的首个子订单号'"><ReadonlyField :model-value="!project.id?project.orderNo:numberForm.orderNo" source="auto" placeholder="正在占用编号" /></el-form-item>
     <el-alert v-if="numbering.error.value" :title="numbering.error.value" type="error" :closable="false" />

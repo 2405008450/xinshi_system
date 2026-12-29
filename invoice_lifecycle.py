@@ -95,7 +95,8 @@ def _key(item):
 
 
 def preview_value(db,user,data):
-    from invoice_workflow import batch_settings
+    from invoice_workflow import batch_settings, InvoiceSettings
+    overrides = {}
     units=[];recipients={};now=business_now()
     selected = _adjustment_units(db,user,data)
     mixed = data.module == 'multi' or any(module != data.module for module,_ in selected)
@@ -112,11 +113,18 @@ def preview_value(db,user,data):
         needs_confirmation=not issued_at or business_datetime(datetime.fromisoformat(issued_at)).strftime('%Y-%m')!=now.strftime('%Y-%m')
         issuer=cycle.get('issuer_snapshot') or invoice.get('issuer_snapshot') or {}
         operator=(cycle.get('issued_by') or {}).get('id')
-        ids=[operator] if operator else issuer.get('recipients',[])
+        # 多主体开票时，单元的开票主体可能与整批的默认主体不同。
+        subject=(issuer.get('issuer') or {}).get('subject_key') or (issuer.get('subject') or {}).get('key')
+        if subject in ('guangzhou','shenzhen','shanghai') and subject not in overrides:
+            row=db.get(InvoiceSettings,'adjustment:'+subject)
+            overrides[subject]=row.user_ids if row else []
+        configured=overrides.get(subject)
+        ids=configured or ([operator] if operator else issuer.get('recipients',[]))
         if not ids:
             key=(issuer.get('subject') or {}).get('key')
             ids=batch_settings(db,key if key in ('guangzhou','shenzhen','shanghai') else None)['user_ids']
         people=db.query(AppUser).filter(AppUser.id.in_([UUID(uid) for uid in ids]),AppUser.is_active.is_(True),AppUser.is_deleted.is_(False)).all() if ids else []
+        if configured and not people:raise HTTPException(422,'红冲、作废接收人均已停用，请在财务设置中更新或清空该主体的名单')
         if not people:raise HTTPException(422,'无法确定开票人，请先核对开票接收人设置')
         local=[{'id':str(person.id),'name':person.full_name or person.username} for person in people]
         recipients.update((person['id'],person) for person in local)
@@ -127,7 +135,7 @@ def preview_value(db,user,data):
             # 只接收一份红冲文件，按同一发票的各结算单元同步留存。
             ids={person['id'] for person in local}
             proof_key,assigned=shared.setdefault(invoice['multi_request_id'],(key,ids))
-            if assigned!=ids:raise HTTPException(409,'合开发票的开票人不一致，请先核对')
+            if assigned!=ids:raise HTTPException(409,'合开发票的接收人不一致，请先核对')
         units.append({'scope':scope,'adjustment_key':key,'proof_key':proof_key,'cycle':cycle['number'],
             'invoice_status':invoice.get('invoice_status'),'issued_at':issued_at,'confirm_required':needs_confirmation,
             'invoice':invoice,'issuer_snapshot':issuer,'recipients':local,
@@ -218,7 +226,7 @@ def act(uid:UUID,data:Action,db=Depends(get_db),user=Depends(get_current_user)):
     from statement_special_documents import validate_invoice_proofs
     from models import Client
     anchor,initial=locate(db,uid,user)
-    if str(user.id) not in initial['recipients']:raise HTTPException(403,'仅该需求指定的开票人可处理')
+    if str(user.id) not in initial['recipients']:raise HTTPException(403,'仅该需求指定的接收人可处理')
     clients={UUID(unit['scope']['client_id']) for unit in initial['snapshot']['units']}
     db.query(Client.id).filter(Client.id.in_(clients)).order_by(Client.id).with_for_update().all()
     # 已定位到需求所在客户，按主键加锁重读，避免在持锁期间再次扫描全部工作区。
@@ -226,7 +234,7 @@ def act(uid:UUID,data:Action,db=Depends(get_db),user=Depends(get_current_user)):
     owner=db.query(StatementWorkspace).filter_by(client_id=anchor.client_id).with_for_update().populate_existing().first()
     request=deepcopy((owner.payload or {}).get('_invoice_adjustment_requests',{}).get(str(uid))) if owner else None
     if not request:raise HTTPException(409,'作废红冲需求已变更，请重新加载')
-    if str(user.id) not in request['recipients']:raise HTTPException(403,'仅该需求指定的开票人可处理')
+    if str(user.id) not in request['recipients']:raise HTTPException(403,'仅该需求指定的接收人可处理')
     assigned=[unit for unit in request['snapshot']['units'] if any(person['id']==str(user.id) for person in unit['recipients'])]
     if not assigned:raise HTTPException(403,'没有分配给当前开票人的结算单元')
     if set(data.proofs)-{unit.get('proof_key') or _key(unit) for unit in assigned}:raise HTTPException(403,'不能处理分配给其他开票人的发票')

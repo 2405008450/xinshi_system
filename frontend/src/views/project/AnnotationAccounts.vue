@@ -183,7 +183,7 @@
   </el-card>
 
   <DraggableFormDialog v-model="platformDialog" @closed="platformFormRef?.clearValidate()" :title="platformForm.id ? '编辑平台' : '新增平台'" width="min(680px, calc(100vw - 32px))" top="5vh" class="long-dialog" append-to-body>
-    <AppForm ref="platformFormRef" :model="platformForm" :rules="platformRules" label-width="100px"><el-form-item label="平台名称" prop="platformName"><el-input v-model="platformForm.platformName" /></el-form-item><el-form-item label="平台链接" prop="platformUrl"><el-input v-model="platformForm.platformUrl" /></el-form-item><el-form-item label="平台链接2"><el-input v-model="platformForm.platformUrl2" /></el-form-item><el-form-item label="登录说明"><el-input v-model="platformForm.loginNotes" type="textarea" :rows="4" /></el-form-item><el-form-item label="启用"><el-switch v-model="platformForm.isActive" /></el-form-item></AppForm>
+    <AppForm ref="platformFormRef" :data-draft-scope="platformForm.clientId || 'shared-platform'" :model="platformForm" :rules="platformRules" label-width="100px"><el-form-item label="平台名称" prop="platformName"><el-input v-model="platformForm.platformName" /></el-form-item><el-form-item label="平台链接" prop="platformUrl"><el-input v-model="platformForm.platformUrl" /></el-form-item><el-form-item label="平台链接2"><el-input v-model="platformForm.platformUrl2" /></el-form-item><el-form-item label="登录说明"><el-input v-model="platformForm.loginNotes" type="textarea" :rows="4" /></el-form-item><el-form-item label="启用"><el-switch v-model="platformForm.isActive" /></el-form-item></AppForm>
     <template #footer><el-button @click="platformDialog=false">取消</el-button><el-button type="primary" :loading="saving" @click="savePlatform">保存</el-button></template>
   </DraggableFormDialog>
 

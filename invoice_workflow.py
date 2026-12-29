@@ -15,7 +15,7 @@ from routers.auth import get_current_user,require_any_permission
 from annotation_progress_time import business_now,business_datetime
 from translation_project_invoices import InvoiceWrite
 from invoice_parties import (
-    INVOICE_TYPES, InvoiceType, effective_invoice_selection, invoice_subject_default,
+    INVOICE_TYPES, InvoiceType, SubjectKey, effective_invoice_selection, invoice_subject_default,
     order_invoice_selections, store_order_invoice_selection,
 )
 
@@ -95,6 +95,22 @@ def recipient_settings_by_subject(db):
         result[key]={'settings_revision':config['revision'],
                      'recipients':[person for person in config['users'] if person['id'] in config['user_ids']]}
     return result
+
+
+def adjustment_settings(db, subject_key: SubjectKey):
+    require_ready(db)
+    users = directory(db)
+    allowed = {person['id'] for person in users}
+    row = db.get(InvoiceSettings, 'adjustment:' + subject_key)
+    ids = (row.user_ids or []) if row else []
+    return dict(subject_key=subject_key, users=users, revision=row.revision if row else 0,
+                user_ids=[uid for uid in ids if uid in allowed],
+                unavailable_count=sum(uid not in allowed for uid in ids))
+
+
+class AdjustmentSettingsWrite(BaseModel):
+    revision:int=Field(ge=0)
+    user_ids:list[UUID]=Field(max_length=500)
 
 
 class SettingsWrite(BaseModel):
@@ -663,13 +679,38 @@ def create_batch(payload: BatchWrite, db=Depends(get_db), actor=Depends(BATCH_WR
 
 @router.put('/settings')
 def update_settings(payload:SettingsWrite,subject_key:Literal['guangzhou','shenzhen','shanghai']|None=None,db=Depends(get_db),actor=Depends(require_any_permission('projects:write','finance:write','system:users:write'))):
-    current=settings(db,subject_key);allowed={person['id'] for person in current['users']}
-    if len(set(payload.user_ids))!=len(payload.user_ids) or any(str(uid) not in allowed for uid in payload.user_ids):raise HTTPException(422,'请从在用公司人员中选择负责人，不能重复')
     key='invoice:'+subject_key if subject_key else 'invoice'
+    save_recipient_settings(db, actor, key, payload, settings(db,subject_key)['users'])
+    return settings(db,subject_key)
+
+
+@router.get('/adjustment-settings')
+def read_adjustment_settings(subject_key:SubjectKey, db=Depends(get_db), actor=Depends(require_any_permission('projects:read','projects:write','finance:read','finance:write','system:users:write'))):
+    return adjustment_settings(db, subject_key)
+
+
+@router.put('/adjustment-settings')
+def update_adjustment_settings(payload:AdjustmentSettingsWrite, subject_key:SubjectKey, db=Depends(get_db), actor=Depends(require_any_permission('projects:write','finance:write','system:users:write'))):
+    require_ready(db)
+    save_recipient_settings(db, actor, 'adjustment:'+subject_key, payload, directory(db))
+    return adjustment_settings(db, subject_key)
+
+
+def save_recipient_settings(db, actor, key, payload, users):
+    allowed={person['id'] for person in users}
+    if len(set(payload.user_ids))!=len(payload.user_ids) or any(str(uid) not in allowed for uid in payload.user_ids):raise HTTPException(422,'请从在用公司人员中选择负责人，不能重复')
     row=db.query(InvoiceSettings).filter_by(key=key).with_for_update().populate_existing().first()
     if payload.revision!=(row.revision if row else 0):raise HTTPException(409,'财务设置已更新，请重新加载')
     if row is None:row=InvoiceSettings(key=key,revision=0);db.add(row)
-    row.user_ids=[str(uid) for uid in payload.user_ids];row.revision+=1;row.updated_by=actor.id;row.updated_at=business_now();db.commit();return settings(db,subject_key)
+    row.user_ids=[str(uid) for uid in payload.user_ids]
+    row.revision+=1
+    row.updated_by=actor.id
+    row.updated_at=business_now()
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409,'财务设置已更新，请重新加载') from exc
 
 
 @router.post('/requests')

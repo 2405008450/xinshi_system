@@ -1,5 +1,6 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { chatRequest } from '@/api/projectChat'
+import { decodeCatalog } from '@/utils/chatCatalogSync'
 import { chatLoadDeadline } from '@/utils/chatLoadDeadline'
 import { subscribe, ensureConnected } from '@/utils/realtimeSocket'
 import { useProjectChatDock, refreshOpenAnnotationStatuses } from '@/composables/useProjectChatDock'
@@ -32,6 +33,7 @@ let generation = 0
 let controller
 let updateController
 let catalogUserId
+let catalogSnapshot
 let mentionCounts
 const pendingSessions = new Set()
 let lastSuccessfulRefresh = 0
@@ -232,8 +234,16 @@ async function fetchSessions() {
   controller = current
   updateController?.abort()
   try {
-    const data = await chatLoadDeadline(() => chatRequest('sessions', { signal: current.signal, timeout: 20000 }), current)
+    const previous = catalogUserId === userId ? catalogSnapshot : undefined
+    const params = { sync: 'blocks1', versions: previous?.versions }
+    let data = await chatLoadDeadline(() => chatRequest('sessions', { params, signal: current.signal, timeout: 20000 }), current)
     if (version !== generation || userId !== localStorage.getItem('user_id')) return
+    catalogSnapshot = undefined
+    if (data.sync === 'blocks1') {
+      const decoded = decodeCatalog(data, previous)
+      catalogSnapshot = decoded.snapshot
+      data = decoded.catalog
+    }
     lastSuccessfulRefresh = Date.now()
     if (catalogUserId && catalogUserId !== userId) { pendingSessions.clear(); settledReplies.clear() }
     catalogUserId = userId
@@ -350,6 +360,7 @@ function stop() {
   initialTimer = undefined
   pendingSessions.clear()
   catalogUserId = undefined
+  catalogSnapshot = undefined
   mentionCounts = undefined
   retryPending = false
   lastSuccessfulRefresh = 0

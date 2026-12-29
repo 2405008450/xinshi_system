@@ -61,7 +61,7 @@ class DiscussionDelivery(Base):
 
 
 class DiscussionMention(Base):
-    """显式的讨论提及关系；纯文本 @ 不产生提醒。"""
+    """经发送端选择或服务端核实的讨论提及关系。"""
     __tablename__ = 'chat_discussion_mention'
     __table_args__ = (Index('ix_discussion_mention_user_message', 'user_id', 'message_id'),)
     message_id = mapped_column(BigInteger, ForeignKey('chat_discussion_message.id', ondelete='CASCADE'), primary_key=True)

@@ -34,7 +34,7 @@ def setup_discussion(db,users):
     from discussion_chat_models import DiscussionMember
     from discussion_chat_service import RESOURCE_ROOT
     from chat_session_category_models import ChatSessionCategory,ChatSessionCategoryFolder
-    room=ChatSessionCategory(id=uuid4(),name='提及隔离测试',active=True,revision=1);db.add(room);db.flush()
+    room=ChatSessionCategory(id=uuid4(),name='提及隔离测试',active=True,revision=1,updated_by=users[0].id);db.add(room);db.flush()
     db.add(ChatSessionCategoryFolder(category_id=room.id,parent_key=RESOURCE_ROOT))
     db.add_all([DiscussionMember(room_id=room.id,user_id=user.id,last_read_id=0,pinned=False,starred=False) for user in users[:2]]);db.commit();return room.id
 
@@ -145,6 +145,50 @@ def test_discussion_view_clears_red_but_keeps_last_message_mention_label(chat_en
     assert row['last_message']['mention_all'] is True
 
 
+@pytest.mark.parametrize('selected_count', [0, 1, 2])
+def test_discussion_two_personal_mentions_notify_and_filter(chat_env, selected_count):
+    import discussion_chat_service as service
+    from discussion_chat_models import DiscussionMember
+    from routers.discussion_chat import MessageCreate
+    from chat_mention_history import list_mentions
+    from models import AppNotification
+    db, users = chat_env
+    sender, first, second = users
+    room = setup_discussion(db, users)
+    db.add(DiscussionMember(room_id=room, user_id=second.id, last_read_id=0, pinned=False, starred=False))
+    db.commit()
+    content = f'@{first.full_name} @{second.full_name}'
+    sent = service.send(db, sender, room, MessageCreate(
+        content=content, mentioned_user_ids=[first.id, second.id][:selected_count], client_message_id=uuid4()))
+    notices = db.query(AppNotification).filter_by(notification_type='discussion_chat_mention').all()
+    assert {row.recipient_user_id for row in notices} == {first.id, second.id}
+    for recipient in (first, second):
+        inbox = list_mentions(db, recipient, project_type='discussion', mention_kind='personal')
+        assert [item['message_id'] for item in inbox['items']] == [sent['id']]
+        assert list_mentions(db, recipient, mention_kind='all')['total'] == 0
+
+
+def test_inline_mentions_boundaries_and_opt_out(chat_env):
+    import discussion_chat_service as service
+    from routers.discussion_chat import MessageCreate
+    from discussion_chat_models import DiscussionMember
+    from chat_inline_mentions import inline_names
+    db, (sender, member, outsider) = chat_env
+    room = setup_discussion(db, [sender, member, outsider])
+    assert inline_names('me@member.cn @张三@李四，＠王五！\n> @引用') == {'张三','李四','王五'}
+    def send(text, **kw):
+        return service.send(db, sender, room, MessageCreate(content=text, client_message_id=uuid4(), **kw))
+    assert not send('@member', skip_inline_mentions=True)['mentions']
+    with pytest.raises(HTTPException) as error:
+        send('@所有人 请查看')
+    assert error.value.status_code == 422
+    assert not send('@owner @outsider @member2')['mentions']
+    assert not db.get(DiscussionMember, (room, outsider.id))
+    outsider.full_name = member.full_name
+    db.commit()
+    assert not send('@member')['mentions']
+
+
 def test_discussion_mentions_all_and_explicit_invitation_idempotency_read_recall(chat_env):
     db,(sender,receiver,outsider)=chat_env
     from models import AppNotification
@@ -212,7 +256,8 @@ def test_project_all_exceeds_twenty_without_adding_nonmembers(chat_env):
 
 
 @pytest.mark.parametrize('direct_all', [False, True])
-def test_direct_mentions_stay_in_private_unread_and_out_of_group_inbox(chat_env, direct_all):
+@pytest.mark.parametrize('structured', [False, True])
+def test_direct_mentions_stay_in_private_unread_and_out_of_group_inbox(chat_env, direct_all, structured):
     db,(sender,receiver,outsider)=chat_env
     from models import ChatDirectConversation,ChatDirectMember,ChatProjectMention
     from schemas import AnnotationProjectChatMessageCreate
@@ -220,7 +265,7 @@ def test_direct_mentions_stay_in_private_unread_and_out_of_group_inbox(chat_env,
     from chat_mention_history import list_mentions
     pair=ChatDirectConversation(id=uuid4(),user_low_id=min(sender.id,receiver.id),user_high_id=max(sender.id,receiver.id));db.add(pair)
     db.add_all([ChatDirectMember(conversation_id=pair.id,user_id=user.id,last_read_sequence=0) for user in [sender,receiver]]);db.commit()
-    message=service.send_message(db,pair.id,sender,AnnotationProjectChatMessageCreate(content='私聊提及',mentioned_user_ids=[receiver.id],mention_all=direct_all,client_message_id=uuid4()))
+    message=service.send_message(db,pair.id,sender,AnnotationProjectChatMessageCreate(content='@member 私聊提及',mentioned_user_ids=[receiver.id] if structured else [],mention_all=direct_all,client_message_id=uuid4()))
     assert db.query(ChatProjectMention).filter_by(message_id=message.id,mentioned_user_id=receiver.id).count()==1
     from routers.direct_chat import timeline
     opened = timeline(pair.id, limit=10, db=db, user=receiver, open_unread=True)
@@ -494,7 +539,8 @@ def test_explicit_invitation_allowed_for_groups_but_not_direct(kind, mention_all
 
 @pytest.mark.parametrize('kind', ['annotation', 'translation'])
 @pytest.mark.parametrize('mention_all', [False, True])
-def test_project_send_explicitly_invites_outsider_with_message(kind, mention_all, chat_env):
+@pytest.mark.parametrize('partial', [False, True])
+def test_project_send_explicitly_invites_outsider_with_message(kind, mention_all, partial, chat_env):
     db, (sender, receiver, outsider) = chat_env
     from models import TranslationProject, ChatProjectEnabled, ChatProjectMessage, AppNotification
     from annotation_models import AnnotationProject
@@ -510,17 +556,18 @@ def test_project_send_explicitly_invites_outsider_with_message(kind, mention_all
     db.add_all([model(**{column.key: row.id, 'user_id': person.id}) for person in [sender, receiver]])
     db.commit()
     before_messages, before_notices = db.query(ChatProjectMessage).count(), db.query(AppNotification).count()
+    content = '@outsider @member' if partial else '@outsider'
     if kind == 'annotation':
-        message = annotation_chat_service.send_message(db, row.id, sender, AnnotationProjectChatMessageCreate(content='@outsider', mentioned_user_ids=[outsider.id], mention_all=mention_all, client_message_id=uuid4()))
+        message = annotation_chat_service.send_message(db, row.id, sender, AnnotationProjectChatMessageCreate(content=content, mentioned_user_ids=[outsider.id], mention_all=mention_all, client_message_id=uuid4()))
     else:
-        message = project_chat_crud.create_project_chat_message(db, row.id, sender, '@outsider', mentioned_user_ids=[outsider.id], mention_all=mention_all, client_message_id=uuid4())
+        message = project_chat_crud.create_project_chat_message(db, row.id, sender, content, mentioned_user_ids=[outsider.id], mention_all=mention_all, client_message_id=uuid4())
     assert db.get(model, (row.id, outsider.id)) is not None
     assert is_member(db, kind, row.id, outsider)
     notice = db.query(AppNotification).filter_by(recipient_user_id=outsider.id).one()
     assert mention_target(notice.id, db, outsider)['message_id'] == message.id
     assert db.query(ChatProjectMessage).count() == before_messages + 1
     assert db.query(AppNotification).count() > before_notices
-    assert {person.mentioned_user_id for person in message.mentions} == ({outsider.id, receiver.id} if mention_all else {outsider.id})
+    assert {person.mentioned_user_id for person in message.mentions} == ({outsider.id, receiver.id} if mention_all or partial else {outsider.id})
 
 
 def test_unread_preview_prioritizes_personal_mention(chat_env):

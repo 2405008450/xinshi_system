@@ -1791,7 +1791,7 @@ GET/PUT /monthly-shifts/fixed 仅允许在用行政与财务部成员访问。�
 | is_all | BOOLEAN | 是否由 @所有人 展开；仅当前会话有效成员 |
 | notification_id | UUID，可空、唯一、外键 | 对应 app_notification.id；通知删除后置空 |
 
-索引：ix_discussion_mention_user_message(user_id, message_id)。讨论消息本身不改结构，纯文本 @ 不产生记录；撤回消息不进入 @我 和未读统计。新增通知类型 discussion_chat_mention 归入聊天提醒。项目群及私聊沿用 chat_project_mention，并在消息 event_data.mention_all 标记全体提醒，无须修改已有表。
+索引：ix_discussion_mention_user_message(user_id, message_id)。发送时按显式选择记录提及，并对正文中明确的 @姓名 补齐唯一匹配的有效会话成员。讨论发送者确认仅作为文字发送时，skip_inline_mentions 可关闭补齐，已选人员仍保留。正文不能自动邀请群外人员或触发全体提醒。撤回消息不进入 @我 和未读统计。通知类型 discussion_chat_mention 归入聊天提醒。项目群及私聊沿用 chat_project_mention，并在消息 event_data.mention_all 标记全体提醒。
 
 
 ### 讨论消息操作与总结来源（2026-10-27）

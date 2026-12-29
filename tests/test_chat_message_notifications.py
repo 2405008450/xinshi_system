@@ -70,6 +70,42 @@ def test_notify_postgres_direct(pg_environment):
     check_direct(db, users)
 
 
+def test_postgres_partial_mentions_notify_both_members(pg_environment, monkeypatch):
+    from models import AppNotification, RolePermission, UserRole, AnnotationChatMember
+    from annotation_models import AnnotationProject
+    from schemas import AnnotationProjectChatMessageCreate
+    from discussion_chat_models import DiscussionMember
+    from routers.discussion_chat import MessageCreate
+    from chat_mention_history import list_mentions
+    import annotation_chat_service as annotation
+    import discussion_chat_service as discussion
+
+    db, users, _ = pg_environment
+    sender, first, second = users[:3]
+    monkeypatch.setattr(discussion, 'publish', lambda *a, **kw: None)
+    role = db.query(UserRole.role_id).filter_by(user_id=sender.id).scalar()
+    db.add(RolePermission(role_id=role, permission_code='talents:read'))
+    room = setup_discussion(db, users)
+    db.add(DiscussionMember(room_id=room, user_id=second.id, last_read_id=0, pinned=False, starred=False))
+    project = AnnotationProject(order_no='MENTION-' + uuid4().hex[:12], project_name='提及核对', project_types=[])
+    db.add(project)
+    db.flush()
+    db.add_all(AnnotationChatMember(project_id=project.id, user_id=u.id, last_read_sequence=0) for u in users[:3])
+    db.commit()
+    content = f'@{first.full_name} @{second.full_name}'
+    payload = MessageCreate(content=content, client_message_id=uuid4(), mentioned_user_ids=[first.id])
+    sent = discussion.send(db, sender, room, payload)
+    assert discussion.send(db, sender, room, payload)['id'] == sent['id']
+    message = annotation.send_message(db, project.id, sender, AnnotationProjectChatMessageCreate(
+        content=content, client_message_id=uuid4(), mentioned_user_ids=[first.id]))
+    for recipient in (first, second):
+        notices = db.query(AppNotification).filter_by(recipient_user_id=recipient.id).all()
+        assert sorted(n.notification_type for n in notices) == ['annotation_project_chat_mention', 'discussion_chat_mention']
+        inbox = list_mentions(db, recipient, mention_kind='personal')
+        assert {str(item['message_id']) for item in inbox['items']} == {str(sent['id']), str(message.id)}
+        assert list_mentions(db, recipient, mention_kind='all')['total'] == 0
+
+
 def test_group_recipient_permission_is_batched_and_matches_existing_rules(notify_env):
     from annotation_chat_service import annotation_department_member, project_chat_eligible_ids
     from department_models import Department, DepartmentMember

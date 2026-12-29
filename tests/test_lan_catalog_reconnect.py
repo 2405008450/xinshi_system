@@ -116,6 +116,14 @@ def test_catalog_connect_failures(tmp_path):
                 assert len({item[2] for item in received}) == 1
                 assert received[-1][:2] == (route == 'cloud',
                     ('/api' if route == 'cloud' else '') + '/chat/sessions?mine=1&test=2')
+            from tools.chat_transfer import parse_transfer
+            lines = (tmp_path / 'logs/xinshi-lan-access.log').read_text().splitlines()
+            records = [r for line in lines if (r := parse_transfer(line))]
+            assert len(records) == 8
+            assert records[0]['upstream_bytes'] == 0 and records[0]['body_ms'] is not None
+            assert records[1]['attempts'] == 2 and not records[1]['fallback']
+            assert records[2]['attempts'] == 3 and records[2]['fallback']
+            assert all('mine=' not in line for line in lines)
         finally:
             proc.terminate()
             proc.wait(timeout=5)

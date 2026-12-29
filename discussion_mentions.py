@@ -1,4 +1,4 @@
-"""讨论 @ 的持久关系、候选人员和通知；从不解析正文伪造提醒。"""
+"""讨论 @ 的持久关系、候选人员和通知。"""
 from uuid import UUID
 from fastapi import HTTPException
 from sqlalchemy import inspect

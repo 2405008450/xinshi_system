@@ -115,6 +115,8 @@ async function choose(rows){
   if(value.length>(props.financeThread?2000:10000))return ElMessage.warning('消息内容过长，请减少提及或缩短正文')
   chosen.value=selectedUsers
   updateText(value)
+  // 候选名可能与已输入的文字相同，此时正文 watcher 不会触发。
+  emit('selection',{...selection,selectedUsers})
   open.value=false
   await nextTick()
   field.value.focus()

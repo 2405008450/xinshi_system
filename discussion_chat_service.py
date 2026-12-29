@@ -407,7 +407,20 @@ def send(db, user, room_id, payload):
             raise HTTPException(422, '引用消息不属于当前讨论或已撤回')
     async_delivery = async_delivery_ready(db)
     ordinary_recipients = set()
+    inferred = set()
+    if not getattr(payload, 'skip_inline_mentions', False):
+        from copy import copy
+        from chat_inline_mentions import complete_mentions
+        selected = set(getattr(payload, 'mentioned_user_ids', ()) or ())
+        checked = complete_mentions(db, 'discussion', room_id, user.id, payload.content, selected,
+                                    mention_all=getattr(payload, 'mention_all', False))
+        inferred = checked - selected
+        if inferred:
+            payload = copy(payload)
+            payload.mentioned_user_ids = sorted(checked, key=str)
     people, members = recipients(db, user, room_id, payload, room=room)
+    if not inferred.issubset(members):
+        raise HTTPException(409, '提及的人员已离群，请重新选择')
     if async_delivery:
         from chat_access_service import member_ids
         all_members = member_ids(db, 'discussion', room_id) - {user.id}

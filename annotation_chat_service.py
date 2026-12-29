@@ -207,6 +207,10 @@ def send_message(db, project_id, user, payload, *, commit=True, max_mentions=20)
     mention_ids = set(payload.mentioned_user_ids or [])
     if payload.mentioned_user_id:
         mention_ids.add(payload.mentioned_user_id)
+    from chat_inline_mentions import complete_mentions
+    selected_ids = mention_ids
+    mention_ids = complete_mentions(db, 'annotation', project_id, user.id, payload.content, selected_ids, max_mentions,
+                                    mention_all=getattr(payload, 'mention_all', False))
     if mention_ids != project_chat_eligible_ids(db, mention_ids, allow_annotation_department=True):
         raise HTTPException(400, '提及的用户无项目查看权限或已停用')
     all_members = bool(getattr(payload, 'mention_all', False))
@@ -234,7 +238,7 @@ def send_message(db, project_id, user, payload, *, commit=True, max_mentions=20)
         from chat_topic_service import set_message_topic
         set_message_topic(db, user, message, payload.topic_id)
     db.add_all(ChatProjectMessageAttachment(message_id=message.id, attachment_id=a.id) for a in attachments)
-    mentioned = _create_chat_mentions(db, message, user, mentioned_user_ids=list(mention_ids), invite_ids=explicit if departments else None, max_mentions=max(max_mentions, len(mention_ids)) if all_members or managers or departments else max_mentions)
+    mentioned = _create_chat_mentions(db, message, user, mentioned_user_ids=list(mention_ids), invite_ids=selected_ids, max_mentions=max(max_mentions, len(mention_ids)) if all_members or managers or departments else max_mentions)
     notifications = []
     if mentioned:
         # 通知不缓存正文，撤回后不会在桌面通知或旧缓存泄露消息内容。

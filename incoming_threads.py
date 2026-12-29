@@ -647,6 +647,17 @@ def reply(room:UUID,ref:UUID,data:Reply,db=Depends(get_db),user=Depends(actor)):
     # 引用时系统补上的 @ 只提醒原作者，不追加财务核对责任。
     if data.auto_quote:
         explicit.discard(quoted_author)
+    if not data.invite and data.inline_mentions:
+        from chat_inline_mentions import complete_mentions
+        checked = complete_mentions(db, 'discussion', room, user.id, data.text, recipients, mention_all=data.mention_all)
+        # 文字只能提醒已有参与人，不新增财务核对责任或扩大子会话可见范围。
+        if checked != recipients:
+            participants = {UUID(uid) for uid in thread_participants(item)}
+            participants.update(uid for uid, in db.query(DiscussionMessage.sender_id).filter_by(
+                room_id=room, reply_to_id=root.id, recalled_at=None))
+            if not (checked - recipients).issubset(participants):
+                raise HTTPException(422, '请从 @ 列表选择子会话外的人员')
+            recipients = checked
     if not data.invite and (data.mention_all or data.mention_managers or data.mention_departments):
         from chat_mention_recipients import department_recipients, manager_role_user_ids
         participants = {UUID(uid) for uid in thread_participants(item)}

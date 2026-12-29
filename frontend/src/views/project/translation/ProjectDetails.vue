@@ -915,7 +915,7 @@
       <template #header><DialogFieldSearchHeader ref="subFieldSearchRef" v-model="subFieldSearchKeyword" :title="subOrderDialogTitle" :fetch-suggestions="subFetchFieldSuggestions" @select="subLocateDialogField" @clear="subClearFieldSearch" /></template>
       <template v-if="subOrderDialogTitle === '小量新增'" #usage><SmallOrderCreateHint /></template>
       <div ref="subOrderEditorBodyRef" class="editor-body">
-        <AppForm number-scope="translation_suborder" number-field="subOrderNo" :number-active="subOrderDialogVisible && !subOrderForm.id && !!form.id" :number-parent="form.id || undefined" :saved-sync-enabled="!!form.id" ref="subOrderFormRef" :model="subOrderForm" :rules="subOrderRules" label-width="120px">
+        <AppForm :data-draft-scope="form.id || projectCreateIdempotencyKey || form.orderNo" number-scope="translation_suborder" number-field="subOrderNo" :number-active="subOrderDialogVisible && !subOrderForm.id && !!form.id" :number-parent="form.id || undefined" :saved-sync-enabled="!!form.id" ref="subOrderFormRef" :model="subOrderForm" :rules="subOrderRules" label-width="120px">
           <el-tabs v-model="subOrderDialogTab" class="editor-tabs">
             <el-tab-pane label="基础信息" name="basic">
               <div class="form-section">

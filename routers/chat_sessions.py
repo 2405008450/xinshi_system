@@ -5,13 +5,13 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 from pydantic import Field
-from sqlalchemy import BigInteger, column as sql_column, func, or_, and_, values
+from sqlalchemy import literal, BigInteger, column as sql_column, func, or_, and_, values
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, undefer, joinedload, load_only
 from database import get_db
 from routers.auth import get_current_user
 from models import (AppUser, AnnotationChatMember, ChatDirectConversation, ChatDirectMember,
-    ChatProjectMemberPref, ChatProjectMessage, ChatProjectMention, TranslationProject, ChatProjectEnabled)
+    ChatProjectMemberPref, ChatProjectMessage, ChatProjectMention, TranslationProject)
 from annotation_models import AnnotationProject
 from annotation_schemas import ANNOTATION_PROJECT_STATUSES
 from chat_time import api_time, now
@@ -323,11 +323,14 @@ def summaries(db, column, ids, baselines, user_id):
     from models import AppNotification, ChatProjectMessageAcknowledgement as Ack, ChatMentionNotificationTarget as Target
     if not ids:
         return {}
-    # direct_conversation_id 为延迟列，下方按会话归组时需要读取，随最新消息一次取回。
+    # Fetch the mention flag with the latest message, including already read mentions.
+    mentioned_latest = db.query(ChatProjectMention.message_id).filter(
+        ChatProjectMention.message_id == ChatProjectMessage.id,
+        ChatProjectMention.mentioned_user_id == user_id).correlate(ChatProjectMessage).exists()
+    latest_query = db.query(ChatProjectMessage, mentioned_latest).options(undefer(column))
     if db.get_bind().dialect.name == 'postgresql':
         last = (
-            db.query(ChatProjectMessage)
-            .options(undefer(column))
+            latest_query
             .filter(column.in_(ids), ChatProjectMessage.message_type == 'user')
             .distinct(column)
             .order_by(column, ChatProjectMessage.sequence_no.desc())
@@ -335,10 +338,7 @@ def summaries(db, column, ids, baselines, user_id):
         )
     else:
         latest = db.query(column.label('scope_id'), func.max(ChatProjectMessage.sequence_no).label('seq')).filter(column.in_(ids), ChatProjectMessage.message_type == 'user').group_by(column).subquery()
-        last = db.query(ChatProjectMessage).options(undefer(column)).join(latest, and_(column == latest.c.scope_id, ChatProjectMessage.sequence_no == latest.c.seq)).all()
-    last_mentions = {mid for (mid,) in db.query(ChatProjectMention.message_id).filter(
-        ChatProjectMention.message_id.in_([row.id for row in last]),
-        ChatProjectMention.mentioned_user_id == user_id)} if last else set()
+        last = latest_query.join(latest, and_(column == latest.c.scope_id, ChatProjectMessage.sequence_no == latest.c.seq)).all()
     # 通过基线表关联未读序号，避免数百个 OR 分支触发昂贵的查询规划与 JIT。
     read_baselines = values(
         sql_column('scope_id', column.type),
@@ -380,12 +380,12 @@ def summaries(db, column, ids, baselines, user_id):
             else:
                 result[uid].setdefault('first_personal_mention_id', mid)
             result[uid]['mention_message_ids'].append(mid)
-    for row in last:
+    for row, is_mentioned in last:
         result[getattr(row, column.key)]['last_message'] = {'id': row.id,
             'preview': row.recall_label if row.recalled_at else ' '.join(row.content.split())[:140] or '[附件]',
             'sender_name': row.sender_name, 'created_at': api_time(row.created_at),
-            'mentions_me': not row.recalled_at and row.id in last_mentions,
-            'mention_all': not row.recalled_at and row.id in last_mentions and (row.event_data or {}).get('mention_all') is True}
+            'mentions_me': not row.recalled_at and is_mentioned,
+            'mention_all': not row.recalled_at and is_mentioned and (row.event_data or {}).get('mention_all') is True}
     from chat_mention_history import attach_unread_previews
     attach_unread_previews(db, result.values(), ChatProjectMessage, lambda mid: mid)
     return result
@@ -393,15 +393,20 @@ def summaries(db, column, ids, baselines, user_id):
 
 def decorate_member_counts(db, rows):
     from chat_access_service import MEMBERS
+    queries = []
     for kind, (model, column) in MEMBERS.items():
         ids = {UUID(str(row['project_id'])) for row in rows if row['kind'] == kind}
-        if not ids:
-            continue
-        counts = {str(pid): count for pid, count in db.query(column, func.count(model.user_id)).join(AppUser, AppUser.id == model.user_id).filter(
-            column.in_(ids), AppUser.is_active.is_(True)).group_by(column).all()}
-        for row in rows:
-            if row['kind'] == kind:
-                row['member_count'] = counts.get(str(row['project_id']), 0)
+        if ids:
+            queries.append(db.query(literal(kind), column, func.count(model.user_id))
+                .join(AppUser, AppUser.id == model.user_id)
+                .filter(column.in_(ids), AppUser.is_active.is_(True)).group_by(column))
+    if not queries:
+        return
+    query = queries[0].union_all(*queries[1:]) if len(queries) > 1 else queries[0]
+    counts = {(kind, str(pid)): count for kind, pid, count in query}
+    for row in rows:
+        if row['kind'] in MEMBERS:
+            row['member_count'] = counts.get((row['kind'], str(row['project_id'])), 0)
 
 
 def annotation_sessions_query(db, user, ready):
@@ -426,14 +431,10 @@ def annotation_sessions_query(db, user, ready):
 
 
 def translation_sessions_query(db, user):
-    from chat_access_service import visible_ids
-    prefs = db.query(ChatProjectMemberPref.project_id).filter_by(user_id=user.id)
-    return db.query(TranslationProject).filter(TranslationProject.id.in_(visible_ids(db, 'translation', user))).outerjoin(
-        ChatProjectEnabled, ChatProjectEnabled.project_id == TranslationProject.id).filter(or_(
-        ChatProjectEnabled.enabled.is_(True), TranslationProject.id.in_(prefs),
-        TranslationProject.created_by == user.id, TranslationProject.id.in_(db.query(
-            ChatProjectMessage.project_id).filter(ChatProjectMessage.project_id.is_not(None),
-                                                 ChatProjectMessage.message_type == 'user'))))
+    # 笔译参与人表同时保存会话偏好。按当前用户内连接即满足 visible_ids 和原有 prefs 条件。
+    return db.query(TranslationProject, ChatProjectMemberPref).join(
+        ChatProjectMemberPref, and_(ChatProjectMemberPref.project_id == TranslationProject.id,
+                                    ChatProjectMemberPref.user_id == user.id))
 
 
 def direct_sessions_query(db, user):
@@ -461,8 +462,13 @@ def read_all_sessions(db: Session = Depends(get_db), user: AppUser = Depends(get
 
 
 @router.get('/sessions')
-def session_catalog(db: Session = Depends(get_db), user: AppUser = Depends(get_current_user)):
-    return sessions(db, user, recent_only=True)
+def session_catalog(db: Session = Depends(get_db), user: AppUser = Depends(get_current_user),
+                    sync: str = '', versions: str = ''):
+    data = sessions(db, user, recent_only=True)
+    if sync == 'blocks1':
+        from chat_catalog_sync import encode_catalog
+        return encode_catalog(data, user.id, versions)
+    return data
 
 
 @router.get('/sessions/updates')
@@ -516,7 +522,10 @@ def session_rows(db, user, ready, *, recent_only, scope=None):
     import discussion_chat_service
 
     rows = []
-    if (scope is None or 'annotation' in scope) and annotation.can_view(db, user):
+    include_annotation = scope is None or 'annotation' in scope
+    include_translation = ready and (scope is None or 'translation' in scope)
+    projects_visible = (include_annotation or include_translation) and annotation.can_view(db, user)
+    if include_annotation and projects_visible:
         projects_query = annotation_sessions_query(db, user, ready).options(load_only(
             AnnotationProject.id, AnnotationProject.project_name, AnnotationProject.order_no,
             AnnotationProject.project_status, AnnotationProject.created_by, AnnotationProject.client_manager_id))
@@ -534,15 +543,11 @@ def session_rows(db, user, ready, *, recent_only, scope=None):
             rows.append(dict(key=f'annotation:{p.id}', kind='annotation', project_id=p.id, title=p.project_name or '未命名项目',
                 subtitle=p.order_no, project_status=p.project_status, is_project_manager=is_project_manager,
                 following=bool(m and m.following), pinned=bool(ready and m and m.pinned), starred=bool(ready and m and m.starred), is_creator=user.id in (p.created_by, p.client_manager_id), **stats[p.id]))
-    if ready and (scope is None or 'translation' in scope) and annotation.can_view(db, user):
+    if include_translation and projects_visible:
         projects_query = (translation_sessions_query(db, user)
             .options(load_only(TranslationProject.id, TranslationProject.order_no, TranslationProject.project_name,
                                TranslationProject.created_by, TranslationProject.project_manager_id),
-                     joinedload(TranslationProject.client).load_only(Client.client_short_name, Client.client_name))
-            .outerjoin(ChatProjectMemberPref, and_(
-                ChatProjectMemberPref.project_id == TranslationProject.id,
-                ChatProjectMemberPref.user_id == user.id))
-            .add_entity(ChatProjectMemberPref))
+                     joinedload(TranslationProject.client).load_only(Client.client_short_name, Client.client_name)))
         if scope is not None:
             projects_query = projects_query.filter(TranslationProject.id.in_(scope['translation']))
         if recent_only:

@@ -1,7 +1,7 @@
 <template>
   <DraggableFormDialog :model-value="modelValue" class="pending-suborder-manager" title="子订单管理 · 保存前填写" width="min(1500px, calc(100vw - 32px))" top="4vh" append-to-body @update:model-value="visible=>visible?$emit('update:modelValue',true):cancel()">
     <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" title="子订单管理 · 保存前填写" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch" /></template>
-    <div ref="editorBodyRef" class="pending-suborder-body">
+    <div ref="editorBodyRef" class="pending-suborder-body" :data-draft-scope="form.id || form.orderNo" :data-auto-draft="form.id || form.orderNo ? undefined : 'off'">
     <CollapsibleHint><el-alert :title="directionOnly
       ? '请在母订单填写工作量。方向子订单自动同步，可点击“调整工作量统计”单独修改。'
       : '请在文件订单填写我司统计或客户统计。方向子订单自动同步上一级，可点击“调整工作量统计”单独修改。确认后随母订单一起保存。'"

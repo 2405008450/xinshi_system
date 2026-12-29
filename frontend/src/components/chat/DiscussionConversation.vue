@@ -88,10 +88,10 @@ import { Close } from '@element-plus/icons-vue'
 import ScreenshotText from '@/components/common/ScreenshotText.vue'
 import ChatMessageReferences from './ChatMessageReferences.vue'
 import { useChatMessageInteractions } from '@/composables/useChatMessageInteractions'
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, h, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { canViewTechnicalDevelopment } from '@/utils/technicalDevelopmentAccess'
 import { chatRequest } from '@/api/projectChat'
-import { discussionMessagePayload } from '@/utils/discussionMessagePayload'
+import { discussionMessagePayload, pendingDiscussionNames, resolveDiscussionNames } from '@/utils/discussionMessagePayload'
 import { chatAvatarText, chatDayKey, chatGroupStart, chatTimestampIndexes } from '@/utils/chatLayout'
 const splitUrgentText = text => {
   const value = String(text || '')
@@ -432,7 +432,49 @@ function removeOptimisticMessage(message) {
 }
 async function send() {
   if (!storageReady.value || !canSend.value) return
+  const original = content.value
+  const selection = mentionSelection.value
+  const pending = retryPayload.value ? [] : pendingDiscussionNames(original, selectedMentionPeople())
+  let extraIds = []
+  let skipInlineMentions = false
+  if (pending.length) {
+    sending.value = true
+    try {
+      await ensureMentionUsers()
+      if (!canRefresh() || original !== content.value || selection !== mentionSelection.value) return
+      const {people, unresolved} = resolveDiscussionNames(pending, memberFreshness.isStale() ? [] : mentionUsers.value, currentUserId)
+      extraIds = people.map(person => person.id)
+      let includeExtra = true
+      const prompt = h('div', {style: {maxHeight: '50vh', overflowY: 'auto', overflowWrap: 'anywhere'}}, [
+        people.length ? h('label', [
+          h('input', {type: 'checkbox', checked: true, onChange: event => { includeExtra = event.target.checked }}),
+          ' 补充提醒群成员 ' + people.map(person => '@' + person.name).join('、'),
+        ]) : null,
+        unresolved.length ? h('p', '无法唯一匹配群成员，以下名字仅作为文字发送：' + unresolved.map(name => '@' + name).join('、') + '。如需提醒，请返回输入框从 @ 列表选人。') : null,
+      ])
+      await ElMessageBox.confirm(prompt, '确认消息提醒', {
+        confirmButtonText: '发送', cancelButtonText: '返回编辑',
+      })
+      if (!includeExtra) extraIds = []
+      skipInlineMentions = !includeExtra || unresolved.length > 0
+    } catch (error) {
+      if (error === 'cancel' || error === 'close') return
+      ElMessage.error('核对提醒人员失败，请稍后重试')
+      return
+    } finally {
+      sending.value = false
+    }
+    if (!canRefresh() || !canSend.value || original !== content.value || selection !== mentionSelection.value) return
+  }
   const payload = discussionMessagePayload(retryPayload.value || { content: content.value.trim(), contentJson: rebaseTextFormat(contentJson.value, formatText(contentJson.value), content.value.trim()), clientMessageId: newClientId(), ...mentionSelection.value, replyToId: replyTo.value?.id || null })
+  if (skipInlineMentions) payload.skipInlineMentions = true
+  if (extraIds.length) {
+    payload.mentionedUserIds = [...new Set([...payload.mentionedUserIds, ...extraIds])]
+    if (payload.mentionedUserIds.length > 20) {
+      ElMessage.warning('每条消息最多提及20人，请分开发送')
+      return
+    }
+  }
   sendError.value = ''
   const tempMessage = createOptimisticMessage({
     clientMessageId: payload.clientMessageId,

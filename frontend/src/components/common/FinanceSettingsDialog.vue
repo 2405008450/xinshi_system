@@ -45,5 +45,6 @@ async function close(){if(await canClose())emit('update:modelValue',false)}
 watch(()=>props.modelValue,open=>{if(open){expanded.value=[];visited.value=[];panels.clear();clearFieldSearch();canManage.value=false;void loadPermissions()}else permissionSequence++},{immediate:true})
 </script>
 <style>
+.el-dialog.draggable-form-dialog.finance-settings-dialog{max-width:calc(100vw - 32px)}
 .finance-settings-dialog.el-dialog{display:flex;flex-direction:column;max-height:90vh;overflow:hidden}.finance-settings-dialog>.el-dialog__header,.finance-settings-dialog>.el-dialog__footer{flex:none}.finance-settings-dialog>.el-dialog__body{flex:1;min-height:0;overflow-y:auto}.finance-settings-dialog>.el-dialog__footer{border-top:1px solid var(--el-border-color-light);background:var(--el-fill-color-light)}.finance-settings-dialog .el-collapse-item__header{font-size:16px;font-weight:600;min-height:60px}.finance-settings-dialog .el-collapse-item.is-active>.el-collapse-item__wrap{overflow:visible}.finance-settings-dialog .el-collapse-item__content{padding:8px 16px 20px}.finance-settings-dialog .el-collapse-item{scroll-margin-top:12px}@media(max-width:600px){.finance-settings-dialog .el-collapse-item__content{padding-inline:0}}
 </style>

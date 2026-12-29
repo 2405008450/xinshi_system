@@ -1,4 +1,5 @@
 import { chatLoadDeadline } from '../src/utils/chatLoadDeadline.js'
+import { decodeCatalog } from '../src/utils/chatCatalogSync.js'
 import { CHAT_NOTIFICATION_TYPES, CONVERSATION_NOTIFICATION_TYPES } from '../src/utils/notificationChannels.js'
 import { createChatNotificationFeed, isPersistentChatNotification, isVisibleConversation } from '../src/utils/chatNotificationPolicy.js'
 import test from 'node:test'
@@ -137,7 +138,18 @@ function lifecycle() {
   }
 }
 
-test('新消息只合并更新受影响的会话，连接恢复保留全量校准', async () => {
+test('增量校准保持顺序、移除失权会话，并隔离本地修改', () => {
+  const schemas = [{ key: 0, lastMessage: 1 }]
+  const first = decodeCatalog({ versions: 'a', meta: { order: 'v0v' }, schemas,
+    blocks: [[0, [[0, 'b', null]]], [31, [[0, 'a', { preview: 'original' }], [0, 'c', null]]]] })
+  first.catalog.items[0].lastMessage.preview = 'edited'
+  const next = decodeCatalog({ versions: 'b', meta: { order: 'vv' }, schemas: [], blocks: [[0, []]] }, first.snapshot)
+  assert.deepEqual(next.catalog.items.map(row => row.key), ['a', 'c'])
+  assert.equal(next.catalog.items[0].lastMessage.preview, 'original')
+  assert.throws(() => decodeCatalog({ versions: 'b', meta: { order: 'v' }, blocks: [] }))
+})
+
+test('新消息只合并更新受影响的会话，连接恢复按版本校准', async () => {
   const h = lifecycle(), timers = new Map()
   let time = 0, timerId = 0, poll, pollInterval, topics = 0
   const requests = []
@@ -159,14 +171,20 @@ test('新消息只合并更新受影响的会话，连接恢复保留全量校�
   }
   const source = readFileSync(new URL('../src/composables/useAnnotationFollowed.js', import.meta.url), 'utf8')
   const useStore = runInNewContext(source.replace(/^import .*\r?\n/gm, '').replaceAll('export function ', 'function ') + '\n;useAnnotationFollowed', {
-    ...h, ref, computed, document, Date: { now: () => 100000 + time },
+    ...h, ref, computed, document, decodeCatalog, Date: { now: () => 100000 + time },
     Math: Object.assign(Object.create(Math), { random: () => 0.5 }),
     window: { ...h.window, setTimeout: clock.setTimer, clearTimeout: clock.clearTimer,
       setInterval(fn, interval) { poll = fn; pollInterval = interval; return 1 } },
     createCoalescedRefresh: (run, options) => createCoalescedRefresh(run, { ...options, ...clock }),
     chatRequest: async (path, options) => {
       requests.push({ path, options })
-      return path === 'sessions/updates' ? { items: [updated] } : { items: [unchanged, initial], mentionTotal: 1 }
+      if (path === 'sessions/updates') return { items: [updated] }
+      const first = !options.params.versions
+      return { sync: 'blocks1', versions: first ? 'initial' : 'next',
+        meta: { order: '01', mentionTotal: first ? 1 : 3 },
+        schemas: [{ key: 0, kind: 1, unread: 2, mentionUnread: 3, lastMessage: 4 }],
+        blocks: first ? [[0, [[0, ...Object.values(unchanged)]]], [1, [[0, ...Object.values(initial)]]]]
+          : [[1, [[0, ...Object.values(updated)]]]] }
     },
     isChatNotification, CONVERSATION_NOTIFICATION_TYPES,
     ensureConnected() {}, applySessionCategories() {},
@@ -197,6 +215,9 @@ test('新消息只合并更新受影响的会话，连接恢复保留全量校�
   h.subscribers.get('chat_realtime_recovered')()
   await advance(1400); assert.equal(requests.length, 3)
   assert.equal(requests[2].path, 'sessions')
+  assert.equal(requests[2].options.params.versions, 'initial')
+  assert.equal(store.sessions.value.find(row => row.key === unchanged.key).unread, 7)
+  assert.equal(store.sessions.value.find(row => row.key === key).unread, 3)
   h.subscribers.get('chat_mention_changed')({ relayed: true })
   await advance(3000); assert.equal(requests.length, 4)
   document.visibilityState = 'hidden'

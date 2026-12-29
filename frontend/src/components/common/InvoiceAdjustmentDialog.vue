@@ -4,7 +4,7 @@
   <div ref="body" v-loading="loading||busy">
    <el-alert v-if="error" :title="error" type="error" :closable="false"><el-button link :disabled="busy" @click="reloadRequest">重新加载</el-button></el-alert>
    <el-alert v-if="request&&!request.is_recipient&&!request.completed" type="info" :closable="false"
-     :title="'等待指定开票人处理（'+snapshot.recipients.map(p=>p.name).join('、')+'），当前账号仅可查看。'"/>
+     :title="'等待指定接收人处理（'+snapshot.recipients.map(p=>p.name).join('、')+'），当前账号仅可查看。'"/>
    <AppForm :model="form" label-position="top">
     <el-form-item label="需求类型"><el-radio-group v-if="!request" v-model="form.kind" @change="loadPreview"><el-radio-button value="void">作废</el-radio-button><el-radio-button value="red">红冲</el-radio-button></el-radio-group><span v-else>{{request.kind==='void'?'作废':'红冲'}}</span></el-form-item>
     <el-form-item label="需求编号"><ReadonlyField :model-value="number||'生成中…'" source="auto"/></el-form-item>

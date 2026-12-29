@@ -106,6 +106,7 @@ class MessageCreate(BaseModel):
     client_message_id: UUID
     reply_to_id: int | None = Field(default=None, ge=1)
     mentioned_user_ids: list[UUID] = Field(default_factory=list,max_length=20)
+    skip_inline_mentions: bool = False
     mention_all: bool = False
     mention_managers: bool = False
     mention_departments: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(default_factory=list, max_length=100)
