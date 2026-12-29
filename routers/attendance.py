@@ -95,11 +95,11 @@ def preview(payload:service.LeaveWindow,db=Depends(get_db),user=Depends(get_curr
 @router.post('/leave')
 def leave(payload:service.LeaveWrite,db=Depends(get_db),user=Depends(get_current_user)):return service.create_leave(db,user,payload)
 @router.get('/mine')
-def mine(anchor:date,period:str='week',page:int=Query(1,ge=1),limit:int=Query(50,ge=1,le=100),db=Depends(get_db),user=Depends(get_current_user)):
-    return service.attendance_report(db,user,anchor,period,page=page,limit=limit)
+def mine(anchor:date|None=None,period:str='week',date_start:date|None=None,date_end:date|None=None,page:int=Query(1,ge=1),limit:int=Query(50,ge=1,le=100),db=Depends(get_db),user=Depends(get_current_user)):
+    return service.attendance_report(db,user,anchor or date_start,period,page=page,limit=limit,date_start=date_start,date_end=date_end)
 @router.get('/report')
-def report(anchor:date,period:str='week',keyword:str='',department:str='',page:int=Query(1,ge=1),limit:int=Query(50,ge=1,le=100),db=Depends(get_db),user=Depends(get_current_user)):
-    return service.attendance_report(db,user,anchor,period,admin=True,keyword=keyword,department=department,page=page,limit=limit)
+def report(anchor:date|None=None,period:str='week',date_start:date|None=None,date_end:date|None=None,keyword:str='',department:str='',page:int=Query(1,ge=1),limit:int=Query(50,ge=1,le=100),db=Depends(get_db),user=Depends(get_current_user)):
+    return service.attendance_report(db,user,anchor or date_start,period,admin=True,keyword=keyword,department=department,page=page,limit=limit,date_start=date_start,date_end=date_end)
 
 
 @router.put('/clock/{record_id}/breakfast')

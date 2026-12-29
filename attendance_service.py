@@ -232,9 +232,13 @@ def create_leave(db,user,payload):
 def attendance_report(db,user,anchor,period,*,admin=False,keyword='',department='',page=1,limit=50,date_start=None,date_end=None,user_ids=None):
     require_ready(db)
     if admin:require_hr(db,user)
-    if period not in ('week','month'):raise HTTPException(422,'请选择周或月统计')
+    if period not in ('day','week','month'):raise HTTPException(422,'请选择按日、周或月统计')
     if (date_start is None)!=(date_end is None):raise HTTPException(422,'请选择完整的考勤日期范围')
-    start,end=(date_start,date_end) if date_start is not None else period_bounds(anchor,period)
+    if date_start is not None:
+        start,end=date_start,date_end
+    else:
+        if anchor is None:raise HTTPException(422,'请选择查询日期')
+        start,end=(anchor,anchor) if period=='day' else period_bounds(anchor,period)
     if start>end or end.year>9998:raise HTTPException(422,'考勤日期范围无效')
     end_exclusive=end+timedelta(days=1)
     from organization_service import directory
@@ -329,7 +333,7 @@ def attendance_report(db,user,anchor,period,*,admin=False,keyword='',department=
     totals['overtime_minutes']=round(sum(summary['overtime_minutes'] for summary in summaries.values()),2)
     from attendance_clock import monthly_balances
     from employee_employment import allowances
-    annual_allowances=allowances(db,ids,anchor.year)
+    annual_allowances=allowances(db,ids,start.year)
     for uid,summary in summaries.items():summary.update(annual_allowances.get(uid,{}))
     rows=sorted(daily.values(),key=lambda row:(row['day'],row['name']),reverse=True)
     department_names={person['id']:person.get('primaryDepartment') or '未分配部门' for person in catalog['people'] if person['id'] in people or admin}

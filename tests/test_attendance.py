@@ -162,3 +162,54 @@ def test_login_hook_and_report_api_do_not_accept_other_user(arranged,monkeypatch
         assert client.post('/attendance/arrival',headers=headers).json()['status']=='manual_required'
         value={'client_id':str(uuid4()),'start_at':'2026-10-26T10:00:00+08:00','end_at':'2026-10-26T11:00:00+08:00','reason':'手机请假测试'}
         assert client.post('/attendance/leave',json=value,headers={'user-agent':'iPhone Mobile'}).status_code==200
+
+
+def test_mine_and_report_support_single_day_and_date_range(arranged,monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from database import get_db
+    from routers import auth
+    from routers.attendance import router
+    db,(admin,person,other)=arranged
+    # 两天打卡记录，验证按单日和按日期范围精确过滤
+    for day_str,in_time,out_time in (('2026-10-26','09:05:00','18:35:00'),('2026-10-27','09:00:00','18:30:00')):
+        monkeypatch.setattr(service,'now',lambda v=f'{day_str}T{in_time}':at(v))
+        monkeypatch.setattr(clock,'now',lambda v=f'{day_str}T{in_time}':at(v))
+        punched=clock.check_in(db,person,request(),clock.CheckInWrite(breakfast_notice_accepted=True))['record']
+        monkeypatch.setattr(service,'now',lambda v=f'{day_str}T{out_time}':at(v))
+        monkeypatch.setattr(clock,'now',lambda v=f'{day_str}T{out_time}':at(v))
+        service.check_out(db,person,request(),clock.CheckOutWrite(record_id=punched['id'],early_work_confirmed=False,breakfast_after_eating=True))
+
+    app=FastAPI();app.include_router(router)
+    app.dependency_overrides[get_db]=lambda:db
+    current={'user':person}
+    app.dependency_overrides[auth.get_current_user]=lambda:current['user']
+    with TestClient(app) as client:
+        single=client.get('/attendance/mine',params={'anchor':'2026-10-26','period':'day'})
+        assert single.status_code==200
+        body=single.json()
+        assert body['start']=='2026-10-26' and body['end']=='2026-10-26'
+        assert len(body['records'])==1
+        assert body['records'][0]['day']=='2026-10-26'
+        assert body['records'][0]['check_in'].startswith('2026-10-26T09:05:00+08:00')
+        assert body['records'][0]['check_out'].startswith('2026-10-26T18:35:00+08:00')
+
+        # 仅传 date_start + date_end（无需 anchor）
+        ranged=client.get('/attendance/mine',params={'date_start':'2026-10-26','date_end':'2026-10-27','period':'day'})
+        assert ranged.status_code==200
+        assert [row['day'] for row in ranged.json()['records']]==['2026-10-27','2026-10-26']
+
+        # 无记录日期返回空列表
+        empty=client.get('/attendance/mine',params={'anchor':'2026-10-28','period':'day'})
+        assert empty.status_code==200 and empty.json()['records']==[]
+
+        # 边界参数校验
+        assert client.get('/attendance/mine',params={'date_start':'2026-10-26'}).status_code==422
+        assert client.get('/attendance/mine',params={'date_start':'2026-10-27','date_end':'2026-10-26'}).status_code==422
+        assert client.get('/attendance/mine',params={'period':'day'}).status_code==422
+
+        # 管理员 report 接口同样支持按单日/范围查询
+        current['user']=admin
+        admin_day=client.get('/attendance/report',params={'date_start':'2026-10-27','date_end':'2026-10-27','period':'day'})
+        assert admin_day.status_code==200
+        assert [row['day'] for row in admin_day.json()['records']]==['2026-10-27']
