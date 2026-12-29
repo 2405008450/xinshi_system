@@ -1,12 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFinanceNoteDefaults,saveFinanceNoteDefaults,useFinanceNoteDefault,useFinanceNoteSelection,financeNoteValue} from '../src/utils/financeNotePreferences.js'
-test('四类项目默认内部说明、设置实时生效并按账号隔离',()=>{
+test('五类项目默认内部说明、设置实时生效并按账号隔离',()=>{
   const original=Object.getOwnPropertyDescriptor(globalThis,'localStorage'),values=new Map()
   Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,String(value)),removeItem:key=>values.delete(key)}})
   try{
     localStorage.setItem('user_id','first')
-    assert.deepEqual(Object.values(readFinanceNoteDefaults()),['internal','internal','internal','internal'])
+    assert.deepEqual(Object.values(readFinanceNoteDefaults()),Array(5).fill('internal'))
     const selected=useFinanceNoteDefault('recruitment')
     assert.equal(selected.value,'internal')
     const row=useFinanceNoteSelection('recruitment','project-1'),ledgerRow=useFinanceNoteSelection('recruitment','project-1')

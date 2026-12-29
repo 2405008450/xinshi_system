@@ -17,7 +17,7 @@ import customer_translation_rates as translation
 import customer_statement_workspace as statements
 import interpretation_customer_finance as oral
 import translation_quantity_basis as basis
-from customer_contracts import CustomerContract
+from customer_contracts import CustomerContract, DevelopmentContract, contract_model
 from customer_finance_settings import MODULES, INVOICE, STATEMENT, SUBJECTS
 from customer_finance_sync import store_oral
 from customer_statement_defaults import CustomerStatementDefault, CustomerTranslationFinanceDefault
@@ -30,7 +30,7 @@ from translation_rate_matching import unit as metric_unit
 
 
 _PROFILES = {'all': '_all_settlement_settings', 'interpretation': '_oral_settlement_settings',
-             'annotation': '_annotation_settlement_settings', 'recruitment': '_recruitment_settlement_settings'}
+             'annotation': '_annotation_settlement_settings', 'recruitment': '_recruitment_settlement_settings', 'development': '_development_settlement_settings'}
 _RECRUIT = '_recruitment_reference_prices'
 _FIELDS = {
     'payment_method': ('结算模式', 'preference_notes', 'payment_method'),
@@ -176,7 +176,7 @@ class _Profile:
         self.workspace = deepcopy(self.ws.payload if self.ws else statements.empty_payload())
         self.invoice = one(ClientInvoiceProfile)
         self.invoice_data = deepcopy(self.invoice.data if self.invoice else {})
-        self.contracts = rows(CustomerContract)
+        self.contracts = [*rows(CustomerContract), *rows(DevelopmentContract)]
         self.tax = one(CustomerStatementPreference)
         self.defaults = one(CustomerTranslationFinanceDefault)
         self.required = one(CustomerStatementDefault)
@@ -564,7 +564,7 @@ def transfer(db, source, target, selected_keys, user, stamp, *, shared_keys=()):
     for row in old.contracts:
         key = 'contract:' + row.module
         if key in shared:
-            db.add(CustomerContract(client_id=target.id, module=row.module, path=row.path,
+            db.add(contract_model(row.module)(client_id=target.id, module=row.module, path=row.path,
                                     files=deepcopy(row.files), updated_at=stamp))
         elif key in keys:
             row.client_id = target.id
@@ -813,7 +813,7 @@ def check_project_finance(db, source, moving, *, user=None, lock=False):
                 ledger('interpretation', row.project_id, row.revision, row.payload)
     if History.__tablename__ in tables:
         # 标注、招聘的当前账簿是最后一个包含 _ledger 的版本，不读取旧版本判断状态。
-        for module in ('annotation', 'recruitment'):
+        for module in ('annotation', 'recruitment', 'development'):
             if not moving.get(module):
                 continue
             rank = func.row_number().over(partition_by=History.project_id,

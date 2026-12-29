@@ -30,7 +30,7 @@ AMOUNT_SHORTCUT_RANGES = (
     (50000, None), (10000, 50000), (5000, 10000), (1000, 5000),
     (500, 1000), (100, 500), (1, 100),
 )
-PROJECT_TYPES = ('translation', 'interpretation', 'annotation', 'recruitment')
+PROJECT_TYPES = ('translation', 'interpretation', 'annotation', 'recruitment', 'development')
 
 
 def money(value):
@@ -82,7 +82,7 @@ def bounds(start, period):
 
 
 def order_date(project):
-    match = re.match(r'^(?:TP|IP|AP|HP)-(\d{8}|\d{6})-', (project.order_no or '').strip().upper())
+    match = re.match(r'^(?:TP|IP|AP|HP|DP)-(\d{8}|\d{6})-', (project.order_no or '').strip().upper())
     if match:
         digits = match[1] if len(match[1]) == 8 else '20' + match[1]
         try:
@@ -395,6 +395,8 @@ def other_amounts(module, project, record):
         value=context(object_session(project),module,project,stored=record,amounts_only=True)
         return context_amounts(value)
     from project_customer_finance import totals
+    if module == 'development':
+        return dict(totals_excl_tax={}, totals_incl_tax={}, billing_totals={})
     amounts = totals(module, [project])
     if module == 'recruitment':
         legacy = {project.service_fee_currency or 'CNY': project.service_fee_amount} if project.service_fee_amount is not None else {}
@@ -413,7 +415,9 @@ def other_entries(db, module, client_id, fields, earliest, end, detail_key=None,
     model, query = other_project_query(db, module, client_id, fields, detail_key)
     if query is None:
         return [], 0, 0
-    candidates = query.with_entities(model.id, model.order_no, model.customer_confirmation_time,
+    from sqlalchemy import null
+    confirmed = null().label('customer_confirmation_time') if module == 'development' else model.customer_confirmation_time
+    candidates = query.with_entities(model.id, model.order_no, confirmed,
                                      model.customer_consultation_time, model.created_at)
     dates = {}
     missing_date = fallback_date = 0
@@ -602,7 +606,7 @@ def revenue(period: Literal['week', 'month', 'quarter', 'year', 'all'] = 'month'
             focus_client: str | None = Query(None, max_length=100), skip: int = Query(0, ge=0), limit: int = Query(20, ge=1, le=100),
             manager_ids: list[UUID] | None = Query(None, max_length=2000), only_mine: bool = False,
             client_id: UUID | None = None, db: Session = Depends(get_db), user=Depends(get_current_user),
-            project_type: Literal['all', 'translation', 'interpretation', 'annotation', 'recruitment'] = 'translation',
+            project_type: Literal['all', 'translation', 'interpretation', 'annotation', 'recruitment', 'development'] = 'translation',
             detail_client: Annotated[str, Query(max_length=50)] = '',
             payment_status: Literal['all','paid','full','unpaid','full_deposit_refund'] = 'all', include_trend: bool = True, include_ranking:bool=True,include_tax:bool=True,include_customer_charts:bool=True,include_amount_charts:bool=True,excluded_customers:str='',manager_basis:Literal['customer','project','either']='customer'):
     anchor = anchor or business_now().date()
@@ -703,7 +707,7 @@ def revenue(period: Literal['week', 'month', 'quarter', 'year', 'all'] = 'month'
                 entries.append(entry)
                 for field in FIELDS.values():
                     currencies.update(entry[field])
-    for module in ('interpretation', 'annotation', 'recruitment'):
+    for module in ('interpretation', 'annotation', 'recruitment', 'development'):
         if project_type not in ('all', module):
             continue
         extra, undated, fallback = other_entries(db, module, client_id, fields, earliest, end, detail_key,include_undated=period=='all',payment_status=payment_status,date_windows=date_windows)

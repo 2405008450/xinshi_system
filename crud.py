@@ -3876,6 +3876,7 @@ CONSULTATION_TYPE_FILTER_ALIASES = {
     '简单咨询': ('简单咨询', 'simple'),
     '笔译项目': ('笔译项目', 'translation', '笔译'),
     '口译项目': ('口译项目', 'interpretation', '口译'),
+    '开发/AI项目': ('开发/AI项目', 'development', '开发/AI'),
     '招聘项目': ('招聘项目', 'recruitment', '招聘'),
     '标注项目': ('标注项目', 'annotation'),
     '配音项目': ('配音项目', 'dubbing'),
@@ -4263,11 +4264,13 @@ def delete_consultation(db: Session, consultation_id: UUID) -> bool:
         raise ValueError("已确认的咨询不能删除，请保留与项目、邮件的审计链路")
     from annotation_models import AnnotationProject
     from interpretation_models import InterpretationProject
+    from development_models import DevelopmentProject
     from recruitment_models import RecruitmentProject
     linked = (
         db.query(TranslationProject.id).filter(TranslationProject.consultation_id == consultation_id).first()
         or db.query(InterpretationProject.id).filter(InterpretationProject.consultation_id == consultation_id).first()
         or db.query(AnnotationProject.id).filter(AnnotationProject.consultation_id == consultation_id).first()
+        or db.query(DevelopmentProject.id).filter(DevelopmentProject.consultation_id == consultation_id).first()
         or db.query(RecruitmentProject.id).filter(RecruitmentProject.consultation_id == consultation_id).first()
     )
     if linked:

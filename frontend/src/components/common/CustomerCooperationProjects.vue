@@ -82,7 +82,7 @@ const referenceError = ref('')
 const loading = ref(false)
 const error = ref('')
 const pagination = reactive(Object.fromEntries(
-  ['translation', 'interpretation', 'annotation', 'recruitment', 'shared'].map(module => [module, { page: 1, limit: 10 }]),
+  ['translation', 'interpretation', 'annotation', 'recruitment','development', 'shared'].map(module => [module, { page: 1, limit: 10 }]),
 ))
 const referencePage = computed(() => pageRows({ module: 'shared', items: references.value }))
 

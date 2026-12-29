@@ -8,7 +8,7 @@ from annotation_progress_time import business_datetime, BUSINESS_TIMEZONE
 from models import SubClient
 
 
-_MODULES = ('translation', 'interpretation', 'annotation', 'recruitment')
+_MODULES = ('translation', 'interpretation', 'annotation', 'recruitment','development')
 _OPTIONS = {
     'payment_method': ('individual', 'monthly', 'sub_client', 'special'),
     'statement_subject_key': ('guangzhou', 'shenzhen', 'shanghai'),

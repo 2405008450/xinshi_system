@@ -47,7 +47,7 @@
         <td class="row-actions"><el-button v-if="allowCopyUnfinished&&!unfinished&&editable" link type="primary" :aria-label="`复制第${index+1}行至未完成任务`" @click="emit('copy-unfinished',row)">复制至未完成任务</el-button><el-popover v-if="!unfinished&&editable&&!singleTask&&!row.display_metadata.lunch_overtime" trigger="click" placement="left" :width="250"><div class="child-actions"><span>在本项目下新增二级工作行</span><el-input-number v-model="childCount" :min="1" :max="100" :precision="0" :aria-label="`第${index+1}行下级行数`" /><el-button type="primary" @click="addChildren(row,childCount)">生成下级</el-button></div><template #reference><el-button link type="primary" :aria-label="`第${index+1}行新增下级`">新增下级</el-button></template></el-popover><el-button v-if="editable&&!singleTask&&row.source_type==='manual'&&row.display_metadata?.source!=='consultation_handoff'" link type="danger" :aria-label="`删除第${index+1}行`" @click="remove(index)">删除</el-button></td>
       </tr><tr v-if="!model.rows.length"><td :colspan="unfinished?8:10" class="empty">暂无工作记录，点击“新增一行”填写。</td></tr></tbody></table>
     </div>
-    <footer><template v-if="editable&&!singleTask"><el-button @click="add()">＋ 新增一行</el-button><el-input-number v-model="addCount" :min="1" :max="100" :precision="0" :step="1" step-strictly aria-label="新增行数" /><el-button @click="add(addCount)">新增多行</el-button></template><span v-if="!unfinished">合计 {{durationLabel(total)}}（{{total}}分钟）</span><small v-if="unfinished">未完成任务不计入实际耗时；无需填写工作量和单位。预计耗时单独保存。</small><small v-else>Tab 切换单元格；支持从 Excel 粘贴文字；具体任务支持截图和附件；订单号、项目名称及数字字段保持普通输入。仅笔译项目、口译项目、招聘项目、标注项目必填订单号和项目名称，其他类型可留空。</small></footer>
+    <footer><template v-if="editable&&!singleTask"><el-button @click="add()">＋ 新增一行</el-button><el-input-number v-model="addCount" :min="1" :max="100" :precision="0" :step="1" step-strictly aria-label="新增行数" /><el-button @click="add(addCount)">新增多行</el-button></template><span v-if="!unfinished">合计 {{durationLabel(total)}}（{{total}}分钟）</span><small v-if="unfinished">未完成任务不计入实际耗时；无需填写工作量和单位。预计耗时单独保存。</small><small v-else>Tab 切换单元格；支持从 Excel 粘贴文字；具体任务支持截图和附件；订单号、项目名称及数字字段保持普通输入。仅笔译项目、口译项目、招聘项目、标注项目、开发/AI项目必填订单号和项目名称，其他类型可留空。</small></footer>
   </AppForm>
   <ReportDevelopmentPicker v-model="developmentPickerVisible" :dialog-z-index="developmentPickerZ" @selected="applyDevelopment" />
   <ReportProjectPicker v-model="projectPickerVisible" :allow-type-choice="pickerAllowsTypeChoice" :project-type="pickerType" @selected="applyProject" />
@@ -101,7 +101,7 @@ const matchesRow=row=>(!onlyLunch.value||row.display_metadata.lunch_overtime)&&m
 const projectPickerVisible=ref(false),pickerType=ref(''),pickerAllowsTypeChoice=ref(false)
 const isTechnicalSupport=row=>row.display_metadata.report_types.some(type=>type.split('::')[0]==='技术支持')
 let pickerRow=null
-const searchableProjectTypes=['笔译项目','口译项目','招聘项目','标注项目','配音项目','字幕项目','公证项目','认证项目','新咨询对接']
+const searchableProjectTypes=['笔译项目','口译项目','招聘项目','标注项目','开发/AI项目','配音项目','字幕项目','公证项目','认证项目','新咨询对接']
 function projectType(row){return row.display_metadata.report_types.map(projectCategory).find(type=>searchableProjectTypes.includes(type))}
 const isVocabulary=row=>row.display_metadata.report_types.some(type=>['非项目工作::词汇整理','研究工作::词汇与知识库整理'].some(prefix=>type===prefix||type.startsWith(prefix+'::')))
 const autoProjectClient=row=>!!row.display_metadata.project_id&&(requiresProjectIdentity(row)||isTechnicalSupport(row))

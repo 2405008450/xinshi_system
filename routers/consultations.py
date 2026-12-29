@@ -243,6 +243,8 @@ CONSULTATION_TASK_TYPE_LABELS = {
     "口译项目": "口译项目",
     "interpretation": "口译项目",
     "招聘项目": "招聘项目",
+    "development": "开发/AI项目",
+    "开发/AI项目": "开发/AI项目",
     "recruitment": "招聘项目",
     "标注项目": "标注项目",
     "annotation": "标注项目",

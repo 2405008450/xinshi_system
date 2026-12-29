@@ -6,7 +6,7 @@ from sqlalchemy import func, text
 from models import TranslationProject
 
 
-INTERNAL_ORDER_NO_PATTERN = re.compile(r"\b(?:TP|IP|AP|HP)-(?:\d{6}|\d{8})-\d{3,}\b")
+INTERNAL_ORDER_NO_PATTERN = re.compile(r"\b(?:TP|IP|AP|HP|DP)-(?:\d{6}|\d{8})-\d{3,}\b")
 
 
 def normalize_email_subject_order_no(subject: str | None, order_no: str) -> str | None:

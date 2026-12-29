@@ -169,7 +169,7 @@ def value(request,user):
 
 
 def notification(request,uid,kind,title):
-    label={'translation':'笔译','interpretation':'口译','annotation':'标注','recruitment':'招聘','multi':'多类项目'}[request['snapshot']['module']]
+    label={'translation':'笔译','interpretation':'口译','annotation':'标注','recruitment':'招聘', 'development': '开发/AI','multi':'多类项目'}[request['snapshot']['module']]
     return AppNotification(id=uuid4(),recipient_user_id=UUID(uid),title=label+' · '+title.replace(request['request_number'],'').rstrip(' · '),
         content=request['sender']+' · 请打开核对对应发票的处理需求',notification_type=kind,
         related_project_type='invoice_lifecycle',related_entity_id=UUID(request['id']),is_read=False,

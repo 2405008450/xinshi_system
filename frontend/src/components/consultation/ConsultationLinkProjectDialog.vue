@@ -147,6 +147,7 @@ const projectTypeLabel = computed(() => {
   if (raw.includes('笔译') || raw === 'translation') return '笔译项目'
   if (raw.includes('口译') || raw === 'interpretation') return '口译项目'
   if (raw.includes('标注') || raw === 'annotation') return '标注项目'
+  if (raw.includes('开发/AI') || raw === 'development') return '开发/AI项目'
   if (raw.includes('招聘') || raw === 'recruitment') return '招聘项目'
   return '业务项目'
 })

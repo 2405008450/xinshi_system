@@ -1,3 +1,4 @@
+import { forwarding29 } from './dec29OperationsHelp.js'
 import { thread25, audience25 } from './dec25OperationsHelp.js'
 import { payerDec24, threadDec24, reviewDec24, shot24 } from './dec24OperationsHelp.js'
 import {shot23,pictureDec23} from './dec23OperationsHelp.js'
@@ -23,7 +24,7 @@ import {linkedClockCorrectionHelp} from './dec01HelpContent.js'
 import {chatShiftHelpSection,chatAcknowledgementHelpSection,selectedMentionHelpSection} from './nov30HelpContent.js'
 export const chatNavigationHelpUpdatedAt='2026-12-25'
 export const chatNavigationHelpSections=[
- thread25,audience25,chatDec22,pictureDec23,reviewDec22,reviewDec24,payerDec24,threadDec24,departmentHelp,projectChatFinanceHelp,
+ forwarding29,thread25,audience25,chatDec22,pictureDec23,reviewDec22,reviewDec24,payerDec24,threadDec24,departmentHelp,projectChatFinanceHelp,
  weekendHelp,
  incomingThreadHelp,
  chatDec17Help,

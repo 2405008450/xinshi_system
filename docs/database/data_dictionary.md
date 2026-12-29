@@ -3868,4 +3868,25 @@ client_id 与 sub_client_id 必须且只能填写一项。每个档案与同一�
 
 ### finance_payment_proof_read 客户支付水单识别
 
-每张业务截图保留最近一次成功识别的结果。image_id（UUID 主键，外键 editor_screenshot.id，随截图删除），blob_sha256（64 位文件摘要），document（JSON，Qwen 原文和逐笔复核路径），read_at（带时区的读取时间，UTC+8），read_by（UUID，外键 app_user.id）。字段均不可空。仅后端写入，付款关联以已保存的截图引用为准。
+每张业务截图保留最近一次成功识别的结果。image_id（UUID 主键，外键 editor_screenshot.id，随截图删除），blob_sha256（64 位文件摘要），document（JSON，Qwen 原文和逐笔复核路径），read_at（最近一次提取结束时间，UTC+8），read_by（最近一次提取人 UUID，外键 app_user.id）。字段均不可空。document._extraction 记录最近一次提取结束时间 at、服务端识别耗时 duration_ms、错误 error，重试失败时用 previous_at 标记保留结果的时间。首次失败仅保存元信息，不作为水单参与匹配。仅后端写入，付款关联以已保存的截图引用为准。
+
+## development_project（开发/AI项目）
+
+由 tools/apply_development_project_migration.py 单独初始化。业务标识 development，项目权限沿用 projects:read、projects:write。
+
+|字段|类型与约束|含义|
+|---|---|---|
+|id、order_no|UUID 主键、varchar(30) 非空唯一|订单按香港建项日生成 DP-YYMMDD-NNN，序号为列表分页行号|
+|client_id、sub_client_id、consultation_id|UUID 外键，后两项可空|客户、子客户及关联咨询|
+|client_manager_id、project_manager_id、assignee_id、created_by|UUID 非空外键 app_user|客户经理、项目经理、任务承担人、创建人|
+|project_name、project_subtype、project_status|varchar(255)、varchar(50)、varchar(30)，非空|项目名称、八选一子类型、项目状态|
+|customer_consultation_time、delivery_time|timestamptz 非空|需求时间与交付时间|
+|progress|JSON 非空，初始空数组|按时间追加 task、percentage、content、reason、actor_id、actor、assignee_id、at。同名任务回退需说明原因|
+|remarks、revision|text 可空、integer 非空|需求说明、编辑与删除时检查的版本号，初始 1|
+|created_at、updated_at|timestamptz 非空|创建及更新时间，接口及进度时间按 UTC+8 输出|
+
+客户经理变化沿用 project_client_manager_change。财务沿用 project_customer_finance_history 的 development 模块和项目 UUID，账簿按合同独立计费，不同步招聘或标注参考价。对账、开票与收款共用现有财务记录。
+
+## development_contract（开发/AI合同）
+
+同一迁移脚本创建，沿用客户合同附件校验、路径校验和版本检查。id 为 UUID 主键，module 为 varchar(20) 且固定为 development。client_id 与 development_id 分别为客户和开发项目 UUID 外键，均唯一且恰有一项非空，随所属记录级联删除。path 为可空文本，files 为非空 JSON 附件引用列表，revision 为从 1 开始的非空整数，updated_at 为非空 timestamptz，接口以 UTC+8 展示。

@@ -27,7 +27,7 @@ function typesFor(item){
 }
 const minutesFor=item=>Number.isFinite(Number(item.duration_minutes))?Math.max(0,Number(item.duration_minutes)):0
 // 报告总览的项目范围比表单的“项目工作”选项更窄。多选时按原始记录只计一次。
-const countedProjects=new Set(['笔译项目','口译项目','标注项目','招聘项目','其他项目'])
+const countedProjects=new Set(['笔译项目','口译项目','标注项目','招聘项目','开发/AI项目','其他项目'])
 export function reportWorkTotals(items=[]){
   const project={label:'项目',minutes:0,records:[]}
   const other={label:'非项目',minutes:0,records:[]}

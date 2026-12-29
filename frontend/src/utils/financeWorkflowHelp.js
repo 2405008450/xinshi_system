@@ -1,3 +1,4 @@
+import { ledger29, process29, developmentLinks29, forwarding29 } from './dec29OperationsHelp.js'
 import { thread25 } from './dec25OperationsHelp.js'
 import {proofDec25} from './paymentProofHelp.js'
 import { payerDec24, threadDec24, reviewDec24 } from './dec24OperationsHelp.js'
@@ -128,6 +129,7 @@ export const financeEntryComparison = [
 ]
 
 export const financeWorkflowSections = [
+ ledger29,process29,developmentLinks29,forwarding29,
  ...financeDec22,incomingStatusHelp,proofDec25,thread25,reviewDec24,payerDec24,threadDec24,
  ...financeDec20,
  ...financeDec17Sections,

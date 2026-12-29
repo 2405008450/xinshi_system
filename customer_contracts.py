@@ -26,7 +26,7 @@ def contract_property(module, field):
                     ids.add(project.id)
                     cache.update({(module, uid): {} for uid in ids})
                     col = project_column(module)
-                    for uid, path, files in db.query(col, CustomerContract.path, CustomerContract.files).filter(col.in_(ids)):
+                    for uid, path, files in db.query(col, contract_model(module).path, contract_model(module).files).filter(col.in_(ids)):
                         cache[module, uid] = {'path': path, 'files': files}
                 value = cache[key].get(field)
                 return list(value or []) if field == 'files' else value
@@ -79,8 +79,29 @@ class CustomerContract(Base):
     )
 
 
+class DevelopmentContract(Base):
+    """开发/AI 的客户合同与项目合同，沿用客户合同接口和附件权限。"""
+    __tablename__ = 'development_contract'
+    id = Column(Uuid, primary_key=True, default=uuid4)
+    module = Column(String(20), nullable=False, default='development')
+    client_id = Column(Uuid, ForeignKey('client.id', ondelete='CASCADE'), unique=True)
+    development_id = _project_id('development')
+    path = Column(Text)
+    files = Column(JSON, nullable=False, default=list)
+    revision = Column(Integer, nullable=False, default=1)
+    updated_at = Column(DateTime(timezone=True), nullable=False, default=business_now, onupdate=business_now)
+    __table_args__ = (
+        CheckConstraint("module = 'development'", name='ck_development_contract_module'),
+        CheckConstraint("(client_id IS NULL) <> (development_id IS NULL)", name='ck_development_contract_owner'),
+    )
+
+
+def contract_model(module):
+    return DevelopmentContract if module == 'development' else CustomerContract
+
+
 def project_column(module):
-    return getattr(CustomerContract, module + '_id')
+    return getattr(contract_model(module), module + '_id')
 
 
 def available(db):
@@ -113,7 +134,7 @@ def save_project_contracts(db, context, instances):
         column = project_column(module)
         if not project.id:
             project.id = uuid4()
-        row = db.query(CustomerContract).filter(column == project.id).with_for_update().first()
+        row = db.query(contract_model(module)).filter(column == project.id).with_for_update().first()
         path, files = (row.path, row.files) if row else (None, [])
         if 'path' in pending:
             path = clean_path(pending['path'])
@@ -122,7 +143,7 @@ def save_project_contracts(db, context, instances):
             files = validate_contract_files(db, pending['files'], actor_id=db.info.get('number_actor'), existing=files)
         if row is None:
             if files or path:
-                db.add(CustomerContract(module=module, path=path, files=files, **{column.key: project.id}))
+                db.add(contract_model(module)(module=module, path=path, files=files, **{column.key: project.id}))
         elif not path and not files:
             db.delete(row)
         elif (row.path, row.files) != (path, files):

@@ -7,7 +7,7 @@ WORKLOAD_MODES={'all','quantity','basis','hidden'}
 
 
 def validate_date_change(row,fields,module=None):
-    label={'annotation':'需求日期','recruitment':'需求日期','interpretation':'订单日期'}.get(module,'来稿日期')
+    label={'annotation':'需求日期','recruitment':'需求日期', 'development': '需求日期','interpretation':'订单日期'}.get(module,'来稿日期')
     if 'received_date' in fields and fields['received_date']:
         value=fields['received_date']
         try:

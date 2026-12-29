@@ -18,9 +18,10 @@ class ClientCohortOverride(Base):
 def order_records(db,client_ids=None,*,excluded_customers=''):
  from interpretation_models import InterpretationProject
  from annotation_models import AnnotationProject
+ from development_models import DevelopmentProject
  from recruitment_models import RecruitmentProject
  result=[]
- for module,model,prefix,timefield in [('translation',TranslationProject,'TP','customer_reception_time'),('interpretation',InterpretationProject,'IP','customer_consultation_time'),('annotation',AnnotationProject,'AP','customer_consultation_time'),('recruitment',RecruitmentProject,'HP','customer_consultation_time')]:
+ for module,model,prefix,timefield in [('translation',TranslationProject,'TP','customer_reception_time'),('interpretation',InterpretationProject,'IP','customer_consultation_time'),('annotation',AnnotationProject,'AP','customer_consultation_time'),('recruitment',RecruitmentProject,'HP','customer_consultation_time'),('development',DevelopmentProject,'DP','customer_consultation_time')]:
   parent=func.coalesce(model.client_id,SubClient.parent_client_id)
   query=db.query(model.id,model.order_no,model.project_name,parent.label('parent_id'),model.created_at,getattr(model,timefield).label('received_at'),model.project_status).outerjoin(SubClient,model.sub_client_id==SubClient.id)
   if module=='translation':query=query.filter(model.annotation_migrated_at.is_(None))

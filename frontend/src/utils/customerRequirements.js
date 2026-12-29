@@ -13,6 +13,7 @@ export const requirementModules = {
     taskDescription: '具体任务',
     potentialDemand: '（潜在）需求量',
   } },
+  development: { label: '开发/AI', fields: { remarks: '需求说明 / 备注' } },
   recruitment: { label: '招聘', fields: {
     jobDescription: '岗位职责及任职要求',
     remarks: '补充说明',

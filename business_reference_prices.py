@@ -47,6 +47,8 @@ def annotation_items(rows):
 
 
 def batch_references(db,module,clients,needed):
+    if module == 'development':
+        return {uid: [] for uid in needed}
     from interpretation_settlement_settings import preload_settings
     from annotation_scoped_rates import KEY,merge_rows
     key=KEY if module=='annotation' else '_recruitment_reference_prices'
@@ -96,6 +98,8 @@ def apply(module, payload, refs):
 
 
 def defaults(db, module, project, payload):
+    if module == 'development':
+        return payload
     uid = client_id(project)
     return apply(module, payload, library(db, module, uid)['items']) if uid else payload
 
@@ -161,6 +165,8 @@ def save_library(db, user, module, uid, items, version, *, merge=False):
 
 
 def project_saved(db, user, module, project, before, payload):
+    if module == 'development':
+        return
     uid = client_id(project)
     if module=='recruitment' and not payload.get('salary_pricing') and any(rate.get('dispatch_salary') or rate.get('salary_candidate_ids') for rate in payload.get('rates',[])):return
     if not uid or before.get('rates') == payload.get('rates') and all(before.get(k) == payload.get(k) for k in ('salary_pricing', 'salary_period', 'salary_multiplier')):

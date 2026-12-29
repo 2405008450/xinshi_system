@@ -40,7 +40,7 @@ import {matchesSearchFields} from '@/utils/searchMatching'
 import IncomingMissingProjects from './IncomingMissingProjects.vue'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 const props=defineProps({revision:Number}),emit=defineEmits(['statement'])
-const modules={translation:'笔译',interpretation:'口译',annotation:'标注',recruitment:'招聘'}
+const modules={translation:'笔译',interpretation:'口译',annotation:'标注',recruitment:'招聘', development:'开发/AI'}
 const currency=ref(''),data=ref([]),page=ref(1),pageSize=ref(20),byClient=ref(false),search=ref(''),keyword=ref(''),module=ref(''),paid=ref(''),dates=ref(null),busy=ref(false),error=ref('')
 const loaded=ref(false)
 let controller,timer

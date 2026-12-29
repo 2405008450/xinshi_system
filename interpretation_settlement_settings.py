@@ -299,7 +299,7 @@ def sync_project(db,user,project,before,after,module='interpretation'):
 
 
 @router.get('/{kind}/{target}')
-def read(kind:Literal['client','sub-client'],target:UUID,db=Depends(get_db),user=Depends(get_current_user),module:Literal['interpretation','annotation','recruitment','all']='interpretation',terms_only:bool=False):
+def read(kind:Literal['client','sub-client'],target:UUID,db=Depends(get_db),user=Depends(get_current_user),module:Literal['interpretation','annotation','recruitment','development','all']='interpretation',terms_only:bool=False):
     authorize(db,user);entity,client_id=location(db,kind,target)
     if module=='all':
         if kind!='client':raise HTTPException(422,'客户财务设置仅适用于母客户')
@@ -313,7 +313,7 @@ def read(kind:Literal['client','sub-client'],target:UUID,db=Depends(get_db),user
 
 
 @router.put('/{kind}/{target}')
-def write(kind:Literal['client','sub-client'],target:UUID,data:SettingsWrite,db=Depends(get_db),user=Depends(get_current_user),module:Literal['interpretation','annotation','recruitment','all']='interpretation'):
+def write(kind:Literal['client','sub-client'],target:UUID,data:SettingsWrite,db=Depends(get_db),user=Depends(get_current_user),module:Literal['interpretation','annotation','recruitment','development','all']='interpretation'):
     authorize(db,user,True);_,client_id=location(db,kind,target)
     db.query(Client).filter_by(id=client_id).with_for_update().populate_existing().one()
     if module=='all':
@@ -341,7 +341,7 @@ def write(kind:Literal['client','sub-client'],target:UUID,data:SettingsWrite,db=
 
 
 @router.get('/client/{client_id}/sub-client/{sub_client_id}/rates')
-def sub_client_project_rates(client_id:UUID,sub_client_id:UUID,module:Literal['interpretation','annotation','recruitment'],
+def sub_client_project_rates(client_id:UUID,sub_client_id:UUID,module:Literal['interpretation','annotation','recruitment','development'],
                              db=Depends(get_db),user=Depends(get_current_user)):
     from sub_client_project_rates import read_project_rates
     authorize(db,user)
@@ -352,13 +352,13 @@ def sub_client_project_rates(client_id:UUID,sub_client_id:UUID,module:Literal['i
 
 
 @router.get('/sub-client/{target}/party')
-def read_party(target:UUID,month:str=Query(pattern=r'^\d{4}-(0[1-9]|1[0-2])$'),period:int|None=None,db=Depends(get_db),user=Depends(get_current_user),module:Literal['interpretation','annotation','recruitment']='interpretation'):
+def read_party(target:UUID,month:str=Query(pattern=r'^\d{4}-(0[1-9]|1[0-2])$'),period:int|None=None,db=Depends(get_db),user=Depends(get_current_user),module:Literal['interpretation','annotation','recruitment','development']='interpretation'):
     authorize(db,user);_,client_id=location(db,'sub-client',target)
     return dict(party=party_value(state(db,client_id,module),target,month,period),client_id=str(client_id))
 
 
 @router.put('/sub-client/{target}/party')
-def write_party(target:UUID,data:PeriodPartyWrite,db=Depends(get_db),user=Depends(get_current_user),module:Literal['interpretation','annotation','recruitment']='interpretation'):
+def write_party(target:UUID,data:PeriodPartyWrite,db=Depends(get_db),user=Depends(get_current_user),module:Literal['interpretation','annotation','recruitment','development']='interpretation'):
     authorize(db,user,True);_,client_id=location(db,'sub-client',target)
     db.query(Client).filter_by(id=client_id).with_for_update().one()
     values=state(db,client_id,module)

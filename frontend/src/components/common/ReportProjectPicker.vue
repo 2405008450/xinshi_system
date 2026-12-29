@@ -55,7 +55,7 @@ useFilterSession("components/common/ReportProjectPicker.vue", { managerKeyword }
 
 const projectStatus = ref('')
 useFilterSession('components/common/ReportProjectPicker.vue', { projectStatus })
-const statusTypes = { 口译项目: 'interpretation', 标注项目: 'annotation', 招聘项目: 'recruitment', 新咨询对接: 'consultation' }
+const statusTypes = { 口译项目: 'interpretation', 标注项目: 'annotation', 招聘项目: 'recruitment','开发/AI项目':'development', 新咨询对接: 'consultation' }
 const consultationStatuses = [
   { value: 'following', label: '跟进中' },
   { value: 'emphasis', label: '重点跟进' },

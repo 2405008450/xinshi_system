@@ -16,13 +16,15 @@ from annotation_schemas import AnnotationPriceItemInput
 from annotation_progress_time import business_now, business_datetime
 from database import get_db
 from models import Base, Client, SubClient
+from development_models import DevelopmentProject
 from recruitment_models import RecruitmentProject, RecruitmentProjectLanguageDirection
 from routers.auth import require_module_access
 from search_matching import keyword_any
 from tax_prices import TaxPrices
 
 Module = Literal['annotation', 'recruitment']
-MODELS = {'annotation': AnnotationProject, 'recruitment': RecruitmentProject}
+LedgerModule = Literal['annotation', 'recruitment', 'development']
+MODELS = {'annotation': AnnotationProject, 'recruitment': RecruitmentProject, 'development': DevelopmentProject}
 
 
 class ProjectCustomerFinanceHistory(Base):
@@ -53,6 +55,8 @@ router = APIRouter(prefix='/project-customer-finance', tags=['项目客户财务
 def project_query(db, module):
     model = MODELS[module]
     query = db.query(model).options(selectinload(model.client), selectinload(model.sub_client))
+    if module == 'development':
+        query = query.options(selectinload(model.client_manager))
     if module == 'annotation':
         query = query.options(*[selectinload(model.price_items).selectinload(relation) for relation in (
             AnnotationProjectPriceItem.tax_record, AnnotationProjectPriceItem.source_language, AnnotationProjectPriceItem.target_language)])
@@ -88,6 +92,8 @@ def tax_snapshot(value):
 
 
 def snapshot(module, project):
+    if module == 'development':
+        return {}
     if module == 'annotation':
         return {'prices': prices(project)}
     return {'tax_prices': tax_snapshot(project.tax_prices), 'currency': project.service_fee_currency or 'CNY',
@@ -131,7 +137,7 @@ def totals(module, projects):
 
 
 @router.get('/{module}/page')
-def read_page(module: Module, client_id: UUID | None = None, keyword: str = '', skip: int = Query(0, ge=0),
+def read_page(module: LedgerModule, client_id: UUID | None = None, keyword: str = '', skip: int = Query(0, ge=0),
               limit: int = Query(10, ge=1, le=100), db=Depends(get_db), user=Depends(access)):
     model = MODELS[module]
     query = project_query(db, module).outerjoin(SubClient, model.sub_client_id == SubClient.id).outerjoin(Client, func.coalesce(model.client_id, SubClient.parent_client_id) == Client.id)
@@ -141,6 +147,25 @@ def read_page(module: Module, client_id: UUID | None = None, keyword: str = '', 
                                       SubClient.client_name, SubClient.client_short_name], keyword))
     # 金额小计和列表使用同一筛选；分别按币种和税口径汇总，不重复统计其他客户。
     projects = query.order_by(model.order_no.desc(), model.id.desc()).all()
+    if module == 'development':
+        from business_finance import records, context
+        saved = records(db, module, projects)
+        sums = {'excl_tax': {}, 'incl_tax': {}}
+        missing = dict.fromkeys(sums, 0)
+        items = []
+        for i, project in enumerate(projects):
+            selected = skip <= i < skip + limit
+            item = context(db, module, project, stored=saved[project.id], amounts_only=not selected)
+            if selected:
+                items.append(item)
+            for basis, currencies in sums.items():
+                values = item.get('totals_' + basis) or {}
+                if not values:
+                    missing[basis] += 1
+                for code, value in values.items():
+                    currencies[code] = currencies.get(code, Decimal(0)) + Decimal(value)
+        return dict(items=items, total=len(projects), missing_totals=missing,
+                    **{'totals_' + k: {c: str(v) for c, v in amounts.items()} for k, amounts in sums.items()})
     return dict(items=[serialize(module, row) for row in projects[skip:skip+limit]], total=len(projects), **totals(module, projects))
 
 
@@ -216,7 +241,7 @@ def save_project(module: Module, project_id: UUID, data: FinanceWrite, db=Depend
 
 
 @router.get('/{module}/project/{project_id}/history')
-def read_history(module: Module, project_id: UUID, page: int = Query(1, ge=1), db=Depends(get_db), user=Depends(access), page_size: Annotated[int, Query(ge=1, le=100)] = 10, summary_only: bool = False):
+def read_history(module: LedgerModule, project_id: UUID, page: int = Query(1, ge=1), db=Depends(get_db), user=Depends(access), page_size: Annotated[int, Query(ge=1, le=100)] = 10, summary_only: bool = False):
     owner(db, module, project_id)
     query = db.query(ProjectCustomerFinanceHistory).filter_by(module=module, project_id=project_id)
     total = query.count()

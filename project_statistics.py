@@ -10,12 +10,13 @@ from models import Client, SubClient, TranslationProject
 from interpretation_models import InterpretationProject
 from annotation_models import AnnotationProject
 from recruitment_models import RecruitmentProject
+from development_models import DevelopmentProject
 from annotation_progress_time import business_datetime, business_now
 from routers.auth import require_module_access
 from search_matching import matches_keywords
 from translation_statistics import summarize, period_bounds, percentage
 
-MODELS = {'translation':(TranslationProject,'TP'),'interpretation': (InterpretationProject, 'IP'), 'annotation': (AnnotationProject, 'AP'), 'recruitment': (RecruitmentProject, 'HP')}
+MODELS = {'translation':(TranslationProject,'TP'),'interpretation': (InterpretationProject, 'IP'), 'annotation': (AnnotationProject, 'AP'), 'recruitment': (RecruitmentProject, 'HP'), 'development': (DevelopmentProject, 'DP')}
 INTERPRETATION_STATUSES = {
     'initial_follow_up':'初步跟进中','client_contract_signed':'客户合同签署','interpreter_contract_signed':'译员合同签署','both_contracts_signed':'客户+译员合同签署','client_interpreter_connected':'客户与译员对接', 'deal_pending_execution':'已成交待执行',
     'candidates_provided':'已提供人选','candidates_added':'人选增加','candidates_adjusted':'人选调整','client_selected':'客户已定人选','client_changed':'客户改变人选','client_cancelled':'客户取消人选','client_added':'客户增加人选','client_reduced':'客户减少人数','client_mixed':'客户增减人选',
@@ -113,6 +114,9 @@ def report(db, module, *, start, end, granularity='month', date_basis='order', c
         elif module=='annotation':
             from annotation_schemas import ANNOTATION_PROJECT_STATUS_LABELS
             labels=dict(ANNOTATION_PROJECT_STATUS_LABELS)
+        elif module=='development':
+            from routers.development_projects import Status, get_args
+            labels = {status: status for status in get_args(Status)}
         elif module=='recruitment':
             from recruitment_schemas import PROJECT_STATUSES, DISPATCH_STATUS_LABEL
             from pricing_scope_metadata import read_many
@@ -199,7 +203,7 @@ def report(db, module, *, start, end, granularity='month', date_basis='order', c
 
 
 @router.get('/{module}')
-def statistics(module: Literal['translation','interpretation', 'annotation', 'recruitment'], start: date, end: date,
+def statistics(module: Literal['translation','interpretation', 'annotation', 'recruitment', 'development'], start: date, end: date,
                granularity: Literal['day', 'week', 'month', 'quarter', 'all']='month', date_basis: Literal['order', 'reception']='order',
                tax_basis:Literal['both','excl_tax','incl_tax']='both',client_keyword: str=Query('', max_length=255), all_dates: bool=False, merge_deal_statuses: bool=False, db=Depends(get_db)):
     return report(db, module, start=start, end=end, granularity=granularity, date_basis=date_basis, client_keyword=client_keyword,

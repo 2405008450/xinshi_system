@@ -534,7 +534,7 @@ def money(value):
 
 
 def tax_label(data):
-    if data.get('module') in ('interpretation','annotation','recruitment'):
+    if data.get('module') in ('interpretation','annotation','recruitment','development'):
         labels = {row['unit_label'] for row in data['rows'] if row.get('unit_label')}
         return next(iter(labels)) if len(labels) == 1 else '税口径按项目' if labels else ''
     labels={row.get('unit_label') for row in data.get('rows',[]) if row.get('unit_label') in ('含税','不含税')}
@@ -1099,8 +1099,8 @@ def write_excel_sheet(sheet,data):
     headings = ['序号','来稿日期','项目名称','翻译方向','工作量（计价方式）']
     if data.get('module') == 'interpretation':
         headings[1:4] = ['订单日期', '项目名称', '口译方向']
-    elif data.get('module') in ('annotation','recruitment'):
-        headings[3]={'annotation':'收费类型','recruitment':'职位／服务费类型'}[data['module']]
+    elif data.get('module') in ('annotation','recruitment','development'):
+        headings[3]={'annotation':'收费类型','recruitment':'职位／服务费类型', 'development': '服务内容'}[data['module']]
     if data.get('module')=='annotation':headings[1]='需求日期'
     if data.get('module')=='recruitment':headings[1:3]=['需求日期','职位名称']
     headings[4]=workload_heading(data)

@@ -281,6 +281,7 @@ SPECS = {
     'translation': ('translation_project', 'order_no', 'TP'),
     'interpretation': ('interpretation_project', 'order_no', 'IP'),
     'annotation': ('annotation_project', 'order_no', 'AP'),
+    'development': ('development_project', 'order_no', 'DP'),
     'recruitment': ('recruitment_project', 'order_no', 'HP'),
     'client': ('client', 'client_code', 'CL'),
     'consultation': ('consultation', 'consultation_code', 'EQ'),

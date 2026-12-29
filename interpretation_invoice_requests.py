@@ -130,7 +130,7 @@ def locate(db,uid,user):
     return row,deepcopy(request)
 
 
-LABELS={'interpretation':'口译','annotation':'标注','recruitment':'招聘','multi':'多类项目'}
+LABELS={'interpretation':'口译','annotation':'标注','recruitment':'招聘', 'development': '开发/AI','multi':'多类项目'}
 
 
 def label(request=None):

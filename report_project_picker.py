@@ -10,10 +10,11 @@ from chat_time import now
 from interpretation_models import InterpretationProject
 from annotation_models import AnnotationProject
 from recruitment_models import RecruitmentProject
+from development_models import DevelopmentProject
 from search_matching import keyword_any
 from workflow_models import ProjectWorkbenchResponsibility
 
-PROJECT_MODELS={'笔译项目':TranslationProject,'口译项目':InterpretationProject,'标注项目':AnnotationProject,'招聘项目':RecruitmentProject,
+PROJECT_MODELS={'笔译项目':TranslationProject,'口译项目':InterpretationProject,'标注项目':AnnotationProject,'招聘项目':RecruitmentProject,'开发/AI项目':DevelopmentProject,
                 '配音项目':TranslationProject,'字幕项目':TranslationProject,'公证项目':TranslationProject,'认证项目':TranslationProject,'新咨询对接':Consultation}
 PROJECT_MODELS['（音视频）转录/字幕项目'] = TranslationProject
 
@@ -97,7 +98,7 @@ def search(db,project_type,keyword,page,page_size,period='all',client_keyword=''
         query = query.filter(func.lower(func.trim(status_column)).in_(value.lower() for value in statuses))
 
     manager_match = keyword_any([AppUser.full_name, AppUser.username], manager_keyword)
-    if model is TranslationProject:
+    if model in (TranslationProject, DevelopmentProject):
         if manager_keyword:
             query = query.filter(model.project_manager.has(manager_match))
         manager_load = joinedload(model.project_manager)
@@ -122,6 +123,8 @@ def search(db,project_type,keyword,page,page_size,period='all',client_keyword=''
     for row in rows:
         if model is TranslationProject:
             names = [row.project_manager_name] if row.project_manager_name else []
+        elif model is DevelopmentProject:
+            names = [row.project_manager.full_name or row.project_manager.username]
         elif model is Consultation:
             names = []
         else:

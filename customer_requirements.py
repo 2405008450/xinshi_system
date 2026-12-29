@@ -12,28 +12,31 @@ from annotation_progress_time import business_datetime, business_now
 from database import get_db
 from interpretation_models import InterpretationProject
 from models import Base, Client, SubClient, TranslationProject
+from development_models import DevelopmentProject
 from recruitment_models import RecruitmentProject
 from routers.auth import get_current_user, require_any_permission, require_permission, user_has_permission
 
 
-Module = Literal['translation', 'interpretation', 'annotation', 'recruitment']
+Module = Literal['translation', 'interpretation', 'annotation', 'recruitment','development']
 FIELDS = {
     'translation': {'customerRequirementProfessional', 'customerRequirementSpecial', 'remarks'},
     'interpretation': {'taskDescription', 'interpreterSpecialRequirements', 'remarks'},
     'annotation': {'taskDescription', 'potentialDemand'},
+    'development': {'remarks'},
     'recruitment': {'jobDescription', 'remarks'},
 }
 MODELS = {
     'translation': TranslationProject,
     'interpretation': InterpretationProject,
     'annotation': AnnotationProject,
-    'recruitment': RecruitmentProject,
+    'recruitment': RecruitmentProject, 'development': DevelopmentProject,
 }
 PROJECT_FIELDS = {
     'translation': {'customerRequirementProfessional': 'customer_requirement_professional',
                     'customerRequirementSpecial': 'customer_requirement_special', 'remarks': 'remarks'},
     'interpretation': {'interpreterSpecialRequirements': 'interpreter_special_requirements', 'remarks': 'remarks'},
     'annotation': {'potentialDemand': 'potential_demand'},
+    'development': {'remarks': 'remarks'},
     'recruitment': {'remarks': 'remarks'},
 }
 

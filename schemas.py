@@ -556,6 +556,7 @@ class ConsultationResponse(ConsultationBase):
     translation_project_id: Optional[UUID] = None
     interpretation_project_id: Optional[UUID] = None
     annotation_project_id: Optional[UUID] = None
+    development_project_id: Optional[UUID] = None
     recruitment_project_id: Optional[UUID] = None
     linked_project_type: Optional[str] = None
     linked_project_id: Optional[UUID] = None

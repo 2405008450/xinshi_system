@@ -195,7 +195,7 @@ def synchronize(db, user, client_id, key, sub_client_id=None, *, source='stateme
         if key is not _UNSET and oral.ready(db):
             row = oral.record(db, 'client', client_id)
             payload = deepcopy(row.payload if row else {})
-            for name in ('_oral_settlement_settings', '_annotation_settlement_settings', '_recruitment_settlement_settings'):
+            for name in ('_oral_settlement_settings', '_annotation_settlement_settings', '_recruitment_settlement_settings','_development_settlement_settings'):
                 if name not in payload and name != '_oral_settlement_settings':
                     continue
                 settings = payload.setdefault(name, {})

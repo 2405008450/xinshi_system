@@ -1,5 +1,5 @@
 import presetCategories from '../data/workReportPresets.json' with {type:'json'}
-export const projectTypes = ['笔译项目','口译项目','招聘项目','标注项目','配音项目','字幕项目','公证项目','认证项目','新咨询对接','开发任务','其他项目']
+export const projectTypes = ['笔译项目','口译项目','招聘项目','标注项目','开发/AI项目','配音项目','字幕项目','公证项目','认证项目','新咨询对接','开发任务','其他项目']
 export function reportBusinessDate(value=new Date()) {const date=value instanceof Date?value:new Date(value);if(Number.isNaN(date.getTime()))return '';return new Date(date.getTime()+60*60*1000).toISOString().slice(0,10)}
 export const defaultWorkCategories = presetCategories
 export const retiredReportType=value=>['管理工作::填写工作报告','项目支持与质控::工作报告填写'].some(path=>value===path||value.startsWith(`${path}::`))
@@ -57,7 +57,7 @@ export function reportWeekday(value) {return value?new Intl.DateTimeFormat('zh-C
 export function rowTypes(row) {
   if(Array.isArray(row.display_metadata?.report_types))return [...new Set(row.display_metadata.report_types.map(value=>['管理工作::开发工作','非项目工作::开发工作'].includes(value)?'开发工作':value))]
   const type=String(row.display_metadata?.project_type||''),order=String(row.display_metadata?.order_no||'')
-  const inferred={translation:'笔译项目',interpretation:'口译项目',annotation:'标注项目',recruitment:'招聘项目'}[type]||({TP:'笔译项目',IP:'口译项目',AP:'标注项目',RP:'招聘项目'}[order.split('-')[0]])
+  const inferred={translation:'笔译项目',interpretation:'口译项目',annotation:'标注项目',recruitment:'招聘项目',development:'开发/AI项目'}[type]||({TP:'笔译项目',IP:'口译项目',AP:'标注项目',RP:'招聘项目',DP:'开发/AI项目'}[order.split('-')[0]])
   return row.task_type==='开发工作'?['开发工作']:inferred?[inferred]:projectTypes.includes(row.task_type)?[row.task_type]:['非项目工作']
 }
 export function normalizeReportRow(row,{editable=false}={}) {
@@ -74,7 +74,7 @@ export function reportClientName(row){return row?.display_metadata?.client_name|
 export function applyReportProject(row,project){
   row.task_name=String(project.project_name||'').slice(0,255)
   Object.assign(row.display_metadata,{order_no:project.order_no,project_id:project.id,selected_project_type:project.project_type,selected_project_name:project.project_name})
-  if(['笔译项目','口译项目','招聘项目','标注项目'].includes(project.project_type)){delete row.display_metadata.client_id;delete row.display_metadata.sub_client_id;Object.assign(row.display_metadata,{client_name:project.client_name||'',client_short_name:project.client_short_name||'',client_source:'project'})}
+  if(['笔译项目','口译项目','招聘项目','标注项目','开发/AI项目'].includes(project.project_type)){delete row.display_metadata.client_id;delete row.display_metadata.sub_client_id;Object.assign(row.display_metadata,{client_name:project.client_name||'',client_short_name:project.client_short_name||'',client_source:'project'})}
 }
 export function isEmptyReportRow(row) {
   if (row.source_type !== 'manual' || row.id || row.source_id || Number(row.duration_minutes)) return false
@@ -107,7 +107,7 @@ export function mergeAnnotationOperationRows(draft,server) {
   for(const row of server){const metadata=row.display_metadata||{},key=identity(row);if((metadata.operation_source==='annotation_daily_operation'||externalSources.has(metadata.source))&&key&&!keys.has(key)&&!keys.has(row.id)&&!keys.has(metadata.personal_task_id)){rows.push(row);[key,row.id,metadata.personal_task_id].filter(Boolean).forEach(value=>keys.add(value))}}
   return rows
 }
-export function requiresProjectIdentity(row) {return rowTypes(row).some(type=>['笔译项目','口译项目','招聘项目','标注项目'].includes(projectCategory(type)))}
+export function requiresProjectIdentity(row) {return rowTypes(row).some(type=>['笔译项目','口译项目','招聘项目','标注项目','开发/AI项目'].includes(projectCategory(type)))}
 export function updateRowTypes(row,types) {types=[...new Set(types)];row.display_metadata.report_types=types;row.task_type=[...new Set(types.map(type=>projectTypes.includes(type)?'项目工作':type.split('::')[0]))].join('、')||'非项目工作'}
 export function hasReportRowFollowingContent(row) {
   if (!row) return false

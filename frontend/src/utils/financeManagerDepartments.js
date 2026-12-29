@@ -1,7 +1,7 @@
 import {ref} from 'vue'
 
 export const financeManagerDepartmentLabels={both:'客户部和销售部',customer:'仅客户部',sales:'仅销售部'}
-const modules={translation:'笔译',interpretation:'口译',annotation:'标注',recruitment:'招聘'}
+const modules={translation:'笔译',interpretation:'口译',annotation:'标注',recruitment:'招聘', development:'开发/AI'}
 export const financeManagerWindows=Object.entries(modules).flatMap(([module,label])=>[
   {key:module+'.main',group:label,label:'财务主表'},
   {key:module+'.process',group:label,label:'财务流程查询'},

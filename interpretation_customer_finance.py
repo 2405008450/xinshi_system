@@ -461,7 +461,7 @@ def page(excluded_customers:str='',manager_basis:Literal['customer','project','e
          payment_status: Literal['unrecorded', 'deposit', 'partial', 'full', 'full_deposit_refund', 'paid'] | None = None,
          missing_amount: bool = False, field_filters: str | None = None, customer_options: bool = False,
          client_ids:list[UUID]|None=Query(None,max_length=100),sub_client_ids:list[UUID]|None=Query(None,max_length=100),
-         period_number:int|None=Query(None,ge=1),unassigned_period:bool=False,manager_ids:list[UUID]|None=Query(None),summary_only:bool=False):
+         period_number:int|None=Query(None,ge=1),unassigned_period:bool=False,manager_ids:list[UUID]|None=Query(None),summary_only:bool=False,process_payments:bool=False):
     from interpretation_finance_filters import parse_filters, matches, payment_values
     column_filters = parse_filters(field_filters)
     # 客户财务页只开放该客户的统计；项目财务页沿用项目权限。
@@ -507,6 +507,9 @@ def page(excluded_customers:str='',manager_basis:Literal['customer','project','e
     owners = {item.get('client_id') for item in items}
     summary_client_id = owners.pop() if len(owners) == 1 else None
     selected_items=items[skip:skip+limit]
+    if process_payments:
+        from finance_ledger_audit import attach_process_payments
+        attach_process_payments(db,'interpretation',selected_items)
     if summary_only:
         from finance_disclosure_summary import finance_disclosure_summary
         selected_items=[finance_disclosure_summary(item) for item in selected_items]

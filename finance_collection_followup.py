@@ -11,7 +11,7 @@ from routers.auth import get_current_user,require_any_permission
 from chat_time import now,api_time
 from annotation_progress_time import business_datetime
 
-Module=Literal['all','translation','interpretation','annotation','recruitment']
+Module=Literal['all','translation','interpretation','annotation','recruitment','development']
 class FinanceCollectionFollowup(Base):
     __tablename__='finance_collection_followup'
     id=Column(Uuid,primary_key=True,default=uuid4)
@@ -51,7 +51,7 @@ def clients(module:Module,only_mine:bool=False,manager_ids:list[UUID]|None=Query
     from sqlalchemy import func
     fields=manager_fields(db,user,manager_ids,only_mine,client_manager,manager_basis,excluded_customers=excluded_customers)
     ids=[]
-    for module in (['translation','interpretation','annotation','recruitment'] if module=='all' else [module]):
+    for module in (['translation','interpretation','annotation','recruitment','development'] if module=='all' else [module]):
         if module=='translation':
             import crud
             model=TranslationProject

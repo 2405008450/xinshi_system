@@ -12,7 +12,7 @@ from models import Client
 
 
 _MODULES = {
-    "translation": "笔译", "interpretation": "口译", "annotation": "标注", "recruitment": "招聘",
+    "translation": "笔译", "interpretation": "口译", "annotation": "标注", "recruitment": "招聘", 'development': '开发/AI',
 }
 _FIELDS = {
     "customerRequirementProfessional": "客户专业要求",

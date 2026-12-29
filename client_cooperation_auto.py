@@ -23,12 +23,13 @@ class ClientProjectConfirmation(Base):
 def first_project_received(model=Client):
     from interpretation_models import InterpretationProject
     from annotation_models import AnnotationProject
+    from development_models import DevelopmentProject
     from recruitment_models import RecruitmentProject
     dates = []
     for project_model, field in ((TranslationProject, 'customer_reception_time'),
                                  (InterpretationProject, 'customer_consultation_time'),
                                  (AnnotationProject, 'customer_consultation_time'),
-                                 (RecruitmentProject, 'customer_consultation_time')):
+                                 (RecruitmentProject, 'customer_consultation_time'), (DevelopmentProject, 'customer_consultation_time')):
         project = aliased(project_model)
         sub = aliased(SubClient)
         owner = project.sub_client_id == model.id if model is SubClient else or_(

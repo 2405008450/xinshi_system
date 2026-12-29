@@ -31,7 +31,7 @@
           </el-form-item>
 
           </template>
-          <el-form-item v-if="!recruitment" label="项目客户报价">
+          <el-form-item v-if="module==='annotation'" label="项目客户报价">
             <ReadonlyField :model-value="sourcePrice || '未填写'" source="auto" />
           </el-form-item>
         </FinanceSettingsDisclosure>
@@ -55,6 +55,7 @@
           <el-button v-if="project.id" link type="primary" @click="openSalaryTable('monthly',assigned.find(p=>p.id===selectedPerson))">简历人选跟进情况表</el-button>
           <el-button type="primary" plain :disabled="!model.rates.length" @click="compareVisible=true">薪资对比</el-button>
         </div>
+        <p v-else-if="module==='development'" class="finance-help">按合同填写服务内容和计费单位，可分行登记里程碑、工时或项目费用。单价仅用于本项目。</p>
         <p v-else class="reference-sync-warning">保存单价后自动同步客户参考价及匹配项目；{{recruitment?'人数':'工作量'}}、折扣和调整后总价保留。</p>
         <div class="region-heading"><h3 data-dialog-field-search-group-title>{{recruitment?'单价与人数':'单价与工作量'}}</h3><el-button v-if="!personalPricing&&!(recruitment&&model.salary_pricing&&salaryCandidates.length)" :disabled="disabled||model.rates.length>=100" @click="addRate">新增收费明细</el-button></div>
           <template v-if="recruitment&&model.salary_pricing"><div v-if="salaryCandidates.length&&!model.rates.length" class="salary-default-terms">
@@ -82,11 +83,11 @@
         <section v-for="(price,index) in model.rates" v-show="!personalPricing||price.salary_candidate_ids?.[0]===selectedPerson" :key="personalPricing?price.salary_candidate_ids?.[0]:index" class="recruitment-rate" data-dialog-field-search-group :data-dialog-field-search-group-title="'收费明细 '+(index+1)">
           <h4 data-dialog-field-search-group-title>{{personalPricing?assigned[index]?.name+(model.dispatchPricing?' · 客户薪资':' · 固定金额'):(recruitment&&model.salary_pricing?salaryTitle(index)+' · ':'')+'收费明细 '+(index+1)}}</h4>
           <div class="rate-fields">
-            <el-form-item v-if="!recruitment&&project.pricing_scope_choices?.length" label="项目子类型及语种"><el-select :model-value="scopeKey(price)" @change="bindScope(price,$event)"><el-option v-for="scope in project.pricing_scope_choices" :key="scopeKey(scope)" :value="scopeKey(scope)" :label="scope.label"/></el-select></el-form-item><el-form-item v-else-if="!recruitment" label="项目子类型" :prop="`rates.${index}.project_type`"><el-select v-model="price.project_type" filterable clearable><el-option v-for="option in annotationTypes" :key="option.value" v-bind="option" /></el-select></el-form-item>
+            <el-form-item v-if="!recruitment&&project.pricing_scope_choices?.length" label="项目子类型及语种"><el-select :model-value="scopeKey(price)" @change="bindScope(price,$event)"><el-option v-for="scope in project.pricing_scope_choices" :key="scopeKey(scope)" :value="scopeKey(scope)" :label="scope.label"/></el-select></el-form-item><el-form-item v-else-if="module==='annotation'" label="项目子类型" :prop="`rates.${index}.project_type`"><el-select v-model="price.project_type" filterable clearable><el-option v-for="option in annotationTypes" :key="option.value" v-bind="option" /></el-select></el-form-item>
             <el-form-item :label="recruitment?'职位／服务费类型':'收费类型'" :prop="`rates.${index}.direction`"><ReadonlyField v-if="recruitment||project.pricing_scope_choices?.length" :model-value="recruitment?(project.position_title||price.direction):price.direction" source="auto"/><el-input v-else v-model="price.direction" maxlength="500" /></el-form-item>
             <el-form-item label="货币" :prop="`rates.${index}.currency`"><ReadonlyField v-if="recruitment&&model.salary_pricing&&salaryCandidates.length" :model-value="price.currency" source="auto"/><el-select v-else v-model="price.currency" filterable><el-option v-for="code in currencies" :key="code" :value="code" /></el-select></el-form-item>
             <el-form-item :label="recruitment?'人数':'验收工作量'" :prop="`rates.${index}.quantity`"><ReadonlyField v-if="personalPricing||(recruitment&&model.salary_pricing&&salaryCandidates.length)" :model-value="String(price.quantity)" source="auto"/><el-input-number v-else v-model="price.quantity" :min="0" :precision="recruitment?0:4" :controls="false" /></el-form-item>
-            <el-form-item label="单位"><ReadonlyField v-if="recruitment" model-value="人" source="auto" /><el-select v-else v-model="price.unit" filterable allow-create><el-option v-for="unit in units" :key="unit" :value="unit"/></el-select></el-form-item>
+            <el-form-item label="单位"><ReadonlyField v-if="recruitment" model-value="人" source="auto" /><el-select v-else v-model="price.unit" filterable allow-create><el-option v-for="unit in module==='development'?['项','阶段','小时','人天','月']:units"  :key="unit" :value="unit"/></el-select></el-form-item>
           </div>
           <el-form-item v-if="recruitment&&model.salary_pricing" :label="'每人费用（'+({incl_tax:'含税',excl_tax:'不含税',legacy:'税口径未确认'}[model.settlement.tax_basis])+ '）'"><ReadonlyField :model-value="salaryUnit(price,model)==null?'待填写薪资及倍数':formatFinanceUnitPrice(salaryUnit(price,model),module)" source="auto" /></el-form-item>
           <DispatchSalaryFields v-else-if="dispatch && model.dispatchPricing && price.dispatch_salary" v-model="price.dispatch_salary" :currency="price.currency"/>
@@ -234,7 +235,7 @@ function setAdjustment(currency,key,value){
 }
 const scopeKey=row=>JSON.stringify([row.project_type||'',row.source_language_id||'',row.target_language_id||''])
 function bindScope(price,key){const scope=props.project.pricing_scope_choices.find(item=>scopeKey(item)===key);if(scope)Object.assign(price,{project_type:scope.project_type,source_language_id:scope.source_language_id,target_language_id:scope.target_language_id,direction:scope.label})}
-function addRate(){model.value.rates.push({direction:recruitment.value?(props.project.position_title||'招聘服务费'):'收费明细',currency:'CNY',amount:undefined,quantity:recruitment.value?(props.project.headcount_min??props.project.headcount_max??undefined):undefined,unit:recruitment.value?'人':'个',taxPrices:taxPriceForm(),...(!recruitment.value&&props.project.pricing_scope_choices?.length?{project_type:props.project.pricing_scope_choices[0].project_type,source_language_id:props.project.pricing_scope_choices[0].source_language_id,target_language_id:props.project.pricing_scope_choices[0].target_language_id,direction:props.project.pricing_scope_choices[0].label}:{}),...(recruitment.value&&model.value.salary_pricing?{salary_group:true,salary_period:model.value.salary_period||'monthly',salary_basis:undefined,salary_multiplier:model.value.salary_multiplier??undefined}:{})})}
+function addRate(){model.value.rates.push({direction:recruitment.value?(props.project.position_title||'招聘服务费'):'收费明细',currency:'CNY',amount:undefined,quantity:recruitment.value?(props.project.headcount_min??props.project.headcount_max??undefined):undefined,unit:recruitment.value?'人':props.module==='development'?'项':'个',taxPrices:taxPriceForm(),...(!recruitment.value&&props.project.pricing_scope_choices?.length?{project_type:props.project.pricing_scope_choices[0].project_type,source_language_id:props.project.pricing_scope_choices[0].source_language_id,target_language_id:props.project.pricing_scope_choices[0].target_language_id,direction:props.project.pricing_scope_choices[0].label}:{}),...(recruitment.value&&model.value.salary_pricing?{salary_group:true,salary_period:model.value.salary_period||'monthly',salary_basis:undefined,salary_multiplier:model.value.salary_multiplier??undefined}:{})})}
 </script>
 
 <style scoped>

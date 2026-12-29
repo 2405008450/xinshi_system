@@ -1,4 +1,4 @@
-"""合同配置和四类项目归档。仅在隔离的内存库执行。"""
+"""合同配置和五类项目归档。仅在隔离的内存库执行。"""
 from uuid import uuid4
 
 import pytest
@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, inspect
 
 from contract_attachments import save_contract_file
-from customer_contracts import CustomerContract
+from customer_contracts import CustomerContract, contract_model
 from database import get_db
 from models import Client, SubClient
 from routers import auth
@@ -104,4 +104,5 @@ def test_live_project_archive(api,module,model):
     project.contract_files=[]
     db.commit()
     assert client.get(new_url).json()['total']==0
-    assert db.query(CustomerContract).filter(getattr(CustomerContract,module+'_id')==pid).count()==0
+    contract = contract_model(module)
+    assert db.query(contract).filter(getattr(contract,module+'_id')==pid).count()==0

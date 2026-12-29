@@ -1,5 +1,5 @@
 import {computed,ref,reactive} from 'vue'
-export const financeNoteModules={translation:'笔译',interpretation:'口译',annotation:'标注',recruitment:'招聘'}
+export const financeNoteModules={translation:'笔译',interpretation:'口译',annotation:'标注',recruitment:'招聘', development:'开发/AI'}
 export const financeNoteKinds={internal:'内部说明',customer:'客户说明'}
 const revision=ref(0),prefix='finance-note-defaults:'
 const selections=reactive(new Map())

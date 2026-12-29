@@ -393,7 +393,7 @@ function handleOpenProject(item) {
     translation: 'TranslationProjectDetails',
     interpretation: 'InterpretationProjectDetails',
     annotation: 'AnnotationProjectDetails',
-    recruitment: 'RecruitmentProjectDetails'
+    recruitment: 'RecruitmentProjectDetails', development: 'DevelopmentProjectDetails'
   }[item?.project_type || 'translation']
   const projectId = item?.project_id || item?.translation_project_id
   if (!routeName || !projectId) return

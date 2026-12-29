@@ -13,7 +13,7 @@ from database import get_db
 from routers.auth import get_current_user, require_any_permission
 from annotation_progress_time import business_now, business_datetime
 
-Module=Literal['translation','interpretation','annotation','recruitment']
+Module=Literal['translation','interpretation','annotation','recruitment','development']
 
 
 def statement_candidates(db,client_id,months,period):

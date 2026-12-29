@@ -62,7 +62,7 @@ def rendered(board):
         from statement_periods import label
         value['month']=label(board['billing_periods'])+'（合并账期）'
         for row in value['rows']:row['periods_merged']=True
-    if value.get('module') in ('annotation','recruitment'):value['tax_included']={row.get('unit_label') for row in value['rows'] if row.get('unit_label')}=={'含税'}
+    if value.get('module') in ('annotation','recruitment','development'):value['tax_included']={row.get('unit_label') for row in value['rows'] if row.get('unit_label')}=={'含税'}
     from business_statement_presentation import display_rows
     original=deepcopy(value['rows'])
     value['rows']=display_rows(original,board.get('order_display','all'))

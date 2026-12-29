@@ -66,7 +66,7 @@ import {getProjectStatusLabel} from '@/utils/projectStatus'
 import {matchesSearchFields} from '@/utils/searchMatching'
 const props=defineProps({clientId:String,subClientId:String,canWrite:Boolean}),emit=defineEmits(['saved'])
 const data=ref(null),error=ref(''),loading=ref(false),child=ref(null),history=ref({items:[],total:0}),historyPage=ref(1),historySize=ref(20)
-const modules={translation:'笔译',interpretation:'口译',annotation:'标注',recruitment:'招聘'},actions={adjust:'调整主负责人',handover:'交接主负责人及项目',auto:'恢复自动统计'}
+const modules={translation:'笔译',interpretation:'口译',annotation:'标注',recruitment:'招聘', development:'开发/AI'},actions={adjust:'调整主负责人',handover:'交接主负责人及项目',auto:'恢复自动统计'}
 const canTransfer=hasPermission('projects:write'),names=items=>(items||[]).map(person=>person.name).join('、')||'未确定'
 function sourceLabel(info){
   if(info.source==='manual')return '已手动指定'

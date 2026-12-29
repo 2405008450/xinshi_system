@@ -47,7 +47,7 @@
           <details class="finance-extra" @toggle="termsOpen=$event.target.open">
             <summary><strong>客户付款账期</strong></summary>
             <div v-if="termsOpen" class="terms-row">
-              <div v-for="key in ['interpretation','annotation','recruitment']" :key="key">
+              <div v-for="key in ['interpretation','annotation','recruitment','development']" :key="key">
                 <strong>{{moduleLabels[key]}}</strong>
                 <InterpretationCustomerPreferences terms-only :module="key" :client-id="clientId" :can-write="canWrite" />
               </div>
@@ -99,7 +99,7 @@ import InterpretationCustomerPreferences from './InterpretationCustomerPreferenc
 import StatementPeriodSelect from './StatementPeriodSelect.vue'
 import {buyerLabel,getClientInvoiceBuyers} from '@/api/invoiceParties'
 const props=defineProps({clientId:{type:[String,Number],default:''},canWrite:Boolean,initialSection:String,initialModule:String,initialSubClientId:String,projectModules:Array})
-const moduleLabels = {translation:'笔译', interpretation:'口译', annotation:'标注', recruitment:'招聘'}
+const moduleLabels = {translation:'笔译', interpretation:'口译', annotation:'标注', recruitment:'招聘', development:'开发/AI'}
 const moduleKeys = Object.keys(moduleLabels)
 const temporaryModules = defineModel('temporaryModules', {type:Array, default:()=>[]})
 // 旧接口未返回类型时保留原入口。空数组才表示该客户没有项目。

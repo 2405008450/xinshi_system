@@ -2,7 +2,7 @@
 from types import SimpleNamespace
 from sqlalchemy import or_
 
-LABELS={'interpretation':'口译','annotation':'标注','recruitment':'招聘'}
+LABELS={'interpretation':'口译','annotation':'标注','recruitment':'招聘', 'development': '开发/AI'}
 
 
 def title(request, value):

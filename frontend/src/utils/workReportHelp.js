@@ -1,3 +1,4 @@
+import { developmentLinks29 } from './dec29OperationsHelp.js'
 import { lunch25 } from './dec25OperationsHelp.js'
 import {reportDec16Help} from './dec16OperationsHelp.js'
 import {reportMissingHelp, reportReminderHelp} from './dec15OperationsHelp.js'
@@ -13,6 +14,7 @@ const currentScreenshot=(name,caption)=>({src:'/help/20261130/work-report-'+name
 const reportShot=(name,caption)=>({src:'/help/20261212/report-'+name+'.png',alt:caption,caption:caption+'（演示数据，点击可放大）'})
 export const workReportHelpUpdatedAt='2026-12-25'
 export const workReportHelpSections=[
+ developmentLinks29,
  lunch25,
  reportDec16Help,
  reportMissingHelp, reportReminderHelp, developmentReportCountHelp,

@@ -18,8 +18,8 @@ import personal_daily_task as personal
 import project_arrangement as arrangements
 
 
-GROUPS = ('translation', 'interpretation', 'annotation', 'recruitment')
-REPORT_TYPES = {'translation': '笔译项目', 'interpretation': '口译项目', 'annotation': '标注项目', 'recruitment': '招聘项目'}
+GROUPS = ('translation', 'interpretation', 'annotation', 'recruitment', 'development')
+REPORT_TYPES = {'translation': '笔译项目', 'interpretation': '口译项目', 'annotation': '标注项目', 'recruitment': '招聘项目', 'development': '开发/AI项目'}
 FILTER_FIELDS = {'project_type', 'order_no', 'project_name', 'client_name', 'content',
                  'task_status', 'arrangement_status', 'work_date', 'estimated_minutes', 'actual_minutes',
                  'customer_requirements', 'common_instruction', 'execution_sequence'}
@@ -107,7 +107,7 @@ def catalog(db, user, day, date_from, date_to):
         model, query = project_query(db, user, group)
         if task_rows is not None:
             query = query.filter(~exists().where(task_rows.c.project_type == group, task_rows.c.project_id == model.id))
-        content = getattr(model, 'task_description', literal(''))
+        content = model.remarks if group == 'development' else getattr(model, 'task_description', literal(''))
         projects.append(projected(query, model, group, content=content))
     return projects[0].union_all(*projects[1:], *sources).subquery()
 

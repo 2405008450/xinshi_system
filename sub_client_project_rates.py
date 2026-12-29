@@ -95,6 +95,8 @@ def _business_rows(db, client_id, sub_client_id, module):
         units = {value: name for name, value in UNIT_ALIASES.items()}
         query = query.options(selectinload(model.price_items).options(
             selectinload(Price.tax_record), selectinload(Price.source_language), selectinload(Price.target_language)))
+    elif module == 'development':
+        columns.append(model.project_subtype)
     else:
         columns.extend([model.position_title, model.service_fee_type, model.service_fee_amount,
                         model.service_fee_currency, model.service_fee_rate, model.service_fee_multiplier,
@@ -110,7 +112,7 @@ def _business_rows(db, client_id, sub_client_id, module):
             if module == 'recruitment':
                 # “其他”或空白收费方式仍可能已单独登记税价，不能当作薪资计价清空。
                 fallback.pop('salary_pricing', None)
-            else:
+            elif module == 'annotation':
                 for item, rate in zip(project.price_items, fallback['rates']):
                     if item.unit:
                         rate['unit'] = item._normalize_display_unit()
@@ -128,6 +130,8 @@ def _business_rows(db, client_id, sub_client_id, module):
             if module == 'annotation':
                 unit = rate.get('unit') or '个'
                 yield _line(project, rate, _annotation_label(rate), units.get(unit, unit))
+            elif module == 'development':
+                yield _line(project, rate, rate.get('direction') or project.project_subtype, rate.get('unit') or '项')
             else:
                 direction = project.position_title or rate.get('direction') or '招聘服务费'
                 yield _line(project, rate, direction, rate.get('unit') or '人',
@@ -138,8 +142,8 @@ def read_project_rates(db, client_id, sub_client_id, module):
     """按登记时间从新到旧显示项目。单价、税价和薪资计价保留各自的单位及币种。"""
     if module == 'interpretation':
         rows = _interpretation_rows(db, client_id, sub_client_id)
-    elif module in ('annotation', 'recruitment'):
+    elif module in ('annotation', 'recruitment', 'development'):
         rows = _business_rows(db, client_id, sub_client_id, module)
     else:
-        raise ValueError('仅支持口译、标注及招聘项目')
+        raise ValueError('仅支持口译、标注、招聘及开发/AI项目')
     return [row for row in rows if row is not None]

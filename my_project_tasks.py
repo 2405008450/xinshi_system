@@ -7,16 +7,17 @@ from models import Client, SubClient, Consultation, TranslationProject
 from interpretation_models import InterpretationProject
 from annotation_models import AnnotationProject
 from recruitment_models import RecruitmentProject
+from development_models import DevelopmentProject
 from workflow_models import ProjectWorkbenchResponsibility
 from project_client_manager import ProjectClientManagerChange, manager_self_expression
 from project_arrangement import ProjectArrangement, ready
 from search_matching import keyword_any
 
 MODELS = {'translation': TranslationProject, 'interpretation': InterpretationProject,
-          'annotation': AnnotationProject, 'recruitment': RecruitmentProject,
+          'annotation': AnnotationProject, 'recruitment': RecruitmentProject, 'development': DevelopmentProject,
           'assigned_translation': TranslationProject}
 LABELS = {'translation': '笔译项目', 'interpretation': '口译项目', 'annotation': '标注项目',
-          'recruitment': '招聘项目', 'assigned_translation': '被安排笔译类项目'}
+          'recruitment': '招聘项目', 'development': '开发/AI项目', 'assigned_translation': '被安排笔译类项目'}
 
 
 def interpretation_task_filter(db, user):
@@ -44,6 +45,8 @@ def project_query(db, user, group):
     query = query.options(joinedload(model.client), joinedload(model.sub_client))
     if group == 'interpretation':
         own = interpretation_task_filter(db, user)
+    elif group == 'development':
+        own = or_(model.assignee_id == user.id, model.project_manager_id == user.id, model.client_manager_id == user.id)
     elif group == 'assigned_translation':
         if not ready(db):
             return model, query.filter(false())

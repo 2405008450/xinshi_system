@@ -42,11 +42,12 @@ def test_match(monkeypatch):
 
 
 def test_read_table_migration_and_replacement():
+    import main  # noqa: F401 注册完整模型，单独运行此测试时也可初始化映射。
     from uuid import uuid4
     from sqlalchemy import create_engine
     from sqlalchemy.orm import Session
     from tools.apply_payment_proof_read_migration import apply_migration
-    from payment_proof_store import EditorScreenshot, save_read, documents, available
+    from payment_proof_store import EditorScreenshot, save_read, saved_read, documents, available
     engine=create_engine("sqlite://")
     with engine.begin() as connection:
         EditorScreenshot.__table__.create(connection)
@@ -57,9 +58,26 @@ def test_read_table_migration_and_replacement():
         db.add(EditorScreenshot(id=image, blob_sha256="a"*64, uploaded_by=user))
         db.commit()
         assert available(db)
+        assert saved_read(db,image) is None
+        save_read(db,image,"a"*64,None,user,error='识别服务不可用',duration_ms=112)
+        assert documents(db,[image])=={}
+        assert saved_read(db,image)['extraction']['error']=='识别服务不可用'
         for n in [1,2]:
             save_read(db,image,"a"*64,{"n":n},user)
             assert documents(db,[image])=={str(image):{"n":n}}
+        doc={'transactions':[{'transaction_amount':'12.34'}]}
+        metadata=save_read(db,image,"a"*64,doc,user,duration_ms=3210)
+        assert metadata['at'].endswith('+08:00') and metadata['duration_ms']==3210
+        assert saved_read(db,image)==dict(doc,extraction=metadata)
+        for reason in ('超时','识别失败'):
+            save_read(db,image,"a"*64,None,user,error=reason,duration_ms=100)
+            latest=saved_read(db,image)
+            assert latest['extraction']['previous_at']==metadata['at']
+            assert latest['extraction']['error']==reason
+            assert documents(db,[image])=={str(image):doc}
+        save_read(db,image,"a"*64,{'transactions':[]},user,duration_ms=1200)
+        assert not saved_read(db,image)['extraction']['error']
+        assert documents(db,[image])=={str(image):{'transactions':[]}}
 
 
 def test_two_proof_names_and_business_day():

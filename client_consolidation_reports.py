@@ -37,6 +37,8 @@ def _links(db, tables, moves):
     role = ProjectWorkbenchResponsibility
     if role.__tablename__ in tables:
         for module, group in grouped.items():
+            if module == "development":
+                continue
             key = getattr(role, module + "_project_id")
             for uid, pid in db.query(role.id, key).filter(key.in_(group)):
                 responsibilities[str(uid)] = group[pid]

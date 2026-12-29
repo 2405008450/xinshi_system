@@ -9,7 +9,7 @@
       </FinanceBillingFilters>
       <el-form-item label="客户经理"><FinanceManagerFilterButton v-model="managerSelection" :scope-key="module+'.main'" @change="search"/></el-form-item><el-form-item><el-button type="primary" @click="search">查询</el-button><el-button @click="reset">重置</el-button><AdvancedFilterPopover v-model:visible="advancedVisible" :count="advancedCount" @clear="clearAdvanced" @reset="reset"><el-form-item label="客户"><FinanceCustomerMultiSelect v-model="filters.selectedClientIds" :options="customerChoices.clients" @change="page=1" /></el-form-item><el-form-item label="子客户"><FinanceCustomerMultiSelect v-model="filters.selectedSubClientIds" :options="customerChoices.subClients" placeholder="选择当前筛选结果中的子客户（可多选）" @change="page=1" /></el-form-item></AdvancedFilterPopover></el-form-item></AppForm>
     <el-alert v-if="error" type="error" :title="error" :closable="false" />
-    <p>{{module==='annotation'?'语言方向与项目管理一致；客户单价和工作量统计可直接维护，点击订单号查看财务详情。':'薪资倍数计价引用候选人已保存薪资，按薪资类型分组显示人数；点击人数可查看相应候选人。每位候选人按选定的月薪或年薪计费一次。'}} 缺少单价或{{module==='recruitment'?'人数':'验收工作量'}}时小计显示待填写。</p>
+    <p>{{module==='development'?'可按项目、阶段或工时分别计费。点击订单号查看财务详情。':module==='annotation'?'语言方向与项目管理一致；客户单价和工作量统计可直接维护，点击订单号查看财务详情。':'薪资倍数计价引用候选人已保存薪资，按薪资类型分组显示人数；点击人数可查看相应候选人。每位候选人按选定的月薪或年薪计费一次。'}} 缺少单价或{{module==='recruitment'?'人数':'验收工作量'}}时小计显示待填写。</p>
     <el-table :data="pagedRows" border v-loading="loading" max-height="650" row-key="id" default-expand-all>
       <el-table-column type="index" label="序号" width="65" :index="index=>(page-1)*listPageSize+index+1" />
       <el-table-column v-for="column in visibleColumns" :key="column.key" :prop="column.key" :min-width="column.width||170">
@@ -114,7 +114,7 @@ import {businessPaymentForm,businessPaymentPayload} from '@/utils/businessFinanc
 import DialogFieldSearchHeader from '@/components/common/DialogFieldSearchHeader.vue'
 const props=defineProps({editorOnly:Boolean,moduleOverride:String,editorRow:Object})
 const emit=defineEmits(['saved', 'draft-saved', 'editor-closed'])
-const route=useRoute(),module=computed(()=>props.moduleOverride||route.params.module),label=computed(()=>module.value==='annotation'?'标注':'招聘'),canWrite=hasPermission('projects:write')
+const route=useRoute(),module=computed(()=>props.moduleOverride||route.params.module),label=computed(()=>module.value==='development'?'开发/AI':module.value==='annotation'?'标注':'招聘'),canWrite=hasPermission('projects:write')
 const advancedVisible=ref(false)
 const filters=reactive({keyword:'',manager:'self',name:'',month:'',billingPeriod:undefined,selectedClientIds:[],selectedSubClientIds:[]}),rows=ref([]),page=ref(1),columnFilters=reactive({}),loading=ref(false),error=ref('')
 useFilterSession("views/project/BusinessFinance.vue", { filters, page, columnFilters })
@@ -162,7 +162,9 @@ const recruitmentColumns=[
  {key:'received_totals',label:'实收金额'},
  {key:'payment_difference',label:'付款差额（实收－应收）'},
 ]
-const columns=module.value==='annotation'?annotationColumns:recruitmentColumns
+const developmentColumns=annotationColumns.filter(c=>c.key!=='source_price').map(c=>
+ c.key==='language_items_display'?{key:'project_subtype',label:'项目子类型',width:190}:c)
+const columns=module.value==='development'?developmentColumns:module.value==='annotation'?annotationColumns:recruitmentColumns
 const financeTableKey=module.value==='annotation'?'annotation-finance-main-v2':module.value+'-finance'
 const legacyDefaultKeys=['order_no','project_name','client_name','source_price','pricing','quantity','billing_totals']
 const {selectedKeys,isVisible,reset:resetColumns}=useTableColumns(financeTableKey,columns,columns.map(column=>column.key),{legacyDefaultKeys:[[...legacyDefaultKeys,'client_manager_name','pricing_mode','billing_month','tax_prices','settlement_mode','project_status','notes'],[...legacyDefaultKeys,'billing_month','tax_prices','settlement_mode','project_status','notes'],legacyDefaultKeys,[...legacyDefaultKeys,'notes'],[...legacyDefaultKeys,'explanation','customer_explanation'],[...legacyDefaultKeys,'tax_prices','settlement_mode','project_status','notes']],keyAliases:{billing_totals:'tax_prices',explanation:'notes',customer_explanation:'notes'}})

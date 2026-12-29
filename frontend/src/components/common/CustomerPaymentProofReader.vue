@@ -1,7 +1,26 @@
 <template>
-  <span v-if="ids.length" class="proof-reader" aria-live="polite" @click.stop.prevent>
+  <span v-if="ids.length" class="proof-reader" aria-live="polite" @click.stop>
     <span v-for="(id,index) in ids" :key="id" class="proof-image">
-      <span v-if="ids.length>1">截图 {{ index+1 }}</span>
+      <span class="proof-actions">
+        <strong v-if="ids.length>1">截图 {{ index+1 }}</strong>
+        <el-tag size="small" :type="statuses[id].tone">{{statuses[id].text}}</el-tag>
+        <el-button v-if="jobs[id]?.busy" link @click="cancel(id)">取消</el-button>
+        <template v-else-if="jobs[id]&&!jobs[id].loading">
+          <el-button v-if="jobs[id].loadError||jobs[id].cancelled" link type="primary" @click="restore(id,true)">重新加载记录</el-button>
+          <el-button v-if="!jobs[id].loadError" link type="primary" @click="read(id)">{{jobs[id].result||jobs[id].error?'再次提取':'立即提取'}}</el-button>
+        </template>
+        <IncomingOriginal :row="{image:id}" label="查看原图"/>
+      </span>
+      <span v-if="jobs[id]?.metadata?.at&&!jobs[id].busy" class="proof-meta">
+        最近提取 {{formatBusinessDateTime(jobs[id].metadata.at)}} · 耗时 {{proofDuration(jobs[id].metadata.duration_ms)}}
+      </span>
+      <details v-if="jobs[id]?.error||jobs[id]?.loadError" class="warning">
+        <summary>查看失败原因</summary>{{jobs[id].error||jobs[id].loadError}}
+      </details>
+      <span v-if="jobs[id]?.cancelled&&!jobs[id].waiting">已停止等待，可重新加载记录确认服务端结果。</span>
+      <span v-if="jobs[id]?.result&&(jobs[id].error||jobs[id].busy||jobs[id].cancelled)" class="warning">
+        下方为上次结果 {{formatBusinessDateTime(jobs[id].metadata?.previous_at||jobs[id].metadata?.at)}}
+      </span>
       <span class="proof-results" v-if="jobs[id]?.result">
         <el-popover v-for="(row,i) in jobs[id].result.transactions" :key="i"
           :title="`客户支付截图 ${index+1} · 第 ${i+1} 笔识别详情`" trigger="click" placement="left" :width="760" :popper-style="{maxWidth:'calc(100vw - 32px)'}">
@@ -11,8 +30,8 @@
               <span>{{ jobs[id].checks?.[i]?.name || row.payer.account_name || '户名未识别' }}</span>
               <span>{{ payerAmount(row,jobs[id].checks?.[i]) }}</span>
               <span>{{ displayTime(row,jobs[id].checks?.[i]) }}</span>
-              <b v-if="row.review_fields.length" class="warning">需复核 {{ row.review_fields.length }} 项</b>
-              <span aria-hidden="true">▾</span>
+              <b v-if="reviewFields(row,i).length" class="warning">需复核 {{ reviewFields(row,i).length }} 项</b>
+              <span>查看提取详情 ▾</span>
             </button>
           </template>
           <div class="proof-detail">
@@ -37,10 +56,6 @@
         </el-popover>
         <span v-if="!jobs[id].result.transactions.length">未识别到交易，请核对原图。</span>
       </span>
-      <span v-if="jobs[id]?.busy">{{ jobs[id].waiting?'排队中':'读取中…' }}</span>
-      <span v-if="jobs[id]?.error" class="warning">{{ jobs[id].error }}</span>
-      <el-button v-if="jobs[id]?.busy" link @click="cancel(id)">取消读取</el-button>
-      <el-button v-else type="primary" link @click="read(id)">再次读取</el-button>
     </span>
   </span>
 </template>
@@ -48,17 +63,22 @@
 import {computed, nextTick, onBeforeUnmount, reactive, watch} from 'vue'
 import api from '@/api'
 import {screenshotIds} from '@/utils/screenshotReferences'
+import {formatBusinessDateTime} from '@/utils/dateTime'
+import {proofStatus,proofDuration,reviewFields} from '@/utils/paymentProofStatus'
+import IncomingOriginal from './IncomingOriginal.vue'
 
 const props=defineProps({proofs:String,method:String})
 const ids=computed(()=>screenshotIds(props.proofs))
 const jobs=reactive({})
+const statuses=computed(()=>Object.fromEntries(ids.value.map(id=>[id,proofStatus(jobs[id])])))
 const queue=[]
 let running=false,disposed=false
 function cancel(id){
   jobs[id]?.comparison?.abort()
   jobs[id]?.controller.abort()
-  if(jobs[id]?.result && ids.value.includes(id) && !disposed){
+  if(jobs[id] && ids.value.includes(id) && !disposed){
     jobs[id].busy=false
+    jobs[id].cancelled=true
     jobs[id].comparing=false
     return
   }
@@ -71,19 +91,29 @@ onBeforeUnmount(()=>{
   disposed=true
   for(const id of Object.keys(jobs))cancel(id)
 })
-async function restore(id){
-  if(jobs[id]||disposed)return
+function applyRead(job,data){
+  const {extraction,...result}=data||{}
+  job.metadata=extraction
+  job.error=extraction?.error
+  job.result=Array.isArray(result.transactions)?result:null
+}
+async function restore(id,force=false){
+  if((jobs[id]&&!force)||disposed)return
+  jobs[id]?.controller.abort()
+  jobs[id]?.comparison?.abort()
   const controller=new AbortController()
-  jobs[id]={controller}
+  jobs[id]={controller,loading:true}
   try{
     const data=await api.get('/editor-screenshots/'+id+'/payment-vision',{
       screenshotIds:[id],signal:controller.signal,retry:false
     })
-    if(!controller.signal.aborted && data?.transactions){
-      jobs[id].result=data
+    if(!controller.signal.aborted){
+      applyRead(jobs[id],data)
       compare(id)
     }
-  }catch{ /* 已有截图始终可手动再次读取 */ }
+  }catch(e){
+    if(!controller.signal.aborted)jobs[id].loadError=typeof e.detail==='string'?e.detail:'无法读取历史结果，请重新加载记录'
+  }finally{if(!controller.signal.aborted)jobs[id].loading=false}
 }
 watch(ids,async list=>{
   await nextTick()
@@ -94,7 +124,7 @@ function read(id){
   jobs[id]?.controller.abort()
   jobs[id]?.comparison?.abort()
   const controller=new AbortController()
-  jobs[id]={controller,busy:true,waiting:true,checks:jobs[id]?.checks,result:jobs[id]?.result}
+  jobs[id]={controller,busy:true,waiting:true,metadata:jobs[id]?.metadata,checks:jobs[id]?.checks,result:jobs[id]?.result}
   queue.push({id,controller})
   processQueue()
 }
@@ -111,9 +141,17 @@ async function processQueue(){
         const data=await api.post('/editor-screenshots/'+id+'/payment-vision',null,{
           screenshotIds:[id],signal:controller.signal,timeout:350000,retry:false,skipDraftSubmit:true
         })
-        if(!controller.signal.aborted){job.result=data;compare(id)}
+        if(!controller.signal.aborted){applyRead(job,data);compare(id)}
       }catch(e){
-        if(!controller.signal.aborted)job.error=(typeof e.detail==='string'?e.detail:'读取失败，请稍后再次读取')+(job.result?'。当前显示上次结果':'')
+        if(!controller.signal.aborted){
+          job.error=typeof e.detail==='string'?e.detail:'提取失败，请稍后再次提取'
+          try{
+            const saved=await api.get('/editor-screenshots/'+id+'/payment-vision',{
+              screenshotIds:[id],signal:controller.signal,retry:false
+            })
+            if(!controller.signal.aborted&&saved?.extraction?.error)applyRead(job,saved)
+          }catch{ /* 保留本次失败原因和上次成功的结果 */ }
+        }
       }finally{job.busy=false}
     }
   }finally{running=false}
@@ -162,7 +200,7 @@ function payerAmount(row,check){
 function fields(row,i,doc){
   const result=[]
   function add(path,label,value){
-    const review=row.review_fields.includes(path)
+    const review=reviewFields(row,i).includes(path)
     if(review||value!=null)result.push({path,label,value,review})
   }
   for(const key of ['document_type','bank_name'])add(key,names[key],doc[key])
@@ -176,15 +214,21 @@ function fields(row,i,doc){
 }
 </script>
 <style scoped>
-.proof-reader{margin-left:auto;min-width:0;max-width:100%;line-height:1.6;font-size:13px}
-.proof-image,.proof-summary{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:2px 10px;overflow-wrap:anywhere}
-.proof-results{min-width:0;flex:1 1 auto}
+.proof-reader{width:100%;min-width:0;line-height:1.6;font-size:13px}
+.proof-image{display:flex;flex-direction:column;align-items:flex-start;gap:4px;overflow-wrap:anywhere}
+.proof-image+.proof-image{margin-top:6px;padding-top:6px;border-top:1px solid var(--el-border-color-light)}
+.proof-actions{display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px}
+.proof-actions .el-button{margin-left:0}
+.proof-meta{color:var(--el-text-color-regular)}
+.proof-summary{display:flex;align-items:center;flex-wrap:wrap;gap:2px 10px;overflow-wrap:anywhere}
+.proof-results{min-width:0;width:100%}
 .proof-summary{width:100%;color:var(--el-color-primary);border:0;background:none;font:inherit;cursor:pointer;padding:2px 0;text-align:right}
 .proof-summary:hover{text-decoration:underline}
 .proof-detail{max-height:min(560px,70vh);overflow:auto;overflow-wrap:anywhere;user-select:text}
 .proof-detail :deep(table){table-layout:fixed;width:100%}
 .proof-detail :deep(.el-descriptions__content){white-space:pre-wrap}
 summary{cursor:pointer;color:var(--el-color-primary);margin-top:8px}
-.warning{color:var(--el-color-danger)}
+.warning{color:#b42318}
+.proof-reader summary{cursor:pointer}
 pre{white-space:pre-wrap;user-select:text}
 </style>

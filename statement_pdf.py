@@ -207,12 +207,12 @@ def pdf_bytes(statements):
         show_sub=data.get('sub_client_display')=='column'
         trailing_columns=3 if show_sub else 2
         from statement_row_presentation import workload_heading,workload_text,received_date_text,project_name_text
-        headings=(['原客户'] if origin else [])+(['客户单号'] if customer_order else [])+['序号','需求日期' if data.get('module') in ('annotation','recruitment') else '来稿日期','职位名称' if data.get('module')=='recruitment' else '项目名称','翻译方向',workload_heading(data)]
+        headings=(['原客户'] if origin else [])+(['客户单号'] if customer_order else [])+['序号','需求日期' if data.get('module') in ('annotation','recruitment','development') else '来稿日期','职位名称' if data.get('module')=='recruitment' else '项目名称','翻译方向',workload_heading(data)]
         if data.get('module') == 'interpretation':
             offset = int(origin) + int(customer_order) + 1
             headings[offset:offset + 3] = ['订单日期', '项目名称', '口译方向']
-        elif data.get('module') in ('annotation','recruitment'):
-            headings[int(origin)+int(customer_order)+3]={'annotation':'收费类型','recruitment':'职位／服务费类型'}[data['module']]
+        elif data.get('module') in ('annotation','recruitment','development'):
+            headings[int(origin)+int(customer_order)+3]={'annotation':'收费类型','recruitment':'职位／服务费类型', 'development': '服务内容'}[data['module']]
         headings += (['单价','小计'] if show_unit else ['固定价格']) + (['子客户名称'] if show_sub else []) + ['备注']
         weights=([24] if origin else [])+([24] if customer_order else [])+[8,24,35.7,17.6,29.7]+([30] if show_unit else [])+[22]+([24] if show_sub else [])+[34]
         student = data.get('student_statement', False)

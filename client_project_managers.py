@@ -12,6 +12,7 @@ from client_account_manager import ClientAccountManager
 from interpretation_models import InterpretationProject
 from models import AppUser, Consultation, SubClient, TranslationProject
 from project_client_manager import ProjectClientManagerChange
+from development_models import DevelopmentProject
 from recruitment_models import RecruitmentProject
 
 
@@ -20,6 +21,7 @@ PROJECT_TYPES = (
     ('interpretation', '口译项目', InterpretationProject),
     ('annotation', '标注项目', AnnotationProject),
     ('recruitment', '招聘项目', RecruitmentProject),
+    ('development', '开发/AI项目', DevelopmentProject),
 )
 
 

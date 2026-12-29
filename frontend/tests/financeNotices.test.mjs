@@ -10,7 +10,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 const root = new URL('../src/', import.meta.url)
 const components = ['FinanceWorkspace.vue', 'ProjectNotices.vue', 'RouteSectionNavigation.vue']
 
-test('四类财务表都能进入同一份财务须知，仅在打开须知时加载独立栏目', async t => {
+test('五类财务表都能进入同一份财务须知，仅在打开须知时加载独立栏目', async t => {
   // 渲染真实财务导航和须知入口，以测试适配器的请求路径代替业务接口。
   const hooks = registerHooks({
     resolve(id, context, next) {
@@ -58,7 +58,7 @@ test('四类财务表都能进入同一份财务须知，仅在打开须知时�
   setStoredHrAccess(true)
   const routerSource = readFileSync(new URL('router/index.js', root), 'utf8')
   const path = '/' + routerSource.match(/path:\s*['"](finance-management\/:module\([^)]+\))['"]/)[1]
-  for (const module of ['translation', 'interpretation', 'annotation', 'recruitment', 'payments', 'notices']) {
+  for (const module of ['translation', 'interpretation', 'annotation', 'recruitment', 'development', 'payments', 'notices']) {
     const router = createRouter({ history: createMemoryHistory(), routes: [{ path, name: 'FinanceManagement', component: page, meta: { permissions: ['projects:read'] } }] })
     const buildApp = () => {
       const app = createSSRApp(page).use(router)
@@ -80,9 +80,9 @@ test('四类财务表都能进入同一份财务须知，仅在打开须知时�
       assert.doesNotMatch(await renderToString(buildApp()), /付款管理|项目付款|payment-management/)
       assert.equal(canAccessRoute(router.resolve('/finance-management/recruitment')), true)
       setStoredHrAccess(true)
-      assert.equal((html.match(/<details\b/g) || []).length, 5)
+      assert.equal((html.match(/<details\b/g) || []).length, 6)
       assert.doesNotMatch(html, /<details[^>]*\sopen\b/)
-      for (const label of ['笔译', '口译', '标注', '招聘']) assert.ok(html.includes(`<summary>${label}</summary>`))
+      for (const label of ['笔译', '口译', '标注', '招聘', '开发/AI项目']) assert.ok(html.includes(`<summary>${label}</summary>`))
     }
     assert.match(html, /href="\/finance-management\/notices">财务须知/)
     assert.equal(html.includes('财务须知|projects:write||/project-notices/finance/tree'), module === 'notices')

@@ -12,7 +12,7 @@ from database import get_db
 from routers.auth import get_current_user
 from chat_time import now, api_time
 
-Module = Literal['translation','interpretation','annotation','recruitment']
+Module = Literal['translation','interpretation','annotation','recruitment','development']
 
 class DelegatedInvoice(Base):
     __tablename__ = 'finance_delegated_invoice'

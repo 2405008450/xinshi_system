@@ -1,5 +1,5 @@
 import {ref,toValue} from 'vue'
-export const financeAmountModules={translation:'笔译',interpretation:'口译',annotation:'标注',recruitment:'招聘'}
+export const financeAmountModules={translation:'笔译',interpretation:'口译',annotation:'标注',recruitment:'招聘', development:'开发/AI'}
 export const financeAmountKinds={unit_price:'单价',subtotal:'小计',total:'总价等金额'}
 export const financeAmountDefaults=Object.fromEntries(Object.keys(financeAmountModules).map(module=>[module,{unit_price:4,subtotal:2,total:2}]))
 const valid=value=>Number.isInteger(value)&&value>=0&&value<=6

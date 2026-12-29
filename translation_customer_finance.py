@@ -2503,9 +2503,10 @@ def page(excluded_customers:str='',manager_basis:str=Query('customer',pattern='^
 
     if load_stage=='process' and not all_matches:
         # 财务流程只显示完成情况。保留完整子订单和有效单据关联，跳过发票、派稿、备注和全量小计。
-        from finance_ledger_audit import filter_rows,process_row
+        from finance_ledger_audit import filter_rows,process_row,attach_process_payments
         load_finance_details(db,projects,tax_only=True)
         items=filter_rows([tree(p,summary_only=True,include_version=False)['item'] for p in projects])
+        attach_process_payments(db,'translation',items,projects=projects)
         total=projects[0]._page_total if projects else (crud.count_translation_projects(db,**filters) if skip else 0)
         return {'items':[process_row(item) for item in items],'total':total}
     invoice_list = ledger_view and db.info.get('invoice_list_read', False)

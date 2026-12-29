@@ -18,12 +18,12 @@
         <details v-for="type in projectTypes" @toggle="paymentCategory(type.value,$event)" :key="type.value" class="payment-category">
           <summary>{{ type.label }}</summary>
           <DispatchPayments v-if="type.value==='recruitment' && paymentsOpened"/>
-          <RouterLink :to="`/finance-management/${type.value}`">查看{{ type.label }}项目财务</RouterLink>
+          <RouterLink :to="`/finance-management/${type.value}`">查看{{ type.label.replace(/项目$/, '') }}项目财务</RouterLink>
         </details>
       </details>
     </el-card>
     <ProjectNotices v-else-if="activeModule === 'notices'" module="finance" module-label="财务" route-section=""
-      description="笔译、口译、标注和招聘共用。可按栏目查看和维护计价、结算、开票与收款流程。" />
+      description="笔译、口译、标注、招聘和开发/AI项目共用。可按栏目查看和维护计价、结算、开票与收款流程。" />
     <component ref="mainTable" :is="activeComponent" v-else-if="activeComponent" :key="activeModule"
       v-bind="activeModule === 'translation' ? { progressive: true } : {}">
       <template v-if="activeModule === 'translation'" #project-type-filter>
@@ -65,6 +65,7 @@ const projectTypes = [
   { value: 'interpretation', label: '口译', available: true },
   { value: 'annotation', label: '标注', available: true },
   { value: 'recruitment', label: '招聘', available: true },
+  { value: 'development', label: '开发/AI项目', available: true },
 ]
 const sections = computed(() => [
   ...projectTypes.map(type => ({ path: `/finance-management/${type.value}`, label: type.label })),
@@ -73,6 +74,7 @@ const sections = computed(() => [
 ])
 const views = {
   annotation:defineAsyncComponent(()=>import('./BusinessFinance.vue')),
+  development:defineAsyncComponent(()=>import('./BusinessFinance.vue')),
   recruitment:defineAsyncComponent(()=>import('./BusinessFinance.vue')),
   permissions:defineAsyncComponent(()=>import('../finance/StatementPermissions.vue')),
   translation: defineAsyncComponent(() => import('./translation/CustomerFinance.vue')),

@@ -36,7 +36,7 @@ import {getConsultationReportContext,saveConsultationReport} from '@/api/consult
 import {durationOptions,durationLabel,validQuantity} from '@/utils/workReportForm'
 const props=defineProps({consultationId:String,translationProjectId:String,projectId:String,projectType:{type:String,default:'translation'}}),emit=defineEmits(['saved'])
 const projectCaptureId=computed(()=>props.projectId||props.translationProjectId)
-const projectTypeLabel=computed(()=>({translation:'笔译',interpretation:'口译',recruitment:'招聘',annotation:'标注'})[props.projectType])
+const projectTypeLabel=computed(()=>({translation:'笔译',interpretation:'口译',recruitment:'招聘', development:'开发/AI',annotation:'标注'})[props.projectType])
 const reportEndpoint=computed(()=>'/projects/'+props.projectType+'/'+projectCaptureId.value+'/work-report')
 const reportTitle=computed(()=>projectCaptureId.value?'工作报告填写 - '+projectTypeLabel.value+'客户来稿':'工作报告填写 - 新咨询对接')
 const formRef=ref(),editorBody=ref(),context=ref(),loading=ref(false),saving=ref(false),error=ref('')

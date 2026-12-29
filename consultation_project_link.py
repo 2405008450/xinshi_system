@@ -25,6 +25,7 @@ from interpretation_service import (
     validate_consultation_project_type_change,
 )
 from models import AppUser, Client, Consultation, SubClient, TranslationProject
+from development_models import DevelopmentProject
 from recruitment_models import RecruitmentProject
 from recruitment_service import (
     is_recruitment_type,
@@ -33,20 +34,20 @@ from recruitment_service import (
 from routers.auth import get_current_user, require_any_permission
 from schemas import ConsultationCreate, ConsultationResponse, ConsultationUpdate
 
-ProjectTypeKey = Literal["translation", "interpretation", "annotation", "recruitment"]
+ProjectTypeKey = Literal["translation", "interpretation", "annotation", "recruitment",'development']
 
 PROJECT_MODEL_BY_TYPE: dict[str, Any] = {
     "translation": TranslationProject,
     "interpretation": InterpretationProject,
     "annotation": AnnotationProject,
-    "recruitment": RecruitmentProject,
+    "recruitment": RecruitmentProject, 'development': DevelopmentProject,
 }
 
 PROJECT_TYPE_LABELS: dict[str, str] = {
     "translation": "笔译项目",
     "interpretation": "口译项目",
     "annotation": "标注项目",
-    "recruitment": "招聘项目",
+    "recruitment": "招聘项目", 'development': '开发/AI项目',
 }
 
 CONFIRMED_STATUS = "confirmed"
@@ -184,6 +185,8 @@ def resolve_project_type(value: Optional[str]) -> str:
         return "interpretation"
     if is_annotation_type(raw):
         return "annotation"
+    if raw in ("开发/AI项目", "开发/AI", "development"):
+        return "development"
     if is_recruitment_type(raw):
         return "recruitment"
     raise ValueError("当前咨询类型不支持关联业务项目（仅支持笔译、口译、标注、招聘项目）")
@@ -228,6 +231,7 @@ def attach_linked_projects(db: Session, consultations: list[Consultation]) -> li
         consultation.translation_project_id = entry.get("translation_project_id")
         consultation.interpretation_project_id = entry.get("interpretation_project_id")
         consultation.annotation_project_id = entry.get("annotation_project_id")
+        consultation.development_project_id = entry.get("development_project_id")
         consultation.recruitment_project_id = entry.get("recruitment_project_id")
         consultation.linked_project_type = entry.get("linked_project_type")
         consultation.linked_project_id = entry.get("linked_project_id")
