@@ -673,7 +673,7 @@ import {interpreterPricingForm,interpreterPricingPayload,interpreterAssignmentsT
 import {taxPricePayload,taxPriceForm} from '@/utils/taxPrices'
 import InterpreterCostSummary from '@/components/interpretation/InterpreterCostSummary.vue'
 import InterpreterArrangementFields from './InterpreterArrangementFields.vue'
-import {restoreInterpreterAssignments} from '@/utils/interpretationDraft'
+import {interpretationDraftComparison, restoreInterpreterAssignments, restoreProjectStatus} from '@/utils/interpretationDraft'
 import {parseBusinessDateTime} from '@/utils/deadlineDisplay'
 import ClickableColumnHeader from '@/components/common/ClickableColumnHeader.vue'
 import BatchDeleteToolbar from '@/components/common/BatchDeleteToolbar.vue'
@@ -1034,13 +1034,23 @@ const { beginDraft, pauseDraft, clearDraft, startFreshDraft } = useFormDraft({
   form,
   createDefault: defaultForm,
   formRef,
-  captureContext:()=>({interpreterAssignmentsBaseline:interpreterDraftBaseline}),
+  draftComparison: interpretationDraftComparison,
+  canRestoreCloud: () => !submitLocked && !contractBusy.value,
+  captureContext:()=>({
+    interpreterAssignmentsBaseline: interpreterDraftBaseline,
+    projectStatusBaseline: projectStatusBaseline.value,
+  }),
   applyDraft: (draft,key,{initial,record}) => {
-    if (key.startsWith('edit:') && !Array.isArray(draft.contractFiles)) draft.contractFiles = initial.contractFiles
-    if(key.startsWith('edit:'))draft.interpreterAssignments=restoreInterpreterAssignments(
-      draft.interpreterAssignments,initial.interpreterAssignments,record.context?.interpreterAssignmentsBaseline,
-      Boolean(draft.updatedAt&&initial.updatedAt&&parseBusinessDateTime(draft.updatedAt)?.getTime()<parseBusinessDateTime(initial.updatedAt)?.getTime()))
+    if (key.startsWith('edit:')) {
+      if (!Array.isArray(draft.contractFiles)) draft.contractFiles = initial.contractFiles
+      restoreProjectStatus(draft, initial, record, candidateStatuses)
+      draft.interpreterAssignments = restoreInterpreterAssignments(
+        draft.interpreterAssignments,initial.interpreterAssignments,record.context?.interpreterAssignmentsBaseline,
+        Boolean(draft.updatedAt&&initial.updatedAt&&parseBusinessDateTime(draft.updatedAt)?.getTime()<parseBusinessDateTime(initial.updatedAt)?.getTime()))
+    }
     Object.assign(form, defaultForm(), draft, {interpreterRequirements:{...emptyInterpreterRequirements(),...(draft.interpreterRequirements||{})},timeRanges:normalizeScheduleRanges(draft.timeRanges,draft.locations,draft.languageDirections)})
+    editorStatusPrevious.value = form.projectStatus
+    syncScheduleSummary()
     nameManuallyEdited.value = Boolean(draft.projectName)
     demandReleaseManuallyEdited.value=Boolean(draft.socialPostRequest)
   },
@@ -1323,9 +1333,8 @@ const toggleLanguage = async (language, isActive) => {
   }
 }
 
-const normalizedNestedPayload = () => {
-  syncScheduleSummary()
-  return ({
+// 名称预览和需求发布会在监听器中读取排期，不能回写监听源或订阅译员报价。
+const normalizedSchedulePayload = () => ({
   timeRanges: form.timeRanges.filter((item) => item.scheduledStart || item.scheduledEnd).map((item) => ({
     scheduledStart: item.scheduledStart,
     scheduledEnd: item.scheduledEnd,
@@ -1339,6 +1348,9 @@ const normalizedNestedPayload = () => {
     languageIds: item.languageIds,
     requiredCount: item.requiredCount,
   })),
+})
+const normalizedNestedPayload = () => ({
+  ...normalizedSchedulePayload(),
   interpreterAssignments: form.interpreterAssignments.filter((item) => item.translatorId).map((item) => ({
     translatorId: item.translatorId,
     clientSelected:Boolean(item.clientSelected),
@@ -1347,7 +1359,7 @@ const normalizedNestedPayload = () => {
     assignmentNote: item.assignmentNote?.trim() || null,
     evaluationNote: item.evaluationNote?.trim() || null,
   })),
-})}
+})
 const validateNested = (nested) => {
   if (form.timeRanges.some((item) => (item.scheduledStart || item.scheduledEnd) && (!item.scheduledStart || !item.scheduledEnd))) throw new Error('每个时间段必须同时填写预定开始和预定结束')
   if (nested.timeRanges.some((item) => new Date(item.scheduledEnd) < new Date(item.scheduledStart))) throw new Error('预定结束时间不能早于预定开始时间')
@@ -1360,7 +1372,7 @@ const validateNested = (nested) => {
   if (new Set(translatorIds).size !== translatorIds.length) throw new Error('同一译员不能重复安排')
 }
 const projectNamePayload = () => {
-  const nested = normalizedNestedPayload()
+  const nested = normalizedSchedulePayload()
   return {
     projectTypes: form.projectTypes,
     locations: form.locations.filter((item) => item?.trim()).map((item) => item.trim()),
@@ -1530,6 +1542,7 @@ const assignForm = (detail) => {
     })),
     roleAssignments: detail.roleAssignments || [],
   })
+  syncScheduleSummary()
   form.subjectPrefix = extractSubjectPrefix(detail.emailSubjectPreview, form, {includeManagerContact:false}) || extractSubjectPrefix(detail.emailSubjectPreview, form)
   nameManuallyEdited.value = Boolean(detail.projectName)
   demandReleaseManuallyEdited.value=Boolean(detail.socialPostRequest)
@@ -1598,14 +1611,21 @@ const handleEdit = async (row, useProvidedDetail = false, initialTab = 'project'
 const handleSubmit = async (sendAfterSave = false, emergency = false, sendChat = false) => {
   if (submitLocked) return
   submitLocked = true
-  if(cancellationStatuses.has(form.projectStatus)&&projectStatusBaseline.value!==form.projectStatus&&!form.cancellationDetails){const note=await requestCancellationReason(form,form.interpreterAssignments);if(note==null){submitLocked=false;return}form.statusChangeReason=note}
-  const valid = await formRef.value?.validate().catch(() => false)
-  if (!valid || contractBusy.value) {
-    submitLocked = false
-    return
-  }
-  submitLoading.value = true
   try {
+    if (cancellationStatuses.has(form.projectStatus) && projectStatusBaseline.value !== form.projectStatus && !form.cancellationDetails) {
+      const note = await requestCancellationReason(form, form.interpreterAssignments)
+      if (note == null) return
+      form.statusChangeReason = note
+    }
+    const valid = await formRef.value?.validate().catch(errors => {
+      // AppForm 已负责切换页签和聚焦，让用户知道为什么没有提交。
+      const message = Object.values(errors || {}).flat().find(issue => issue?.message)?.message
+      if (!message) throw errors
+      ElMessage.warning(`未保存：${message}`)
+      return false
+    })
+    if (!valid || contractBusy.value) return
+    submitLoading.value = true
     const payload = buildPayload()
     const wasNew = !form.id
     const saved = form.id

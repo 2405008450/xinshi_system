@@ -1,6 +1,51 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {restoreInterpreterAssignments as restore} from '../src/utils/interpretationDraft.js'
+import {interpretationDraftComparison as compare, restoreInterpreterAssignments as restore, restoreProjectStatus} from '../src/utils/interpretationDraft.js'
+const automatic = new Set(['candidates_provided', 'candidates_added'])
+
+test('简历和联系人版本回填不阻止云端恢复，真实输入仍阻止覆盖', () => {
+  const initial = {contactName:'原联系人', interpreterAssignments:[{translatorId:'a', rates:[]}]}
+  const live = structuredClone(initial)
+  live.clientContactVersion = 'version'
+  live.interpreterAssignments[0].resumePath = '自动回填'
+  assert.deepEqual(compare(live), compare(initial))
+  assert.notDeepEqual(compare({...live,contactName:'其他联系人'}), compare(initial))
+  live.interpreterAssignments[0].rates.push({amount:120})
+  assert.notDeepEqual(compare(live), compare(initial))
+})
+
+test('同版本草稿只改译员和报价时，不回退人选状态或丢失新增译员', () => {
+  const rows = Array.from({length:6}, (_,i) => ({translatorId:String(i), rates:[{amount:100+i}]}))
+  const initial = {projectStatus:'candidates_added', updatedAt:'v1', interpreterAssignments:rows.slice(0,2)}
+  const draft = {projectStatus:'initial_follow_up', updatedAt:'v1', interpreterAssignments:rows}
+  const record = {unsaved:{paths:['interpreterAssignments.5.translatorId','interpreterAssignments.5.rates.0.taxPrices.unitPriceExclTax']}}
+  restoreProjectStatus(draft, initial, record, automatic)
+  assert.equal(draft.projectStatus, initial.projectStatus)
+  assert.equal(draft.statusChangeReason, '')
+  assert.deepEqual(draft.interpreterAssignments, rows)
+})
+
+test('新草稿按打开时的状态判断变更，已撤销的修改和旧自动状态不会覆盖新状态', () => {
+  const initial = {projectStatus:'candidates_added'}
+  for (const status of ['initial_follow_up','candidates_provided']) {
+    const draft = {projectStatus:status, statusChangeReason:'过期原因', cancellationDetails:{}}
+    restoreProjectStatus(draft, initial, {context:{projectStatusBaseline:'initial_follow_up'},unsaved:{paths:['projectStatus']}}, automatic)
+    assert.deepEqual(draft, {projectStatus:initial.projectStatus,statusChangeReason:'',cancellationDetails:null})
+  }
+})
+
+test('主动变更状态仍需校验原因，已填写的取消详情可以恢复', () => {
+  const initial = {projectStatus:'candidates_added'}
+  for (const record of [{context:{projectStatusBaseline:initial.projectStatus}}, {unsaved:{paths:['projectStatus']}}]) {
+    const draft = {projectStatus:'initial_follow_up',statusChangeReason:''}
+    restoreProjectStatus(draft, initial, record, automatic)
+    assert.equal(draft.projectStatus, 'initial_follow_up')
+  }
+  const cancellation = {projectStatus:'cancelled', statusChangeReason:'客户取消', cancellationDetails:{note:'留存'}}
+  const draft = {...cancellation}
+  restoreProjectStatus(draft, initial, {}, automatic)
+  assert.deepEqual(draft, cancellation)
+})
 const saved=[{translatorId:'one',clientSelected:true,translatorLabel:'测试译员（RC1）',customerRating:'',evaluationNote:''}]
 test('旧空白行不会覆盖已保存译员及客户选定',()=>{assert.deepEqual(restore([{translatorId:'',clientSelected:false}],saved),saved)})
 test('旧版暂存补齐姓名和新保存勾选',()=>{assert.deepEqual(restore([{translatorId:'one',clientSelected:false}],saved,undefined,true),[{translatorId:'one',clientSelected:true,translatorLabel:'测试译员（RC1）'}])})
