@@ -1,6 +1,6 @@
 # Qwen4-35B-A3B 云端中转接入说明
 
-鑫实云端已提供 OpenAI 兼容的对话接口，支持普通回复和流式输出。开发者只需接入云端中转，无需登录算力机。
+鑫实云端已提供 OpenAI 兼容的对话接口，支持普通回复和流式输出。开发者只需接入云端中转，无需配置上游密钥。
 
 ## 1. 配置后端服务
 
@@ -41,7 +41,7 @@ reply = client.chat.completions.create(**params)
 print(reply.choices[0].message.content)
 ```
 
-预期输出为 `OK`。模型列表只反映中转配置，验证算力机是否可用时请实际发送一条测试消息。
+预期输出为 `OK`。模型列表只反映中转配置，验证上游模型是否可用时请实际发送一条测试消息。
 
 如需流式输出，保留上面的 `client` 和 `params`，将最后两行替换为以下代码。
 
@@ -53,7 +53,7 @@ for chunk in client.chat.completions.create(**params, stream=True):
 
 ## 3. 使用限制与排查
 
-算力机为临时实例，停机期间无备用模型。首次加载可能较慢。所有调用方共用 4 个并发名额，单次请求体上限为 8 MiB。
+请求内容会发送至 OpenRouter 和模型供应商，按用量计费。请仅提交获准外发的数据。所有调用方共用 4 个并发名额，单次请求体上限为 8 MiB。
 
 | 现象 | 建议处理 |
 | --- | --- |
@@ -61,5 +61,5 @@ for chunk in client.chat.completions.create(**params, stream=True):
 | 401 | 检查密钥是否已注入，HTTP 请求是否带 Bearer 头 |
 | 413 | 缩小单次请求体 |
 | 429 | 降低并发，逐步延长重试间隔 |
-| 502 或持续超时 | 请管理员检查临时算力实例和中转隧道 |
+| 502 或持续超时 | 请管理员检查OpenRouter 连通性和模型可用性 |
 | 正文为空且 `finish_reason` 为 `length` | 提高 `max_tokens`，或按示例关闭推理 |

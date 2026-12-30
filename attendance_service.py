@@ -53,16 +53,16 @@ def shifts_for(db,users,day,*,schedule=None,include_temporary=True):
     night_plan=lookup(night.NightDutyPlan,day.replace(day=1)) if available(night.ready) else None
     night_entries={entry['user_id']:entry for entry in (night_plan.published if night_plan else []) if entry['date']==day.isoformat()}
 
-    start=day-timedelta(days=day.weekday())
+    start=weekly.shift_week_start(day)
     from weekly_shift_publication import WeeklyShiftPublication,ready as publication_ready
     row=lookup(WeeklyShiftPublication,start) if available(publication_ready) else None
     values=row.assignments if row else []
     weekly_entries={value['user_id']:value for value in values}
-    start=day.replace(day=1)
-    row=lookup(monthly.MonthlyShiftPlan,start) if available(monthly.ready) else None
-    values=fixed_shift.effective(db,row.assignments if row else [],start,context=schedule)
+    month_start=day.replace(day=1)
+    row=lookup(monthly.MonthlyShiftPlan,month_start) if available(monthly.ready) else None
+    values=fixed_shift.effective(db,row.assignments if row else [],month_start,context=schedule)
     monthly_entries={value['user_id']:value for value in values}
-    fixed_entries={entry['user_id']:entry for entry in fixed_shift.effective(db,[],day-timedelta(days=day.weekday()),weekly=True,for_schedule=False,context=schedule)}
+    fixed_entries={entry['user_id']:entry for entry in fixed_shift.effective(db,[],start,weekly=True,for_schedule=False,context=schedule)}
     shifts={row['code']:row for row in monthly.SHIFTS+fixed_shift.FIXED_ONLY_SHIFTS}
     from employee_identity import trainee_ids
     trainees=schedule.trainees([person.id for person in users], day) if schedule is not None else trainee_ids(db,[person.id for person in users],day)
@@ -354,15 +354,19 @@ def today_status(db,user):
 @calculation_scope
 def leave_badges(db,assignments,start,weekly_period=False):
     if not assignments or not ready(db):return assignments
-    end=start+timedelta(days=6) if weekly_period else (start.replace(day=28)+timedelta(days=4)).replace(day=1)-timedelta(days=1)
-    rows=db.query(AttendanceLeave).filter(AttendanceLeave.user_id.in_([UUID(row['user_id']) for row in assignments]),AttendanceLeave.start_at<midnight(end+timedelta(days=1)),AttendanceLeave.end_at>midnight(start)).all()
+    if weekly_period:
+        bounds=weekly.week_coverage(start)
+        range_start,end=bounds['effective_start'],bounds['effective_end']
+    else:
+        range_start,end=start,(start.replace(day=28)+timedelta(days=4)).replace(day=1)-timedelta(days=1)
+    rows=db.query(AttendanceLeave).filter(AttendanceLeave.user_id.in_([UUID(row['user_id']) for row in assignments]),AttendanceLeave.start_at<midnight(end+timedelta(days=1)),AttendanceLeave.end_at>midnight(range_start)).all()
     prime_leaves(db,rows)
     output=[]
     for assignment in assignments:
         leaves=[]
         for row in rows:
             if str(row.user_id)!=assignment['user_id']:continue
-            minutes=sum(day['minutes'] for day in leave_days(db,row,row.days) if start.isoformat()<=day['day']<=end.isoformat())
+            minutes=sum(day['minutes'] for day in leave_days(db,row,row.days) if range_start.isoformat()<=day['day']<=end.isoformat())
             if minutes:leaves.append({'id':str(row.id),'start_at':stamp(row.start_at),'end_at':stamp(row.end_at),'minutes':minutes})
         output.append({**assignment,'leave_minutes':round(sum(row['minutes'] for row in leaves),2),'leaves':leaves})
     return output

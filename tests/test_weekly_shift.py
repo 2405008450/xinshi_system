@@ -167,3 +167,65 @@ def test_workbench_overview_all_users_readonly_without_hr_access(environment):
         assert client.post('/monthly-shifts/weekly/transfer',json=transfer('2026-10-26','2026-11-02',1,0,'copy').model_dump()).status_code==403
         person.is_active=False;db.commit()
         assert client.get('/monthly-shifts/weekly/overview?week=2026-10-26').status_code==403
+
+
+def test_sunday_makeup_workday_uses_next_week_shift_from_2027(environment):
+    from datetime import date,datetime,timedelta
+    from chat_time import BUSINESS_TIMEZONE
+    import attendance_service as attendance
+    from attendance_models import AttendanceDay
+    from attendance_recalculation import ScheduleInputs
+
+    # 2027 年起周日法定调休补班归入次周；2026 年历史及周六调休保持原周。
+    assert service.shift_week_start(date(2027,1,30))==date(2027,1,25)
+    assert service.shift_week_start(date(2027,1,31))==date(2027,2,1)
+    assert service.shift_week_start(date(2027,2,1))==date(2027,2,1)
+    assert service.shift_week_start(date(2027,2,14))==date(2027,2,15)
+    assert service.shift_week_start(date(2027,9,26))==date(2027,9,27)
+    assert service.shift_week_start(date(2027,5,8))==date(2027,5,3)
+    assert service.shift_week_start(date(2026,9,20))==date(2026,9,14)
+
+    db,(admin,person,other)=environment;setup(db,[admin,person,other])
+    # 01-25 周排晚晚班，02-01 周排早早班：01-31（周日调休）应按 02-01 周早早班执行，避免晚晚班接早早班。
+    service.save_plan(db,admin,'2027-01-25',payload(person,shift='late_late'))
+    sync(db,admin,'2027-01-25')
+    service.save_plan(db,admin,'2027-02-01',payload(person,shift='early_early'))
+    sync(db,admin,'2027-02-01')
+
+    jan_plan=service.get_plan(db,admin,'2027-01-25')
+    feb_plan=service.get_plan(db,admin,'2027-02-01')
+    assert jan_plan['shifted_makeup_sunday']=='2027-01-31' and jan_plan['included_makeup_sunday'] is None
+    assert jan_plan['effective_start']=='2027-01-25' and jan_plan['effective_end']=='2027-01-30'
+    assert feb_plan['included_makeup_sunday']=='2027-01-31' and feb_plan['shifted_makeup_sunday'] is None
+    assert feb_plan['effective_start']=='2027-01-31' and feb_plan['effective_end']=='2027-02-07'
+
+    pub_jan=service.overview(db,person,'2027-01-25')
+    pub_feb=service.overview(db,person,'2027-02-01')
+    assert pub_jan['shifted_makeup_sunday']=='2027-01-31'
+    assert pub_feb['included_makeup_sunday']=='2027-01-31'
+
+    assert attendance.shift_for(db,person,date(2027,1,29))['code']=='late_late'
+    assert attendance.shift_for(db,person,date(2027,1,31))['code']=='early_early'
+    assert attendance.shift_for(db,person,date(2027,2,1))['code']=='early_early'
+
+    # 批量预取也能正确命中次周排班。
+    inputs=ScheduleInputs(db)
+    inputs.prefetch([date(2027,1,31)])
+    assert attendance.shifts_for(db,[person],date(2027,1,31),schedule=inputs)[str(person.id)]['code']=='early_early'
+
+    # 修改并同步 02-01 周班次时，考勤重算范围应覆盖 2027-01-31。
+    record=AttendanceDay(
+        user_id=person.id,day=date(2027,1,31),
+        check_in=datetime(2027,1,31,8,35,tzinfo=BUSINESS_TIMEZONE),
+        check_out=datetime(2027,1,31,18,0,tzinfo=BUSINESS_TIMEZONE),
+        shift_snapshot=attendance.shift_for(db,person,date(2027,1,31)),
+    )
+    db.add(record);db.commit()
+    latest=service.get_plan(db,admin,'2027-02-01')
+    service.publication.enable_edit(db,admin,'2027-02-01',service.publication.SyncWrite(
+        revision=latest['revision'],publication_revision=latest['publication_revision'],fixed_revision=latest['fixed_revision']
+    ))
+    service.save_plan(db,admin,'2027-02-01',payload(person,revision=latest['revision'],shift='early'))
+    sync(db,admin,'2027-02-01')
+    projected=attendance.project(db.get(AttendanceDay,record.id))
+    assert projected.shift_snapshot['code']=='early'

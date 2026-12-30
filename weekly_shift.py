@@ -43,10 +43,49 @@ def week_key(value):
     except (ValueError,TypeError,OverflowError):raise HTTPException(422,'请选择有效的排班周日期（YYYY-MM-DD）')
 
 
+SUNDAY_MAKEUP_SHIFT_EFFECTIVE_DATE=date(2027,1,1)
+
+
+def is_sunday_makeup_workday(day:date)->bool:
+    if day<SUNDAY_MAKEUP_SHIFT_EFFECTIVE_DATE or day.weekday()!=6:return False
+    from work_report_calendar import CALENDARS
+    calendar=CALENDARS.get(day.year)
+    return bool(calendar and day.strftime('%m-%d') in calendar['workdays'])
+
+
+def shift_week_start(day:date)->date:
+    """返回考勤/班次解析时该日期实际适用的排班周周一；2027年起法定周日调休补班归入次周。"""
+    if is_sunday_makeup_workday(day):return day+timedelta(days=1)
+    return day-timedelta(days=day.weekday())
+
+
+def week_coverage(start:date)->dict:
+    prev_sunday=start-timedelta(days=1)
+    own_sunday=start+timedelta(days=6)
+    included=prev_sunday if is_sunday_makeup_workday(prev_sunday) else None
+    shifted=own_sunday if is_sunday_makeup_workday(own_sunday) else None
+    return {
+        'effective_start':included or start,
+        'effective_end':own_sunday-timedelta(days=1) if shifted else own_sunday,
+        'included_makeup_sunday':included.isoformat() if included else None,
+        'shifted_makeup_sunday':shifted.isoformat() if shifted else None,
+    }
+
+
+def coverage_payload(start:date)->dict:
+    bounds=week_coverage(start)
+    return {
+        'effective_start':bounds['effective_start'].isoformat(),
+        'effective_end':bounds['effective_end'].isoformat(),
+        'included_makeup_sunday':bounds['included_makeup_sunday'],
+        'shifted_makeup_sunday':bounds['shifted_makeup_sunday'],
+    }
+
+
 def serialize(db,row,start):
     data=serialize_month(db,row,start,weekly=True)
     data.pop('month',None)
-    return {**data,'ready':ready(db),'week_start':start.isoformat(),'week_end':(start+timedelta(days=6)).isoformat(),**publication.status(db,start,row,data['assignments'])}
+    return {**data,'ready':ready(db),'week_start':start.isoformat(),'week_end':(start+timedelta(days=6)).isoformat(),**coverage_payload(start),**publication.status(db,start,row,data['assignments'])}
 
 
 def get_plan(db,user,week):

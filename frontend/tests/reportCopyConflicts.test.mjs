@@ -29,11 +29,15 @@ test('合并累加工作量及用时，叠加不同内容，不修改输入',()=
  const incompatible=[row('a',''),row('b','')];incompatible[1].display_metadata.quantity_unit='字'
  assert.ok(mergeRestriction(incompatible));assert.throws(()=>resolveCopyConflicts(incompatible,[{action:'merge',keys:['a','b'],parent:'a'}]))
 })
-test('归为下级保留每项用时；忽略分别保留',()=>{
+test('归为下级保留每项用时；忽略分别保留；跳过旧任务仅保留今日已有',()=>{
  const rows=[row('a','初审'),row('b','复审')]
  const nested=resolveCopyConflicts(rows,[{action:'child',keys:['a','b'],parent:'a'}])
  assert.equal(nested[1].display_metadata.parent_item_key,'a');assert.equal(nested[1].duration_minutes,15)
  assert.deepEqual(resolveCopyConflicts(rows,[{action:'ignore'}]),rows)
+ const skipped=resolveCopyConflicts(rows,[{action:'skip_copied',copiedKeys:['b']}])
+ assert.equal(skipped.length,1);assert.equal(skipped[0].display_metadata._feedback_key,'a')
+ const skippedByItems=resolveCopyConflicts(rows,[{action:'skip_copied',items:[{key:'a',copied:false},{key:'b',copied:true}]}])
+ assert.equal(skippedByItems.length,1);assert.equal(skippedByItems[0].display_metadata._feedback_key,'a')
 })
 test('跨四级关键词检索及限制混选',()=>{
  const options=flattenReportTypes({'财务工作':['付款办理'],'财务工作::付款办理':['转账'],'财务工作::付款办理::转账':['核对'],'开发工作':[]})

@@ -20,7 +20,8 @@
         </div>
       </div>
       <div class="toolbar-actions">
-        <el-button size="small" @click="helpVisible=true">帮助</el-button>
+        <el-button size="small" @click="openHelp('help')">帮助</el-button>
+        <el-button size="small" @click="openHelp('settings')">设置</el-button>
         <el-button size="small" :disabled="loading||saving||copying" @click="openCopyPicker">复制工作报告至今日</el-button>
         <el-button v-if="editable&&!amending" size="small" :loading="loading" @click="loadReport(true)">重新汇总</el-button>
         <Teleport :to="footerTarget || 'body'" :disabled="!footerTarget">
@@ -61,7 +62,7 @@
     <section class="supplement-section unfinished-section">
       <button type="button" class="supplement-trigger" :aria-expanded="unfinishedExpanded" @click="unfinishedExpanded=!unfinishedExpanded"><span class="supplement-trigger__title">未完成任务</span><span class="supplement-trigger__status">{{unfinishedCount}} 项</span><span class="supplement-trigger__hint">{{unfinishedExpanded?'收起':'点击展开'}}</span></button>
       <el-collapse-transition><div v-show="unfinishedExpanded" class="unfinished-content">
-        <CollapsibleHint><p class="sheet-tip">可直接填写，或从上方工作任务复制后编辑。仅复制类型、订单号、项目名称、客户名和具体任务；预计耗时请重新选择。</p></CollapsibleHint>
+        <CollapsibleHint><p class="sheet-tip">可直接填写，或从上方工作任务复制后编辑。仅复制类型、订单号、项目名称、客户名和具体任务；预计耗时请重新选择。当前延续方式：<strong>{{unfinishedMode==='automatic'?'每日自动延续':'随复制工作报告带入'}}</strong><el-button link type="primary" size="small" @click="openHelp('settings')">修改设置</el-button></p></CollapsibleHint>
         <DailyReportEditor ref="unfinishedRef" unfinished :rows="report.unfinished_tasks" :editable="editable&&!saving" :categories="editorContext.work_categories" :common-types="editorContext.common_types||[]" @common-change="editorContext.common_types=$event" :can-add-project-category="editorContext.can_add_project_category" :category-storage-ready="editorContext.category_storage_ready" @categories-change="Object.assign(editorContext,$event)" @dirty-change="onUnfinishedChange" />
       </div></el-collapse-transition>
     </section>
@@ -99,7 +100,7 @@
     </section>
 
     <ReportCopyConflictDialog ref="copyConflictRef" />
-    <WorkReportHelp v-if="helpVisible" v-model="helpVisible" />
+    <WorkReportHelp v-if="helpVisible" v-model="helpVisible" :initial-tab="helpTab" />
     <DraggableFormDialog v-model="copyPickerVisible" title="复制工作报告至今日" width="min(520px, calc(100vw - 32px))" append-to-body>
       <CollapsibleHint><p>复制后将保留今日已填写的工作任务，并追加所选日期的任务，不会覆盖今日内容。复制内容仅供参考，必须按今日实际情况逐项修改、核对后再提交报告。</p></CollapsibleHint>
       <el-radio-group v-model="copySourceMode" aria-label="复制来源"><el-radio value="date">指定日期的工作报告</el-radio><el-radio value="current">当前界面的工作报告</el-radio></el-radio-group>
@@ -153,7 +154,8 @@ import {
 
 
 const WorkReportHelp=defineAsyncComponent(()=>import('./WorkReportHelp.vue'))
-const helpVisible=ref(false)
+const helpVisible=ref(false),helpTab=ref('help')
+function openHelp(tab='help'){helpTab.value=tab;helpVisible.value=true}
 const props = defineProps({ reportDate: { type: String, required: true }, draftOnly: Boolean, initialFieldWork: Object, footerTarget: Object, annotationProject: Object, prefillRows:{type:Array,default:()=>[]} })
 const emit = defineEmits(['status-change','update:report-date','annotation-project-applied','draft-saved'])
 const draftSource = Symbol('work-report-panel')
@@ -174,7 +176,7 @@ const dirtyCount = ref(0)
 const supplementDirty = ref(false)
 const supplementExpanded = ref(false)
 const unfinishedExpanded=ref(false),unfinishedRef=ref()
-const unfinishedCount=computed(()=>unfinishedRef.value?.getRows().length??report.unfinished_tasks?.length??0)
+const unfinishedCount=computed(()=>(unfinishedRef.value?.getRows()??report.unfinished_tasks??[]).filter(row=>!isEmptyReportRow(row)).length)
 const sheetRef = ref(null)
 const hasLunchWork = ref(false)
 const localDraftError=ref('')
@@ -318,7 +320,8 @@ async function carryUnfinished(date,sequence=loadSequence){
   const source=await getUnfinishedReportCarryover(date,{signal:loadController?.signal})
   if(sequence!==loadSequence||date!==props.reportDate||report.status==='finalized'||report.unfinished_carryover_applied||saving.value||readReportSettings(localStorage,owner).unfinishedMode!=='automatic')return
   if(!source.source_date)return
-  const result=appendUnfinishedTasks(unfinishedRef.value?.getRows()||report.unfinished_tasks,source.tasks||[],date,source.source_date)
+  const existing=(unfinishedRef.value?.getRows()||report.unfinished_tasks||[]).filter(row=>!isEmptyReportRow(row))
+  const result=appendUnfinishedTasks(existing,source.tasks||[],date,source.source_date)
   report.unfinished_tasks=result.rows
   report.unfinished_carryover_applied=true
   await nextTick();dirtyCount.value=Math.max(1,dirtyCount.value);cacheDraft(date,true)
@@ -327,7 +330,9 @@ async function carryUnfinished(date,sequence=loadSequence){
 function reportSettingsChanged(event){
  if(event.type==='storage'&&event.key!==reportSettingsKey(owner))return
  if(event.detail?.owner&&event.detail.owner!==owner)return
- expandedRegions.value=readReportSettings(localStorage,owner).expandedRegions
+ const latest=readReportSettings(localStorage,owner)
+ expandedRegions.value=latest.expandedRegions
+ unfinishedMode.value=latest.unfinishedMode
  if(!loading.value&&!saving.value&&!event.detail?.expandedRegions)carryUnfinished(props.reportDate)
 }
 function copyToday(){return businessDateTimeInputValue().slice(0,10)}
@@ -359,7 +364,9 @@ async function copyToToday(sourceDate){
   const sourceUnfinished=source.status==='finalized'?source.unfinished_tasks:sourceDraft?.unfinished_tasks??source.unfinished_tasks??[]
   const pending=readReportSettings(localStorage,owner).unfinishedMode==='copy'?appendUnfinishedTasks(previous.unfinished_tasks||[],sourceUnfinished,today,sourceDate):{rows:previous.unfinished_tasks||[],count:0}
   if(!result.count&&!pending.count){ElMessage.info('所选日期没有可追加的任务，或未完成任务已带入');return}
+  const copiedSet=new Set(result.copiedKeys)
   if(result.count){const resolved=await copyConflictRef.value.review(result.rows,result.copiedKeys);if(!resolved)return;result.rows=resolved}
+  const appliedWorkCount=result.rows.filter(row=>copiedSet.has(row.display_metadata?._feedback_key)).length
   if(currentToday){report.items=result.rows;report.unfinished_tasks=pending.rows;await nextTick();dirtyCount.value++;cacheDraft(today,true)}
   else{
    const snapshot={...normalizeReportDraft({report_date:today,amending:false,dinner:previous.dinner??target.dinner??null,work_time_leave:previous.work_time_leave??target.work_time_leave??{enabled:false,entries:[]},items:result.rows,unfinished_tasks:pending.rows,unfinished_carryover_applied:previous.unfinished_carryover_applied,supplemental_note:previous.supplemental_note||'',idle_minutes:previous.idle_minutes??null,idle_declaration_text:previous.idle_declaration_text,idle_declaration_confirmed:previous.idle_declaration_confirmed===true},today),_savedAt:Date.now(),_baseRevision:cloudDraftRevision('work-report',today)}
@@ -367,12 +374,17 @@ async function copyToToday(sourceDate){
    emit('update:report-date',today)
   }
   copyPickerVisible.value=false
-  ElMessage.success(`已追加 ${result.count} 项工作任务、${pending.count} 项未完成任务至今日，今日原有内容已保留。请按今日实际情况逐项修改、核对后再提交报告`)
+  const message=appliedWorkCount||pending.count
+   ?`已追加 ${appliedWorkCount} 项工作任务、${pending.count} 项未完成任务至今日，今日原有内容已保留。请按今日实际情况逐项修改、核对后再提交报告`
+   :'已按所选方式处理复制内容，今日原有内容已保留'
+  ElMessage.success(message)
  }catch(error){ElMessage.error(getLocalizedErrorMessage(error,'复制未完成，请重试'))}finally{copying.value=false}
 }
 const editorContext=reactive({user_name:'',departments:[]})
 const owner=localStorage.getItem('user_id')||'anonymous'
-const expandedRegions=ref(readReportSettings(localStorage,owner).expandedRegions)
+const initialReportSettings=readReportSettings(localStorage,owner)
+const expandedRegions=ref(initialReportSettings.expandedRegions)
+const unfinishedMode=ref(initialReportSettings.unfinishedMode)
 const regionStatus=computed(()=>({
   idle:report.idle_minutes==null?'未填写':report.idle_minutes+'分钟'+(report.idle_declaration_confirmed?'':'（待确认）'),
   dinner:report.dinner?.eaten==null?'待选择':report.dinner.eaten?'有':'无',

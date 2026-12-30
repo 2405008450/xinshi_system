@@ -26,6 +26,13 @@ export function resolveCopyConflicts(input,decisions){
  let rows=JSON.parse(JSON.stringify(input))
  for(const decision of decisions){
   if(decision.action==='ignore')continue
+  if(decision.action==='skip_copied'){
+   const removed=new Set(decision.copiedKeys||decision.items?.filter(item=>item.copied).map(item=>item.key)||[])
+   if(!removed.size)continue
+   rows=rows.filter(row=>!removed.has(reportRowKey(row)))
+   for(const row of rows)if(removed.has(row.display_metadata?.parent_item_key))delete row.display_metadata.parent_item_key
+   continue
+  }
   const selected=rows.filter(row=>decision.keys.includes(reportRowKey(row))),parent=selected.find(row=>reportRowKey(row)===decision.parent)
   if(!parent||selected.length<2)throw new Error('请选择至少两项任务，并从所选任务中指定保留的主任务')
   const removed=new Set(selected.filter(row=>row!==parent).map(reportRowKey))

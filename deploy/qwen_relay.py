@@ -1,4 +1,4 @@
-"""Internal OpenAI-compatible endpoint for the temporary Qwen worker."""
+"""Internal OpenAI-compatible endpoint for Qwen4 via OpenRouter."""
 import asyncio
 import json
 import secrets
@@ -10,7 +10,10 @@ from fastapi.responses import StreamingResponse
 
 app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
 MODEL = "qwen/qwen4-35b-a3b"
-UPSTREAM = "qwen4:35b-a3b-q4_K_M"
+UPSTREAM = "https://openrouter.ai/api/v1/chat/completions"
+API_KEY = Path("/relay/openrouter_key").read_text().strip()
+if not API_KEY:
+    raise RuntimeError("Missing OpenRouter credential")
 TOKEN = Path("/relay/token").read_bytes().strip()
 slots = asyncio.Semaphore(4)
 
@@ -48,13 +51,13 @@ async def chat(request: Request):
         raise HTTPException(400, "Invalid JSON")
     if not isinstance(payload, dict) or payload.get("model") != MODEL:
         raise HTTPException(400, "Unsupported model")
-    payload["model"] = UPSTREAM
+    # Keep model selection and billing under relay control.
+    if payload.keys() & {"models", "route", "provider", "plugins", "preset"}:
+        raise HTTPException(400, "Unsupported routing options")
     if slots.locked():
         raise HTTPException(429, "Worker busy")
     await slots.acquire()
-    client = httpx.AsyncClient(
-        transport=httpx.AsyncHTTPTransport(uds="/tunnel/api.sock"), timeout=300
-    )
+    client = httpx.AsyncClient(timeout=300, trust_env=False)
     streaming = False
 
     async def events():
@@ -71,7 +74,9 @@ async def chat(request: Request):
             await client.aclose()
 
     try:
-        req = client.build_request("POST", "http://localhost/v1/chat/completions", json=payload)
+        req = client.build_request(
+            "POST", UPSTREAM, json=payload, headers={"Authorization": "Bearer " + API_KEY}
+        )
         response = await client.send(req, stream=True)
         if response.is_error:
             raise HTTPException(response.status_code, "Worker rejected request")

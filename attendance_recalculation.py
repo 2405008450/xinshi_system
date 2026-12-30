@@ -45,11 +45,12 @@ class ScheduleInputs:
 
     def prefetch(self, days):
         from monthly_shift import MonthlyShiftPlan, ready as monthly_ready
+        from weekly_shift import shift_week_start
         from weekly_shift_publication import WeeklyShiftPublication, ready as weekly_ready
         from weekend_duty_management import WeekendDutyPublication, ready as duty_ready
         from weekend_night_duty import NightDutyPlan, ready as night_ready
         months = {day.replace(day=1) for day in days}
-        weeks = {day - timedelta(days=day.weekday()) for day in days}
+        weeks = {shift_week_start(day) for day in days}
         for model, keys, checker in ((MonthlyShiftPlan, months, monthly_ready),
                                      (WeeklyShiftPublication, weeks, weekly_ready),
                                      (WeekendDutyPublication, months, duty_ready),

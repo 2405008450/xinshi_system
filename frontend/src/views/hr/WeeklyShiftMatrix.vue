@@ -1,6 +1,7 @@
 <template>
   <ProjectArrangementLayout :enabled="editable" :can-write="canEdit&&!saving">
     <template #personnel><div class="monthly-roster-return" @dragover.prevent @drop.prevent="returnPeople"><ArrangementPersonnel v-model="selectedPeople" monthly schedule-period="本周" :disabled="!canEdit||saving||loading||!plan.ready" :assigned-ids="assignedIds" :directory-loader="getMonthlyShiftDirectory" :availability-loader="availability" /></div></template>
+      <el-alert v-if="coverageNotes.length" :title="coverageNotes.join('；')" type="info" :closable="false" class="coverage-alert" />
       <el-alert v-if="recovery" title="本机排班草稿与服务器版本不同，内容仍保留，请核对后再编辑" type="warning" :closable="false" />
       <el-alert v-if="saveError" :title="saveError" type="error" :closable="false"><el-button size="small" :disabled="saving" @click="saveDraft">重试保存</el-button></el-alert>
       <div class="monthly-matrix-scroll" :class="{'is-saving':saving}">
@@ -27,11 +28,13 @@ import ProjectArrangementLayout from '@/views/project/translation/components/Pro
 import {getMonthlyShiftDirectory,saveWeeklyShiftPlan,syncWeeklyShiftPlan,enableWeeklyShiftEdit} from '@/api/monthlyShifts'
 import {durationLabel} from '@/utils/attendance'
 import {formatBusinessDateTime} from '@/utils/dateTime'
+import {shiftWeekCoverageNotes} from '@/utils/monthlyShift'
 import WeeklyShiftHistoryDialog from './WeeklyShiftHistoryDialog.vue'
 const props=defineProps({plan:{type:Object,required:true},editable:Boolean,loading:Boolean})
 const emit=defineEmits(['saved','busy','refresh','pending'])
 const basePlan=ref(props.plan),draft=ref(props.plan.assignments||[]),selectedPeople=ref([]),saving=ref(false),syncing=ref(false),dirty=ref(false),saveError=ref(''),historyVisible=ref(false),recovery=ref(null)
 const plan=computed(()=>({...basePlan.value,assignments:draft.value}))
+const coverageNotes=computed(()=>shiftWeekCoverageNotes(basePlan.value))
 const canEdit=computed(()=>props.editable&&basePlan.value.can_edit!==false&&basePlan.value.sync_ready===true&&!syncing.value)
 const assignedIds=computed(()=>draft.value.map(row=>row.user_id))
 const availability=async()=>({ready:true})
@@ -86,4 +89,4 @@ onBeforeUnmount(()=>{active=false;emit('pending',false);clearTimeout(timer);if(d
 .monthly-person[draggable="true"]{cursor:grab}</style>
 <style scoped>.monthly-matrix{font-size:14px}.monthly-roster-return :deep(.arrangement-personnel){font-size:14px;--el-font-size-base:14px;--el-collapse-header-font-size:14px}.monthly-roster-return :deep(.arrangement-personnel .el-collapse-item__header),.monthly-roster-return :deep(.personnel-heading strong),.monthly-roster-return :deep(.el-checkbox__label){font-size:14px}.monthly-roster-return :deep(.el-collapse-item__header){padding-inline:8px!important}.monthly-roster-return :deep(.arrangement-personnel){padding:8px;gap:8px}</style>
 
-<style scoped>.weekly-sync-bar{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 0;font-size:12px;color:#64748b}.weekly-sync-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-left:auto}.weekly-sync-actions .el-button+.el-button{margin-left:0}.needs-sync{font-weight:600;box-shadow:0 0 0 2px var(--el-color-warning-light-7)}.weekly-save-state{overflow-wrap:anywhere}</style>
+<style scoped>.coverage-alert{margin-bottom:8px}.weekly-sync-bar{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 0;font-size:12px;color:#64748b}.weekly-sync-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-left:auto}.weekly-sync-actions .el-button+.el-button{margin-left:0}.needs-sync{font-weight:600;box-shadow:0 0 0 2px var(--el-color-warning-light-7)}.weekly-save-state{overflow-wrap:anywhere}</style>

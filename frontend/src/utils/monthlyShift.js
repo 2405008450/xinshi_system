@@ -13,3 +13,9 @@ export function shiftMonthWeeks(month){
  for(let week=shiftWeek(`${month}-01`);week<end;week=shiftWeek(week,1))weeks.push(week)
  return weeks
 }
+export function shiftWeekCoverageNotes(plan){
+ const notes=[]
+ if(plan?.included_makeup_sunday)notes.push(`含调休补班 ${plan.included_makeup_sunday}（周日）`)
+ if(plan?.shifted_makeup_sunday)notes.push(`${plan.shifted_makeup_sunday}（周日）调休归入下周`)
+ return notes
+}

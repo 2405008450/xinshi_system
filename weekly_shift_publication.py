@@ -143,8 +143,9 @@ def publish(db,user,week,payload:SyncWrite):
     audit(db,user,start,'publish',revision,before,values,publication.revision)
     db.flush()
     from attendance_recalculation import recalculate
-    from datetime import timedelta
-    recalculate(db,user,start,start+timedelta(days=6))
+    from weekly_shift import week_coverage
+    bounds=week_coverage(start)
+    recalculate(db,user,bounds['effective_start'],bounds['effective_end'])
     db.commit()
     from notification_ws import broadcast_to_users
     recipients=[str(uid) for uid, in db.query(AppUser.id).filter(AppUser.is_active.is_(True),AppUser.is_deleted.is_(False)).all()]
@@ -156,7 +157,7 @@ def publish(db,user,week,payload:SyncWrite):
 
 def published_plan(db,user,week,mine=False):
     if not user.is_active or user.is_deleted:raise HTTPException(403,'账号不可用')
-    from weekly_shift import week_key
+    from weekly_shift import week_key,coverage_payload
     from datetime import timedelta
     start=week_key(week);available=ready(db)
     row=db.get(WeeklyShiftPublication,start) if available else None
@@ -176,7 +177,7 @@ def published_plan(db,user,week,mine=False):
     if mine and values:
         from attendance_service import leave_badges
         values=leave_badges(db,values,start,weekly_period=True)
-    result={'ready':available,'published':row is not None,'week_start':start.isoformat(),'week_end':(start+timedelta(days=6)).isoformat(),
+    result={'ready':available,'published':row is not None,'week_start':start.isoformat(),'week_end':(start+timedelta(days=6)).isoformat(),**coverage_payload(start),
         'publication_revision':row.revision if row else 0,'updated_at':row.published_at if row else None,'published_at':row.published_at if row else None,'shifts':SHIFTS,'departments':DEPARTMENTS}
     return api_time({**result,'searchable_assignments':searchable,'searchable_shifts':[*SHIFTS,*FIXED_ONLY_SHIFTS],**({'assignment':values[0] if values else None} if mine else {'assignments':values})})
 

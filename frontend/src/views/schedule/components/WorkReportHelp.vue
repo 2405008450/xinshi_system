@@ -7,13 +7,14 @@
   </DraggableFormDialog>
 </template>
 <script setup>
-import {computed,ref} from 'vue'
+import {computed,ref,watch} from 'vue'
 import WorkReportSettings from './WorkReportSettings.vue'
 import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'
 import ProjectOperationHelp from '@/components/common/ProjectOperationHelp.vue'
 import {workReportHelpSections,workReportHelpUpdatedAt} from '@/utils/workReportHelp'
-const props=defineProps({modelValue:Boolean})
-const tab=ref('help')
+const props=defineProps({modelValue:Boolean,initialTab:{type:String,default:'help'}})
+const tab=ref(props.initialTab==='settings'?'settings':'help')
+watch(()=>[props.modelValue,props.initialTab],([open,nextTab])=>{if(open)tab.value=nextTab==='settings'?'settings':'help'})
 const emit=defineEmits(['update:modelValue'])
 const visible=computed({get:()=>props.modelValue,set:value=>emit('update:modelValue',value)})
 </script>

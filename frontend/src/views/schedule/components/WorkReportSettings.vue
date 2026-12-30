@@ -8,11 +8,11 @@
   <h3>未完成任务延续方式</h3>
   <p>设置仅对本账号、当前浏览器生效。今日已填写的内容始终保留。</p>
   <el-radio-group :model-value="settings.unfinishedMode" aria-label="未完成任务延续方式" @update:model-value="unfinishedMode=>changeSettings({unfinishedMode})">
-   <el-radio value="copy">方式一：随复制工作报告带入</el-radio>
-   <el-radio value="automatic">方式二：每日自动延续</el-radio>
+   <el-radio value="automatic">每日自动延续（默认）</el-radio>
+   <el-radio value="copy">随复制工作报告带入</el-radio>
   </el-radio-group>
-  <p v-if="settings.unfinishedMode==='copy'">点击“复制工作报告至今日”时，同时追加来源日期的未完成任务，可再编辑；重复复制不会重复追加相同未完成任务。</p>
-  <p v-else>打开今日未提交报告时，从此前最近一日的报告或草稿延续未完成任务。后一天再以前一天为来源；若中间没有填写报告，则沿用最近一日的记录。删除后的任务不会因刷新重新出现。已提交的今日报告不会自动改动。</p>
+  <p v-if="settings.unfinishedMode==='automatic'">打开今日未提交报告时，自动从此前最近一日的报告或草稿延续未完成任务。后一天再以前一天为来源；若中间没有填写报告，则沿用最近一日的记录。删除后的任务不会因刷新重新出现。已提交的今日报告不会自动改动。</p>
+  <p v-else>点击“复制工作报告至今日”时，同时追加来源日期的未完成任务，可再编辑；重复复制不会重复追加相同未完成任务。</p>
   <el-alert v-if="error" :title="error" type="error" :closable="false" />
   <h3>常用任务／项目类型设置</h3>
   <p>切换“我的常用／全部常用”，点击“整理选项”调整各级顺序、隐藏或恢复选项；在“全部常用”勾选类型后，点击“将所选加入我的常用”。分类选择窗口保留两个选项卡及新增自定义分类入口。</p>

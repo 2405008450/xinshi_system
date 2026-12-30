@@ -13,10 +13,10 @@
               <el-form-item v-if="editingMode==='month'" label="排班月份"><el-date-picker v-model="month" type="month" value-format="YYYY-MM" :clearable="false" :disabled="navigationBusy" aria-label="编辑月份" /></el-form-item>
               <el-form-item v-else label="排班周"><el-date-picker v-model="week" type="date" value-format="YYYY-MM-DD" :clearable="false" :disabled="navigationBusy" aria-label="编辑周" /><el-button :disabled="navigationBusy" @click="week=currentShiftWeek()">本周</el-button></el-form-item>
             </AppForm>
-            <p class="monthly-hint">各周独立编辑，停止操作400毫秒后自动保存草稿；点击“同步”才更新全部人员工作台。已同步周请先点“修改”。其他周可折叠，跨月周共用同一份安排。</p>
+            <p class="monthly-hint">各周独立编辑，停止操作400毫秒后自动保存草稿；点击“同步”才更新全部人员工作台。已同步周请先点“修改”。其他周可折叠，跨月周共用同一份安排；2027年起法定周日调休补班自动归入次周班次执行。</p>
             <el-collapse :model-value="expandedWeeks" @update:model-value="value=>{if(!busy)expandedWeeks=value}">
               <el-collapse-item v-for="plan in plans" :key="plan.week_start" :name="plan.week_start" :data-editor-week="plan.week_start">
-                <template #title><span>{{shiftWeekTitle(plan.week_start)}}</span><el-tag v-if="plan.week_start.slice(0,7)!==plan.week_end.slice(0,7)" type="info" size="small">跨月周</el-tag><span class="week-count">{{plan.assignments.length}} 人</span></template>
+                <template #title><span>{{shiftWeekTitle(plan.week_start)}}</span><el-tag v-if="plan.week_start.slice(0,7)!==plan.week_end.slice(0,7)" type="info" size="small">跨月周</el-tag><el-tag v-for="note in shiftWeekCoverageNotes(plan)" :key="note" type="warning" size="small">{{note}}</el-tag><span class="week-count">{{plan.assignments.length}} 人</span></template>
                 <el-alert v-if="!plan.ready" title="每周班次安排表尚未初始化，暂不能保存" type="warning" :closable="false" />
                 <div class="week-actions"><el-button :disabled="navigationBusy||loading||!plan.ready" @click="openOperations(plan.week_start)">复制 / 转移 / 互换</el-button></div>
                 <WeeklyShiftMatrix :plan="plan" editable :loading="busy||loading" @busy="matrixBusy=$event" @pending="value=>setPending(plan.week_start,value)" @saved="savedPlan" @refresh="load" />
@@ -45,7 +45,7 @@ import AttendanceRulesPopover from '@/components/common/AttendanceRulesPopover.v
 import {computed,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import ShiftPeriodControls from '@/components/common/ShiftPeriodControls.vue'
 import {getWeeklyShiftPlan} from '@/api/monthlyShifts'
-import {currentShiftMonth,shiftMonthTitle,currentShiftWeek,shiftWeek,shiftWeekTitle,shiftMonthWeeks} from '@/utils/monthlyShift'
+import {currentShiftMonth,shiftMonthTitle,currentShiftWeek,shiftWeek,shiftWeekTitle,shiftMonthWeeks,shiftWeekCoverageNotes} from '@/utils/monthlyShift'
 import {formatBusinessDateTime} from '@/utils/dateTime'
 import WeekendDutyArrangement from './WeekendDutyArrangement.vue'
 import WeekendDutyOverview from './WeekendDutyOverview.vue'
