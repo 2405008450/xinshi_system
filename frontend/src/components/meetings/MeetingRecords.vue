@@ -14,12 +14,16 @@
     </details>
     <div v-if="form.version < meeting.record_version" class="record-conflict">
       <strong>会议记录已更新，请对照下方最新正文修改草稿。待发送任务会保留。</strong>
-      <p class="record-text">{{meeting.record_content || '（正文为空）'}}</p>
+      <RichTextContent v-if="meeting.record_document" class="record-text" :document="meeting.record_document" />
+      <p v-else class="record-text">{{meeting.record_content || '（正文为空）'}}</p>
       <el-button @click="useLatest">使用最新正文替换草稿正文</el-button>
       <el-button @click="acceptVersion">已手动合并，保留草稿正文</el-button>
     </div>
     <div :inert="saving">
-      <el-input v-model="form.content" type="textarea" :rows="5" maxlength="30000" show-word-limit placeholder="填写会议记录。可以只记内容，不安排任务。" aria-label="会议记录内容" />
+      <RichTextComposer :model-value="editorDocument" @update:model-value="form.document=$event"
+        @update:plain-text="form.content=$event" format-colors external-images plain-text-paste
+        :disabled="saving" placeholder="填写会议记录。可以只记内容，不安排任务。" aria-label="会议记录内容"/>
+      <div class="record-count" :class="{'is-over':form.content.length>30000}">{{form.content.length}} / 30000</div>
       <div class="record-actions"><el-button @click="add">新增任务安排</el-button><span>可给多人安排；不新增任务时仅保存会议记录。</span></div>
       <AppForm ref="formRef" :model="form" label-position="top">
         <div v-for="(action,index) in form.actions" :key="action.client_id" class="record-task" data-dialog-field-search-group :data-dialog-field-search-group-title="`任务安排${index+1}`">
@@ -43,6 +47,8 @@ import { createUuid } from '@/utils/uuid'
 import {computed,getCurrentInstance,onMounted,reactive,ref,watch} from 'vue'
 import {ElMessage,ElMessageBox} from 'element-plus'
 import AppForm from '@/components/common/AppForm.vue'
+import RichTextComposer from '@/components/RichTextComposer.vue'
+import RichTextContent from '@/components/RichTextContent.vue'
 import MeetingProjectSelect from './MeetingProjectSelect.vue'
 import {useFormDraft} from '@/composables/useFormDraft'
 import {saveMeetingRecord,meetingContext} from '@/api/meetings'
@@ -58,14 +64,24 @@ function acceptVersion(){
 }
 function useLatest(){
   form.content=props.meeting.record_content || ''
+  form.document=props.meeting.record_document || null
   acceptVersion()
 }
 const people=ref([])
 onMounted(async()=>{try{people.value=(await meetingContext()).people}catch{ElMessage.error('任务执行人加载失败，请关闭会议后重试')}})
-const form=reactive({content:'',version:0,actions:[]}),formRef=ref(),saving=ref(false),error=ref('')
+const emptyForm=()=>({content:'',document:null,version:0,actions:[]})
+const form=reactive(emptyForm()),formRef=ref(),saving=ref(false),error=ref('')
+const editorDocument=computed(()=>form.document || {
+  type:'doc',content:form.content.split(/\r?\n/).map(text=>text
+    ? {type:'paragraph',content:[{type:'text',text}]} : {type:'paragraph'}),
+})
 const instance=getCurrentInstance(),messageBoxContext={...instance.appContext,provides:instance.provides},removingId=ref('')
-const {beginDraft,pauseDraft,clearDraft,flushDraft}=useFormDraft({namespace:'meeting-record',form,formRef,createDefault:()=>({content:'',version:0,actions:[]})})
-watch(()=>props.meeting.id,async id=>{pauseDraft();Object.assign(form,{content:props.meeting.record_content||'',version:props.meeting.record_version||0,actions:[]});await beginDraft(id)},{immediate:true})
+const {beginDraft,pauseDraft,clearDraft,flushDraft}=useFormDraft({namespace:'meeting-record',form,formRef,createDefault:emptyForm})
+watch(()=>props.meeting.id,async id=>{
+  pauseDraft()
+  Object.assign(form,emptyForm(),{content:props.meeting.record_content||'',document:props.meeting.record_document||null,version:props.meeting.record_version||0})
+  await beginDraft(id)
+},{immediate:true})
 const projectTypes=['笔译项目','口译项目','标注项目','招聘项目']
 function add(){form.actions.push({client_id:createUuid(),user_ids:[],category:'non_project',project_type:'',project_id:'',project_label:'',content:'',due:''})}
 async function remove(clientId){
@@ -82,14 +98,36 @@ async function remove(clientId){
 }
 async function save(){
   if(saving.value)return
+  if(form.content.length>30000)return ElMessage.warning('会议记录不能超过30000字')
   if(form.version < props.meeting.record_version){
     ElMessage.warning('请先核对最新会议记录并合并草稿')
     return
   }
-  try{await formRef.value.validate()}catch{return}saving.value=true;error.value='';try{const result=await saveMeetingRecord(props.meeting.id,{content:form.content,version:form.version,actions:form.actions.map(action=>({...action,project_id:action.project_id||null,due_at:meetingStamp(action.due)}))});clearDraft();form.version=result.version;form.actions=[];await beginDraft(props.meeting.id);ElMessage.success('会议记录及任务安排已保存');emit('saved');window.dispatchEvent(new Event('meeting-tasks-changed'))}catch(e){error.value=e.detail||'保存失败，草稿保留，请重试';if(e.status===409||e.response?.status===409||error.value.includes('新版本'))emit('refresh')}finally{saving.value=false}}
+  try{await formRef.value.validate()}catch{return}
+  saving.value=true
+  error.value=''
+  try{
+    const result=await saveMeetingRecord(props.meeting.id,{
+      content:form.content,document:form.document,version:form.version,
+      actions:form.actions.map(action=>({...action,project_id:action.project_id||null,due_at:meetingStamp(action.due)})),
+    })
+    clearDraft()
+    form.version=result.version
+    form.actions=[]
+    await beginDraft(props.meeting.id)
+    ElMessage.success('会议记录及任务安排已保存')
+    emit('saved')
+    window.dispatchEvent(new Event('meeting-tasks-changed'))
+  }catch(e){
+    error.value=e.detail||'保存失败，草稿保留，请重试'
+    if(e.status===409||e.response?.status===409||error.value.includes('新版本'))emit('refresh')
+  }finally{saving.value=false}
+}
 defineExpose({save,saving})
 </script>
 <style scoped>
+.record-count{text-align:right;color:#64748b;font-size:12px}
+.record-count.is-over{color:var(--el-color-danger)}
 .record-history summary{cursor:pointer;color:var(--el-color-primary)}
 .record-history ol,.record-conflict .record-text{max-height:180px;overflow:auto;line-height:1.8;overflow-wrap:anywhere}
 .record-history,.record-conflict{margin-bottom:12px}

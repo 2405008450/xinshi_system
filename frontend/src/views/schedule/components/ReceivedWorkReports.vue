@@ -12,12 +12,18 @@
           <div>在有权查看的已确认报告中跨字段匹配全部关键词。</div>
           <div>上周为周一至周日，上个月为完整自然月。</div>
         </el-popover>
-        <div class="report-actions"><el-date-picker v-model="dates" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期" end-placeholder="结束日期" @change="changeReportDates" /><el-button :disabled="!selectedRows.length" @click="selectedRows.forEach(row=>open(row))">打开所选报告（{{selectedRows.length}}）</el-button><el-switch v-model="parallel" active-text="并排查看" aria-label="并排查看报告" /><el-button v-if="windows.length" @click="windows=[]">关闭全部窗口（{{windows.length}}）</el-button></div>
+        <div class="report-actions"><el-date-picker v-model="dates" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期" end-placeholder="结束日期" @change="changeReportDates" /><el-button :disabled="!selectedRows.length" @click="selectedRows.forEach(row=>idleOnly?openIdle(row):open(row))">打开所选报告（{{selectedRows.length}}）</el-button><el-switch v-model="parallel" active-text="并排查看" aria-label="并排查看报告" /><el-button v-if="windows.length" @click="windows=[]">关闭全部窗口（{{windows.length}}）</el-button></div>
       </div>
       <div class="report-date-shortcuts" aria-label="工作报告快捷日期"><el-button v-for="preset in receivedReportDatePresets" :key="preset.key" :type="activeDatePreset===preset.key?'primary':'default'" :plain="activeDatePreset!==preset.key" @click="chooseDatePreset(preset.key)">{{preset.label}}</el-button></div>
       <p v-if="appliedContentKeyword" class="department-group-note">匹配内容显示在对应报告下方；点击匹配内容或“打开报告窗口”可定位。日期范围由上方快捷键或日期框控制。</p>
       <el-alert v-if="error" :title="error" type="error" :closable="false" />
-      <el-alert v-if="idleOverLimitCount" :title="`当前范围内有 ${idleOverLimitCount} 份报告的每日休息时间超过 60 分钟`" type="error" show-icon :closable="false" class="report-idle-warning" />
+      <button v-if="idleOverLimitCount || idleOnly" type="button" class="report-idle-warning" :disabled="loading" @click="toggleIdleReports">
+        <el-alert type="error" show-icon :closable="false">
+          <template #title>当前范围内有 {{idleOverLimitCount}} 份报告的每日休息时间超过 60 分钟
+            <span>{{idleOnly?'返回全部报告':idleOverLimitCount===1?'打开报告':'查看超时报告'}}</span>
+          </template>
+        </el-alert>
+      </button>
       <div v-loading="loading" class="report-department-groups">
       <CollapsibleHint><p class="department-group-note">按主部门、人员排列，同一人的报告按日期倒序放在一起。</p></CollapsibleHint>
       <el-empty v-if="!rows.length&&!loading" description="当前范围内暂无有权查看的已确认报告" />
@@ -32,11 +38,11 @@
       <el-table-column label="本月日均休息" width="140">
         <template #default="{row}"><span :title="row.month_date_from+' 至 '+row.month_date_to+'，按本人已填休息时间的工作日计算'">{{row.month_average_idle_minutes==null?'暂无已填数据':Number(row.month_average_idle_minutes).toFixed(2)+'分钟'}}</span></template>
       </el-table-column>
-      <el-table-column label="日报提示" min-width="235"><template #default="{row}"><div class="report-daily-flags"><el-tag v-if="row.idle_minutes>60" type="danger">休息超过60分钟</el-tag><el-tag v-if="row.has_lunch_work" type="primary" class="lunch-work-tag">有中午工作</el-tag><span v-if="!(row.idle_minutes>60)&&!row.has_lunch_work">—</span></div></template></el-table-column>
-      <el-table-column label="上班时间" min-width="180"><template #default="{row}">{{row.clock_in?formatBusinessDateTime(row.clock_in):row.clock_available===false?'打卡记录暂不可用':'未打卡'}}</template></el-table-column><el-table-column label="提交时间" min-width="180"><template #default="{row}">{{formatBusinessDateTime(row.finalized_at)}}</template></el-table-column><el-table-column label="班次" min-width="140"><template #default="{row}"><span :title="row.shift?.periods?.join(' / ')">{{row.shift?.label || '未安排'}}</span></template></el-table-column><el-table-column label="对比 / 反馈" width="140" fixed="right"><template #default="{row}"><el-button link type="primary" @click="open(row)">打开报告窗口</el-button></template></el-table-column></el-table>
+      <el-table-column label="日报提示" min-width="235"><template #default="{row}"><div class="report-daily-flags"><el-button v-if="row.idle_minutes>60" type="danger" link @click="openIdle(row)">休息超过60分钟</el-button><el-tag v-if="row.has_lunch_work" type="primary" class="lunch-work-tag">有中午工作</el-tag><span v-if="!(row.idle_minutes>60)&&!row.has_lunch_work">—</span></div></template></el-table-column>
+      <el-table-column label="上班时间" min-width="180"><template #default="{row}">{{row.clock_in?formatBusinessDateTime(row.clock_in):row.clock_available===false?'打卡记录暂不可用':'未打卡'}}</template></el-table-column><el-table-column label="提交时间" min-width="180"><template #default="{row}">{{formatBusinessDateTime(row.finalized_at)}}</template></el-table-column><el-table-column label="班次" min-width="140"><template #default="{row}"><span :title="row.shift?.periods?.join(' / ')">{{row.shift?.label || '未安排'}}</span></template></el-table-column><el-table-column label="对比 / 反馈" width="140" fixed="right"><template #default="{row}"><el-button link type="primary" @click="idleOnly?openIdle(row):open(row)">打开报告窗口</el-button></template></el-table-column></el-table>
       </section>
       </div>
-      <el-pagination v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[10, 20, 50]" :total="total" layout="total,sizes,prev,pager,next" @current-change="load" @size-change="query" />
+      <el-pagination v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[10, 20, 50]" :total="total" layout="total,sizes,prev,pager,next" @current-change="load" @size-change="page=1;load()" />
     </el-tab-pane><el-tab-pane v-if="directory.can_audit_categories" label="自定义分类新增记录" name="category-audit" lazy><ReportCategoryAudit /></el-tab-pane><el-tab-pane v-if="directory.can_manage_dinner" label="晚餐时间统计" name="dinner-statistics" lazy><ReportDinnerStatistics :department-id="departmentId" :keyword="appliedKeyword" :sender-id="senderId" /></el-tab-pane><el-tab-pane label="休息时间统计" name="idle-statistics" lazy><ReportIdleStatistics :department-id="departmentId" :keyword="appliedKeyword" :sender-id="senderId" /></el-tab-pane>
     <el-tab-pane label="加班时间统计" name="overtime-statistics" lazy><ReportIdleStatistics overtime :department-id="departmentId" :keyword="appliedKeyword" :sender-id="senderId" /></el-tab-pane>
     <el-tab-pane :label="directory.can_supervise?'全部报告沟通':'报告沟通'" name="communications" lazy><ReportCommunicationInbox /></el-tab-pane>
@@ -93,7 +99,8 @@ let controller,sequence=0,timer
 const pageSize=ref(20)
 useFilterSession("views/schedule/components/ReceivedWorkReports.vue", { pageSize })
 
-const idleOverLimitCount=ref(0)
+const idleOverLimitCount=ref(0),idleOnly=ref(false)
+let previousPage=1
 if (props.statisticsOnly) active.value = 'statistics'
 watch(active, value => { if (value === 'statistics') statisticsLoaded.value = true }, { immediate: true })
 watch(()=>route?.query.reportFeedbackId,id=>{if(id && !props.statisticsOnly)active.value='communications'},{immediate:true})
@@ -118,11 +125,67 @@ function changeReportDates(){query()}
 function params(){return {content_keyword:appliedContentKeyword.value||undefined,sender_id:senderId.value||undefined,department_id:departmentId.value||undefined,keyword:appliedKeyword.value||undefined,date_from:dates.value?.[0],date_to:dates.value?.[1],page:page.value,page_size:pageSize.value}}
 let lastLoadedAt=0,needsRefresh=true,refreshTimer
 const pageVisible=()=>!props.statisticsOnly&&props.pageActive&&active.value==='reports'&&!document.hidden
-async function load(){needsRefresh=true;if(!pageVisible())return;controller?.abort();controller=new AbortController();const current=++sequence;loading.value=true;error.value='';selectedRows.value=[];departmentSelections.clear();try{const result=await getReceivedReports(params(),{signal:controller.signal});if(current===sequence){rows.value=result.items;total.value=result.total;idleOverLimitCount.value=result.idle_over_limit_count||0;lastLoadedAt=Date.now();needsRefresh=false}}catch(e){if(current===sequence&&e.code!=='ERR_CANCELED'){rows.value=[];total.value=0;idleOverLimitCount.value=0;error.value=e.detail||'读取报告失败'}}finally{if(current===sequence)loading.value=false}}
+function openIdle(row){open(row,{target:{kind:'idle'}})}
+function toggleIdleReports(){
+  if(idleOnly.value){
+    idleOnly.value=false
+    page.value=previousPage
+    return load()
+  }
+  if(idleOverLimitCount.value===1){
+    const row=rows.value.find(item=>item.idle_minutes>60)
+    if(row)return openIdle(row)
+  }
+  return load('idle')
+}
+async function load(mode){
+  needsRefresh=true
+  if(!pageVisible())return
+  controller?.abort()
+  controller=new AbortController()
+  const current=++sequence
+  loading.value=true
+  error.value=''
+  try{
+    const filters=params()
+    if(mode==='idle')filters.page=1
+    if(mode==='idle'||idleOnly.value)filters.idle_over_limit_only=true
+    const result=await getReceivedReports(filters,{signal:controller.signal})
+    if(current!==sequence)return
+    if(mode==='idle'){
+      if(result.total===1){
+        needsRefresh=false
+        return openIdle(result.items[0])
+      }
+      if(!result.total)return load()
+      previousPage=page.value
+      idleOnly.value=true
+      page.value=1
+    }
+    selectedRows.value=[]
+    departmentSelections.clear()
+    rows.value=result.items
+    total.value=result.total
+    idleOverLimitCount.value=result.idle_over_limit_count||0
+    lastLoadedAt=Date.now()
+    needsRefresh=false
+  }catch(e){
+    if(current===sequence&&e.code!=='ERR_CANCELED'){
+      if(mode!=='idle'){
+        rows.value=[]
+        selectedRows.value=[]
+        departmentSelections.clear()
+        total.value=0
+        idleOverLimitCount.value=0
+      }
+      error.value=e.detail||'读取报告失败'
+    }
+  }finally{if(current===sequence)loading.value=false}
+}
 function queueRefresh(){needsRefresh=true;clearTimeout(refreshTimer);if(pageVisible())refreshTimer=setTimeout(load,400)}
 function resumeRefresh(){if(pageVisible()&&(needsRefresh||Date.now()-lastLoadedAt>30000)&&!loading.value)void load()}
 watch(()=>props.pageActive&&active.value==='reports',visible=>{if(visible)resumeRefresh();else{clearTimeout(refreshTimer);if(loading.value){needsRefresh=true;sequence++;controller?.abort();loading.value=false}}})
-function query(){clearTimeout(timer);appliedKeyword.value=keyword.value.trim();appliedContentKeyword.value=contentKeyword.value.trim();page.value=1;load()}
+function query(){idleOnly.value=false;clearTimeout(timer);appliedKeyword.value=keyword.value.trim();appliedContentKeyword.value=contentKeyword.value.trim();page.value=1;load()}
 watch([keyword,contentKeyword],(values,previous)=>{clearTimeout(timer);if(values.some((value,index)=>!value.trim()&&previous[index]?.trim()))query();else timer=setTimeout(query,400)})
 function reset(){contentKeyword.value='';senderId.value='';departmentId.value='';keyword.value='';dates.value=defaultReceivedReportDateRange();query()}
 function open(row,match){const target=(match||row.search_matches?.[0])?.target;const existing=windows.value.find(item=>item.id===row.id);const focus={target,request:Date.now()};if(existing)existing.searchFocus=focus;else windows.value.push({...row,searchFocus:focus})}
@@ -138,7 +201,10 @@ onBeforeUnmount(()=>{window.removeEventListener('work-report-lunch-changed',queu
 @media(max-width:480px){.report-content-search>.el-input{flex-basis:100%}}
 .report-date-shortcuts{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px}.report-date-shortcuts .el-button+.el-button{margin-left:0}
 .report-department-group{margin-bottom:20px}.department-group-heading{display:flex;align-items:center;gap:14px;padding:12px 14px;background:#f1f5f9;border:1px solid #dbe3ed;border-bottom:0;border-radius:6px 6px 0 0}.department-group-heading strong{font-size:16px;color:#1e293b}.department-group-heading span,.department-group-note{font-size:13px;color:#64748b}.department-group-note{margin:0 0 12px}
-.idle-danger{color:#b91c1c;font-weight:700}.report-daily-flags{display:flex;gap:6px;flex-wrap:wrap}.report-idle-warning{margin-bottom:12px}.lunch-work-tag{--el-tag-text-color:#1d4ed8;--el-tag-bg-color:#eff6ff;--el-tag-border-color:#bfdbfe}
+.idle-danger{color:#b91c1c;font-weight:700}.report-daily-flags{display:flex;gap:6px;flex-wrap:wrap}.report-idle-warning{display:block;width:100%;border:0;background:none;padding:0;margin-bottom:12px;text-align:left;cursor:pointer}
+.report-idle-warning span{margin-left:10px;text-decoration:underline;text-underline-offset:3px}
+.report-idle-warning:hover{filter:brightness(.97)}
+.report-idle-warning:disabled{cursor:wait}.lunch-work-tag{--el-tag-text-color:#1d4ed8;--el-tag-bg-color:#eff6ff;--el-tag-border-color:#bfdbfe}
 </style>
 
 <style scoped>

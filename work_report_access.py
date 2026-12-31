@@ -191,7 +191,7 @@ def access_context(db, user):
     return {'can_configure': can_configure(user,db), 'can_receive': bool(receiving_rules(db, user)) or supervisor(user) or statistics or has_received(db,user), 'can_statistics':statistics,'can_supervise':supervisor(user)}
 
 
-def received_reports(db, user, date_from, date_to, sender_id, page, page_size, department_id=None, keyword=None, content_keyword=None):
+def received_reports(db, user, date_from, date_to, sender_id, page, page_size, department_id=None, keyword=None, content_keyword=None, *, idle_over_limit_only=False):
     from task_models import DailyReport
     if date_from and date_to and date_from > date_to:
         raise HTTPException(422, '开始日期不能晚于结束日期')
@@ -210,13 +210,16 @@ def received_reports(db, user, date_from, date_to, sender_id, page, page_size, d
     query = filter_report_content(db, query, content_keyword)
     from task_models import DailyReportIdleDeclaration
     from work_report_idle_statistics import IDLE_WARNING_MINUTES, declared_minutes, totals_for_reports
-    total, over_limit_count = query.outerjoin(DailyReport.idle_declaration).with_entities(
-        func.count(DailyReport.id),
-        func.coalesce(func.sum(case((
-            DailyReportIdleDeclaration.confirmed.is_(True) &
-            (DailyReportIdleDeclaration.idle_minutes > IDLE_WARNING_MINUTES), 1,
-        ), else_=0)), 0),
-    ).one()
+    over_limit = (DailyReportIdleDeclaration.confirmed.is_(True) &
+                  (DailyReportIdleDeclaration.idle_minutes > IDLE_WARNING_MINUTES))
+    if idle_over_limit_only:
+        query = query.filter(DailyReport.idle_declaration.has(over_limit))
+        total = over_limit_count = query.count()
+    else:
+        total, over_limit_count = query.outerjoin(DailyReport.idle_declaration).with_entities(
+            func.count(DailyReport.id),
+            func.coalesce(func.sum(case((over_limit, 1), else_=0)), 0),
+        ).one()
     from department_service import alias_map
     aliases = alias_map(db)
     primary_department = func.coalesce(func.nullif(func.trim(AppUser.department), ''), '未分配部门')

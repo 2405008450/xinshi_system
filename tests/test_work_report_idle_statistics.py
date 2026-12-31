@@ -46,6 +46,13 @@ def test_idle_totals_are_permission_scoped_unpaginated_and_live(environment):
     assert item['week_idle_minutes'] == 121 and item['month_idle_minutes'] == 121
     assert item['week_average_idle_minutes'] == 121 / 3
     assert item['month_average_idle_minutes'] == 60.5
+    # 跨页打开提醒时，先按原筛选范围和权限过滤，再分页，60 分钟整不计入。
+    alerts = [access.received_reports(db, viewer, None, None, None, page, 1,
+                                      idle_over_limit_only=True) for page in (1, 2)]
+    assert all(result['total'] == result['idle_over_limit_count'] == 2 for result in alerts)
+    assert [result['items'][0]['idle_minutes'] for result in alerts] == [90, 61]
+    assert access.received_reports(db, viewer, None, None, other.id, 1, 20,
+                                   idle_over_limit_only=True)['items'] == []
     assert item['week_date_from'] == date(2026,10,26) and item['week_date_to'] == date(2026,11,1)
     assert item['month_date_from'] == date(2026,10,1) and item['month_date_to'] == date(2026,10,31)
     week = statistics(db, viewer, date(2026,11,1), 'week', page_size=1)

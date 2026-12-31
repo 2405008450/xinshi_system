@@ -95,6 +95,8 @@ def test_content_search_cross_fields_tasks_json_and_literal_characters(environme
         result=find(text)
         assert result['total']==1 and result['items'][0]['id']==target.id
         assert result['idle_over_limit_count']==1
+        alerts=access.received_reports(db,viewer,None,None,None,1,20,content_keyword=text,idle_over_limit_only=True)
+        assert [row['id'] for row in alerts['items']]==[target.id]
         assert result['items'][0]['search_matches']
         assert all(match['target']['kind'] in {'summary','item','unfinished','idle','dinner'} for match in result['items'][0]['search_matches'])
         assert find(text,page=2)['items']==[]

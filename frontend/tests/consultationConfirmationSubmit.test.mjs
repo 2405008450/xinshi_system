@@ -12,7 +12,7 @@ function setup() {
     confirmationSubmitting: {value: false}, confirmationSubmitAction: {value: ''}, confirmationSubmitError: {value: ''},
     confirmationRecoveredProject: {value: null}, form: {consultation_code: 'EQ-261202-001'},
     confirmationNumbering: {ensure: async () => true, headers: () => ({}), error: {value: ''}},
-    confirmationManagerContactPreviewTimer: null, confirmationIsTranslation: {value: true},
+    confirmationManagerContactPreviewTimer: null, confirmationIsTranslation: {value: true}, confirmationIsDevelopment: {value: false},
     refreshConfirmationMailPreview: async () => true,
     confirmationPreview: {order_no: 'TP-261202-001', project_type: 'translation', project_name: '项目', can_send: false},
     confirmationMailDraft: {clear() {}, pause() {}, move() {}}, confirmationMailKey: () => '', projectMailDraftKey: () => '',

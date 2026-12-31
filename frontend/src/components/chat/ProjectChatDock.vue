@@ -200,6 +200,7 @@
 </template>
 
 <script setup>
+import { chatTabTitle } from '@/utils/chatTabTitle'
 import { subscribe } from '@/utils/realtimeSocket'
 import { invalidatePreview } from '@/utils/chatLocal'
 import { useFilterSession } from '@/composables/useFilterSession'
@@ -538,18 +539,19 @@ function categoriesChanged(change) {
   }
   refreshFollowed()
 }
+const chatTabOpen = computed(() => workspaceVisible.value || showWorkspaceTask.value || state.windows.length > 0)
 function updateTitle() {
-  const cleanTitle = document.title.replace(/^\[(?:有人@我|有未读提及)\]\s*/, '')
-  document.title = mentionTotal.value && !document.hasFocus() ? `[有未读提及] ${cleanTitle}` : cleanTitle
+  const title = chatTabTitle(document.title, chatTabOpen.value, mentionTotal.value && !document.hasFocus())
+  if (title !== document.title) document.title = title
 }
-watch(mentionTotal, updateTitle)
+watch([mentionTotal, chatTabOpen], updateTitle)
 const route = useRoute()
 watch(() => route.fullPath, () => nextTick(updateTitle))
 watch(() => state.workspaceOpened && !state.workspaceMinimized, visible => {
   if (visible && !followed.value.length) void refreshFollowed({ immediate: true })
 })
-onMounted(() => { window.addEventListener('focus', updateTitle); window.addEventListener('blur', updateTitle) })
-onBeforeUnmount(() => { window.removeEventListener('focus', updateTitle); window.removeEventListener('blur', updateTitle); document.title = document.title.replace(/^\[(?:有人@我|有未读提及)\]\s*/, '') })
+onMounted(() => { updateTitle(); window.addEventListener('focus', updateTitle); window.addEventListener('blur', updateTitle) })
+onBeforeUnmount(() => { window.removeEventListener('focus', updateTitle); window.removeEventListener('blur', updateTitle); document.title = chatTabTitle(document.title, false, false) })
 const workspaceUnread = computed(() => mentionUnreadCount(sessions.value))
 const workspaceFrameMode = computed(() => (state.workspaceMaximized ? 'maximized' : state.workspaceSize))
 const workspaceShellStyle = computed(() => {

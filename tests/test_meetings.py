@@ -182,8 +182,13 @@ def test_agenda_personal_minutes_include_uninvited_organizer_and_are_atomic(setu
     invalid = ActualWrite(start_at=start,end_at=start+timedelta(minutes=60),user_ids=[member.id],agenda_allocations=[{**allocations[0],'user_ids':[outsider.id],'user_minutes':{}},allocations[1]])
     with pytest.raises(HTTPException):confirm(db,owner,result['id'],invalid)
     assert db.query(DailyReportItem).count() == 0
-    data = ActualWrite(start_at=start,end_at=start+timedelta(minutes=60),user_ids=[member.id],agenda_allocations=allocations)
+    excessive = [{**allocations[0], 'minutes': 1440}, allocations[1]]
+    with pytest.raises(HTTPException, match='1440'):
+        confirm(db, owner, result['id'], ActualWrite(start_at=start, end_at=start+timedelta(minutes=45),
+                user_ids=[member.id], agenda_allocations=excessive))
+    data = ActualWrite(start_at=start,end_at=start+timedelta(minutes=45),user_ids=[member.id],agenda_allocations=allocations)
     saved = confirm(db,owner,result['id'],data)
+    assert saved['duration_minutes'] == 45
     assert saved['written_count'] == 2
     items = {item.report.user_id:item for item in db.query(DailyReportItem)}
     assert items[owner.id].duration_minutes == 50
@@ -337,6 +342,9 @@ def test_manual_status_clock_conflict_boundaries_and_permissions(setup, monkeypa
         start_at=clock+timedelta(hours=1), end_at=clock+timedelta(hours=2), user_ids=[member.id])
     meeting = service.create(db,owner,data)
     assert meeting['status']=='pending' and meeting['status_started_at'] is None
+    reminder = service.summary(db, owner)['upcoming'][0]
+    assert reminder['is_organizer'] is True and reminder['status_version'] == 0
+    assert service.summary(db, member)['upcoming'][0]['is_organizer'] is False
     assert len(service.location_conflicts(db,'线上',data.start_at,data.end_at)) == 1
     assert service.location_conflicts(db,'线上',data.end_at,data.end_at+timedelta(hours=1)) == []
     assert service.location_conflicts(db,'广州公司内会议室（+线上）',data.start_at,data.end_at) == []
@@ -359,6 +367,54 @@ def test_manual_status_clock_conflict_boundaries_and_permissions(setup, monkeypa
     again=service.change_status(db,owner,meeting['id'],service.StatusWrite(status='in_progress',version=4))
     assert again['status_started_at']==clock.isoformat()
     assert len(service.location_conflicts(db,'线上',data.start_at+timedelta(minutes=1),data.end_at))==1
+
+
+def test_location_released_when_meeting_ends_early(setup, monkeypatch):
+    db, users = setup
+    owner = users[0]
+    data = payload(users, topic='提前结束')
+    meeting = service.create(db, owner, data)
+    ended_at = data.start_at + timedelta(minutes=15)
+    monkeypatch.setattr(service, 'now', lambda: ended_at)
+    service.change_status(db, owner, meeting['id'], service.StatusWrite(status='ended', version=0))
+    assert service.location_conflicts(db, data.location, ended_at, data.end_at) == []
+    earlier = service.location_conflicts(db, data.location, ended_at - timedelta(minutes=1), data.end_at)
+    assert earlier[0]['end_at'] == ended_at
+
+    row = db.query(Meeting).filter_by(id=meeting['id']).one()
+    row.actual_end_at = ended_at - timedelta(minutes=5)
+    db.flush()
+    assert service.location_conflicts(db, data.location, row.actual_end_at, data.end_at) == []
+    following = data.model_copy(update={'client_id': uuid4(), 'start_at': ended_at + timedelta(minutes=1)})
+    assert service.create(db, owner, following)['location_conflicts'] == []
+
+
+def test_record_format_only_change_and_legacy_save(setup):
+    from meeting_records import RecordWrite, save
+    db, users = setup
+    owner, member, outsider = users
+    mid = service.create(db, owner, payload(users))['id']
+    save(db, owner, mid, RecordWrite(content='会议结论',version=0))
+    doc = {'type':'doc','content':[{'type':'paragraph','content':[
+        {'type':'text','text':'会议结论','marks':[{'type':'bold'},{'type':'textColor','attrs':{'color':'#dc2626'}}]}]}]}
+    assert save(db, member, mid, RecordWrite(content='会议结论',document=doc,version=1))['version']==2
+    detail=service.detail(db,owner,mid)
+    assert detail['record_content']=='会议结论' and detail['record_document']==doc
+    assert detail['record_history'][-1]['content_changed']
+    assert 'record_document' not in detail['association']
+    assert save(db,owner,mid,RecordWrite(content='会议结论',version=2))['version']==2
+    assert service.detail(db,member,mid)['record_document']==doc
+    save(db,owner,mid,RecordWrite(content='新正文',version=2))
+    assert service.detail(db,member,mid)['record_document'] is None
+
+
+def test_record_document_rejects_unsafe_or_oversized_content():
+    from meeting_records import RecordWrite
+    for node in [{'type':'image','attrs':{'src':'https://example.com'}},
+                 {'type':'text','text':'内容','marks':[{'type':'textColor','attrs':{'color':'red;display:none'}}]},
+                 {'type':'text','text':'字'*30001}]:
+        with pytest.raises(ValidationError):
+            RecordWrite(version=0,document={'type':'doc','content':[{'type':'paragraph','content':[node]}]})
 
 
 def test_member_record_and_task_audit(setup):

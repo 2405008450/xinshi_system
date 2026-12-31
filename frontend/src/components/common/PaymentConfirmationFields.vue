@@ -33,7 +33,7 @@
     </div>
     <PaymentProofFields :module="module" :incoming-matched="incomingMatched" :path="prefix+'.paymentTiming'" :method-path="prefix+'.paymentAccount'"
       :timing="value.paymentTiming" :method="value.paymentAccount" @update:timing="update('paymentTiming',$event)" @update:method="update('paymentAccount',$event)"
-      v-if="value.isPaid&&!detailsInPayments" :proofs="value.proofs" :receipt-proofs="value.receiptProofs" @update:proofs="update('proofs',$event)" @update:receipt-proofs="update('receiptProofs',$event)"></PaymentProofFields>
+      v-if="value.isPaid&&!detailsInPayments" :proofs="value.proofs" @update:proofs="update('proofs',$event)"></PaymentProofFields>
     <el-row v-if="value.isPaid && value.paymentOption==='full' && (value.fullPaymentConfirmedAt||value.fullPaymentConfirmedByName)" :gutter="12">
       <el-col :xs="24" :md="12"><el-form-item label="历史确认人"><ReadonlyField :model-value="value.fullPaymentConfirmedByName || ''" source="auto" placeholder="—" /></el-form-item></el-col>
       <el-col :xs="24" :md="12"><el-form-item label="历史确认时间"><ReadonlyField :model-value="value.fullPaymentConfirmedAt ? formatDateTime(value.fullPaymentConfirmedAt) : ''" source="auto" placeholder="—" /></el-form-item></el-col>

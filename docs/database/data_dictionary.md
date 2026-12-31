@@ -3870,6 +3870,17 @@ client_id 与 sub_client_id 必须且只能填写一项。每个档案与同一�
 
 每张业务截图保留最近一次成功识别的结果。image_id（UUID 主键，外键 editor_screenshot.id，随截图删除），blob_sha256（64 位文件摘要），document（JSON，Qwen 原文和逐笔复核路径），read_at（最近一次提取结束时间，UTC+8），read_by（最近一次提取人 UUID，外键 app_user.id）。字段均不可空。document._extraction 记录最近一次提取结束时间 at、服务端识别耗时 duration_ms、错误 error，重试失败时用 previous_at 标记保留结果的时间。首次失败仅保存元信息，不作为水单参与匹配。仅后端写入，付款关联以已保存的截图引用为准。
 
+## development_project_member（开发/AI项目多人分工）
+
+由 tools/apply_development_project_migration.py 创建。每个角色首位人员保留在 development_project 原外键中，其余人员按选择顺序记录。联合主键为 project_id、role、user_id。同一人员可兼任两个角色。
+
+|字段|类型与约束|含义|
+|---|---|---|
+|project_id|UUID 外键 development_project，级联删除|所属项目|
+|role|varchar(20)，限 project_manager、assignee|项目经理或任务承担人|
+|user_id|UUID 外键 app_user，有索引|所选人员|
+|position|integer 非空，至少 2|该角色内的顺序|
+
 ## development_project（开发/AI项目）
 
 由 tools/apply_development_project_migration.py 单独初始化。业务标识 development，项目权限沿用 projects:read、projects:write。
@@ -3878,7 +3889,7 @@ client_id 与 sub_client_id 必须且只能填写一项。每个档案与同一�
 |---|---|---|
 |id、order_no|UUID 主键、varchar(30) 非空唯一|订单按香港建项日生成 DP-YYMMDD-NNN，序号为列表分页行号|
 |client_id、sub_client_id、consultation_id|UUID 外键，后两项可空|客户、子客户及关联咨询|
-|client_manager_id、project_manager_id、assignee_id、created_by|UUID 非空外键 app_user|客户经理、项目经理、任务承担人、创建人|
+|client_manager_id、project_manager_id、assignee_id、created_by|UUID 非空外键 app_user|客户经理、首位项目经理、首位任务承担人、创建人|
 |project_name、project_subtype、project_status|varchar(255)、varchar(50)、varchar(30)，非空|项目名称、八选一子类型、项目状态|
 |customer_consultation_time、delivery_time|timestamptz 非空|需求时间与交付时间|
 |progress|JSON 非空，初始空数组|按时间追加 task、percentage、content、reason、actor_id、actor、assignee_id、at。同名任务回退需说明原因|

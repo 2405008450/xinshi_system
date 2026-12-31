@@ -89,18 +89,16 @@
   <el-form-item v-if="incomingMatched&&via?.proofs" label="客户经理支付截图及备注">
     <ScreenshotInput disabled :model-value="via.proofs" type="textarea" :rows="2"/>
   </el-form-item>
-  <div class="payment-proof-pair" :class="{transferred:complete}"><el-form-item label="信实收款截图及备注"><ScreenshotInput :disabled="incomingMatched" :model-value="receiptProofs" type="textarea" :rows="2" :maxlength="20000" placeholder="粘贴、拖入或上传信实收款截图，填写收款备注" @update:model-value="$emit('update:receiptProofs',$event)"/></el-form-item>
-    <Teleport :to="proofTarget||'body'" :disabled="!complete">
-      <el-form-item label="客户支付截图及备注" label-position="top" class="customer-proof">
-        <template #label>
-          <span class="proof-title">客户支付截图及备注<slot name="status"/>
-            <CustomerPaymentProofReader ref="reader" :proofs="proofs" :method="method"/>
-          </span>
-        </template>
-        <ScreenshotInput :disabled="incomingMatched" :model-value="proofs" type="textarea" :rows="2" :maxlength="20000" placeholder="粘贴、拖入或上传客户支付截图，填写付款备注" upload-help="凭证修改或移除后可在付款修改记录中查看。" @update:model-value="$emit('update:proofs',$event)" @attachment-added="reader?.added($event)"/>
-      </el-form-item>
-    </Teleport>
-  </div>
+  <Teleport :to="proofTarget||'body'" :disabled="!complete">
+    <el-form-item label="客户支付截图及备注" label-position="top" class="customer-proof">
+      <template #label>
+        <span class="proof-title">客户支付截图及备注<slot name="status"/>
+          <CustomerPaymentProofReader ref="reader" :proofs="proofs" :method="method"/>
+        </span>
+      </template>
+      <ScreenshotInput :disabled="incomingMatched" :model-value="proofs" type="textarea" :rows="2" :maxlength="20000" placeholder="粘贴、拖入或上传客户支付截图，填写付款备注" upload-help="凭证修改或移除后可在付款修改记录中查看。" @update:model-value="$emit('update:proofs',$event)" @attachment-added="reader?.added($event)"/>
+    </el-form-item>
+  </Teleport>
 </template>
 <script setup>
 import ScreenshotInput from './ScreenshotInput.vue'
@@ -112,8 +110,8 @@ import {validPaymentPeriod,paymentTimingLabel} from '@/utils/paymentTiming'
 import ReadonlyField from './ReadonlyField.vue'
 import PaymentPeriodFields from './PaymentPeriodFields.vue'
 import PaymentAccountSelect from './PaymentAccountSelect.vue'
-const props=defineProps({module:{type:String,default:'translation'},incomingMatched:Boolean,timing:Object,path:String,methodPath:String,method:String,proofs:{type:String,default:''},receiptProofs:{type:String,default:''}})
-const emit=defineEmits(['update:proofs','update:receiptProofs','update:method','update:timing'])
+const props=defineProps({module:{type:String,default:'translation'},incomingMatched:Boolean,timing:Object,path:String,methodPath:String,method:String,proofs:{type:String,default:''}})
+const emit=defineEmits(['update:proofs','update:method','update:timing'])
 const period=computed(()=>props.timing||{})
 const via=computed(()=>period.value.transfer)
 const panel=ref(),proofTarget=ref()
@@ -182,5 +180,6 @@ const accountRules=required(()=>props.method?.trim(),'请选择付款方式')
 .transfer-help summary{font-weight:400}
 .transfer-help p{margin:4px 0;line-height:1.6}
 .transfer-panel .el-switch{margin:8px 0}
-.payment-proof-pair.transferred{grid-template-columns:1fr}
-.payment-proof-pair{display:grid;grid-template-columns:1fr 1fr;gap:16px}.payment-proof-pair>:deep(.el-form-item){min-width:0}.payment-proof-pair>:deep(.el-form-item:first-child){order:2}.payment-proof-pair>:deep(.el-form-item:last-child){order:1}.customer-proof :deep(.el-form-item__label){width:100%!important;height:auto;white-space:normal}.proof-title{display:flex;width:100%;min-width:0;align-items:center;gap:8px;flex-wrap:wrap}@media(max-width:700px){.payment-proof-pair{grid-template-columns:1fr}}</style>
+.customer-proof{min-width:0}
+.customer-proof :deep(.el-form-item__label){width:100%!important;height:auto;white-space:normal}.proof-title{display:flex;width:100%;min-width:0;align-items:center;gap:8px;flex-wrap:wrap}
+</style>

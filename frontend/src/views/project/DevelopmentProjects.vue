@@ -20,14 +20,14 @@
       <el-button @click="reset">重置</el-button>
       <el-popover v-model:visible="showFilters" title="开发/AI项目高级筛选" trigger="click" placement="bottom-end" width="min(760px, calc(100vw - 32px))">
         <template #reference><el-button>高级筛选（{{count}}）</el-button></template>
-        <div class="advanced">
+        <div ref="filterPanel" class="advanced">
           <AppForm :model="advanced" label-position="top" data-auto-draft="off">
             <div class="grid">
               <el-form-item label="项目子类型">
-                <el-select v-model="advanced.project_subtype" clearable @change="query"><el-option v-for="v in options.types" :key="v" :value="v"/></el-select>
+                <el-select v-model="advanced.project_subtype" :append-to="filterPanel?.closest('.el-popover')" clearable @change="query"><el-option v-for="v in options.types" :key="v" :value="v"/></el-select>
               </el-form-item>
               <el-form-item v-for="r in roles" :key="r.key" :label="r.label">
-                <el-select v-model="advanced[r.key+'_id']" filterable clearable @change="query">
+                <el-select v-model="advanced[r.field]" :append-to="filterPanel?.closest('.el-popover')" :multiple="r.multiple" filterable clearable collapse-tags collapse-tags-tooltip @change="query">
                   <el-option v-for="p in options.people" :key="p.id" :label="p.name" :value="p.id"/>
                 </el-select>
               </el-form-item>
@@ -97,8 +97,8 @@
             </el-form-item>
             <el-form-item label="项目名称" prop="project_name"><el-input v-model="form.project_name" maxlength="255"/></el-form-item>
             <el-form-item label="项目子类型" prop="project_subtype"><el-select v-model="form.project_subtype"><el-option v-for="v in options.types" :key="v" :value="v"/></el-select></el-form-item>
-            <el-form-item v-for="r in roles" :key="r.key" :label="r.label" :prop="r.key+'_id'">
-              <el-select v-model="form[r.key+'_id']" filterable>
+            <el-form-item v-for="r in roles" :key="r.key" :label="r.label" :prop="r.field">
+              <el-select v-model="form[r.field]" :multiple="r.multiple" filterable clearable>
                 <el-option v-for="p in options.people" :key="p.id" :label="p.name" :value="p.id">{{p.name}} · {{p.departments.join(' / ') || p.username}}</el-option>
               </el-select>
             </el-form-item>
@@ -162,7 +162,11 @@ import DialogFieldSearchHeader from '@/components/common/DialogFieldSearchHeader
 import ProjectConsultationLinkBar from '@/components/consultation/ProjectConsultationLinkBar.vue'
 
 const root='/development-projects',canWrite=hasPermission('projects:write')
-const roles=[{key:'client_manager',label:'客户经理'},{key:'project_manager',label:'项目经理'},{key:'assignee',label:'任务承担人'}]
+const roles=[
+  {key:'client_manager',label:'客户经理',field:'client_manager_id',multiple:false},
+  {key:'project_manager',label:'项目经理',field:'project_manager_ids',multiple:true},
+  {key:'assignee',label:'任务承担人',field:'assignee_ids',multiple:true}
+]
 const dates=[{key:'customer_consultation_time',param:'demand',label:'需求时间'},{key:'delivery_time',param:'delivery',label:'交付时间'}]
 const columns=[
   {key:'order_no',label:'订单号',width:155},{key:'client_short_name',label:'客户简称'},
@@ -188,6 +192,7 @@ function ProgressHistory({entries}){
   ])))
 }
 
+const filterPanel=ref()
 const tableRef=ref(),rows=ref([]),options=ref({people:[],types:[],statuses:[]}),pagination=reactive({page:1,limit:20,total:0})
 const keyword=ref(''),status=ref(''),advanced=ref({}),showFilters=ref(false),loading=ref(false)
 const count=computed(()=>Object.values(advanced.value).filter(v=>v?.length).length)
@@ -211,7 +216,9 @@ async function load(){
   loading.value=true
   const params={keyword:keyword.value,project_status:status.value||undefined,skip:offset(),limit:pagination.limit}
   for(const [key,v] of Object.entries(advanced.value)){
-    if(Array.isArray(v))[params[key+'_from'],params[key+'_to']]=v
+    if(key.endsWith('_ids')) {
+      if(v?.length)params[key]=v.join(',')
+    } else if(Array.isArray(v))[params[key+'_from'],params[key+'_to']]=v
     else if(v)params[key]=v
   }
   try{
@@ -259,7 +266,10 @@ function open(row,follow=false){
     customer_consultation_time:inputTime(row?.customer_consultation_time),delivery_time:row?inputTime(row.delivery_time):'',
     contract_path:row?.contract_path||'',contract_files:[...(row?.contract_files||[])],
     manager_reason:'',remarks:row?.remarks||'',update:{task:row?.progress.at(-1)?.task||'',percentage:0,content:'',reason:''}}
-  for(const r of roles)form.value[r.key+'_id']=row?.[r.key+'_id']
+  for(const r of roles){
+    const first=row?.[r.key+'_id']
+    form.value[r.field]=r.multiple ? [...(row?.[r.field] ?? (first?[first]:[]))] : first
+  }
   selectTask()
   editing.value=true
 }
@@ -268,7 +278,7 @@ const rules=computed(()=>({
   manager_reason:{...required('请填写客户经理调整原因'),whitespace:true},
   client_id:required('请选择已有客户'),project_name:{...required('请输入项目名称'),whitespace:true},
   project_subtype:required('请选择项目子类型'),project_status:required('请选择状态'),
-  ...Object.fromEntries(roles.map(r=>[r.key+'_id',required('请选择'+r.label)])),
+  ...Object.fromEntries(roles.map(r=>[r.field,required('请选择'+r.label)])),
   customer_consultation_time:required('请选择需求时间'),
   delivery_time:[required('请选择交付时间'),{validator:(_,v,done)=>done(v<form.value.customer_consultation_time?new Error('交付时间不能早于需求时间'):undefined)}],
   ...(tracking.value?{'update.task':required('请填写任务'),'update.percentage':required('请填写进度'),

@@ -1,3 +1,4 @@
+import { shot31 } from './dec31OperationsHelp.js'
 const shot=(name,caption)=>({src:`/help/20261214/${name}.png`,alt:caption,caption:caption+'（隔离演示数据，点击放大）'})
 
 export const chatDec14HelpSections=[
@@ -27,12 +28,12 @@ export const chatDec14HelpSections=[
 
 export const meetingDec14HelpSections=[
  {id:'meeting-collaborative-history',group:'会议安排',title:'受邀人员填写会议记录、安排任务和查看填写历史',steps:[
-  '会议安排列表 → 记录与任务。召开人和受邀人员均可填写会议记录，也可新增任务安排；只记正文时无需新增任务。',
+  '会议安排列表 → 记录与任务。召开人和受邀人员均可填写会议记录，也可新增任务安排；只记正文时无需新增任务。选中文字后可加粗、设为标题、添加编号或高亮，点“清除格式”取消样式。正文最多 30000 字。',
   '新增任务安排后选择一个或多个执行人、任务类别、具体任务及完成时间，在固定底部保存。系统自动记录安排人及安排时间。召开人可查看全部任务；其他人员可查看本人安排或执行的任务。',
   '展开填写历史，可查看每次填写人、时间、版本及新增任务人次；最近填写人显示最近修改正文的人员。历史从启用后追加，不补造旧版本。',
   '多人同时编辑出现版本冲突时，保留当前正文和待发送任务，核对最新正文后选择使用最新正文替换草稿，或手动合并后保留草稿正文，再保存。',
   '填写记录不等于填报工作报告。会议结束后仍由召集人确认正式时间与实际参与人员，分配议程耗时后统一填入工作报告，避免参会人重复填写。',
- ],images:[shot('meeting-record-history','记录与任务 → 最近填写人与填写历史'),shot('meeting-task-arranger','新增任务安排、执行人及已安排任务的安排人和时间')]},
+ ],images:[shot31('record','会议记录格式工具栏与新增任务安排'),shot('meeting-record-history','记录与任务 → 最近填写人与填写历史'),shot('meeting-task-arranger','新增任务安排、执行人及已安排任务的安排人和时间')]},
  {id:'meeting-receipt-save-feedback',group:'会议安排',title:'回执提交中、失败原因及未保存标记',paragraphs:[
   '议程与回执中选择可以参加或不能参加，按要求填写事由后提交。提交中按钮显示状态，避免重复点击；提交失败时查看按钮旁的原因并保留输入。',
   '提交成功后回执与未保存标记同步更新。不能参加的已保存回执不应继续显示为待保存；回执时间表示该次保存结果。',

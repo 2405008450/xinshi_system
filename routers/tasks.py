@@ -424,8 +424,8 @@ def received_report_senders(db: Session = Depends(get_db), user: AppUser = Depen
 
 
 @reports_router.get('/received')
-def list_received_reports(date_from: Optional[date] = None, date_to: Optional[date] = None, sender_id: Optional[UUID] = None, department_id:Optional[UUID]=None,keyword:Optional[str]=None,page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100), db: Session = Depends(get_db), user: AppUser = Depends(get_current_user), content_keyword: Optional[str] = Query(None, max_length=1000)):
-    return report_access.received_reports(db, user, date_from, date_to, sender_id, page, page_size,department_id,keyword,content_keyword)
+def list_received_reports(date_from: Optional[date] = None, date_to: Optional[date] = None, sender_id: Optional[UUID] = None, department_id:Optional[UUID]=None,keyword:Optional[str]=None,page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100), db: Session = Depends(get_db), user: AppUser = Depends(get_current_user), content_keyword: Optional[str] = Query(None, max_length=1000), idle_over_limit_only: bool = False):
+    return report_access.received_reports(db, user, date_from, date_to, sender_id, page, page_size,department_id,keyword,content_keyword,idle_over_limit_only=idle_over_limit_only)
 
 
 @reports_router.get('/received/{report_id}')

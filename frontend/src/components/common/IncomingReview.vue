@@ -286,7 +286,7 @@
         <div class="owner-heading">
           <div>
           <div>{{ownerHeading(row)}}</div>
-          <IncomingNameList v-if="Object.keys(row.primary_managers||row.delivery?.managers||{}).length || !ownerHeading(row) || (row.manager_reason && !['未匹配客户','未记录客户归属','星号户名，不自动指定主负责人'].includes(row.manager_reason))" :key="entryKey(row)" :names="Object.values(row.primary_managers||row.delivery?.managers||{})">
+          <IncomingNameList v-if="Object.keys(row.primary_managers||row.delivery?.managers||{}).length || !ownerHeading(row) || (row.manager_reason && !['未匹配客户','未记录客户归属','星号户名，不自动指定主负责人'].includes(row.manager_reason))" :key="entryKey(row)" label="主负责人：" :names="Object.values(row.primary_managers||row.delivery?.managers||{})">
             {{row.manager_reason||'未记录客户主负责人'}}
           </IncomingNameList></div>
           <div v-if="admin&&row.assignable" class="owner-actions">
@@ -300,19 +300,35 @@
             </el-tooltip>
           </div>
         </div>
-        <el-tag size="small" :type="row.notified?'success':'info'">{{row.notified?'已通知':'未通知'}}</el-tag>
-        <div v-if="row.registration_review" class="delivery">
-          <b>存疑匹配 · {{row.registration_review}}</b>
-          <div v-if="row.reviewer&&row.registration_review!=='待确认'">{{row.reviewer}} · {{formatBusinessDateTime(row.reviewed_at)}}</div>
+        <div :key="entryKey(row)" class="owner-sections">
+          <details>
+            <summary>通知情况</summary>
+            <div v-if="!row.notified">未通知</div>
+            <template v-if="row.delivery?.sent_at && Object.keys(row.delivery.managers||{}).length">
+              <div><IncomingNameList :label="row.notified?'已通知：':'此前通知：'" :names="Object.values(row.delivery.managers)"/></div>
+              <div><IncomingNameList label="已回执：" :names="receiptNames(row.delivery,true)">已回执：无</IncomingNameList></div>
+              <div><IncomingNameList label="未回执：" :names="receiptNames(row.delivery,false)">未回执：无</IncomingNameList></div>
+            </template>
+            <div v-else-if="row.notified">已通知</div>
+          </details>
+          <details v-if="row.registration_review || row.delivery?.final || (row.notified && row.assignable)">
+            <summary>核对结果</summary>
+            <div v-if="row.registration_review" class="delivery">
+              <b>存疑匹配 · {{row.registration_review}}</b>
+              <div v-if="row.reviewer&&row.registration_review!=='待确认'">{{row.reviewer}} · {{formatBusinessDateTime(row.reviewed_at)}}</div>
+            </div>
+            <div v-if="row.delivery?.final" class="delivery">
+              <b>{{row.delivery.final.actor}} 已填写</b>
+              <div v-if="row.delivery.final.owner!==row.delivery.final.actor">代 {{row.delivery.final.owner}} 确认</div>
+            </div>
+            <div v-else-if="!row.registration_review">{{isShared(row)?'多人待确认':'待填写'}}</div>
+          </details>
+          <details v-if="row.delivery?.final">
+            <summary>核对说明及附件（{{row.delivery.final.actor}}）</summary>
+            <div>{{formatBusinessDateTime(row.delivery.final.at)}}</div>
+            <div class="delivery">{{row.delivery.final.text}}</div>
+          </details>
         </div>
-        <div v-if="row.delivery?.final" class="delivery">
-          <b>{{row.delivery.final.actor}} 已填写</b>
-          <div v-if="row.delivery.final.owner!==row.delivery.final.actor">代 {{row.delivery.final.owner}} 确认</div>
-          <div>{{formatBusinessDateTime(row.delivery.final.at)}}</div>{{row.delivery.final.text}}
-        </div>
-        <div v-else-if="row.notified&&row.assignable&&!row.registration_review">{{isShared(row)?'多人待确认':'待填写'}}</div>
-        <IncomingNameList v-if="isShared(row)" :key="entryKey(row)" label="已确认收到 · " :names="acknowledgedNames(row.delivery)"/>
-
       </template></el-table-column>
       <el-table-column label="结算单元 / 核对结果" min-width="244">
         <template #header><IncomingSortHeader v-model="entrySort" :fields="['unit','result']"/></template>
@@ -393,7 +409,7 @@
         <el-button v-if="!row.target" link :disabled="busy" @click="save(row,row.excluded?'restore':'exclude')">{{row.excluded?'恢复行':'剔除此行'}}</el-button>
         <template v-if="!row.excluded">
         <el-button v-if="!row.duplicate_payment" link :type="amountCount(row)?'danger':'primary'" :disabled="busy||!!matchQueue.get(row)?.pending"
-          @click="requestMatch(row)">{{row.target?'查看与调整':amountCount(row)?'仅金额匹配':'人工匹配'}}</el-button>
+          @click="start(row)">{{row.target?'查看与调整':amountCount(row)?'仅金额匹配':'人工匹配'}}</el-button>
         <el-button v-if="row.target&&row.reason" link :disabled="busy" type="primary" @click="save(row,'review')">确认核对</el-button>
 
         <el-button v-if="row.target" link type="danger" :disabled="busy" @click="save(row,'cancel')">删除匹配</el-button>
@@ -494,7 +510,7 @@
         <el-button v-if="!active.target||active.registered_link" :disabled="busy||looking" @click="lookupRegistration">查已有付款登记</el-button>
         <el-button v-if="assigned&&active.status==='整百金额'&&!active.registered_link&&!draft.match_name" :disabled="busy||!active.assigned_client"
           @click="toggleRoundLookup">查该客户待收项目</el-button>
-        <el-button :loading="looking" :disabled="busy" @click="assigned?lookup():queryUnits()">查询</el-button>
+        <el-button type="primary" :loading="looking" :disabled="busy" @click="assigned||!unitKeyword.trim()?lookup():queryUnits()">{{!assigned&&unitKeyword.trim()?'查询':options?'重新加载候选':'加载候选'}}</el-button>
       </div>
       <p v-if="active.sub_client_review&&!active.target" class="warning">已匹配二级子客户。请核实结算单元并填写匹配说明后再确认。</p>
       <IncomingUnitResults v-if="!assigned&&unitResults" :units="unitResults" :total="unitTotal" :loading="looking" @more="queryUnits(true)" :modules="modules" :allow-match="!active.registered_link"
@@ -1235,9 +1251,9 @@ function currentDeliveryEvents(delivery){
  const since=delivery.notes?.at(-1)?.at||delivery.sent_at
  return (delivery.events||[]).filter(e=>e.at>=since)
 }
-function acknowledgedNames(delivery){
+function receiptNames(delivery,received){
  const ids=new Set(currentDeliveryEvents(delivery).filter(e=>e.action==='确认收到').map(e=>e.actor_id))
- return Object.entries(delivery.managers).filter(([id])=>ids.has(id)).map(([,name])=>name)
+ return Object.entries(delivery.managers).filter(([id])=>ids.has(id)===received).map(([,name])=>name)
 }
 function progress(delivery,id){
  const actions=currentDeliveryEvents(delivery).filter(e=>e.actor_id===id).map(e=>e.action)
@@ -1319,8 +1335,6 @@ async function start(r,cached=null,candidate=null){
  }
  if(cached?.error)error.value=getLocalizedErrorMessage(cached.error,'结算单元查询失败，请重试')
  else if(cached)applyOptions(cached.data)
- else if(!r.fingerprint&&isPersonal(r)&&r.ocr_payer_text&&draft.value.at&&draft.value.amount&&!props.assigned)void lookup(false)
- else if(r.fingerprint&&(props.assigned||r.target||amountCount(r)))void lookup(false)
 }
 async function pickCandidate(row,item){
  cancelLookup()
@@ -1551,6 +1565,9 @@ async function removeBatch(row){
 .admin-review-note summary{cursor:pointer}
 .admin-review-note small{color:var(--el-text-color-secondary)}
 
+.owner-sections{margin-top:4px;overflow-wrap:anywhere}
+.owner-sections details+details{margin-top:3px}
+.owner-sections summary{font-weight:600}
 .owner-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:4px}
 .owner-heading>div:first-child{min-width:0;overflow-wrap:anywhere}
 .owner-actions{display:flex;flex:none;align-items:center;gap:2px}

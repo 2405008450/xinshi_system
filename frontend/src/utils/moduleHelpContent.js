@@ -1,3 +1,4 @@
+import { chat31, incoming31, reports31 } from './dec31OperationsHelp.js'
 import { ledger29, process29, development29, developmentLinks29, forwarding29 } from './dec29OperationsHelp.js'
 import { thread25, audience25, talent25, clear25, lunch25 } from './dec25OperationsHelp.js'
 import { proofDec25 } from './paymentProofHelp.js'
@@ -100,6 +101,9 @@ export function buildModuleHelp(path,title,context={}){
  if(/recruitment/.test(path)||/招聘/.test(currentTitle))sections.push(...(/finance|invoice|statement|对账|发票|价格与付/.test(path+currentTitle)?[]:[recruitmentSalaryHelpSection]),recruitmentSourceHelp)
  if(/会话|消息|沟通/.test(currentTitle)||/chat/.test(path))sections.push(translationDeadlineHelpSection)
  const allSections=[
+ ...(/work-report|daily-report|工作报告/.test(path+currentTitle)?[reports31]:[]),
+ ...(/finance-management|incoming|进账|付款/.test(path+currentTitle)?[incoming31]:[]),
+ ...(/chat|会话|聊天/.test(path+currentTitle)?[chat31]:[]),
  ...(/development-details|开发\/AI项目/.test(path+currentTitle)?[development29,developmentLinks29]:[]),
  ...(/clients|consultations|work-report|finance-management\/development|新咨询|客户合同|工作报告/.test(path+currentTitle)?[developmentLinks29]:[]),
  ...(/finance-management|查账|追账|财务流程查询/.test(path+currentTitle)?[ledger29,process29]:[]),

@@ -114,7 +114,7 @@
     <AnnotationMaterialDialogs v-if="materialDialogs.loaded" />
     <AnnotationWorkStatusHost />
     <FilePreviewHost />
-    <MeetingHost @badge-change="meetingBadge=$event" />
+    <MeetingHost :show-countdown="chatVisible" @badge-change="meetingBadge=$event" />
   </el-container>
 </template>
 
@@ -141,7 +141,7 @@ import ChatHelpEntry from '@/components/chat/ChatHelpEntry.vue'
 import ModuleHelpEntry from '@/components/common/ModuleHelpEntry.vue'
 import ProjectChatDock from '@/components/chat/ProjectChatDock.vue'
 import { useAnnotationFollowed } from '@/composables/useAnnotationFollowed'
-import { useProjectChatDock } from '@/composables/useProjectChatDock'
+import { isChatWindowVisible, useProjectChatDock } from '@/composables/useProjectChatDock'
 import { chatEntryContext } from '@/utils/chatEntryContext'
 import { businessDateTimeInputValue } from '@/utils/dateTime'
 import { canManageDepartments, canConfigureWorkReports, canManageHr } from '@/utils/permission'
@@ -182,7 +182,10 @@ const { access: issueAccess, collector: issueCollector, refreshIssueAccess } = u
 const issueCollectorLoaded = ref(false)
 const ChatIssueCollector = defineAsyncComponent(() => import('@/components/chat/ChatIssueCollector.vue'))
 watch(() => issueCollector.visible, value => { if (value) issueCollectorLoaded.value = true })
-const { openFullscreen } = useProjectChatDock()
+const { openFullscreen, state: chatDock } = useProjectChatDock()
+const chatVisible = computed(() => chatDock.layout === 'workspace'
+  ? !chatDock.workspaceMinimized && (chatDock.workspaceOpened || chatDock.windows.length > 0)
+  : chatDock.windows.some(isChatWindowVisible))
 const { mentionTotal: chatMentionTotal } = useAnnotationFollowed()
 const { state: materialEditor } = useMaterialEditor()
 const { state: materialDialogs } = useMaterialDialogs()

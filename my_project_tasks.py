@@ -46,7 +46,8 @@ def project_query(db, user, group):
     if group == 'interpretation':
         own = interpretation_task_filter(db, user)
     elif group == 'development':
-        own = or_(model.assignee_id == user.id, model.project_manager_id == user.id, model.client_manager_id == user.id)
+        own = or_(model.has_member('assignee', [user.id]), model.has_member('project_manager', [user.id]),
+                  model.client_manager_id == user.id)
     elif group == 'assigned_translation':
         if not ready(db):
             return model, query.filter(false())

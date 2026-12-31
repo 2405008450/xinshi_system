@@ -60,7 +60,23 @@ def location_conflicts(db, location, start_at, end_at):
     rows = db.query(Meeting, codes.c.meeting_no).join(codes, codes.c.meeting_id == Meeting.id).filter(
         Meeting.location == location, Meeting.start_at < end_at, Meeting.end_at > start_at,
         func.coalesce(Meeting.association['lifecycle']['status'].as_string(), 'pending') != 'cancelled').order_by(Meeting.start_at).all()
-    return api_time([{'id': row.id, 'meeting_no': code, 'topic': row.topic, 'start_at': row.start_at, 'end_at': row.end_at} for row, code in rows])
+    conflicts = []
+    for row, code in rows:
+        occupied_until = stamp(row.end_at)
+        lifecycle = (row.association or {}).get('lifecycle') or {}
+        if row.actual_end_at:
+            occupied_until = min(occupied_until, stamp(row.actual_end_at))
+        elif lifecycle.get('status') == 'ended':
+            # 未确认实际时段时，以召开人切换到已结束的时间为准。
+            try:
+                ended_at = datetime.fromisoformat(lifecycle.get('updated_at'))
+            except (TypeError, ValueError):
+                continue
+            occupied_until = min(occupied_until, stamp(ended_at))
+        if occupied_until > max(start_at, stamp(row.start_at)):
+            conflicts.append({'id': row.id, 'meeting_no': code, 'topic': row.topic,
+                              'start_at': row.start_at, 'end_at': occupied_until})
+    return api_time(conflicts)
 
 
 def stamp(value):
@@ -341,7 +357,7 @@ def serialize(row, user, members, organizer_name, meeting_no):
     return api_time({**meeting_state(row), 'server_now': now(), 'id': row.id, 'number': row.number, 'meeting_no': meeting_no, 'organizer_id': row.organizer_id, 'organizer_name': organizer_name,
         'is_organizer': row.organizer_id == user.id, 'topic': row.topic, 'meeting_type': row.meeting_type,
         'location': row.location, 'start_at': row.start_at, 'end_at': row.end_at, 'note': row.note,
-        'association': {k: v for k, v in (row.association or {}).items() if k != 'record_history'},
+        'association': {k: v for k, v in (row.association or {}).items() if k not in ('record_history','record_document')},
         'remind_before_minutes': lead_minutes(row.start_at, row.end_at), 'participant_count': len(members),
         'pending_count': sum(p.response == 'pending' for p in members),
         'unread_receipts': sum(p.response_version > p.organizer_seen_version for p in members) if row.organizer_id == user.id else 0,
@@ -388,6 +404,8 @@ def detail(db, user, meeting_id):
     organizer = db.get(AppUser, row.organizer_id)
     data = serialize(row, user, members, organizer.full_name or organizer.username if organizer else '', code_for(db, row))
     data['record_history'] = (row.association or {}).get('record_history', [])
+    if row.organizer_id == user.id or any(p.user_id == user.id for p in members):
+        data['record_document'] = (row.association or {}).get('record_document')
     # 不能参加的个人事由仅向召开人及本人展示。
     data['participants'] = [api_time({'user_id': p.user_id, 'name': p.name, 'response': p.response,
         'reason': p.reason if row.organizer_id == user.id or p.user_id == user.id else '', 'responded_at': p.responded_at,
@@ -441,4 +459,5 @@ def summary(db, user):
         AppNotification.notification_type.in_(['meeting_invitation', 'meeting_task'])).count()
     return api_time({'pending': invitations, 'unread_receipts': receipts, 'unread_notifications': unread, 'server_now': now(),
         'upcoming': [{**meeting_state(r), 'meeting_no': code_for(db, r), 'id': r.id, 'number': r.number, 'topic': r.topic, 'start_at': r.start_at, 'end_at': r.end_at,
-                      'location': r.location, 'remind_before_minutes': lead_minutes(r.start_at, r.end_at)} for r in upcoming]})
+                      'is_organizer': r.organizer_id == user.id, 'location': r.location,
+                      'remind_before_minutes': lead_minutes(r.start_at, r.end_at)} for r in upcoming]})

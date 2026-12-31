@@ -5,7 +5,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from sqlalchemy import inspect, text
 from database import engine
-from development_models import DevelopmentProject
+from development_models import DevelopmentProject, DevelopmentProjectMember
 from customer_contracts import DevelopmentContract
 
 
@@ -22,7 +22,7 @@ def ensure_table(connection, table):
 
 def apply(connection):
     return {model.__tablename__: ensure_table(connection, model.__table__)
-            for model in (DevelopmentProject, DevelopmentContract)}
+            for model in (DevelopmentProject, DevelopmentContract, DevelopmentProjectMember)}
 
 
 if __name__ == '__main__':
