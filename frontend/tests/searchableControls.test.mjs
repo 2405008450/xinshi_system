@@ -104,6 +104,20 @@ test('选中内容提供完整文字提示，零值、对象值和调用方标�
  assert.equal(renderControl(SearchCascader,{modelValue:['a','b'],options})().props.title,'部门甲 / 人员乙')
 })
 
+test('显式即时多选直接更新表单，关闭下拉框保留选择且无需二次确认',()=>{
+  const events = []
+  const attrs = { multiple: true, modelValue: [], 'onUpdate:modelValue': ids => events.push(ids) }
+  const render = SearchSelect.setup({ immediateSelection: true }, {
+    attrs, slots: { default: () => [h(ElOption, { value: 'a', label: '甲' })] }, expose: () => {},
+  })
+  const select = render()
+  assert.equal(select.children.footer, undefined)
+  select.props.onVisibleChange?.(true)
+  select.props['onUpdate:modelValue'](['a'])
+  select.props.onVisibleChange?.(false)
+  assert.deepEqual(events, [['a']])
+})
+
 test('单选下拉框点击选项直接更新业务值，仅多选启用确认拦截',()=>{
  const events=[]
  const attrs={modelValue:'',filterable:true,'onUpdate:modelValue':value=>events.push(['update',value]),onChange:value=>events.push(['change',value])}

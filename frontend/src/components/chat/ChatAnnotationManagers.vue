@@ -5,9 +5,16 @@
     <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon><el-button v-if="!loaded" link @click="load">重新加载</el-button></el-alert>
     <AppForm ref="formRef" :model="form" :rules="rules" label-position="top" v-loading="loading" @submit.prevent="save">
       <el-form-item label="当前项目"><ReadonlyField :model-value="project?.orderNo || ''" source="auto" /></el-form-item>
-      <el-form-item v-if="isClientManager" label="客户经理" prop="clientManagerId"><el-select v-model="form.clientManagerId" filterable clearable :teleported="false" placeholder="未分配，可选择客户经理" style="width:100%" :disabled="!loaded || saving"><el-option v-for="person in managerOptions" :key="person.id" :label="person.full_name || person.username" :value="person.id" /></el-select></el-form-item>
-      <el-form-item v-else label="项目经理（可多选，点击姓名旁 × 移除）" prop="managerIds"><el-select v-model="form.managerIds" multiple filterable clearable :teleported="false" placeholder="未分配，可选择项目经理" style="width:100%" :disabled="!loaded || saving"><el-option v-for="person in managerOptions" :key="person.id" :label="person.full_name || person.username" :value="person.id" /></el-select></el-form-item>
+      <el-form-item v-if="isClientManager" label="客户经理" prop="clientManagerId"><el-select v-model="form.clientManagerId" filterable clearable popper-class="chat-manager-options" placeholder="未分配，可选择客户经理" style="width:100%" :disabled="!loaded || saving"><el-option v-for="person in managerOptions" :key="person.id" :label="person.full_name || person.username" :value="person.id" /></el-select></el-form-item>
+      <el-form-item v-else label="项目经理（可多选，点击姓名旁 × 移除）" prop="managerIds">
+        <el-select ref="managerSelect" v-model="form.managerIds" multiple immediate-selection filterable clearable
+          popper-class="chat-manager-options" placeholder="未分配，可选择项目经理" style="width:100%"
+          :disabled="!loaded || saving" @change="managerSelect?.blur()">
+          <el-option v-for="person in managerOptions" :key="person.id" :label="person.full_name || person.username" :value="person.id" />
+        </el-select>
+      </el-form-item>
       <el-form-item v-if="requiresReason" label="调整原因" prop="reason"><el-input v-model="form.reason" type="textarea" :rows="3" maxlength="500" show-word-limit :placeholder="`请填写调整${managerLabel}的原因`" /></el-form-item>
+      <p v-if="loaded" role="status">{{ changed ? '名单已修改，点击“保存并同步”后生效。' : currentIds.length ? managerLabel + '未变更，请调整人员后再保存。' : '请先选择' + managerLabel + '，再点击“保存并同步”。' }}</p>
     </AppForm>
     <template #footer><el-button :disabled="saving" @click="visible = false">取消</el-button><el-button type="primary" :disabled="loading || !loaded || !changed" :loading="saving" @click="save">保存并同步</el-button></template>
   </DraggableFormDialog>
@@ -32,6 +39,7 @@ const managerLabel = computed(() => isClientManager.value ? '客户经理' : '�
 const canAdjust = computed(() => hasPermission('projects:read') || hasPermission('projects:write'))
 const visible = ref(false), dialogZ = ref(2120), loading = ref(false), loaded = ref(false), saving = ref(false), error = ref('')
 const project = ref(null), users = ref([]), formRef = ref(), form = reactive({ managerIds: [], clientManagerId: '', reason: '' })
+const managerSelect = ref()
 const currentIds = computed(() => managerIds(project.value, isClientManager.value ? 'client_manager' : 'project_manager'))
 const changed = computed(() => isClientManager.value ? (form.clientManagerId || '') !== (currentIds.value[0] || '') : currentIds.value.length !== new Set(form.managerIds).size || currentIds.value.some(id => !form.managerIds.includes(id)))
 const managerOptions = computed(() => [...users.value, ...currentIds.value.filter(id => !users.value.some(person => person.id === id)).map(id => ({ id, full_name: isClientManager.value ? project.value?.clientManagerName || id : project.value?.roleAssignments?.find(row => (row.assigneeId || row.assignee_id) === id)?.assigneeName || id }))])
@@ -71,5 +79,6 @@ async function save() {
 onBeforeUnmount(() => { ++generation; controller?.abort() })
 </script>
 <style>
+.chat-manager-options.el-popper{z-index:110030!important}
 .chat-annotation-managers-button{flex:none;margin:0!important;font-size:11px;padding:6px 8px}.chat-annotation-managers{display:flex;flex-direction:column;max-height:84vh;overflow:hidden}.chat-annotation-managers>.el-dialog__header,.chat-annotation-managers>.el-dialog__footer{flex:none}.chat-annotation-managers>.el-dialog__body{flex:1;min-height:0;overflow-y:auto}.chat-annotation-managers>.el-dialog__footer{border-top:1px solid #e2e8f0;background:#f8fafc}.chat-annotation-managers p{font-size:12px;color:#64748b}
 </style>

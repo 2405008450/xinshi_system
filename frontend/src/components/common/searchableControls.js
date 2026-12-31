@@ -61,7 +61,8 @@ export function countDataOptions(options, props = {}, cascader = false) {
 function searchableControl(name, component, defaults) {
   return defineComponent({
     name, inheritAttrs: false,
-    setup(_, { attrs, slots, expose }) {
+    props: { immediateSelection: Boolean },
+    setup(props, { attrs, slots, expose }) {
       const control = ref(), keyword = ref(''), selectedLabels = new Map()
       const selection = component === ElTransfer ? null : useSelectConfirmation(control, attrs,
         component === ElCascader ? 'cascader' : component === ElSelectV2 ? 'virtual' : 'select')
@@ -92,8 +93,8 @@ function searchableControl(name, component, defaults) {
         }
         if (component !== ElSelect && component !== ElTransfer) collectDataLabels(attrs.options, selectedLabels, attrs.props, [], component === ElCascader)
         const multiple = component === ElCascader ? attrs.props?.multiple === true : attrs.multiple !== undefined && attrs.multiple !== false
-        const confirmable = multiple ? selection : null
-        if (multiple && component !== ElTransfer) {
+        const confirmable = multiple && !props.immediateSelection ? selection : null
+        if (confirmable) {
           if (component !== ElSelect) {
             collectDataLabels(attrs.options, selectedLabels, attrs.props, [], component === ElCascader)
             optionCount = remote ? selectedLabels.size : countDataOptions(attrs.options, attrs.props, component === ElCascader)
