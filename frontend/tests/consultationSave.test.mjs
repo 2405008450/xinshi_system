@@ -13,7 +13,7 @@ function setup() {
     formRef: {value: {validate: async () => true}},
     formSubmitting: {value: false}, translationOrdersRef: {value: {prepareSubmit: () => true}},
     nextTick: async () => {}, CONFIRMED_CONSULTATION_STATUS: 'success',
-    isTranslationConsultationType: () => true, isSupportedProjectType: () => true,
+    isDevelopmentConsultationType: () => false, isTranslationConsultationType: () => true, isSupportedProjectType: () => true,
     consultationTranslationReady: () => '',
     detailCache: {c1: {status: 'success'}}, tableData: {value: []},
     pendingLinkProject: {value: null},

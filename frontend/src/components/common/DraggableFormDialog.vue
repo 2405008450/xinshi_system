@@ -42,7 +42,7 @@
       <Teleport v-if="contentElement && !geometry.state.maximized" :to="contentElement"><i v-for="edge in ['n','s','w','e','nw','ne','sw','se']" :key="edge" class="app-window-resize" :class="`app-window-resize--${edge}`" :title="'拖动调整窗口大小'" @mousedown="geometry.start($event,edge)" /></Teleport>
     </template>
   </el-dialog>
-  <WindowMinibar v-if="modelValue && minimized" :title="minimizedTitle" @restore="restoreMinimized" @close="closeMinimized" />
+  <WindowMinibar v-if="modelValue && minimized" :title="minibarTitle || minimizedTitle" @restore="restoreMinimized" @close="closeMinimized" />
 </template>
 
 <script setup>
@@ -68,6 +68,7 @@ defineOptions({
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
+  minibarTitle: { type: String, default: '' },
   draggable: { type: Boolean, default: true },
   nonModal: { type: Boolean, default: false },
   resetOnOpen: { type: Boolean, default: true },

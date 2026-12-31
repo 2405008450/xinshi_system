@@ -2,7 +2,7 @@
   <div class="breakdown">
     <component v-for="group in report.sections" :is="group.foldable?'details':'div'" :key="group.label" class="check">
       <summary v-if="group.foldable" :title="row.display_update?updateTip:undefined" :style="row.display_update?{color:'#00695c'}:undefined">
-        <strong>{{group.label}}：</strong><span :class="{alert:group.first.warning}">{{group.first.text}}</span>
+        <strong>{{group.label}}</strong><template v-if="group.first">：<span :class="{alert:group.first.warning}">{{group.first.text}}</span></template>
       </summary>
       <strong v-if="!group.foldable">{{group.label}}：</strong>
       <div>
@@ -37,6 +37,10 @@ const report=computed(()=>{
   const row=props.row
   const result=incomingBreakdown(row,!row.at?'':row.date_only?row.at.slice(0,10):formatBusinessDateTime(row.at),props.interactive?comparison?.data.value:null)
   for(const group of result.sections){
+    if(['交叉匹配','核对说明'].includes(group.label)){
+      group.foldable=true
+      continue
+    }
     if(!['金额','客户名','日期'].includes(group.label)||!group.items.length)continue
     group.foldable=true
     group.first=group.items[0]

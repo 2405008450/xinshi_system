@@ -109,6 +109,22 @@ async function loadLocationConflicts(){
  catch(e){if(id===conflictSequence&&e.code!=='ERR_CANCELED')locationConflictError.value='地点冲突核对失败，请重试或刷新后核对'}
 }
 watch(()=>[resolvedLocation.value,form.start,form.end],()=>{clearTimeout(conflictTimer);conflictController?.abort();conflictSequence++;locationConflicts.value=[];locationConflictError.value='';conflictTimer=setTimeout(loadLocationConflicts,400)})
+watch(visible,(open,_,onCleanup)=>{
+ if(!open)return
+ function recheck(){
+  clearTimeout(conflictTimer)
+  conflictController?.abort()
+  conflictSequence++
+  locationConflictError.value=''
+  loadLocationConflicts()
+ }
+ window.addEventListener('meetings-changed',recheck)
+ window.addEventListener('focus',recheck)
+ onCleanup(()=>{
+  window.removeEventListener('meetings-changed',recheck)
+  window.removeEventListener('focus',recheck)
+ })
+})
 const clients=ref([]),projects=ref([]),clientLoading=ref(false),projectLoading=ref(false)
 let clientTimer,projectTimer,clientController,projectController,clientSequence=0,projectSequence=0
 function searchClients(keyword){clearTimeout(clientTimer);clientController?.abort();const id=++clientSequence;const run=async()=>{clientController=new AbortController();clientLoading.value=true;try{const rows=await meetingClients(keyword,clientController.signal);if(id===clientSequence)clients.value=[...new Map([...clients.value.filter(c=>form.client_ids.includes(c.id)),...rows].map(c=>[c.id,c])).values()]}catch(e){if(e.code!=='ERR_CANCELED')ElMessage.error('客户加载失败，请重新搜索')}finally{if(id===clientSequence)clientLoading.value=false}};if(keyword)clientTimer=setTimeout(run,400);else run()}

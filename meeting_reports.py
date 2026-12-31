@@ -73,8 +73,10 @@ def confirm(db, user, meeting_id, data):
                 allocations[uid].append({'agenda_index': item.agenda_index, 'content': content,
                                          'minutes': item.user_minutes.get(uid, item.minutes)})
         for uid, values in allocations.items():
-            if not values or sum(value['minutes'] for value in values) > minutes:
-                raise HTTPException(422, '每名实际参会人员（含召开人）须分配议程工时，合计不能超过实际会议时长')
+            if not values:
+                raise HTTPException(422, '每名实际参会人员（含召开人）须分配议程工时')
+            if sum(value['minutes'] for value in values) > 1440:
+                raise HTTPException(422, '每人议程工时合计不能超过1440分钟')
     day = report_business_date(data.start_at)
     moment = now()
     reports = []

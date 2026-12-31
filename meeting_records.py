@@ -1,4 +1,6 @@
-"""会议纯记录及多人执行任务，同一事务保存。"""
+"""会议记录及多人执行任务，同一事务保存。"""
+import json
+import re
 from meeting_numbering import code_for
 from datetime import datetime
 from uuid import UUID, uuid4
@@ -36,8 +38,64 @@ class ActionWrite(BaseModel):
 
 class RecordWrite(BaseModel):
     content: str = Field(default='', max_length=30000)
+    document: dict | None = None
     version: int = Field(ge=0)
     actions: list[ActionWrite] = Field(default_factory=list, max_length=100)
+
+    @model_validator(mode='after')
+    def validate_document(self):
+        if self.document is None:
+            return self
+        if len(json.dumps(self.document, ensure_ascii=False)) > 1_000_000:
+            raise ValueError('会议记录格式过多，请精简后保存')
+        # 富文本只接受编辑器支持的文字和排版，不接受 HTML、图片或外部资源。
+        blocks = {'paragraph','heading','bulletList','orderedList','blockquote','codeBlock','horizontalRule'}
+        children = {'doc':blocks,'blockquote':blocks,'listItem':blocks,'bulletList':{'listItem'},
+                    'orderedList':{'listItem'},'paragraph':{'text','hardBreak'},
+                    'heading':{'text','hardBreak'},'codeBlock':{'text'}}
+        def visit(node, allowed, depth=0):
+            if depth>30 or not isinstance(node,dict) or set(node)-{'type','text','attrs','marks','content'}:
+                raise ValueError('会议记录格式不正确')
+            kind=node.get('type')
+            if not isinstance(kind,str) or kind not in allowed:
+                raise ValueError('会议记录包含不支持的内容')
+            attrs=node.get('attrs',{})
+            keys={'heading':{'level'},'orderedList':{'start','type'},'codeBlock':{'language'}}
+            if not isinstance(attrs,dict) or set(attrs)-keys.get(kind,set()):
+                raise ValueError('会议记录排版属性不正确')
+            if kind=='heading' and attrs.get('level') not in (1,2,3):
+                raise ValueError('会议记录标题级别不正确')
+            if kind=='orderedList' and (not isinstance(attrs.get('start',1),int) or attrs.get('type') not in (None,'1','a','A','i','I')):
+                raise ValueError('会议记录编号格式不正确')
+            if kind=='codeBlock' and not re.fullmatch(r'[\w+-]{0,50}',str(attrs.get('language') or '')):
+                raise ValueError('代码块格式不正确')
+            marks=node.get('marks',[])
+            if not isinstance(marks,list):
+                raise ValueError('会议记录文字格式不正确')
+            for mark in marks:
+                if not isinstance(mark,dict) or set(mark)-{'type','attrs'} or mark.get('type') not in (
+                        'bold','italic','strike','code','textColor','highlight','underline'):
+                    raise ValueError('会议记录包含不支持的文字格式')
+                values=mark.get('attrs',{})
+                if not isinstance(values,dict) or set(values)-{'color'} or (
+                        'color' in values and not re.fullmatch(r'#[0-9a-fA-F]{6}',str(values['color']))):
+                    raise ValueError('会议记录文字颜色不正确')
+            parts=node.get('content',[])
+            if not isinstance(parts,list) or (kind not in children and parts):
+                raise ValueError('会议记录段落格式不正确')
+            if kind=='text':
+                if not isinstance(node.get('text'),str) or not node['text']:
+                    raise ValueError('会议记录文字不正确')
+                return node['text']
+            if kind=='hardBreak':
+                return '\n'
+            separator='' if kind in ('paragraph','heading','codeBlock') else '\n'
+            return separator.join(visit(child,children[kind],depth+1) for child in parts)
+        plain=visit(self.document,{'doc'})
+        if len(plain)>30000:
+            raise ValueError('会议记录不能超过30000字')
+        self.content=plain
+        return self
 
 
 def serialize(db, rows):
@@ -84,16 +142,20 @@ def save(db, user, meeting_id, data):
             task_count += 1
             events.extend(notify(db, [uid], row, f'会议任务安排 · {code_for(db, row)}',
                 f'{user.full_name or user.username}安排：{action.content[:200]}；完成时间：{action.due_at:%Y年%m月%d日 %H:%M}（UTC+8）。请到我的任务与思考查看。', 'meeting_task'))
-    changed = data.content != row.record_content
+    association = row.association or {}
+    document = data.document
+    if 'document' not in data.model_fields_set and data.content == row.record_content:
+        document = association.get('record_document')
+    changed = data.content != row.record_content or document != association.get('record_document')
     if not changed and not task_count:
         return {'version': row.record_version}
-    association = row.association or {}
     entry = {
         'version': row.record_version + 1, 'editor_id': str(user.id),
         'editor_name': user.full_name or user.username, 'saved_at': moment.isoformat(),
         'content_changed': changed, 'task_count': task_count,
     }
-    row.association = {**association, 'record_history': [*association.get('record_history', []), entry]}
+    row.association = {**association, 'record_document':document,
+                       'record_history': [*association.get('record_history', []), entry]}
     row.record_content, row.record_version = data.content, entry['version']
     db.commit()
     publish(events)

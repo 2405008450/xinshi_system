@@ -18,6 +18,9 @@ from crud import (
 )
 from schemas import ConsultationCreate, ConsultationUpdate, ConsultationResponse, TranslationProjectCreate, TranslationProjectResponse
 from models import AppUser, Client, Consultation, SubClient, TranslationProject
+from routers import development_projects
+from development_models import DevelopmentProject
+from permission_service import user_has_permission
 from utils import generate_order_no
 from interpretation_models import InterpretationProject
 from interpretation_service import (
@@ -63,6 +66,7 @@ from field_filtering import ensure_filter_fields, ensure_filter_operators, parse
 router = APIRouter(prefix="/consultations", tags=["consultations"], dependencies=[Depends(require_module_access("consultations:read", "consultations:write"))])
 from consultation_follow_up import router as follow_up_router
 from consultation_project_link import (
+    _find_linked_project_for_consultation,
     attach_linked_project,
     attach_linked_projects,
     router as project_link_router,
@@ -141,7 +145,15 @@ class CreateProjectFromConsultationRequest(BaseModel):
     project_name: Optional[str] = None
 
 
+class DevelopmentConfirmation(development_projects.DevelopmentTeam):
+    project_subtype: development_projects.Subtype
+    client_manager_id: UUID
+    customer_consultation_time: datetime
+    delivery_time: datetime
+
+
 class ConsultationConfirmationFields(BaseModel):
+    development: Optional[DevelopmentConfirmation] = None
     supplementary_notes: Optional[str] = Field(default=None, max_length=20000)
     send_project_chat: bool = False
     chat_request_key: Optional[UUID] = None
@@ -189,6 +201,7 @@ class UpdateConfirmedConsultationRequest(BaseModel):
 
 
 class ConsultationConfirmationPreviewResponse(BaseModel):
+    existing_project_id: Optional[UUID] = None
     project_type: str
     order_no: str
     client_short_name: Optional[str] = None
@@ -224,6 +237,7 @@ class ConsultationConfirmationResponse(BaseModel):
     mail: Optional[dict] = None
 
 
+DEVELOPMENT_TYPES = ("开发/AI项目", "开发/AI", "development")
 CONSULTATION_CONFIRMED_STATUS = "success"
 PROJECT_CONFIRMED_STATUS = "confirmed"
 SIMPLE_CONSULTATION_TYPE_VALUES = {"简单咨询", "simple"}
@@ -358,6 +372,8 @@ def validate_consultation_required_fields(payload, existing=None) -> None:
 
 
 def _confirmation_project_type(value: Optional[str]) -> str:
+    if value in DEVELOPMENT_TYPES:
+        return "development"
     if is_simple_consultation_type(value):
         raise ValueError("简单咨询不能直接确认建项，请先选择具体项目类型")
     if is_interpretation_type(value):
@@ -368,7 +384,7 @@ def _confirmation_project_type(value: Optional[str]) -> str:
         return "annotation"
     if is_recruitment_type(value):
         return "recruitment"
-    raise ValueError("只有笔译、口译、标注和招聘项目使用项目确认预览")
+    raise ValueError("请选择支持确认建项的项目类型")
 
 
 def _clean_text(value: Optional[str]) -> str:
@@ -485,6 +501,7 @@ def _confirmation_preview_values(
             "interpretation": InterpretationProject,
             "annotation": AnnotationProject,
             "recruitment": RecruitmentProject,
+            "development": DevelopmentProject,
         }[project_type]
         existing_project = db.query(project_model).filter(
             project_model.consultation_id == consultation.id
@@ -494,9 +511,19 @@ def _confirmation_preview_values(
         existing_project.order_no if existing_project else
         generate_interpretation_order_no(db) if project_type == "interpretation" else
         generate_annotation_order_no(db) if project_type == "annotation" else
+        development_projects.generate_development_order_no(db) if project_type == "development" else
         generate_recruitment_order_no(db) if project_type == "recruitment" else
         generate_order_no(db)
     )
+    if project_type == "development":
+        return dict(
+            project_type=project_type, order_no=order_no, client_short_name=client_short_name,
+            existing_project_id=str(existing_project.id) if existing_project else None,
+            manager_contact=manager_contact, subject_parts=[], email_subject_preview="", missing_fields=[],
+            project_name=existing_project.project_name if existing_project else (
+                payload.project_name or getattr(consultation, "project_name", None) or ""
+            ),
+        )
     intake_values = validated_intake(project_type, payload.project_intake)
     translation_mail_values = {}
     draft_mail_values = {}
@@ -638,6 +665,55 @@ def _confirmation_preview_values(
     }
 
 
+def _validate_development_link(db, existing, payload, target_type):
+    if existing.consultation_type not in DEVELOPMENT_TYPES:
+        return
+    linked = db.query(DevelopmentProject).filter_by(consultation_id=existing.id).first()
+    if not linked:
+        return
+    if target_type not in DEVELOPMENT_TYPES:
+        raise ValueError("已关联开发/AI项目，不能修改为其他咨询类型")
+    if any(_consultation_value(payload, key, existing) != getattr(linked, key)
+           for key in ("client_id", "sub_client_id")):
+        raise ValueError("已关联开发/AI项目，不能更换客户或子客户")
+
+
+def _confirm_development(db, consultation, confirmation, actor):
+    if confirmation.send_project_chat or confirmation.to_user_ids or confirmation.cc_user_ids:
+        raise ValueError("开发/AI项目暂不支持在确认时发送通知")
+    db.query(Consultation.id).filter_by(id=consultation.id).with_for_update().one()
+    kind, project = _find_linked_project_for_consultation(db, consultation.id)
+    if kind and kind != "development":
+        raise ValueError("该咨询已关联其他类型项目")
+    if project and (project.client_id, project.sub_client_id) != (consultation.client_id, consultation.sub_client_id):
+        raise ValueError("已关联项目与咨询客户不一致")
+    if not project and not user_has_permission(db, actor.id, "projects:write"):
+        raise HTTPException(403, "缺少权限：projects:write")
+    if project:
+        return project, dict(project_type="development", order_no=project.order_no, email_subject_preview="")
+    preview = _confirmation_preview_values(db, ConsultationConfirmationPreviewRequest(
+        consultation_type=consultation.consultation_type, client_id=consultation.client_id,
+        project_name=confirmation.project_name,
+    ), actor)
+    if preview["order_no"] != confirmation.expected_order_no:
+        raise HTTPException(409, detail={"message": "订单号已变化，请核对后重新确认", "preview": preview})
+    if not consultation.client_id:
+        raise ValueError("请先填写客户简称或选择客户")
+    if not confirmation.development or not _clean_text(confirmation.project_name):
+        raise ValueError("请填写开发/AI项目名称和建项信息")
+    data = development_projects.ProjectWrite(
+        **confirmation.development.model_dump(), project_name=confirmation.project_name,
+        client_id=consultation.client_id, sub_client_id=consultation.sub_client_id,
+        project_status="待启动", remarks=confirmation.supplementary_notes or "",
+    )
+    consultation.project_name = data.project_name
+    project = development_projects.save(
+        db, actor, data, DevelopmentProject(consultation_id=consultation.id),
+        order_no=preview["order_no"], commit=False,
+    )
+    return project, preview
+
+
 def _confirm_consultation_project(
     db: Session,
     consultation,
@@ -646,6 +722,8 @@ def _confirm_consultation_project(
     current_user: Optional[AppUser] = None,
 ):
     confirmation_project_type = _confirmation_project_type(consultation.consultation_type)
+    if confirmation_project_type == "development":
+        return _confirm_development(db, consultation, confirmation, current_user)
     if confirmation.send_project_chat and not confirmation.chat_request_key:
         raise ValueError('缺少本次会话发送标识，请重新确认')
     next_project_name = _clean_text(confirmation.project_name) or getattr(consultation, "project_name", None)
@@ -1007,6 +1085,7 @@ def update_confirmed_consultation(
     try:
         _confirmation_project_type(target_type)
         validate_consultation_required_fields(update_payload, existing)
+        _validate_development_link(db, existing, update_payload, target_type)
         validate_consultation_project_type_change(db, consultation_id, target_type)
         validate_consultation_annotation_type_change(db, consultation_id, target_type)
         validate_consultation_recruitment_type_change(db, consultation_id, target_type)
@@ -1064,6 +1143,8 @@ def create_consultation_endpoint(
 ):
     try:
         validate_consultation_required_fields(consultation)
+        if consultation.consultation_type in DEVELOPMENT_TYPES and consultation.status == CONSULTATION_CONFIRMED_STATUS:
+            raise ValueError("请通过确认建项窗口提交开发/AI项目")
         db_consultation = create_consultation(
             db=db, consultation=consultation, idempotency_key=idempotency_key, commit=False,
             actor=current_user,
@@ -1297,7 +1378,7 @@ def update_consultation_intake_text_field(
         raise HTTPException(status_code=404, detail="咨询记录不存在")
     try:
         project_type = _confirmation_project_type(consultation.consultation_type)
-        rules = CONSULTATION_INTAKE_TEXT_FIELDS[project_type]
+        rules = CONSULTATION_INTAKE_TEXT_FIELDS.get(project_type, {})
         rule = rules.get(payload.field)
         if rule is None:
             raise ValueError("该售前字段不支持快捷编辑")
@@ -1336,6 +1417,11 @@ def update_consultation_endpoint(
     )
     try:
         validate_consultation_required_fields(consultation_update, existing)
+        _validate_development_link(db, existing, consultation_update, target_type)
+        if (target_type in DEVELOPMENT_TYPES
+                and _consultation_value(consultation_update, "status", existing) == CONSULTATION_CONFIRMED_STATUS
+                and not db.query(DevelopmentProject.id).filter_by(consultation_id=consultation_id).first()):
+            raise ValueError("请通过确认建项窗口提交开发/AI项目")
         validate_consultation_project_type_change(db, consultation_id, target_type)
         validate_consultation_annotation_type_change(db, consultation_id, target_type)
         validate_consultation_recruitment_type_change(db, consultation_id, target_type)

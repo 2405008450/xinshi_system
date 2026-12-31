@@ -1,6 +1,6 @@
 """开发/AI 项目。项目与进度同事务保存，进度记录仅追加。"""
 from uuid import uuid4
-from sqlalchemy import Column, DateTime, ForeignKey, Integer, JSON, String, Text, Uuid
+from sqlalchemy import CheckConstraint, Column, DateTime, ForeignKey, Integer, JSON, String, Text, Uuid
 from sqlalchemy.orm import relationship
 
 from annotation_progress_time import business_now
@@ -37,6 +37,32 @@ class DevelopmentProject(Base):
     project_manager = relationship(AppUser, foreign_keys=[project_manager_id])
     assignee = relationship(AppUser, foreign_keys=[assignee_id])
 
+    members = relationship('DevelopmentProjectMember', cascade='all, delete-orphan',
+                           order_by='DevelopmentProjectMember.position')
+
+    def team_ids(self, role):
+        return [getattr(self, role + '_id'), *(m.user_id for m in self.members if m.role == role)]
+
+    @classmethod
+    def has_member(cls, role, ids):
+        return getattr(cls, role + '_id').in_(ids) | cls.members.any(
+            (DevelopmentProjectMember.role == role) & DevelopmentProjectMember.user_id.in_(ids)
+        )
+
     @property
     def client_manager_name(self):
         return self.client_manager.full_name or self.client_manager.username
+
+
+class DevelopmentProjectMember(Base):
+    """首位人员沿用项目表外键，第二位起按选择顺序存入此表。"""
+    __tablename__ = 'development_project_member'
+    __table_args__ = (
+        CheckConstraint("role IN ('project_manager', 'assignee')", name='ck_dp_member_role'),
+        CheckConstraint('position >= 2', name='ck_dp_member_position'),
+    )
+    project_id = Column(Uuid, ForeignKey('development_project.id', ondelete='CASCADE'), primary_key=True)
+    role = Column(String(20), primary_key=True)
+    user_id = Column(Uuid, ForeignKey('app_user.id'), primary_key=True, index=True)
+    position = Column(Integer, nullable=False)
+    user = relationship(AppUser)
