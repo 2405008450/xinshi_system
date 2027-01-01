@@ -19,18 +19,22 @@ export function matchesComparison(item,orders,keyword){
   return matchesSearchFields(fields,keyword)
 }
 
-export const proofTabs=['proof_exact','proof_direct','proof_time','proof_review']
-export const rankedComparisonTabs=[...proofTabs,'combined_date','combined','eligible','exact','near','projects']
-export const comparisonTitles={proof_exact:'客户名＋同额＋日期＋时间',proof_direct:'水单直配＋同额＋日期＋时间',proof_time:'同额＋日期＋时间（户名待核实）',
-  proof_review:'水单待核实',combined_date:'客户名＋同额＋日期',combined:'客户名＋同额',
+export const proofTabs=['proof_exact','proof_direct','proof_clock','proof_review']
+export const regularTabs=['combined_date','combined','eligible','exact','near','projects']
+export const rankedComparisonTabs=[...proofTabs,...regularTabs]
+export const hasProofTabs=data=>Array.isArray(data.ranked) &&
+  Boolean(data.proof_clock?.length || data.payments?.some(item=>item.proof))
+export const comparisonTitles={proof_exact:'水单：客户名＋同额＋日期＋时间',proof_direct:'水单：户名＋同额＋日期＋时间',
+  proof_review:'水单：待核实',proof_clock:'水单：同额＋日期＋时间',combined_date:'客户名＋同额＋日期',combined:'客户名＋同额',
   eligible:'同额＋日期',exact:'同额',near:'近似金额',projects:'客户名候选项目'}
 export const disabledComparisonTab=(account,key)=>accountsWithoutPayerName.includes(account)
   && ['proof_exact','proof_direct','combined_date','combined','projects'].includes(key)
 
 export function firstComparisonTab(data,account){
   if(!Array.isArray(data.ranked))return 'combined_date'
+  if(data.proof_clock?.some(i=>i.proof.recommended))return 'proof_clock'
   const groups=comparisonGroups(data)
-  return ['proof_exact','proof_direct','proof_time','combined_date','combined','eligible','exact','projects','proof_review','near'].find(
+  return ['proof_exact','proof_direct','proof_clock','combined_date','combined','eligible','exact','projects','proof_review','near'].find(
     key=>!disabledComparisonTab(account,key)&&groups[key].length
   )||'eligible'
 }
@@ -61,8 +65,13 @@ function byRule(a,b){
 
 function comparisonGroups(data){
   const ranked=data.ranked
+  const clockPayments=new Set((data.proof_clock||[]).map(item=>item.payment_id))
+  // 旧快照可能只保存了户名待核实的登记，不能把它当作已完成时差核对。
+  const proofGroup=item=>item.proof?.group==='proof_time' && !clockPayments.has(item.payment_id)
+    ? 'proof_review' : item.proof?.group
   return {
-    ...Object.fromEntries(proofTabs.map(key=>[key,(data.payments||[]).filter(p=>p.proof?.group===key)
+    proof_clock:data.proof_clock||[],
+    ...Object.fromEntries(['proof_exact','proof_direct','proof_review'].map(key=>[key,(data.payments||[]).filter(p=>proofGroup(p)===key)
       .sort((a,b)=>distance(a.proof.gap)-distance(b.proof.gap))])),
     combined_date:ranked.filter(i=>i.names?.length&&i.rule),
     combined:ranked.filter(i=>i.names?.length&&!i.rule),
@@ -71,6 +80,22 @@ function comparisonGroups(data){
     near:data.near||[],
     projects:data.projects||[]
   }
+}
+
+export function proofGapLabel(gap){
+  const days=Math.floor(gap/86400),hours=Math.floor(gap/3600)%24
+  return [days&&days+' 天', (days||hours)&&hours+' 小时', Math.floor(gap/60)%60+' 分',
+    Number((gap%60).toFixed(3))+' 秒'].filter(Boolean).join(' ')
+}
+
+export function clockSections(items, mode){
+  const labels={match:'三方同额，时差不超过 3 分钟（不受整百限制）',round:'2,000 元以内（含）的整百金额，待人工确认',
+    late:mode==='A'?'三方同额，跨日或时差超过 3 分钟':'三方同额，时差超过 3 分钟',amount:'水单与流水同额，登记金额不同，时差不超过 3 分钟'}
+  return Object.entries(labels).map(([kind,label])=>{
+    const list=items.filter(i=>i.proof.mode===mode&&i.proof.kind===kind)
+    list.sort((a,b)=>(kind==='amount'?Number(a.proof.delta)-Number(b.proof.delta):0)||a.proof.gap-b.proof.gap)
+    return {kind,label,list}
+  })
 }
 
 export function rankedComparisonGroups(data){

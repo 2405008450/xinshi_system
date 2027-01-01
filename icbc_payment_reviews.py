@@ -12,6 +12,7 @@ def _review(row):
         conversion = None
     return {
         'payment_id': link['payment_id'],
+        **({'proof_count':link['customer_count']} if link.get('original_payment_id') else {}),
         'stage': link.get('stage'),
         'stage_label': link.get('stage_label'),
         'method': link.get('method'),

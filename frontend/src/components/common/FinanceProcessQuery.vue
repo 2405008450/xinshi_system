@@ -35,6 +35,12 @@
             {{row[column.key]||'-'}}<FinancePageSplitHint v-if="column.key==='order_no'" :row="row" />
           </template>
           <template v-else-if="column.key==='boards'"><span v-if="!row.statement_required">无需对账单</span><span v-else-if="!row.statement_known">待核对</span><el-button v-else-if="!row.boards.length" link type="warning" @click="emit('statement',row)">尚无有效对账单 · 打开</el-button><el-button v-for="(board,index) in row.boards" :key="board.id||board.boardId||index" link type="primary" @click="emit('statement',{...row,statementBoardId:board.id||board.boardId})">{{financeBoardLabel(board,index)}}</el-button></template>
+          <div v-else-if="column.key==='has_payment_proof'&&transferProofStatus(row)"
+            :title="'中转后支付 · 客户截图'+processPaymentStatus(row,column.key)+' · 中转截图'+transferProofStatus(row)">
+            <strong>{{folded.has(column.key)?'中转':'中转后支付'}}</strong>
+            <div>{{folded.has(column.key)?'客户':'客户截图'}}：{{processPaymentStatus(row,column.key)}}</div>
+            <div :class="transferProofStatus(row)==='有'?'mark-有':'mark-无'">{{folded.has(column.key)?'中转':'中转截图'}}：{{transferProofStatus(row)}}</div>
+          </div>
           <template v-else-if="['has_payment_proof','has_incoming'].includes(column.key)">
             <span :title="column.label+' · '+processPaymentStatus(row,column.key)+' · '+(column.key==='has_payment_proof'?'客户支付截图，纯文字备注不计入':'已关联的进账流水，未关联的付款登记不计入')"
               :class="compact||folded.has(column.key)?'ledger-mark mark-'+processPaymentStatus(row,column.key):''">{{compact||folded.has(column.key)?({有:'✓',无:'×'}[processPaymentStatus(row,column.key)]||'?'):processPaymentStatus(row,column.key)}}</span>
@@ -50,7 +56,7 @@
 import {ledgerTypes,selectedModules} from '@/utils/ledgerTypes'
 import FinancePageSplitHint from './FinancePageSplitHint.vue'
 import ConfiguredColumnHeaderFilter from './ConfiguredColumnHeaderFilter.vue'
-import {financeProcessColumns,financeBoardLabel,financeProcessColumnDefinition,arrangeFinanceProcessRows,processPaymentStatus,financeProcessFieldValue} from '@/utils/financeProcessTable'
+import {financeProcessColumns,financeBoardLabel,financeProcessColumnDefinition,arrangeFinanceProcessRows,processPaymentStatus,transferProofStatus,financeProcessFieldValue} from '@/utils/financeProcessTable'
 import LedgerColumnTools from './LedgerColumnTools.vue'
 import LedgerColumnLabel from './LedgerColumnLabel.vue'
 import TableColumnSettings from './TableColumnSettings.vue'

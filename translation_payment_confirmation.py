@@ -23,6 +23,8 @@ class TransferProject(BaseModel):
 
 
 class TransferPayment(PaymentPeriod):
+    payer: str = Field(default='',max_length=255)
+    remark: str = Field(default='',max_length=2000)
     # 内层始终记录客户支付，外层仍为公司到账时间及账户。
     proofs: str = Field(default='', max_length=20000)
     payer_account: str = Field(default='', max_length=255)
@@ -46,10 +48,22 @@ class TransferPayment(PaymentPeriod):
 
 
 class PaymentTiming(PaymentPeriod):
+    payer: str = Field(default='',max_length=255)
+    remark: str = Field(default='',max_length=2000)
     transfer: TransferPayment | None = None
 
 
+class FullReceipt(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    id: UUID
+    actual_amount: Decimal = Field(gt=0, max_digits=14, decimal_places=2)
+    payment_method: str = Field(min_length=1, max_length=50)
+    payment_timing: PaymentTiming
+    proofs: str = Field(default='', max_length=20000)
+
+
 class PaymentConfirmationWrite(BaseModel):
+    full_receipts: list[FullReceipt] = Field(default_factory=list, max_length=100)
     payment_plan: PaymentPlan | None = None
     payment_plan_version: str | None = Field(default=None,max_length=64,exclude=True)
     payment_timing: PaymentTiming | None = None
@@ -70,10 +84,27 @@ class PaymentConfirmationWrite(BaseModel):
 
     @model_validator(mode='after')
     def paid_option(self):
+        from editor_screenshot_service import references
+        if self.full_receipts:
+            parts = self.full_receipts
+            if not self.is_paid or self.payment_option != 'full' or len(parts) < 2:
+                raise ValueError('多笔全款至少需要两笔实收')
+            if len({p.id for p in parts}) != len(parts) or any(p.id.int == 0 for p in parts):
+                raise ValueError('实收明细编号重复或无效')
+            if sum(p.actual_amount for p in parts) != self.full_payment_amount:
+                raise ValueError('各笔实收合计必须等于全款金额')
+            seen = set()
+            for part in parts:
+                refs = set(references(part.proofs))
+                if len(refs)>9 or refs & seen:
+                    raise ValueError('每笔最多9张截图，同一截图不能用于多笔实收')
+                seen.update(refs)
+            self.payment_timing = None
+            methods = {p.payment_method for p in parts}
+            self.payment_account = parts[0].payment_method if len(methods)==1 else ''
         if self.payment_timing and self.is_paid and self.payment_option=='full' and not self.payment_account.strip():
             raise ValueError('请选择付款方式')
         if self.is_paid and not self.payment_option:raise ValueError('请选择付款情况')
-        from editor_screenshot_service import references
         if len(references(self.proofs))>9 or len(references(self.receipt_proofs))>9:raise ValueError('支付截图最多9张')
         return self
 
@@ -132,7 +163,7 @@ def record_value(row):
             'payment_plan':data.get('payment_plan'),
             'payment_timing':data.get('payment_timing'),'payment_details_timing':data.get('detail_timing',{}),
             'receipt_proofs':receipt_proofs,'payment_details_receipts':detail_receipts,'payment_option':option,'payment_account':account,'proofs':row.proofs or '' if row else '',
-            'full_payment_source':full.get('source'),'full_payment_amount':full.get('amount'),'full_payment_currency':full.get('currency','CNY'),
+            'full_receipts':full.get('receipts') or [],'full_payment_source':full.get('source'),'full_payment_amount':full.get('amount'),'full_payment_currency':full.get('currency','CNY'),
             'full_payment_total_key':full.get('total_key'),'mismatch_reason':full.get('mismatch_reason',''),
             'matched_order_ids':full.get('matched_order_ids',[]),
             'full_match_status':full.get('match_status','unverified' if row and row.is_paid and option=='full' else 'none'),
@@ -143,6 +174,32 @@ def record_value(row):
             'payment_details_proofs':detail_proofs,
             **({'payment_detail_matches':detail_matches} if detail_matches else {}),
             **({'payment_detail_order':detail_order} if detail_order else {})}
+
+
+def guard_receipts(db,project_id,previous,submitted):
+    """已核对的付款不能通过旧版表单丢失明细，或更换流水所指向的金额。"""
+    saved=previous.get('full_receipts') or []
+    if not saved and not submitted.full_receipts:
+        return
+    new=[p.model_dump(mode='json') for p in submitted.full_receipts]
+    if new==saved and submitted.full_payment_currency==previous.get('full_payment_currency'):
+        return
+    if saved and 'full_receipts' not in submitted.model_fields_set and submitted.is_paid and submitted.payment_option=='full':
+        raise HTTPException(409,'付款已拆分，请刷新窗口后重新登记')
+    from icbc_payment_reviews import with_project_reviews
+    state=with_project_reviews(db,project_id,{'confirmation':{}})
+    if state['confirmation'].get('incoming_reviews'):
+        raise HTTPException(409,'已有流水关联，请先在进账核对中解除关联，再调整实收明细')
+
+
+def billing_reference(totals,selected,currency):
+    # 整单全款不得用子集金额绕过母单核对。跨单汇总仍按结算单元核对。
+    if selected and selected['key'].startswith(('monthly:', 'statement:')):
+        return selected
+    if selected and selected['key'].startswith('orders:'):
+        group=next((row for row in totals if row['key']=='monthly:'+currency),None)
+        if group:return group
+    return next((row for row in totals if row['key']=='billing:'+currency),selected)
 
 
 def project_totals(db,project_id):
@@ -323,7 +380,8 @@ def save(db,project_id,payload,actor_id,cleared_payments=None,detail_proofs=None
         if linked and plan==before.get('payment_plan') and not only_plan(payload):
             raise HTTPException(409,'已通过进账核对登记，请在进账核对中调整')
         return _save_plan(db,project_id,row,actor_id,before,plan)
-    if 'payment_timing' not in payload.model_fields_set and before.get('payment_timing') and payload.payment_option=='full':
+    guard_receipts(db,project_id,before,payload)
+    if not payload.full_receipts and 'payment_timing' not in payload.model_fields_set and before.get('payment_timing') and payload.payment_option=='full':
         payload=payload.model_copy(update={'payment_timing':PaymentTiming.model_validate(before['payment_timing'])})
     if 'receipt_proofs' not in payload.model_fields_set:payload=payload.model_copy(update={'receipt_proofs':before.get('receipt_proofs','')})
     clearing=not payload.is_paid
@@ -371,6 +429,7 @@ def save(db,project_id,payload,actor_id,cleared_payments=None,detail_proofs=None
             source='details'
             payload=payload.model_copy(update={'full_payment_amount':sum((Decimal(item.actual_amount) for item in details),Decimal('0')).quantize(Decimal('.01'))})
     values=payload.model_dump(exclude={'revision','clear_details','replace_details','matched_order_ids'})
+    values['full_receipts']=[p.model_dump(mode='json') for p in payload.full_receipts]
     values['payment_plan']=plan
     values['payment_timing']=payload.payment_timing.model_dump(mode='json') if payload.payment_timing and payload.payment_option=='full' and payload.is_paid else None
     values['matched_order_ids']=matches
@@ -380,12 +439,12 @@ def save(db,project_id,payload,actor_id,cleared_payments=None,detail_proofs=None
     if (plan!=before.get('payment_plan') and not details_changed and not replacing and not confirm_full
             and not payload.clear_details and all(v==before[k] for k,v in values.items() if k!='payment_plan')):
         return _save_plan(db,project_id,row,actor_id,before,plan)
-    same_full_payment=all(values[key]==before[key] for key in ('payment_timing','is_paid','payment_option','payment_account','proofs','receipt_proofs','full_payment_amount','full_payment_currency','matched_order_ids'))
+    same_full_payment=all(values[key]==before[key] for key in ('full_receipts','payment_timing','is_paid','payment_option','payment_account','proofs','receipt_proofs','full_payment_amount','full_payment_currency','matched_order_ids'))
     if payload.is_paid and (payload.payment_option=='full' or source=='details'):
         if payload.full_payment_amount is None:
             if unchanged:return before  # 兼容未登记金额的历史全款确认，不把它冒认为已匹配。
             raise HTTPException(422,'请填写已付全款金额并核对项目总价')
-        totals=[] if matches else project_totals(db,project_id)['items']
+        totals=project_totals(db,project_id)['items']
         selected=matched_order_total(payment_match_roots(db,project_id),matches,payload.full_payment_currency) if matches else next(
             (item for item in totals if item['key']==payload.full_payment_total_key and not item['key'].startswith('orders:')),None)
         if selected is None and payload.full_payment_total_key and not payload.full_payment_total_key.startswith('orders:'):
@@ -393,11 +452,12 @@ def save(db,project_id,payload,actor_id,cleared_payments=None,detail_proofs=None
                 raise HTTPException(409,'当前付款币种的汇总金额待核对，请确认汇总项目和金额后重试')
             raise HTTPException(409,'选定的项目总价已变化，请重新选择')
         if selected is None:selected=next((item for item in totals if item['key'].split(':')[0] not in ('statement','monthly','orders') and item['currency']==payload.full_payment_currency and Decimal(item['amount'])==payload.full_payment_amount),None)
+        selected = billing_reference(totals,selected,payload.full_payment_currency)
         matched=bool(selected and selected['currency']==payload.full_payment_currency and Decimal(selected['amount'])==payload.full_payment_amount)
         if not matched and not payload.mismatch_reason.strip():raise HTTPException(422,'全款金额与项目总价不匹配，请填写原因')
         values['full_payment_total_key']=selected['key'] if selected else None
         values['mismatch_reason']='' if matched else payload.mismatch_reason.strip()
-        full={'source':source,'amount':values['full_payment_amount'],'currency':payload.full_payment_currency,'total_key':values['full_payment_total_key'],
+        full={'receipts':values['full_receipts'],'source':source,'amount':values['full_payment_amount'],'currency':payload.full_payment_currency,'total_key':values['full_payment_total_key'],
               'matched_order_ids':matches,
               'match_status':'matched' if matched else 'mismatch','mismatch_reason':values['mismatch_reason'],
               'reference_label':selected['label'] if selected else '项目暂无匹配总价','reference_amount':selected['amount'] if selected else None}
@@ -409,7 +469,9 @@ def save(db,project_id,payload,actor_id,cleared_payments=None,detail_proofs=None
     from editor_screenshot_models import EditorScreenshot
     manager_proofs = [((timing or {}).get('transfer') or {}).get('proofs', '')
                       for timing in (values['payment_timing'], *detail_timing.values())]
-    proof_text='\n'.join([payload.proofs,payload.receipt_proofs,*next_proofs.values(),*next_receipts.values(),*manager_proofs])
+    proof_text='\n'.join([payload.proofs,payload.receipt_proofs,*next_proofs.values(),*next_receipts.values(),*manager_proofs,
+        *(p.proofs for p in payload.full_receipts),
+        *(p.payment_timing.transfer.proofs for p in payload.full_receipts if p.payment_timing.transfer)])
     ids=references(proof_text)
     if ids:
         if ids!=valid_references(proof_text):raise HTTPException(422,'支付截图引用无效，请重新上传')
@@ -481,6 +543,7 @@ def recheck_after_fee_change(db,project_id,actor_id):
         return current  # Keep the original payment reference if its summary is no longer available.
     if selected is None:
         selected=next((item for item in totals if item['key'].split(':')[0] not in ('statement','monthly') and item['currency']==current['full_payment_currency'] and Decimal(item['amount'])==Decimal(current['full_payment_amount'])),None)
+    selected=billing_reference(totals,selected,current['full_payment_currency'])
     matched=bool(selected and selected['currency']==current['full_payment_currency'] and Decimal(selected['amount'])==Decimal(current['full_payment_amount']))
     status='matched' if matched else 'mismatch'
     if current['full_match_status']==status and current['full_reference_amount']==(selected['amount'] if selected else None):return current

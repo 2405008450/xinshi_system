@@ -42,11 +42,10 @@ def normalize_rich_text_json(value: Optional[dict], *, chat_images=False) -> Opt
 
     def clean_node(node):
         if chat_images and isinstance(node, dict) and node.get('type') == 'image':
-            from editor_screenshot_service import signed_reference, valid_references
+            from editor_screenshot_service import SIGNED_REFERENCE_RE, valid_references
             attrs = node.get('attrs')
             src = str(attrs.get('src') or '') if isinstance(attrs, dict) else ''
-            ids = valid_references(src)
-            if len(ids) != 1 or src != signed_reference(next(iter(ids))):
+            if not SIGNED_REFERENCE_RE.fullmatch(src) or not valid_references(src):
                 return None
             return {'type': 'image', 'attrs': {'src': src, 'alt': '截图'}}
         if not isinstance(node, dict) or node.get('type') not in ALLOWED_RICH_TEXT_NODES:

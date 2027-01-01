@@ -166,11 +166,12 @@ def full_payment(value):
     return bool(value and value.get('is_paid') and (value.get('payment_option')=='full' or value.get('full_payment_source')=='details' and value.get('full_match_status')=='matched'))
 
 
-def attach(db, projects):
+def attach(db, projects, *, include_confirmations=True):
     if not projects:
         return
     from translation_payment_confirmation import attach as attach_payments
-    attach_payments(db,projects)
+    if include_confirmations:
+        attach_payments(db,projects)
     from customer_statement_defaults import defaults_for_projects
     defaults=defaults_for_projects(db,projects)
     rows = {}
@@ -180,10 +181,15 @@ def attach(db, projects):
         if db.info.get('invoice_list_read') and db.get_bind().dialect.name == 'postgresql':
             # 发票计价沿用所有内部设置，只省去报价单正文和旧附件历史。
             from sqlalchemy import literal_column
+            condition = "left(k,1)='_' AND k <> '_invoice_history'"
+            if 'revenue_project_amount_cache' in db.info:
+                condition = ("k IN ('_payment_method','_billing_period','_order_pricing_modes',"
+                             "'_order_total_adjustments','_additional_service_fees','_cleared_price_orders',"
+                             "'_invoice_required','_order_invoice_requirements','_order_statement_requirements')")
             settings = literal_column(
                 "(SELECT json_object_agg(k,v) FROM json_each(CASE WHEN json_typeof(quotation_data)='object' "
                 "THEN quotation_data ELSE '{}'::json END) "
-                "AS entry(k,v) WHERE left(k,1)='_' AND k <> '_invoice_history')", type_=JSON
+                f"AS entry(k,v) WHERE {condition})", type_=JSON
             )
             query = db.query(model.project_id, model.statement_required, settings.label('quotation_data'))
         rows = {row.project_id: row for row in query.filter(model.project_id.in_([p.id for p in projects]))}

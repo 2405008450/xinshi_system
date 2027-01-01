@@ -1959,6 +1959,7 @@ def process(db,user,receipt,image,table,auto=True,*,reextract=False,match_only=F
                 item.pop('target',None)
                 item.pop('registered_link',None)
                 item.pop('registration_checked',None)
+                item.pop('proof_recommended',None)
                 item['match_details'] = ['客户名：需人工核实', '复读结果与原记录冲突，未采用本次匹配结果']
                 item.update(reason='再次提取与原核对记录不一致，需人工核实',recheck_conflict=True)
                 counts['conflicts']+=1
@@ -2294,6 +2295,7 @@ def review(db,user,receipt,image,line,choice,version,action='review',stage='full
     row.pop('match_details', None)
     row.pop('progress_review', None)
     row.pop('amount_review', None)
+    row.pop('proof_recommended', None)
     row.pop('sub_client_review', None)
     row.pop('name_review', None)
     row.pop('short_name_review', None)
@@ -2321,15 +2323,19 @@ def review(db,user,receipt,image,line,choice,version,action='review',stage='full
         else:
             row=inputs(row,data)
             signature = data.get('signature')
+        probe = row
+        if data.get('proof_clock') and data.get('registration_only') and action in ('options','manual'):
+            key = (data.get('candidate_page') or {}).get('unit') if action=='options' else choice
+            probe = dict(row,_proof_clock_unit=key)
         if action=='options':
             try:
                 page = data.get('candidate_page')
-                choices = registration_options(db,user,row,previous,client=data.get('registration_client'),
+                choices = registration_options(db,user,probe,previous,client=data.get('registration_client'),
                                             registration_only=data.get('registration_only',False),all_hints=bool(page))
                 return paginate(db,row,choices,page)
             finally:
                 refresh(db)
-        result.update(confirm_registration(db,user,row,previous,choice,signature,difference_reason,
+        result.update(confirm_registration(db,user,probe,previous,choice,signature,difference_reason,
                                            quick=action=='review',client=data.get('registration_client'),
                                            registration_only=data.get('registration_only',False)))
     elif action in ('manual','options'):
@@ -2429,6 +2435,8 @@ def review(db,user,receipt,image,line,choice,version,action='review',stage='full
     if result.get('bound_client'):
         row['bound_client'] = result['bound_client']
     if manual or action=='retry':
+        if result.get('proof_recommended'):
+            row['proof_recommended'] = result['proof_recommended']
         save_amount_check(db,user,row,comparison_cache,receipt)
     row.pop('batch_removed',None)
     row.pop('mask_priority',None)

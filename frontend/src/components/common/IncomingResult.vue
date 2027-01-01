@@ -2,11 +2,13 @@
   <details class="incoming-result" @toggle.self="expanded=$event.target.open">
           <summary>
             <span class="status-line">
-              <b :class="{warning:row.reason===reviewPending||row.recheck_conflict}">{{status}}</b>
+              <b :class="{warning:manualStates.includes(status)||row.recheck_conflict}">{{status}}</b>
+              <span v-if="reviewActions[status]" class="review-action">{{reviewActions[status]}}</span>
               <IncomingComparisonLink v-if="row.receipt && row.image && !row.archived_override && (row.amount_comparison || row.comparison_ref || onCandidate)" shortcut :item="manualEntry"/>
             </span>
             <span v-if="row.display_update" :title="updateTip" style="color:#00695c;font-weight:600">新规则比对 · 原状态保留</span>
             <span class="payer-result">{{incomingPayerSummary(row)}}</span>
+            <span v-for="notice in row.match_details?.filter(line=>line?.startsWith?.('时间可能存在差异'))" :key="notice" class="warning">{{notice}}</span>
             <span v-if="reviewStateKeys(row,status,kind).has(registrationState)" class="registration-result">
               {{registrationState}} · {{row.registered_link?'已关联原付款，未重复入账':row.reason}}
             </span>
@@ -32,7 +34,7 @@
           <div v-if="row.registered_link">已关联原付款 {{row.registered_link.currency}} {{displayMoney(row,row.registered_link.amount)}} · {{paymentDate(row.registered_link)}}</div>
           <div v-if="row.registered_link?.conversion">{{conversionText(row.registered_link,row)}}</div>
           <div v-if="row.reviewer">{{actionLabel(row)}} · {{row.reviewer}} · {{formatBusinessDateTime(row.reviewed_at)}}</div>
-          <div v-else-if="row.target">系统自动核对</div>
+          <div v-else-if="row.target">{{manualStates.includes(status)?status:'系统自动核对'}}</div>
           <div v-if="row.match_note" class="match-note">匹配说明：{{row.match_note}}</div>
         </details>
         <div v-if="row.target&&row.duplicate_detected_at" class="warning">重复流水，已保留原付款 · {{formatBusinessDateTime(row.duplicate_detected_at)}}</div>
@@ -56,7 +58,7 @@
 <script setup>
 import {updateTip} from '@/utils/incomingOcr'
 import {incomingPayerSummary} from '@/utils/incomingMatchDetails'
-import {registrationState,reviewStateKeys,assignmentHints} from '@/utils/incomingReviewKinds'
+import {reviewActions,manualStates,registrationState,reviewStateKeys,assignmentHints} from '@/utils/incomingReviewKinds'
 import {formatBusinessDateTime} from '@/utils/dateTime'
 import {useIncomingComparison} from './useIncomingComparison'
 import IncomingComparisonLink from './IncomingComparisonLink.vue'
@@ -67,12 +69,13 @@ import DispatchCycle from './DispatchCycle.vue'
 import {ref} from 'vue'
 import {actionLabel,basisText,conversionText,currency,displayMoney,paymentDate,refundMessage,stageLabel} from '@/utils/incomingResultText'
 const expanded=ref(false)
-const reviewPending='已系统自动匹配但存疑'
 const props=defineProps({row:{type:Object,required:true},kind:String,status:String,summary:Boolean,onCandidate:Function})
 const manualEntry={text:'人工进账核对',detail:'combined_date'}
 const {price,editor}=useIncomingComparison(props)
 </script>
 <style scoped>
+.review-action{font-weight:400;font-size:13px;color:var(--el-text-color-regular)}
+.incoming-result:not([open])>summary>.status-line{white-space:normal;overflow:visible}
 .status-line{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px}
 .incoming-result>summary{display:grid;grid-template-columns:.85em minmax(0,1fr);gap:0 .25em;align-items:baseline}
 .incoming-result>summary::before{content:'▶';font-size:.8em}

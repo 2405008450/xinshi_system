@@ -230,13 +230,16 @@ def save(key:str, data:Edit, db=Depends(get_db), user=Depends(write)):
                 and not row.results.get(old_id) and any(
                     e.get('action') in ('提取失败','暂停识别','停止识别') and e.get('image') == old_id
                     for e in row.results.get('_events', []))):
-            if data.content.replace(f'![截图]({screenshots.signed_reference(added_id)})', '', 1) == row.content:
+            # 保留已验签的上传原文，兼容上传后切换了截图签名密钥的情形。
+            added_token = next((m.group() for m in screenshots.INLINE_SCREENSHOT_RE.finditer(data.content)
+                                if UUID(m.group(2)) == added_id), None)
+            if added_token and data.content.replace(added_token, '', 1) == row.content:
                 row.results = {**row.results, '_archived_at': now().isoformat()}
                 row.draft_key = None
                 row.revision += 1
                 db.flush()
                 row = Receipt(account=key, draft_key=key, created_by=user.id, revision=0, results={})
-                data = data.model_copy(update={'content': f'![截图]({screenshots.signed_reference(added_id)})'})
+                data = data.model_copy(update={'content': added_token})
                 ids = added
         names = {**row.results.get('_upload_names', {}), str(added_id): data.upload_name}
         row.results = {**row.results, '_upload_names': names}
@@ -969,13 +972,14 @@ def payment_status(db=Depends(get_db),user=Depends(read)):
     from icbc_payment_plans import payment_plans
 
     units = candidates(db,user,summary=True)
-    linked, booked = set(), set()
+    from incoming_proof_match import occupied_payments
+    links, booked = [], set()
     for row in records(db):
         if not row.get('target') or row.get('excluded') or row.get('archived_override'):
             continue
         booked.add(row['target'].get('key'))
         if row.get('registered_link'):
-            linked.add(row['registered_link'].get('payment_id'))
+            links.append(row)
 
     def fields(unit):
         return {k: unit.get(k) for k in ('key','module','clientName','clientId','orderNo','projectName',
@@ -983,7 +987,9 @@ def payment_status(db=Depends(get_db),user=Depends(read)):
 
     result = []
     seen = set()
-    for payment in payment_plans(db,units,include_incomplete=True):
+    plans = payment_plans(db,units,include_incomplete=True)
+    linked = occupied_payments(links,plans)
+    for payment in plans:
         unit = payment['unit']
         booked.add(unit['key'])
         uid = payment['payment_id']
@@ -1034,6 +1040,7 @@ class Review(BaseModel):
     candidate_page: CandidatePage | None = None
     retry_fingerprint: str | None = None
     registration_only: bool = False
+    proof_clock: bool = False
     include_paid: bool = False
     confirm_amount_only: bool = False
     amount_client_id: UUID | None = None

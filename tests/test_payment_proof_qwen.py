@@ -10,6 +10,42 @@ from fastapi import HTTPException
 import payment_proof_qwen as proof
 
 
+@pytest.mark.parametrize('symbol',['¥','￥'])
+def test_rmb_symbol_in_amount_or_currency(symbol):
+    doc = deepcopy(proof.DOCUMENT)
+    row = doc['transactions'][0]
+    row['payer'] = dict(row['payer'],amount='-'+symbol+' 200.00')
+    row['payee'] = dict(row['payee'],amount='200.00',currency=symbol)
+    row.update(transaction_amount=symbol+'200.00',review_fields=[
+        'transactions[0].currency','transactions[0].payer.currency','transactions[0].transaction_date'])
+    result = proof.parse_document(json.dumps(doc))['transactions'][0]
+    assert result['transaction_amount']=='200.00' and result['payer']['amount']=='-200.00'
+    assert result['currency']==result['payer']['currency']==result['payee']['currency']=='CNY'
+    assert result['review_fields']==['transactions[0].transaction_date']
+
+
+def test_explicit_yen_and_amount_without_symbol():
+    doc = deepcopy(proof.DOCUMENT)
+    row = doc['transactions'][0]
+    row.update(transaction_amount='¥200',currency='JPY')
+    result = proof.parse_document(json.dumps(doc))['transactions'][0]
+    assert result['transaction_amount']=='200' and result['currency']=='JPY'
+    row.update(transaction_amount='200.00',currency=None)
+    assert proof.parse_document(json.dumps(doc))['transactions'][0]['currency'] is None
+
+
+def test_message_clock_without_date_and_independent_device_clock():
+    doc = deepcopy(proof.DOCUMENT)
+    doc['screen_time'] = '14:19'
+    doc['transactions'][0]['transaction_time'] = '14:15'
+    parsed = proof.parse_document(json.dumps(doc))
+    assert parsed['screen_time'] == '14:19'
+    row = parsed['transactions'][0]
+    assert row['transaction_time'] == '14:15' and not row['transaction_date'] and not row['timestamp']
+    doc.pop('screen_time')
+    assert proof.parse_document(json.dumps(doc))['screen_time'] is None
+
+
 def test_image_request_and_two_transactions(monkeypatch):
     monkeypatch.setenv('QWEN_BASE_URL', 'http://xinshi-qwen:8080/v1/')
     monkeypatch.setenv('QWEN_API_KEY', 'test-only')
@@ -62,3 +98,54 @@ def test_no_access_no_model(monkeypatch):
     with pytest.raises(HTTPException) as exc:
         route.payment_vision(uuid4(), SimpleNamespace(headers={}), None, SimpleNamespace(id=uuid4()))
     assert exc.value.status_code == 403
+
+
+def mock_vision(monkeypatch, replies):
+    monkeypatch.setenv('QWEN_BASE_URL', 'http://xinshi-qwen:8080/v1')
+    monkeypatch.setenv('QWEN_API_KEY', 'test-only')
+    def post(client, url, **kwargs):
+        reply = replies.pop(0)
+        return httpx.Response(reply if isinstance(reply, int) else 200,
+                              request=httpx.Request('POST', url), json={'choices': [reply]})
+    monkeypatch.setattr(httpx.Client, 'post', post)
+
+
+def test_retry_format_and_truncation(monkeypatch):
+    doc = deepcopy(proof.DOCUMENT)
+    doc['transactions'][0]['transaction_amount'] = '180.00'
+    mock_vision(monkeypatch, [{'message': {'content': 'broken'}},
+                              {'finish_reason':'length','message':{'content':'{}'}},
+                              {'message':{'content':json.dumps(doc)}}])
+    attempts = []
+    assert proof.read_image(b'x','image/png',attempts=attempts) == doc
+    assert len(attempts) == 3 and all(a['at'].endswith('+08:00') for a in attempts)
+    assert 'JSON' in attempts[0]['error'] and '截断' in attempts[1]['error']
+    assert 'error' not in attempts[2] and 'broken' not in str(attempts)
+
+
+def test_keep_valid_fields_without_guessing_amount(monkeypatch):
+    from incoming_proof_match import proof_rows
+    doc = deepcopy(proof.DOCUMENT)
+    row = doc['transactions'][0]
+    row['payer'] = dict(row['payer'], account_name='测试', amount='CNY 13')
+    row.update(transaction_amount='13',currency='CNY',extra='ignore')
+    del row['remarks']
+    mock_vision(monkeypatch,[{'message':{'content':json.dumps(doc)}}])
+    attempts = []
+    result = proof.read_image(b'x','image/png',attempts=attempts)
+    saved = result['transactions'][0]
+    assert saved['payer']['account_name']=='测试' and saved['payer']['amount'] is None
+    assert 'extra' not in saved and saved['remarks'] is None
+    assert 'transactions[0].remarks' in saved['review_fields']
+    assert 'transactions[0].payer.amount' in attempts[0]['issues']
+    assert list(proof_rows(result)) == []
+
+
+@pytest.mark.parametrize('replies,status', [([{'message':{'content':'{}'}}]*3,502),([429],429)])
+def test_retry_limit_and_rate_limit(monkeypatch,replies,status):
+    attempts = []
+    count = len(replies)
+    mock_vision(monkeypatch,replies)
+    with pytest.raises(HTTPException) as exc:
+        proof.read_image(b'x','image/png',attempts=attempts)
+    assert exc.value.status_code == status and len(attempts)==count

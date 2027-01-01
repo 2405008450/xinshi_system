@@ -286,9 +286,10 @@
         <div class="owner-heading">
           <div>
           <div>{{ownerHeading(row)}}</div>
-          <IncomingNameList v-if="Object.keys(row.primary_managers||row.delivery?.managers||{}).length || !ownerHeading(row) || (row.manager_reason && !['未匹配客户','未记录客户归属','星号户名，不自动指定主负责人'].includes(row.manager_reason))" :key="entryKey(row)" label="主负责人：" :names="Object.values(row.primary_managers||row.delivery?.managers||{})">
-            {{row.manager_reason||'未记录客户主负责人'}}
-          </IncomingNameList></div>
+          <IncomingNameList v-if="row.profile_manager_names" :key="entryKey(row)" label="主负责人：" :names="row.profile_manager_names">
+            主负责人：未设置
+          </IncomingNameList>
+          <div v-else-if="!ownerHeading(row)">{{row.manager_reason||'未记录客户归属'}}</div></div>
           <div v-if="admin&&row.assignable" class="owner-actions">
             <IncomingThreadStart :key="entryKey(row)" :row="row" @open-thread="threadDialog.show($event)" @sent="emit('refresh')"/>
             <el-tooltip v-if="row.can_designate??(!row.assigned_client&&!row.delivery?.client)" content="手动指定客户并通知其主负责人" placement="top" :show-after="250">
@@ -303,13 +304,17 @@
         <div :key="entryKey(row)" class="owner-sections">
           <details>
             <summary>通知情况</summary>
+            <div v-if="row.thread_sender">子会话发起人：{{row.thread_sender}}</div>
             <div v-if="!row.notified">未通知</div>
-            <template v-if="row.delivery?.sent_at && Object.keys(row.delivery.managers||{}).length">
-              <div><IncomingNameList :label="row.notified?'已通知：':'此前通知：'" :names="Object.values(row.delivery.managers)"/></div>
-              <div><IncomingNameList label="已回执：" :names="receiptNames(row.delivery,true)">已回执：无</IncomingNameList></div>
-              <div><IncomingNameList label="未回执：" :names="receiptNames(row.delivery,false)">未回执：无</IncomingNameList></div>
+            <template v-if="row.delivery?.sent_at && Object.keys(noticeRecipients(row)).length">
+              <div><IncomingNameList :label="row.thread_recipients?'子会话首批通知对象：':row.notified?'通知对象：':'此前通知对象：'" :names="Object.values(noticeRecipients(row))"/></div>
+              <div><IncomingNameList label="已回执：" :names="receiptNames(row,true)">已回执：无</IncomingNameList></div>
+              <div><IncomingNameList label="未回执：" :names="receiptNames(row,false)">未回执：无</IncomingNameList></div>
             </template>
             <div v-else-if="row.notified">已通知</div>
+            <div v-if="Object.keys(row.delivery?.managers||{}).length">
+              <IncomingNameList label="参与核对人员：" :names="Object.values(row.delivery.managers)"/>
+            </div>
           </details>
           <details v-if="row.registration_review || row.delivery?.final || (row.notified && row.assignable)">
             <summary>核对结果</summary>
@@ -480,7 +485,8 @@
             {{selected.registration.currency}} {{displayMoney(selected,selected.registration.amount)}} · {{paymentDate(selected.registration)}}</div>
           <div v-else>应收 {{activeCurrency}} {{displayMoney(selected,selected.amount)}} · 待收 {{activeCurrency}} {{displayMoney(selected,selected.remaining)}} · 确认后登记本笔进账</div>
           <div v-if="selected.issues?.length" class="warning">{{selected.issues.join('、')}}</div>
-          <div v-if="Number(selected.gap)>0" class="warning">金额相差 {{activeCurrency}} {{displayGap(selected,selected.gap)}}</div>
+          <div v-if="selected.registration?.proof_clock">只比较金额数值，不换汇，保留原登记币种。</div>
+          <div v-if="Number(selected.gap)>0" class="warning">{{selected.registration?.proof_clock?'数值相差':'金额相差 '+activeCurrency}} {{displayGap(selected,selected.gap)}}</div>
           <div v-if="active.payer&&active.payer!==selected.clientName" class="warning">付款户名与客户名不同，请核实归属。</div>
         </template>
       </section>
@@ -618,7 +624,7 @@
           </template></el-table-column>
           <el-table-column v-if="registrationMode" label="付款登记 / 金额差距" min-width="195"><template #default="{row}">
             {{row.registration.method}} · {{row.registration.stage_label}}<br/>
-            {{activeCurrency}} {{displayMoney(row,row.registration.amount)}} · 差 {{displayGap(row,row.gap)}}
+            {{row.registration.currency||activeCurrency}} {{displayMoney(row,row.registration.amount)}} · 差 {{displayGap(row,row.gap)}}
             <div v-if="sort==='net'">{{netText(row)}}</div>
           </template></el-table-column>
           <el-table-column v-if="registrationMode" label="付款日期 / 核对结果" min-width="214"><template #default="{row}">
@@ -739,7 +745,7 @@ import IncomingThreadStart from './IncomingThreadStart.vue'
 import IncomingNameList from './IncomingNameList.vue'
 import IncomingOrderNumber from './IncomingOrderNumber.vue'
 import IncomingConflictComparison from './IncomingConflictComparison.vue'
-import {reviewHints,reviewKind,registrationState,stateChildren,childKey,reviewStateKeys} from '@/utils/incomingReviewKinds'
+import {manualStates,reviewDisplayStatus,reviewHints,reviewKind,registrationState,stateChildren,childKey,reviewStateKeys} from '@/utils/incomingReviewKinds'
 import {canRetry,retryPayload,retrySnapshot,runRetries} from '@/utils/incomingRetry'
 import {incomingUrl as url,entryKey,canQueryMatch,createIncomingMatchQueue} from '@/utils/incomingMatchQueue'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
@@ -802,7 +808,6 @@ const recentExtraction=computed(()=>{
  }
  return latest
 })
-const reviewPending='已系统自动匹配但存疑'
 const isPersonal=r=>personalAccounts.includes(r?.account)
 const receivableHints=ref([])
 const registrationMode=ref(false),unpaid=ref([]),direct=ref([]),maskedNames=ref([]),contactNames=ref([])
@@ -820,7 +825,7 @@ const draftStage=computed({
  }
 })
 const refundState='系统已成功核对（可能需退定金）'
-const liveStates=['系统已成功核对',refundState,'人工已核对','需人工核对','未匹配客户','客户无项目','未匹配结算单元','识别异常，待核实','新系统以前的项目']
+const liveStates=['系统已成功核对',refundState,...manualStates,'人工已核对','未匹配客户','客户无项目','未匹配结算单元','识别异常，待核实','新系统以前的项目']
 const expandedStates=ref(new Set())
 function toggleState(s){
  if(expandedStates.value.has(s))expandedStates.value.delete(s)
@@ -829,23 +834,22 @@ function toggleState(s){
 const paymentStates=['未登记付款','已人工登记付款（待流水进账核对）']
 const states=computed(()=>{
  const list=[...liveStates,registrationState]
- if(props.summary)list.splice(3,0,...paymentStates)
- list.splice(2,0,reviewPending)
+ if(props.summary)list.splice(list.indexOf(registrationState),0,...paymentStates)
  if(props.summary||extractionDay.value||batch.value)list.push('已覆盖')
  return [...list,'重复流水','已取消','已剔除']
 })
 const subKind=row=>reviewKind(row,amountCount(row))
 const needsManager=row=>row.assignable??['客户无项目','未匹配结算单元'].includes(category(row))
-function originalCategory(r){
+const originalCategory=r=>reviewDisplayStatus(r,rawCategory(r))
+function rawCategory(r){
  if(r.legacy_project)return '新系统以前的项目'
  if(r.excluded)return '已剔除'
- if(r.target&&r.registered_link&&r.reason===reviewPending)return reviewPending
  if(r.target)return r.reason?'需人工核对':matchOrigin(r)==='manual'?'人工已核对':r.target.possible_deposit_refund?refundState:'系统已成功核对'
  if(r.resolution==='已取消核对')return '已取消'
  if(r.duplicate_payment||r.duplicate_of)return '重复流水'
- if(isPersonal(r)&&(r.fingerprint||r.icbc_evidence||r.boc_evidence||r.abc_evidence||r.cmb_evidence||r.alipay_evidence||r.wechat_evidence||r.shop_evidence))return '需人工核对'
- if(r.name_review||r.short_name_review||r.payer_review||r.sub_client_review||r.possible_income||r.unverified_amount)return '需人工核对'
  if(!r.fingerprint)return '识别异常，待核实'
+ if(isPersonal(r))return '需人工核对'
+ if(r.name_review||r.short_name_review||r.payer_review||r.sub_client_review||r.possible_income||r.unverified_amount)return '需人工核对'
  if(r.amount_review||r.progress_review||r.similar?.length||r.recheck_conflict||amountCount(r))return '需人工核对'
  if(subKind(r)==='仅金额匹配'||reviewHints[subKind(r)])return '需人工核对'
  if(r.no_projects||r.reason?.includes('系统中没有该客户的项目'))return '客户无项目'
@@ -1251,9 +1255,13 @@ function currentDeliveryEvents(delivery){
  const since=delivery.notes?.at(-1)?.at||delivery.sent_at
  return (delivery.events||[]).filter(e=>e.at>=since)
 }
-function receiptNames(delivery,received){
+function noticeRecipients(row){
+ return row.thread_recipients||row.delivery?.managers||{}
+}
+function receiptNames(row,received){
+ const delivery=row.delivery
  const ids=new Set(currentDeliveryEvents(delivery).filter(e=>e.action==='确认收到').map(e=>e.actor_id))
- return Object.entries(delivery.managers).filter(([id])=>ids.has(id)===received).map(([,name])=>name)
+ return Object.entries(noticeRecipients(row)).filter(([id])=>ids.has(id)===received).map(([,name])=>name)
 }
 function progress(delivery,id){
  const actions=currentDeliveryEvents(delivery).filter(e=>e.actor_id===id).map(e=>e.action)
@@ -1356,7 +1364,7 @@ async function pickCandidate(row,item){
  draft.value.match_name=payment?'':item.clientName
  await nextTick()
  if(active.value!==row)return
- const query={unit:item.key||'',order_no:item.key?'':item.orderNo||'',payment_id:paymentId}
+ const query={unit:item.key||'',order_no:item.key?'':item.orderNo||'',payment_id:paymentId,proofClock:!!item.proof?.mode}
  if(!query.unit&&!query.order_no){
    error.value='旧明细缺少订单编号，无法确认关联。'
    return
@@ -1410,7 +1418,8 @@ async function lookup(manual=true,registrationOnly=false,unit='',target={}){
  error.value=filter.value=''
  lookupPaid.value=[]
  try{
-   const data=await api.post(matchUrl(r),{...draft.value,action:'options',registration_only:registrationOnly,include_paid:true,candidate_page:{mode:sort.value,unit,...target}},{timeout:120000,signal:controller.signal})
+   const {proofClock,...criteria}=target
+   const data=await api.post(matchUrl(r),{...draft.value,action:'options',registration_only:registrationOnly,proof_clock:!!proofClock,include_paid:true,candidate_page:{mode:sort.value,unit,...criteria}},{timeout:120000,signal:controller.signal})
    if(pendingLookup!==controller)return
    linkOwner.value=data.owner_name||''
    applyOptions(data)
@@ -1465,8 +1474,8 @@ function notifyRetry(result){
    return
  }
  const unit=result.target
- const detail=result.registered_link?[unit.period,unit.label,'已关联原付款',result.reason]:unit
-   ? [unit.period,unit.label,basisText(unit),result.reason?'已入账，需人工核对':'已入账',result.reason,unit.possible_deposit_refund&&refundMessage(unit)]
+ const detail=result.registered_link?[unit.period,unit.label,result.reason?reviewDisplayStatus(result,'需人工核对'):'已关联原付款']:unit
+   ? [unit.period,unit.label,basisText(unit),result.reason?reviewDisplayStatus(result,'需人工核对'):'已入账',result.reason,unit.possible_deposit_refund&&refundMessage(unit)]
    : ['本次未入账',incomingReason(result),isPersonal(result)?'请在人工匹配中核实付款登记':!result.matched_client?'同额候选须人工确认才能入账':'']
  ElNotification({
    title:'再次核对已结束',
@@ -1483,11 +1492,11 @@ async function save(row,action){
    try{await matchForm.value.validate()}catch{return}
    if(selected.value!==unit||active.value!==row)return
  }
- const data=manual?{...draft.value,registration_only:!!unit.registration,match_note:draft.value.match_note.trim(),signature:unit.signature,choice:unit.key}:{version:reviewVersion(row),choice:action==='review'?row.target.key:null}
+ const data=manual?{...draft.value,registration_only:!!unit.registration,proof_clock:!!unit.registration?.proof_clock,match_note:draft.value.match_note.trim(),signature:unit.signature,choice:unit.key}:{version:reviewVersion(row),choice:action==='review'?row.target.key:null}
  const text=manual?[unit.clientName,unit.label,unit.registration?.stage_label||stageLabel(data),
     unit.missing_projects?.length&&unit.missing_projects.length+' 个项目缺少金额，当前金额仅为已填小计',
       unit.possible_deposit_refund&&refundMessage(unit),
-    Number(unit.gap)>0&&!unit.registration?.conversion&&'相差 '+activeCurrency.value+' '+displayGap(unit,unit.gap),
+    Number(unit.gap)>0&&!unit.registration?.conversion&&(unit.registration?.proof_clock?'数值相差 ':'相差 '+activeCurrency.value+' ')+displayGap(unit,unit.gap),
     unit.registration&&[unit.registration.method,paymentDate(unit.registration),unit.registration.currency+' '+displayMoney(unit,unit.registration.amount),
       unit.registration.conversion&&conversionText(unit.registration,row,unit),'只关联，不重复入账'].filter(Boolean).join(' · ')].filter(Boolean).join(' · ')
    :{exclude:'剔除本行，原图仍保留',restore:'恢复本行到待核对列表',cancel:row.registered_link?'删除与 '+row.target.label+' 的关联，保留价格窗口的原付款和核对历史。':'删除与 '+row.target?.label+' 的匹配并撤销本次付款。保留原流水及删除记录，可再次核对。',retry:'仅再次自动核对本笔。缺失信息会先从已保存的原表复查，不重新提取截图。仍不完整、已有登记、重复或剔除的流水仅比对。补全后符合规则的流水也会自动入账或关联原付款，并按原规则发送通知。',review:row.target?.label}[action]

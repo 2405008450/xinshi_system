@@ -45,3 +45,19 @@ test('笔译母子订单预览按页数自动追加不同税价，不重复计�
  const result=calculateTaxOrderPriceTree({children:[child],prices:[]})
  assert.deepEqual(result.excl.totals,{CNY:'106.00'});assert.deepEqual(result.incl.totals,{CNY:'209.00'})
 })
+
+test('笔译多级费用按币种计入项目，保留回显的人工工作量',()=>{
+ const fees=serviceFeesForm({
+  sorting:{amount:10,quantityMode:'manual',quantityOverride:'2',discount:50},
+  layout:{amount:5,quantity_mode:'manual',quantity_override:2},
+  courier:{amount:12,taxPrices:{unitPriceInclTax:'14'}},
+  custom:[{name:'装订',unit:'本',amount:5,quantityOverride:'2',excl:8},
+          {name:'加急',unit:'小时',currency:'USD',amount:20,discount:80}],
+  groups:{'services:CNY':{discount:90},'total:CNY':{discount:50}}
+ })
+ assert.equal(fees.courier.quantity_override,1)
+ assert.equal(fees.courier.unit,'次')
+ const result=calculateTaxOrderPriceTree({prices:[],additionalFees:fees})
+ assert.deepEqual(result.excl.totals,{CNY:'19.00',USD:'16.00'})
+ assert.deepEqual(result.incl.totals,{})
+})

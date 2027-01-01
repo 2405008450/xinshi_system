@@ -1,6 +1,7 @@
 import {reactive} from 'vue'
 import {getCustomerFinanceProject,saveCustomerFinanceTable} from '@/api/translationCustomerFinance'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
+import {parentChargeChoice} from '@/utils/parentCharge'
 import {financeDraft,financeDraftFields,financePatchKeys,totalAdjustmentPatchKeys,financeFieldValue,sameFinanceField,copyFinanceValue} from '@/utils/financeTableDraft'
 
 export function useFinanceTableEditing(onSaved){
@@ -38,6 +39,11 @@ export function useFinanceTableEditing(onSaved){
         const adjustmentKey=totalAdjustmentPatchKeys[field]
         if(adjustmentKey)(patch.total_adjustment??={})[adjustmentKey]=financeFieldValue(field,change.value)
         else patch[financePatchKeys[field]]=financeFieldValue(field,change.value)
+      }
+      if(Object.keys(patch).some(k=>['pricing_mode','currency','prices','adjusted_total','adjusted_total_incl_tax','total_adjustment','billing_tax_mode'].includes(k))){
+        const reset=await parentChargeChoice(current.item,state.row.id)
+        if(reset==null)throw new Error('已取消保存，请核对母单调整金额')
+        if(reset.length)patch.reset_parent_amounts=reset
       }
       const result=Object.keys(patch).length>2?await saveCustomerFinanceTable(state.row.rootId,patch):current
       const saved=financeDraft(find(result.item,state.row.id))

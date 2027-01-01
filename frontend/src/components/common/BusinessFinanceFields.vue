@@ -44,6 +44,7 @@
         </FinanceSettingsDisclosure>
       </div>
 
+      <ParentChargeBreakdown v-if="aggregating&&model.settlement.pricing_mode!=='fixed'" :children="aggregateChildren||[]" :billing="amounts(model.settlement.tax_basis)"/>
       <FinanceSettingsDisclosure v-if="aggregating && model.settlement.pricing_mode!=='fixed'" title="子订单收费明细" class="finance-pricing-region" :reset-key="project.id">
         <el-table :data="project.children||[]" row-key="id" border default-expand-all><el-table-column prop="order_no" label="订单号" min-width="180"/><el-table-column prop="project_name" label="项目名称" min-width="220"/><el-table-column label="总价／项目计费金额" min-width="230"><template #default="{row}"><FinanceAmountCell :module="module" :client-id="row.client_id||project.client_id" tabs project-follows-basis :billing-basis="row.payload?.settlement?.tax_basis" :reset-key="row.id" :excl="row.totals_excl_tax" :incl="row.totals_incl_tax" :project="row.billing_totals"/></template></el-table-column><el-table-column label="操作" width="100"><template #default="{row}"><el-button link type="primary" :disabled="documentDisabled||disabled" @click="emit('project',row)">打开订单</el-button></template></el-table-column></el-table>
       </FinanceSettingsDisclosure>
@@ -136,6 +137,7 @@
 </template>
 
 <script setup>
+import ParentChargeBreakdown from './ParentChargeBreakdown.vue'
 import DispatchCycle from '@/components/common/DispatchCycle.vue'
 import DispatchSalaryFields from '@/views/project/recruitment/DispatchSalaryFields.vue'
 import DispatchSalaryComparison from '@/views/project/recruitment/DispatchSalaryComparison.vue'

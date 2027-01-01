@@ -196,7 +196,7 @@
         <span>共 {{subtotalPageCount}} 页，{{subtotals.length}} 条</span>
       </el-pagination>
     </details>
-    <DraggableFormDialog v-model="editorVisible" class="customer-finance-dialog" data-auto-draft="off" width="min(1280px, calc(100vw - 32px))" top="5vh" append-to-body :close-on-click-modal="false" :before-close="closeEditor" @opened="locateInvoiceRequirement">
+    <DraggableFormDialog v-model="editorVisible" price-opening-notice class="customer-finance-dialog" data-auto-draft="off" width="min(1280px, calc(100vw - 32px))" top="5vh" append-to-body :close-on-click-modal="false" :before-close="closeEditor" @opened="locateInvoiceRequirement">
       <template #header>
         <DialogFieldSearchHeader class="finance-editor-heading" ref="fieldSearchRef" v-model="fieldSearchKeyword" :title="editorTitle" copyable-title :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch">
           <template #actions>

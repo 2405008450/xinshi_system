@@ -227,6 +227,27 @@ def test_expired_chat_image_cannot_be_promoted_back_to_permanent(environment):
     assert db.get(Image,uid).retention_kind=='chat'
 
 
+def test_rotated_screenshot_key_verifies_only_known_signatures(monkeypatch):
+    from project_chat_crud import normalize_rich_text_json
+    uid = uuid4()
+    previous = uuid4().hex
+    monkeypatch.setenv('SCREENSHOT_SIGNING_KEY', previous)
+    monkeypatch.delenv('SCREENSHOT_PREVIOUS_SIGNING_KEY', raising=False)
+    old = service.signed_reference(uid)
+    monkeypatch.setenv('SCREENSHOT_SIGNING_KEY', uuid4().hex)
+    current = service.signed_reference(uid)
+    assert current != old and not service.valid_references(old)
+    monkeypatch.setenv('SCREENSHOT_PREVIOUS_SIGNING_KEY', previous)
+    assert service.valid_references(old) == service.valid_references(current) == {uid}
+    assert service.signed_reference(uid) == current
+    assert not service.valid_references(old.replace(str(uid),str(uuid4())))
+    service.validate_ordered_screenshots(f'![截图]({old})')
+    doc = {'type':'doc','content':[{'type':'paragraph','content':[
+        {'type':'image','attrs':{'src':old}}, {'type':'image','attrs':{'src':old+'extra'}}]}]}
+    images = normalize_rich_text_json(doc,chat_images=True)['content'][0]['content']
+    assert [node['attrs']['src'] for node in images] == [old]
+
+
 def test_separate_backend_instances_share_image_bytes_and_grants(environment, monkeypatch, tmp_path):
     """不同工作目录、独立请求会话共享数据库，无需复制各实例的 uploads 目录。"""
     from fastapi import Depends, Request
@@ -268,6 +289,8 @@ def test_separate_backend_instances_share_image_bytes_and_grants(environment, mo
         return TestClient(app)
 
     first, second = make_instance(), make_instance()
+    monkeypatch.delenv('SCREENSHOT_PREVIOUS_SIGNING_KEY', raising=False)
+    monkeypatch.delenv('SCREENSHOT_SIGNING_KEY', raising=False)
     local_a, local_b = tmp_path / 'backend-a', tmp_path / 'backend-b'
     local_a.mkdir(); local_b.mkdir()
     monkeypatch.chdir(local_a)
@@ -295,6 +318,27 @@ def test_separate_backend_instances_share_image_bytes_and_grants(environment, mo
     # 密钥不一致时保持拒绝授权，不能为兼容多部署而绕过签名检查。
     monkeypatch.setattr('routers.auth.SECRET_KEY', 'isolated-test-different-instance-secret')
     assert 'x-screenshot-grant' not in second.get('/business-record', headers={'Authorization': 'Bearer member'}).headers
+
+    # 两端登录密钥不同，只共享截图签名配置。
+    from payment_proof_store import PaymentProofRead
+    PaymentProofRead.__table__.create(engine,checkfirst=True)
+    monkeypatch.setenv('SCREENSHOT_SIGNING_KEY', uuid4().hex)
+    reference = service.signed_reference(image_id)
+    monkeypatch.setattr('routers.auth.SECRET_KEY', uuid4().hex)
+    monkeypatch.setattr('routers.auth.get_user_permission_codes',lambda *_:['finance:write'])
+    db.add(PaymentProofRead(image_id=UUID(image_id),blob_sha256=db.get(Image,UUID(image_id)).blob_sha256,
+                            document={'transactions':[]},read_by=owner.id))
+    db.commit()
+    member_headers = {'Authorization':'Bearer member'}
+    history = path+'/payment-vision'
+    assert second.get(history,headers=member_headers).status_code==403
+    record = second.get('/business-record',headers=member_headers)
+    member_headers['X-Screenshot-Grants']=record.headers['x-screenshot-grant']
+    assert second.get(path,headers=member_headers).content==read_on_a.content
+    assert second.get(history,headers=member_headers).json()['transactions']==[]
+    assert second.get(history,headers={**member_headers,'Authorization':'Bearer outsider'}).status_code==403
+    monkeypatch.setattr('routers.auth.get_user_permission_codes',lambda *_:[])
+    assert second.get(history,headers=member_headers).status_code==403
 
 
 def test_download_thumbnail_variant_and_etag_304(environment):

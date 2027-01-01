@@ -65,3 +65,6 @@ export const moveStatementCustomer=(id,data)=>api.put(`/translation-customer-fin
 
 export const setStatementProgress=(id,data)=>api.put(`/translation-customer-finance/statement-customer-groups/${id}/progress`,data).then(camel)
 export const getStatementProgress=(id,params,config={})=>api.get(`/translation-customer-finance/statement-customer-groups/${id}/progress`,{...config,params,paramsSerializer:{indexes:null}}).then(camel)
+
+export const previewFees=(id,data)=>api.post(`/translation-customer-finance/project/${id}/sync-fees/preview`,data,{timeout:120000}).then(camel)
+export const applyFees=(id,data)=>api.post(`/translation-customer-finance/project/${id}/sync-fees/apply`,data,{timeout:120000,retry:false}).then(camel)

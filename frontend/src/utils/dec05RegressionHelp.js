@@ -1,3 +1,4 @@
+import { janShot } from './jan01OperationsHelp.js'
 import {annotationFinanceTableHelp} from './annotationFinanceTableHelp.js'
 import {statisticsDualTaxHelp} from './statisticsDualTaxHelp.js'
 import {financeCustomerBorderHelp} from './financeCustomerBorderHelp.js'
@@ -38,10 +39,12 @@ export const financeProcessCompletenessHelp={id:'finance-process-completeness',g
  '工作量一致性分别检查选用的计量单位及同级子订单登记的统计口径。集合完全一致为全部相符；存在共同口径但集合不同为部分相符；没有共同口径为完全不符。不同层级分别比较，未填写按缺项处理。',
  '完全不符和部分相符可分别筛选，点击相应提示能查看具体子订单及各自的单位或口径，并点击修改；不将不同母订单或不同层级的子订单混在一起比较。',
 ]}
-export const additionalServicePricesHelp={id:'additional-service-prices',group:'价格与付款',title:'整理单价、排版单价与数量调整',images:[{src:'/help/20261206/translation-additional-fees-collapsed.png',alt:'笔译整理与排版费用默认折叠',caption:'笔译价格与付款：默认折叠，点击展开（演示数据）'},{src:'/help/20261206/translation-additional-fees-expanded.png',alt:'笔译费用展开',caption:'展开后可填写整理与排版单价、调整计费数量（演示数据）'},{src:'/help/20261206/additional-fees-manual-translation.png',alt:'笔译人工计费数量',caption:'财务主表的笔译费用小窗（演示数据）'}],paragraphs:[
- '仅笔译项目的价格与付款表单和财务主表单价区域保留整理单价、排版单价；口译、标注和招聘不再提供这两类单价入口。主表点击整理单价／排版单价打开填写小窗，保存后刷新当前项目。',
- '每项可填写单价金额、单位与货币；单位可选份／页，默认页，货币默认CNY。含税与不含税单价分别填写，不自动推算税率或换算货币；未填写的费用不计入。',
- '数量自动取当前订单工作量中对应的页数／份数，客户统计优先，无则采用我司统计。每项默认自动取量，也可将取量方式改为人工调整，填写独立计费数量；整理和排版可分别调整，不改订单工作量。切回自动取量后跟随最新工作量。零数量按零计算，缺少数量显示数量待补，不当作零费用。',
+export const additionalServicePricesHelp={id:'additional-service-prices',group:'价格与付款',title:'其他费用、折扣与跨订单同步',images:[janShot('fees', '其他费用分组和合计'),janShot('services', '整理与排版单独取量、打折及调整合计'),janShot('courier', '快递费用的单位、数量与调整后费用'),janShot('custom', '添加其他费用、填写自定义单位或移除此项'),janShot('sync', '保存后选择同步内容、范围和月份'),janShot('preview', '预览调整前后金额，勾选目标订单并确认同步')],paragraphs:[
+ '从笔译财务主表单价列或价格与付款的单价与总价区域打开“其他费用”。两处使用同一份订单费用，保存后同步显示。',
+ '快递默认按 1 次计费，可改为份。自定义费用可添加多项，分别填写费用名称、单位、币种、工作量和单价。含税与不含税单价独立填写。',
+ '各项及分组可分别打折，90 表示九折。手填的调整后费用优先，清空恢复试算。按币种汇总，不自动换汇。',
+ '保存后展开“同步其他费用到其他订单”，选择费用、同步内容和范围。点“预览同步”，逐项核对变更前后金额和跳过原因，再勾选目标订单，核实“确认同步”按钮上的订单数。同步过往订单可能影响对账单和付款情况。只同步单价保留已有工作量，新建快递和自定义费用工作量为 0。整项同步还带入取量设置、折扣及调整金额。分组合计设置不传递。',
+ '整理与排版费用的数量自动取当前订单工作量中对应的页数／份数，客户统计优先，无则采用我司统计。每项默认自动取量，也可将取量方式改为人工调整，填写独立计费数量；整理和排版可分别调整，不改订单工作量。切回自动取量后跟随最新工作量。零数量按零计算，缺少数量显示数量待补，不当作零费用。',
  '每项小计为单价乘对应数量，并按币种计入项目总价。子订单费用先计入本单，再随母订单正常汇总；不同币种分别累计。原有最终金额调整和折扣仍按原规则生效，整理、排版单价不覆盖翻译参考单价。',
  '返点人可选客户／子客户联系人，也可自行填写。返点选择已部分支付并登记已支付金额后，自动显示剩余未支付金额；按相同币种计算。',
 ]}

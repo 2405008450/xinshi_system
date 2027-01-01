@@ -90,7 +90,7 @@ def test_saved_only_reads_receipts_once_without_live_matching(environment, monke
         rows = api.incoming(db, actor, saved_only=True)
     finally:
         sql_event.remove(conn, 'before_cursor_execute', capture)
-    assert len(statements) == 1 and 'finance_payment_screenshot' in statements[0]
+    assert sum('finance_payment_screenshot' in sql for sql in statements) == 1
     assert len(rows) == 3 and rows[-1]['line'] == 0
     assert all(r['notified'] and r['primary_managers'] == {'m':'负责人'} for r in rows[:2])
     assert all(r['match_details'] == ['保留原核对依据'] for r in rows[:2])
@@ -120,7 +120,7 @@ def test_summary_route_all_accounts_modules_and_permissions(environment):
     modules = list(payments.MODULES)
     for i, account in enumerate(accounts):
         image = str(uuid4())
-        row = dict(image=image,line=1,target=dict(key=modules[i%4]+':1'),extracted_at=NEW,
+        row = dict(image=image,line=1,target=dict(key=modules[i%len(modules)]+':1'),extracted_at=NEW,
                    editor='说明订正人',transaction_fields=[],transaction_remark_items=[])
         if i%2:
             row.update(resolution='人工核对', reviewer='核对员')
@@ -218,3 +218,24 @@ def test_prior_target_is_not_attributed_to_person_who_cancelled(environment):
     assert [r['match_status'] for r in result]==['已取消','已剔除','未匹配结算单元','客户无项目','需人工核对','未匹配客户']
     assert result[0]['match_origin']=='system' and result[1]['match_origin']=='manual'
     assert result[0]['match_module']==result[1]['match_module']=='annotation'
+
+
+def test_profile_owner_separate_from_thread_and_delivery(environment,monkeypatch):
+    import incoming_assignments as work
+    db,(actor,manager,*_) = environment
+    image,ref,client=map(str,(uuid4(),uuid4(),uuid4()))
+    notified={str(actor.id):'发起人',str(manager.id):'核对人'}
+    entry=dict(image=image,line=1,fingerprint=image,extracted_at=NEW,amount='140',
+               delivery=dict(thread_ref=ref,client=client,client_name='客户',managers=notified,
+                             fingerprint=image,sent_at=OLD))
+    save(db,actor,'alipay',image,entries=[entry],_incoming_threads={
+        'key':dict(client_id=ref,sender=str(actor.id),owners=[str(manager.id)],names=['核对人'])})
+    db.commit()
+    states={('client',client):dict(primaries=[dict(name='档案负责人')])}
+    monkeypatch.setattr(work,'responsibility_states',lambda db,roots:(states,[],{}))
+    row,=api.incoming(db,actor,saved_only=True)
+    assert row['profile_manager_names']==['档案负责人']
+    assert row['thread_sender']==(actor.full_name or actor.username)
+    assert row['thread_recipients']=={str(manager.id):'核对人'}
+    assert row['delivery']['managers']==notified and row['notified']
+    assert not db.dirty

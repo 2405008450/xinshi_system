@@ -38,6 +38,6 @@ test('本期帮助截图存在且指向真实PNG，关键新流程可查阅',()=
     assert.deepEqual([...bytes.subarray(0,8)],[137,80,78,71,13,10,26,10])
   }
   assert.match(dispatchFlowHelp.steps.join(''),/原项目日期.*隔天/)
-  assert.match(paymentDec16Help.steps.join(''),/中转信息与下方普通付款信息都须完整/)
+  assert.match(paymentDec16Help.steps.join(''),/在客户支付截图下方展开并启用“中转后支付”，两处付款信息都须完整/)
   assert.match(reportDec16Help.steps.join(''),/07:00.*只保存草稿不算提交/)
 })

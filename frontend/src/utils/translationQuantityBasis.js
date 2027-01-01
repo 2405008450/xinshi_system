@@ -1,5 +1,5 @@
 import {certificateDirection,isCertificateClient} from './translationCertificate.js'
-import {additionalFeeLines} from './additionalServiceFees.js'
+import {translationFees} from './additionalServiceFees.js'
 import {financePageSplit,isSplitSource} from './financePageSplit.js'
 import {quotationLineCents,quotationMoney} from './quotation.js'
 import {normalizeWordCountMatrix,WORD_COUNT_METRICS} from './wordCountMatrix.js'
@@ -88,11 +88,10 @@ export function calculateTaxOrderPriceTree(order,originalPrices=order.prices||[]
   function price(row,key){return {...row,amount:row.taxPrices?.[key]??row.tax_prices?.[key.replace(/[A-Z]/g,letter=>'_'+letter.toLowerCase())]??null}}
   function node(row,key){return {...row,prices:(row.prices||[]).map(item=>price(item,key)),children:(row.children||[]).map(item=>node(item,key))}}
   return Object.fromEntries([['excl','unitPriceExclTax'],['incl','unitPriceInclTax']].map(([kind,key])=>{
-    const result=calculateOrderPriceTree(node(order,key),originalPrices.map(item=>price(item,key))),basis=kind==='incl'?'incl_tax':'excl_tax',missing=new Set()
+    const result=calculateOrderPriceTree(node(order,key),originalPrices.map(item=>price(item,key))),missing=new Set()
     function visitFees(row){
-      for(const fee of additionalFeeLines(row.additionalFees||row.additional_fees,{matrix:row.wordCountMatrix||row.word_count_matrix})){
-        const unit=fee.tax_basis===basis||fee.tax_basis==='legacy'&&basis==='excl_tax'?fee.amount:fee.tax_prices?.['unit_price_'+basis]
-        const cents=quotationLineCents({quantity:fee.quantity,unit_price:unit},6)
+      for(const fee of translationFees(row.additionalFees||row.additional_fees,{matrix:row.wordCountMatrix||row.word_count_matrix},kind).charges){
+        const cents=fee.cents
         if(cents==null){missing.add(fee.currency);result.incomplete=true}else result.totals[fee.currency]=quotationMoney((quotationLineCents({quantity:1,unit_price:result.totals[fee.currency]||0},6)||0n)+cents)
       }
       if(row!==order || !isSplitSource(row))for(const child of row.children||[])visitFees(child)

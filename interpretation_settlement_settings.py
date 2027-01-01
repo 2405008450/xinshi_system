@@ -115,7 +115,14 @@ def preload_groups(db, module, client_ids):
     if not missing:
         return
     model = InterpretationProject if module=='interpretation' else business.source.MODELS[module]
-    projects = db.query(model).filter(model.client_id.in_(missing),model.sub_client_id.is_(None)).all()
+    query = db.query(model).filter(model.client_id.in_(missing),model.sub_client_id.is_(None))
+    if module != 'interpretation':
+        from sqlalchemy.orm import load_only
+        columns = [model.id, model.client_id, model.order_no, model.created_at]
+        if hasattr(model, 'idempotency_key'):
+            columns.append(model.idempotency_key)
+        query = query.options(load_only(*columns))
+    projects = query.all()
     stored = (_finance().finance_records(db,projects,True)[0] if module=='interpretation'
               else business.raw_records(db,module,projects))
     groups = {uid:{} for uid in missing}

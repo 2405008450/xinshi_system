@@ -5,11 +5,34 @@ from tests.test_customer_statements import context, project
 import translation_revenue as revenue
 
 
+def test_all_projects_with_null_settlement(context):
+    from interpretation_models import InterpretationProject
+    from interpretation_customer_finance import InterpretationCustomerFinance
+    http, db, clients, _, _ = context
+    http.app.include_router(revenue.router)
+    row = InterpretationProject(id=uuid4(), order_no='IP-261128-001', project_name='无结算设置', client_id=clients[0].id)
+    db.add(row)
+    db.flush()
+    db.add(InterpretationCustomerFinance(project_id=row.id, revision=1, payload={
+        'settlement':None, 'rates':[dict(direction='测试',currency='CNY',unit='项',amount='80',quantity=2,
+                                        tax_prices={'total_excl_tax':'160','total_incl_tax':'160'})]}))
+    db.commit()
+    response = http.get('/translation-revenue',params=dict(anchor='2026-11-28',period='month',
+        project_type='all',currency='ALL',include_ranking=False,include_tax=False,
+        include_trend=False,include_customer_charts=False,include_amount_charts=False))
+    assert response.status_code == 200, response.text
+    result = response.json()
+    cny = next(report for report in result['currency_reports'] if report['currency']=='CNY')
+    assert cny['overall']['amount']=='160.00'
+    assert result['summary_report']['overall']['amount']=='160.00'
+
+
 def test_all_types_exclude_unsettled_special_amounts(context, monkeypatch):
     from models import SubClient
     from interpretation_models import InterpretationProject
     from annotation_models import AnnotationProject
     from recruitment_models import RecruitmentProject
+    from development_models import DevelopmentProject
     import interpretation_customer_finance as oral
     import business_finance as business
     import translation_document_requirements as documents
@@ -20,7 +43,7 @@ def test_all_types_exclude_unsettled_special_amounts(context, monkeypatch):
     db.add(child)
     db.flush()
     modes = ['individual', 'monthly', 'sub_client', 'special']
-    models = {'interpretation': InterpretationProject, 'annotation': AnnotationProject, 'recruitment': RecruitmentProject}
+    models = {'interpretation': InterpretationProject, 'annotation': AnnotationProject, 'recruitment': RecruitmentProject, 'development': DevelopmentProject}
     for module in revenue.PROJECT_TYPES:
         for index, mode in enumerate(modes):
             if module == 'translation':
@@ -28,7 +51,7 @@ def test_all_types_exclude_unsettled_special_amounts(context, monkeypatch):
                 row.sub_client_id = child.id
                 documents.save(db, row, payment_method=mode, actor_id=actor.id)
             else:
-                row = models[module](id=uuid4(), order_no=f'{dict(interpretation="IP",annotation="AP",recruitment="HP")[module]}-261110-{index+1:03}',
+                row = models[module](id=uuid4(), order_no=f'{dict(interpretation="IP",annotation="AP",recruitment="HP",development="DP")[module]}-261110-{index+1:03}',
                                      project_name='仅汇总项目金额', client_id=clients[0].id, sub_client_id=child.id)
                 if module == 'annotation': row.project_types = ['text']
                 db.add(row)
@@ -51,14 +74,14 @@ def test_all_types_exclude_unsettled_special_amounts(context, monkeypatch):
     monkeypatch.setattr('interpretation_statement_workspace.rendered', unexpected)
     base = dict(anchor='2026-11-15', client_id=str(clients[0].id), include_trend=False,
                 include_ranking=True, include_tax=False, include_customer_charts=False, include_amount_charts=False)
-    amounts = dict(translation='1500.00', interpretation='300.00', annotation='300.00', recruitment='300.00', all='2400.00')
+    amounts = dict(translation='1500.00', interpretation='300.00', annotation='300.00', recruitment='300.00', development='300.00', all='2700.00')
     for module, expected in amounts.items():
         response = http.get('/translation-revenue', params={**base, 'project_type':module,
                             'client_basis':'{"'+str(clients[0].id)+'":"incl"}'})
         assert response.status_code == 200, response.text
         result = response.json()
         assert result['overall']['amount'] == expected, (module, result)
-        assert result['overall']['missing'] == (4 if module=='all' else 1)
+        assert result['overall']['missing'] == (5 if module=='all' else 1)
     assert 'revenue_project_amount_cache' not in db.info
     assert 'revenue_annotation_hierarchy' not in db.info
     assert not db.new and not db.dirty and not db.deleted
@@ -93,7 +116,7 @@ def test_annotation_amount_only_matches_main_table_with_children_and_adjustments
     assert light['children'][0]['billed_by_parent'] is True
 
 
-def test_translation_charge_metadata_is_preloaded_in_one_query(context):
+def test_translation_charge_metadata_is_preloaded_in_one_query_per_kind(context):
     from sqlalchemy import event
     import translation_customer_finance as finance
     import pricing_scope_metadata as metadata
@@ -101,16 +124,16 @@ def test_translation_charge_metadata_is_preloaded_in_one_query(context):
     projects = [project(db, clients[0], str(index)) for index in range(4)]
     db.info.pop('pricing_scope_metadata_reads', None)
     statements = []
-    def capture(_conn, _cursor, statement, *_):
+    def capture(_conn, _cursor, statement, parameters, *_):
         if 'FROM pricing_scope_metadata' in statement:
-            statements.append(statement)
+            statements.append(parameters[0])
     connection = db.connection()
     event.listen(connection, 'before_cursor_execute', capture)
     try:
         finance.load_charge_metadata(db, projects)
-        assert len(statements) == 1
+        assert sorted(statements) == ['translation_charge','translation_price_change']
         for row in projects:
             metadata.read_many(db, 'translation_charge', [charge.id for charge in row.customer_charge_items])
-        assert len(statements) == 1
+        assert sorted(statements) == ['translation_charge','translation_price_change']
     finally:
         event.remove(connection, 'before_cursor_execute', capture)

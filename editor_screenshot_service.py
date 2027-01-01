@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import json
+import os
 import re
 from io import BytesIO
 from zipfile import BadZipFile, ZipFile
@@ -39,17 +40,37 @@ def save_design_file(db, user_id, content, filename, retention='business'):
     return _save_attachment(db, user_id, content, 'application/postscript', retention)
 
 
-def signed_reference(image_id):
+def _reference_keys():
+    """新引用优先用截图专用密钥。历史密钥仅用于校验，不改变登录令牌配置。"""
     from routers.auth import SECRET_KEY
+    primary = os.getenv('SCREENSHOT_SIGNING_KEY') or SECRET_KEY
+    legacy = os.getenv('SCREENSHOT_PREVIOUS_SIGNING_KEY')
+    return tuple(dict.fromkeys(key for key in (primary, SECRET_KEY, legacy) if key and key.strip()))
+
+
+def _signature(uid, key):
+    return hmac.new(key.encode(), b'editor-screenshot-reference:'+uid.bytes, hashlib.sha256).hexdigest()
+
+
+def signed_reference(image_id):
     uid=UUID(str(image_id))
-    signature=hmac.new(SECRET_KEY.encode(),b'editor-screenshot-reference:'+uid.bytes,hashlib.sha256).hexdigest()
+    signature=_signature(uid, _reference_keys()[0])
     return f'screenshot://{uid}#{signature}'
 
 
 def valid_references(value):
     if isinstance(value,bytes):value=value.decode('utf-8',errors='ignore')
     if not isinstance(value,str):value=json.dumps(value,ensure_ascii=False,default=str)
-    return {UUID(uid) for uid,signature in SIGNED_REFERENCE_RE.findall(value) if hmac.compare_digest(signed_reference(uid).split('#')[1],signature.lower())}
+    matches = SIGNED_REFERENCE_RE.findall(value)
+    if not matches:
+        return set()
+    keys = _reference_keys()
+    verified = set()
+    for raw, signature in matches:
+        uid = UUID(raw)
+        if any(hmac.compare_digest(_signature(uid,key),signature.lower()) for key in keys):
+            verified.add(uid)
+    return verified
 
 
 INLINE_SCREENSHOT_RE = re.compile(rf'!\[截图\]\(({SIGNED_REFERENCE_RE.pattern})\)')

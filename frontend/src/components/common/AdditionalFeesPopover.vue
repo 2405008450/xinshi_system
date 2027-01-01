@@ -1,8 +1,10 @@
 <template>
- <el-popover v-model:visible="visible" :persistent="false" trigger="click" placement="left" :fallback-placements="['right','bottom','top']" :popper-options="popoverOptions" :width="760" title="整理与排版单价" popper-class="additional-fees-popper" @show="load">
-  <template #reference><div><small v-for="item in displayedFees" :key="item.kind" class="fee-summary">{{item.label}} {{item.currency}} {{item.amount}}／{{item.unit==='pages'?'页':'份'}}</small><el-button link type="primary" :disabled="disabled">整理单价／排版单价</el-button></div></template>
-  <div v-loading="loading" class="fee-popover-body"><el-alert v-if="error" :title="error" type="error" :closable="false"/><AppForm :model="form" label-position="top" data-auto-draft="off" :disabled="loading||saving"><AdditionalServicePrices :client-id="row.clientId||row.client_id" v-model="form.fees" v-model:workload-counts="form.counts" :module="module" :matrix="matrix" :rates="source?.payload?.rates" :tax-basis="basis"/></AppForm></div>
-  <div class="fee-popover-actions"><el-button :disabled="saving" @click="visible=false">取消</el-button><el-button type="primary" :loading="saving" :disabled="loading||!source" @click="save">保存整理／排版单价</el-button></div>
+ <el-popover v-model:visible="visible" :persistent="false" trigger="click" placement="left" :fallback-placements="['right','bottom','top']" :popper-options="popoverOptions" :width="760" title="其他费用" popper-class="additional-fees-popper" @show="load">
+  <template #reference><div><small v-for="item in displayedFees" :key="item.kind" class="fee-summary">{{item.label}} · {{item.currency}} {{item.amount}}／{{item.unit==='pages'?'页':item.unit==='documents'?'份':item.unit}}<template v-if="item.quantity!=null"> × {{item.quantity}}</template></small><el-button link type="primary" :disabled="disabled">其他费用</el-button></div></template>
+  <div v-loading="loading" class="fee-popover-body"><p v-if="loading">正在读取订单费用…</p><el-alert v-if="error" :title="error" type="error" :closable="false"/><AppForm v-if="source && !loading" :model="form" label-position="top" data-auto-draft="off" :disabled="loading||saving"><AdditionalServicePrices :client-id="row.clientId||row.client_id" v-model="form.fees" v-model:workload-counts="form.counts" :module="module" :matrix="matrix" :rates="source?.payload?.rates" :tax-basis="basis"/></AppForm>
+    <AdditionalFeeSync v-if="source && !loading && !saving && module==='translation'" :key="version" :row="{...source,rootId:rootId()}" :version="version" :dirty="dirty" @synced="visible=false;emit('saved')"/>
+  </div>
+  <div class="fee-popover-actions"><el-button :disabled="saving" @click="visible=false">取消</el-button><el-button type="primary" :loading="saving" :disabled="loading||!source" @click="save">保存其他费用</el-button></div>
  </el-popover>
 </template>
 <script setup>
@@ -12,13 +14,15 @@ import {getCustomerFinanceProject,saveCustomerFinanceTable} from '@/api/translat
 import {notifyInvoiceParties} from '@/api/invoiceParties'
 import {serviceFeesForm,serviceFeePayload,additionalFeeLines} from '@/utils/additionalServiceFees'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
+import AdditionalFeeSync from './AdditionalFeeSync.vue'
 import AdditionalServicePrices from './AdditionalServicePrices.vue'
 import AppForm from './AppForm.vue'
 const props=defineProps({row:{type:Object,required:true},module:{type:String,default:'translation'},disabled:Boolean,prepare:Function})
 const emit=defineEmits(['saved'])
 const popoverOptions={modifiers:[{name:'preventOverflow',options:{rootBoundary:'viewport',padding:16,tether:false,altAxis:true}}]}
 const visible=ref(false),loading=ref(false),saving=ref(false),error=ref(''),source=ref(null),version=ref(''),form=reactive({fees:{},counts:{}})
-const displayedFees=computed(()=>additionalFeeLines(props.row.additionalFees||props.row.payload?.additional_fees))
+const dirty=computed(()=>JSON.stringify(serviceFeesForm(source.value?.additionalFees))!==JSON.stringify(serviceFeesForm(form.fees)))
+const displayedFees=computed(()=>additionalFeeLines(props.row.additionalFees||props.row.additional_fees||props.row.payload?.additional_fees,{matrix:props.row.wordCountMatrix||props.row.word_count_matrix}))
 const matrix=computed(()=>source.value?.wordCountMatrix||source.value?.word_count_matrix)
 const basis=computed(()=>source.value?.billingTaxMode||source.value?.effectiveBillingTaxMode||source.value?.payload?.settlement?.tax_basis||'excl_tax')
 const rootId=()=>props.row.rootId||props.row.root_id||props.row.id
@@ -47,7 +51,7 @@ async function save(){
    result=await api.put(path(),{...payload,revision:source.value.revision,...(props.module==='annotation'?{aggregate_version:source.value.aggregate_version}:{}),additional_fees:serviceFeePayload(form.fees),workload_counts:form.counts},{timeout:60000})
   }
   visible.value=false;emit('saved',result);notifyInvoiceParties({kind:'additional-fees',module:props.module,projectId:rootId()})
- }catch(e){error.value=getLocalizedErrorMessage(e,'整理／排版单价保存失败，当前输入已保留')}finally{saving.value=false}
+ }catch(e){error.value=getLocalizedErrorMessage(e,'其他费用保存失败，当前输入已保留')}finally{saving.value=false}
 }
 onBeforeUnmount(()=>controller?.abort())
 </script>

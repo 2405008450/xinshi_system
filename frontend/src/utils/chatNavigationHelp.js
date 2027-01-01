@@ -23,7 +23,7 @@ import {mentionSenderWorkflowHelp,taskProgressWorkflowHelp,filePreviewWorkflowHe
 import {translationDeadlineHelpSection} from './nov30HelpContent.js'
 import {linkedClockCorrectionHelp} from './dec01HelpContent.js'
 import {chatShiftHelpSection,chatAcknowledgementHelpSection,selectedMentionHelpSection} from './nov30HelpContent.js'
-export const chatNavigationHelpUpdatedAt='2026-12-31'
+export const chatNavigationHelpUpdatedAt='2027-01-01'
 export const chatNavigationHelpSections=[
  chat31,incoming31,forwarding29,thread25,audience25,chatDec22,pictureDec23,reviewDec22,reviewDec24,payerDec24,threadDec24,departmentHelp,projectChatFinanceHelp,
  weekendHelp,

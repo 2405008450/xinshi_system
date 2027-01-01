@@ -4,6 +4,9 @@ import re
 from datetime import date, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from contextlib import contextmanager
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
+from threading import BoundedSemaphore
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -16,7 +19,7 @@ import translation_customer_finance as finance
 from annotation_progress_time import business_now, business_datetime
 from database import get_db
 from finance_manager_scope import manager_fields
-from models import TranslationProject, TranslationSubOrder, Client, SubClient
+from models import TranslationProject, Client, SubClient
 from routers.auth import get_current_user, require_module_access
 from search_matching import matches_keywords
 from revenue_payment_status import payment_state,matches_payment,board_payment_states
@@ -437,9 +440,12 @@ def other_entries(db, module, client_id, fields, earliest, end, detail_key=None,
                                           joinedload(model.sub_client).joinedload(SubClient.parent_client))
     else:
         details = project_query(db, module).options(selectinload(model.sub_client).joinedload(SubClient.parent_client))
+    load_client = joinedload if module == 'interpretation' else selectinload
+    details = details.options(load_client(model.client).lazyload('*'),
+                              load_client(model.sub_client).joinedload(SubClient.parent_client).lazyload('*'))
     project_ids = list(dates)
-    for offset in range(0, len(project_ids), 500):
-        selected = details.filter(model.id.in_(project_ids[offset:offset + 500])).all()
+    for offset in range(0, len(project_ids), 2000):
+        selected = details.filter(model.id.in_(project_ids[offset:offset + 2000])).all()
         from statement_subject_sync import preload as preload_subjects
         preload_subjects(db, {project.client_id or (project.sub_client.parent_client_id if project.sub_client else None)
                               for project in selected})
@@ -474,8 +480,8 @@ def other_entries(db, module, client_id, fields, earliest, end, detail_key=None,
                     from business_finance import context as business_context
                     value=value or business_context(db,module,project,stored=record,amounts_only=True)
                     if value.get('billed_by_parent'):continue
-                special = (value or {}).get('settlement_mode') == 'special' or (
-                    (getattr(record, 'payload', None) or {}).get('settlement', {}).get('payment_method') == 'special')
+                settlement = (getattr(record, 'payload', None) or {}).get('settlement') or {}
+                special = (value or {}).get('settlement_mode') == 'special' or settlement.get('payment_method') == 'special'
                 entry = dict(special=special,id=f'{module}:{project.id}',key=uid or 'unlinked:' + str(project.id), client_id=uid, module=module,
                                     client_name=(client.client_name or client.client_short_name) if client else '未关联客户',
                                     client_short_name=(client.client_short_name or '') if client else '',
@@ -496,6 +502,40 @@ def has_unit_price(price):
     return any(value is not None and value != '' for value in (
         price.get('amount'), tax.get('unit_price_excl_tax'), tax.get('unit_price_incl_tax'),
     ))
+
+
+_extra_reader = BoundedSemaphore(1)
+
+
+@contextmanager
+def other_modules(db, project_type, **filters):
+    """全部项目首屏允许一条额外只读连接。繁忙、外部事务或单模块查询沿用串行。"""
+    from database import engine, SessionLocal
+    from sqlalchemy import text
+
+    def collect(session):
+        return [other_entries(session, module, **filters) for module in PROJECT_TYPES[1:]
+                if project_type in ('all', module)]
+
+    def read_only():
+        with SessionLocal() as reader:
+            reader.execute(text('SET TRANSACTION READ ONLY'))
+            return collect(reader)
+
+    if (project_type != 'all' or filters['detail_key'] is not None
+            or filters['payment_status'] != 'all' or db.get_bind() is not engine
+            or engine.dialect.name != 'postgresql' or db.new or db.dirty or db.deleted
+            or db.in_nested_transaction() or not hasattr(engine.pool, 'checkedout')
+            or engine.pool.checkedout() >= engine.pool.size() - 1
+            or not _extra_reader.acquire(blocking=False)):
+        yield lambda: collect(db)
+        return
+    try:
+        with ThreadPoolExecutor(max_workers=1, thread_name_prefix='revenue') as pool:
+            task = pool.submit(copy_context().run, read_only)
+            yield task.result
+    finally:
+        _extra_reader.release()
 
 
 def order_unit_price(price):
@@ -658,26 +698,29 @@ def revenue(period: Literal['week', 'month', 'quarter', 'year', 'all'] = 'month'
             elif earliest <= day < end and (not date_windows or any(left<=day<right for left,right in date_windows)):
                 dates[project.id] = day
                 fallback_date += int(fallback)
-    projects_query = db.query(TranslationProject).options(
-        joinedload(TranslationProject.client),
-        joinedload(TranslationProject.sub_client).joinedload(SubClient.parent_client),
-        selectinload(TranslationProject.customer_charge_items),
-        selectinload(TranslationProject.sub_orders).selectinload(TranslationSubOrder.customer_charge_items),
-    )
+    from translation_page_payments import invoice_page_scope
+    projects_query = db.query(TranslationProject).options(*crud.translation_finance_loaders(),
+        joinedload(TranslationProject.sub_client).joinedload(SubClient.parent_client)
+        .load_only(Client.id,Client.client_name,Client.client_short_name).lazyload('*'))
     entries = []
     currencies = {'CNY'}
 
     project_ids = list(dates)
-    with project_amount_cache(db):
-        for offset in range(0, len(project_ids), 500):
-            projects = projects_query.filter(TranslationProject.id.in_(project_ids[offset:offset + 500])).all()
-            attach_documents(db, projects)
+    with other_modules(db, project_type, client_id=client_id, fields=fields, earliest=earliest,
+                       end=end, detail_key=detail_key, include_undated=period=='all',
+                       payment_status=payment_status, date_windows=date_windows) as collect_other, \
+            project_amount_cache(db), invoice_page_scope(db):
+        for offset in range(0, len(project_ids), 2000):
+            projects = projects_query.filter(TranslationProject.id.in_(project_ids[offset:offset + 2000])).all()
+            # 不按付款状态筛选时，计税分组仍由 settlement_candidates 独立读取付款标记。
+            attach_documents(db, projects, include_confirmations=payment_status!='all')
             load_order_pricing_modes(db, projects)
             # 计价树仍读取方向元数据与同月结算口径，必须批量预载。
             # 否则公网数据库下每个订单都会重复往返查询。
             finance.load_charge_metadata(db, projects)
             finance.attach_monthly_payment_peers(db, projects)
             finance.preload_monthly_tax_projects(db, projects)
+            finance.prime_invoice_tax_modes(db)
             finance.load_finance_details(db, projects, tax_only=True)
             crud._attach_word_count_matrices(db, projects=projects)
             payment_states={}
@@ -688,13 +731,17 @@ def revenue(period: Literal['week', 'month', 'quarter', 'year', 'all'] = 'month'
                 if payment_status=='full_deposit_refund':
                     from incoming_payments import index,possible_deposit_refund
                     refunds={uid for uid,row in index(db).items() if possible_deposit_refund(row)}
+            # 同组计税可能在当前项目之前先访问同组的任一母单。
+            for project in projects:
+                parent = project.client or (project.sub_client.parent_client if project.sub_client else None)
+                project.client_name = parent.client_name if parent else None
+                project.client_short_name = parent.client_short_name if parent else None
+            finance.prepare_certificate_prices(db,projects)
             for project in projects:
                 if payment_status!='all':
                     source,status,_=payment_states[str(project.id)]
                     if not matches_payment(status,payment_status,refund=str(source) in refunds):continue
                 parent = project.client or (project.sub_client.parent_client if project.sub_client else None)
-                project.client_name = parent.client_name if parent else None
-                project.client_short_name = parent.client_short_name if parent else None
                 node = finance.tree(project, summary_only=True, include_version=False, amounts_only=True)['item']
                 uid = str(parent.id) if parent else None
                 entry = {'special':node.get('payment_method')=='special','id':f'translation:{project.id}','key': uid or 'unlinked:' + str(project.id), 'client_id': uid, 'module': 'translation',
@@ -707,10 +754,7 @@ def revenue(period: Literal['week', 'month', 'quarter', 'year', 'all'] = 'month'
                 entries.append(entry)
                 for field in FIELDS.values():
                     currencies.update(entry[field])
-    for module in ('interpretation', 'annotation', 'recruitment', 'development'):
-        if project_type not in ('all', module):
-            continue
-        extra, undated, fallback = other_entries(db, module, client_id, fields, earliest, end, detail_key,include_undated=period=='all',payment_status=payment_status,date_windows=date_windows)
+    for extra, undated, fallback in collect_other():
         entries.extend(extra)
         missing_date += undated
         fallback_date += fallback

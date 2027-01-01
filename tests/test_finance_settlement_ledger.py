@@ -32,6 +32,20 @@ def test_process_evidence_is_independent_of_payment_amount_and_notes(setup):
     assert proof not in result.text
 
 
+def test_process_transfer_screenshots_are_independent_and_show_partial_gaps():
+    from finance_ledger_audit import payment_proof_flags,process_row
+    from uuid import uuid4
+    image=f'![截图](screenshot://{uuid4()})'
+    def timing(proof):
+        return {'transfer':{'proofs':proof}}
+    assert payment_proof_flags(dict(confirmation=dict(proofs=image,payment_timing=timing('说明'))))=={'customer','missing'}
+    assert payment_proof_flags(dict(confirmation=dict(payment_details_timing={'1':timing(image)})))=={'transfer'}
+    assert payment_proof_flags(dict(confirmation=dict(full_receipts=[
+        dict(proofs=image,payment_timing=timing(image)),dict(payment_timing=timing(''))])))=={'customer','transfer','missing'}
+    flags=dict(transfer_enabled=True,has_transfer_proof=True,missing_transfer_proof=True)
+    assert process_row(dict(flags,payload=image))==dict(flags,children=[])
+
+
 def test_process_evidence_business_modules(environment):
     from uuid import uuid4
     from finance_ledger_audit import attach_process_payments
@@ -44,6 +58,12 @@ def test_process_evidence_business_modules(environment):
         assert row['has_payment_proof'] and not row['has_incoming']
         row['payload']['payment_registration']['payments']=[]
         attach_process_payments(db,module,[row])
+        assert not row['has_payment_proof']
+        row['payload']['payment_registration']['payments']=[
+            dict(payment_timing={'transfer':{'proofs':proof}}),
+            dict(payment_timing={'transfer':{'proofs':'只有文字'}})]
+        attach_process_payments(db,module,[row])
+        assert row['transfer_enabled'] and row['has_transfer_proof'] and row['missing_transfer_proof']
         assert not row['has_payment_proof']
 
 

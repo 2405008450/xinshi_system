@@ -13,7 +13,16 @@
       </span>
       <span v-if="jobs[id]?.metadata?.at&&!jobs[id].busy" class="proof-meta">
         最近提取 {{formatBusinessDateTime(jobs[id].metadata.at)}} · 耗时 {{proofDuration(jobs[id].metadata.duration_ms)}}
+        <template v-if="jobs[id].metadata.attempts?.length>1"> · 已自动重试 {{jobs[id].metadata.attempts.length-1}} 次</template>
       </span>
+      <details v-if="!jobs[id]?.busy && jobs[id]?.metadata?.attempts?.some(hasIssue)">
+        <summary>查看本次提取过程</summary>
+        <div v-for="(attempt,n) in jobs[id].metadata.attempts" :key="n">
+          第 {{n+1}} 次 · {{formatBusinessDateTime(attempt.at)}} ·
+          <span :class="{warning:hasIssue(attempt)}">{{attempt.error || (hasIssue(attempt)?'存在字段异常':'已解析')}}</span>
+          <div v-for="(reason,path) in attempt.issues" :key="path" class="warning">{{issueLabel(path)}} · {{reason}}</div>
+        </div>
+      </details>
       <details v-if="jobs[id]?.error||jobs[id]?.loadError" class="warning">
         <summary>查看失败原因</summary>{{jobs[id].error||jobs[id].loadError}}
       </details>
@@ -22,8 +31,9 @@
         下方为上次结果 {{formatBusinessDateTime(jobs[id].metadata?.previous_at||jobs[id].metadata?.at)}}
       </span>
       <span class="proof-results" v-if="jobs[id]?.result">
+        <span v-if="jobs[id].result.screen_time" class="proof-meta">手机状态栏时间 {{jobs[id].result.screen_time}}（仅供参考）</span>
         <el-popover v-for="(row,i) in jobs[id].result.transactions" :key="i"
-          :title="`客户支付截图 ${index+1} · 第 ${i+1} 笔识别详情`" trigger="click" placement="left" :width="760" :popper-style="{maxWidth:'calc(100vw - 32px)'}">
+          :title="`${props.label} ${index+1} · 第 ${i+1} 笔识别详情`" trigger="click" placement="left" :width="760" :popper-style="{maxWidth:'calc(100vw - 32px)'}">
           <template #reference>
             <button type="button" class="proof-summary" title="点击查看付款截图识别详情">
               <span v-if="jobs[id].result.transactions.length>1">第 {{ i+1 }} 笔</span>
@@ -35,20 +45,24 @@
             </button>
           </template>
           <div class="proof-detail">
-            <p>识别结果仅供核实，不会改写付款。</p>
-            <div v-if="jobs[id].checks?.[i]">
+            <p>提取时仅补全空白字段，请核实后保存。{{skipComparison?'中转后支付使用客户经理截图比对公司流水。':''}}</p>
+            <div v-if="!skipComparison && jobs[id].checks?.[i]">
               <strong>流水比对 · {{ method }}</strong>
               <p>{{ jobs[id].checks[i].status }}</p>
               <div v-for="(hit,n) in jobs[id].checks[i].matches" :key="n">
                 {{ hit.account }} · 截图 {{ hit.image }} <span v-if="hit.number">· 第 {{ hit.number }} 笔</span> <span v-if="hit.name_basis">· {{ hit.name_basis }}</span>
               </div>
             </div>
-            <span v-else>{{ jobs[id].comparing?'正在比对流水…':'比对暂不可用' }}</span>
-            <el-button link type="primary" :disabled="jobs[id].comparing||jobs[id].busy" @click="compare(id)">重新比对流水</el-button>
+            <span v-else-if="!skipComparison">{{ jobs[id].comparing?'正在比对流水…':'比对暂不可用' }}</span>
+            <el-button v-if="!skipComparison" link type="primary" :disabled="jobs[id].comparing||jobs[id].busy" @click="compare(id)">重新比对流水</el-button>
             <h4>截图原文</h4>
             <el-descriptions :column="2" border size="small">
-              <el-descriptions-item v-for="field in fields(row,i,jobs[id].result)" :key="field.path" :label="field.label">
-                <span :class="{warning:field.review}">{{ field.value ?? '无法辨认' }}{{ field.review?'（需复核）':'' }}</span>
+              <el-descriptions-item v-for="field in fields(row,i,jobs[id].result)" :key="field.path">
+                <template #label>
+                  {{ field.label }}
+                  <el-tag v-if="field.review" class="review-tag" type="danger" size="small">需复核</el-tag>
+                </template>
+                <span>{{ field.value ?? '无法辨认' }}</span>
               </el-descriptions-item>
             </el-descriptions>
             <details><summary>查看整张截图的识别 JSON</summary><pre>{{ JSON.stringify(jobs[id].result,null,2) }}</pre></details>
@@ -67,7 +81,8 @@ import {formatBusinessDateTime} from '@/utils/dateTime'
 import {proofStatus,proofDuration,reviewFields} from '@/utils/paymentProofStatus'
 import IncomingOriginal from './IncomingOriginal.vue'
 
-const props=defineProps({proofs:String,method:String})
+const props=defineProps({proofs:String,method:String,label:{type:String,default:'客户支付截图'},skipComparison:Boolean})
+const emit=defineEmits(['extracted'])
 const ids=computed(()=>screenshotIds(props.proofs))
 const jobs=reactive({})
 const statuses=computed(()=>Object.fromEntries(ids.value.map(id=>[id,proofStatus(jobs[id])])))
@@ -141,7 +156,11 @@ async function processQueue(){
         const data=await api.post('/editor-screenshots/'+id+'/payment-vision',null,{
           screenshotIds:[id],signal:controller.signal,timeout:350000,retry:false,skipDraftSubmit:true
         })
-        if(!controller.signal.aborted){applyRead(job,data);compare(id)}
+        if(!controller.signal.aborted && ids.value.includes(id)){
+          applyRead(job,data)
+          emit('extracted',id)
+          compare(id)
+        }
       }catch(e){
         if(!controller.signal.aborted){
           job.error=typeof e.detail==='string'?e.detail:'提取失败，请稍后再次提取'
@@ -156,20 +175,32 @@ async function processQueue(){
     }
   }finally{running=false}
 }
-defineExpose({async added(reference){
+const documents=computed(()=>ids.value.map(id=>jobs[id]?.error?null:jobs[id]?.result))
+defineExpose({documents,ids,async added(reference){
   await nextTick()
   for(const id of screenshotIds(reference))read(id)
 }})
 const names={account_number:'账号',account_name:'户名',bank_name:'银行',amount:'金额',currency:'币种',
+  document:'凭证',payer:'付款方',payee:'收款方',review_fields:'复核标记',
   transaction_amount:'交易金额',amount_in_words:'大写金额',transaction_date:'交易日期',transaction_time:'交易时间',
   timestamp:'时间戳',posting_date:'记账日期',transaction_serial_number:'交易流水号',voucher_number:'凭证号',
   receipt_number:'电子回单号',reference_number:'交易参考号',postscript:'附言',remarks:'备注',summary:'摘要',
   purpose:'用途',other_transaction_notes:'其他交易说明',document_type:'凭证类型'}
-watch(()=>props.method,()=>ids.value.forEach(compare))
+function hasIssue(attempt){
+  return !!attempt.error || Object.keys(attempt.issues||{}).length>0
+}
+function issueLabel(path){
+  return path.split('.').map(part=>{
+    const match=/^transactions\[(\d+)\]$/.exec(part)
+    return match?'第 '+(Number(match[1])+1)+' 笔 ':names[part]||part
+  }).join('')
+}
+watch([()=>props.method,()=>props.skipComparison],()=>ids.value.forEach(compare))
 async function compare(id){
   const job=jobs[id]
   if(!job?.result?.transactions.length)return
   job.comparison?.abort()
+  if(props.skipComparison){job.checks=null;job.comparing=false;return}
   const controller=new AbortController()
   job.comparison=controller
   job.comparing=true
@@ -191,10 +222,10 @@ function displayTime(row,check){
   return check?.at?.slice(0,16).replace('T',' ') || [row.transaction_date,row.transaction_time].filter(Boolean).join(' ') || row.timestamp || '交易时间未识别'
 }
 function payerAmount(row,check){
-  if(check?.amount)return (row.payer.amount==null?'交易金额 ':'')+[check.currency||row.payer.currency||row.currency,check.amount].filter(Boolean).join(' ')
+  if(check?.amount)return (row.payer.amount==null?'交易金额 ':'')+[check.amount,check.currency||row.payer.currency||row.currency].filter(Boolean).join(' ')
   const payer=row.payer
-  if(payer.amount!=null)return [payer.currency||row.currency,payer.amount].filter(Boolean).join(' ')
-  if(row.transaction_amount!=null)return '交易金额 '+[row.currency,row.transaction_amount].filter(Boolean).join(' ')
+  if(payer.amount!=null)return [payer.amount,payer.currency||row.currency].filter(Boolean).join(' ')
+  if(row.transaction_amount!=null)return '交易金额 '+[row.transaction_amount,row.currency].filter(Boolean).join(' ')
   return '金额未识别'
 }
 function fields(row,i,doc){
@@ -229,6 +260,7 @@ function fields(row,i,doc){
 .proof-detail :deep(.el-descriptions__content){white-space:pre-wrap}
 summary{cursor:pointer;color:var(--el-color-primary);margin-top:8px}
 .warning{color:#b42318}
+.review-tag{user-select:none;vertical-align:middle}
 .proof-reader summary{cursor:pointer}
 pre{white-space:pre-wrap;user-select:text}
 </style>

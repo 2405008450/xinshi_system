@@ -12,13 +12,41 @@ from payment_proof_qwen import DOCUMENT
 from payment_proof_comparison import within_window
 
 
+@pytest.mark.parametrize("clock,hour,auto,notice",[
+    ("02:15",2,True,True),("02:15",14,True,True),("2:15 PM",14,True,False),
+    ("2:15 AM",14,False,False),("上午2:15",2,True,False),("下午2:15",14,True,False),
+    ("12:15 am",0,True,False),("12:15 PM",12,True,False),("12:15",0,True,True),
+    ("14:15",2,False,False),("00:15",12,False,False),("02:11:59",14,False,False),
+    ("2:12",14,True,True),("13:15 PM",13,False,False),
+])
+def test_water_slip_period(clock,hour,auto,notice):
+    row,cache,tx=sample("179.90","另一人")
+    row["at"]=f"2026-12-17T{hour:02}:15:00+08:00"
+    tx.update(transaction_time=clock)
+    result=proof_match(None,None,row,[],cache) or {}
+    assert bool(result.get("target"))==auto
+    assert ("时间可能存在差异" in str(result.get("match_details")))==notice
+    if notice:
+        assert f"按 {hour:02}:" in str(result["match_details"])
+
+
+def test_period_direct_and_occupied():
+    row,cache,tx=sample()
+    row["at"]="2026-12-17T14:15:00+08:00"
+    tx.update(transaction_time="02:15")
+    result=proof_match(None,None,row,[],cache)
+    assert result["target"] and "时间可能存在差异" in str(result["match_details"])
+    other=dict(row,at="2026-12-17T02:15:00+08:00",fingerprint="other")
+    assert not proof_match(None,None,other,[dict(row,**result)],cache).get("target")
+
+
 def test_same_day_boundary():
     assert within_window("2026-12-11 09:03:00","2026-12-11 09:00:00")
     assert not within_window("2026-12-11 09:03:01","2026-12-11 09:00:00")
     assert not within_window("2026-12-11 00:01:00","2026-12-10 23:59:00")
 
 
-def sample(amount="2100.00", name="**星"):
+def sample(amount="2100.01", name="**星"):
     uid, image = str(uuid4()), str(uuid4())
     row=dict(account="alipay", payer=name, amount=amount, currency="CNY", fingerprint="new",
              at="2026-12-17T12:00:00+08:00")
@@ -35,6 +63,71 @@ def sample(amount="2100.00", name="**星"):
     return row,cache,tx
 
 
+def test_transfer_checks_amount_but_matches_manager_image_only():
+    row,cache,_ = sample()
+    plan = cache["plans"][0]
+    manager = plan["proof_images"][0]
+    customer = str(uuid4())
+    plan["customer_proof_images"] = [customer]
+    doc = cache["proof_docs"][customer] = deepcopy(cache["proof_docs"][manager])
+    doc["transactions"][0]["transaction_time"] = "08:30"
+    result = proof_match(None,None,row,[],cache)
+    assert result["registered_link"]["proof_hit"][0] == manager
+    doc["transactions"][0]["payer"]["amount"] = "2098.80"
+    result = proof_match(None,None,row,[],cache)
+    assert result["amount_review"] and "相差 CNY 1.21" in result["reason"]
+    assert not result.get("registered_link")
+
+
+@pytest.mark.parametrize("case",["split","transfer","duplicate","wrong_total","unread","occupied","round","ambiguous","same_amount"])
+def test_multiple_customer_slips(monkeypatch,case):
+    from incoming_proof_match import expand_customer_proofs
+    import payment_proof_store as store
+    first = "200.00" if case=="round" else "179.00"
+    row,cache,tx=sample(first)
+    plan=cache["plans"][0]
+    plan.update(amount="380.00",stage_label="全款")
+    plan["unit"]["balances"]=[dict(currency="CNY",amount="381.00" if case=="wrong_total" else "380.00")]
+    one=plan["proof_images"][0]
+    two=str(uuid4())
+    docs=cache["proof_docs"]
+    tx["transaction_serial_number"]="001"
+    docs[two]=deepcopy(docs[one])
+    second=docs[two]["transactions"][0]
+    second["payer"]["amount"]="180.00" if case=="round" else "201.00"
+    second["transaction_serial_number"]="001" if case=="duplicate" else "002"
+    if case in ("ambiguous","same_amount"):
+        row["amount"]=tx["payer"]["amount"]=second["payer"]["amount"]="190.00"
+        if case=="same_amount":
+            second["transaction_time"]="15:00"
+    plan["proof_images"]=[one,two]
+    if case=="unread":docs.pop(two)
+    if case=="transfer":
+        manager=str(uuid4())
+        docs[manager]=deepcopy(docs[one])
+        docs[manager]["transactions"][0]["payer"]["amount"]="380.00"
+        plan.update(customer_proof_images=[one,two],proof_images=[manager])
+        row["amount"]="380.00"
+    monkeypatch.setattr(store,"available",lambda db:True)
+    monkeypatch.setattr(store,"documents",lambda *a,**kw:docs)
+    cache["proof_plans"]=cache["plans"]=expand_customer_proofs(None,[plan])
+    previous=[dict(target=plan["unit"],registered_link={"payment_id":"p"},fingerprint="old")] if case=="occupied" else []
+    hit=proof_match(None,None,row,previous,cache)
+    if case=="transfer":
+        assert hit["registered_link"]["proof_hit"]==[manager,1]
+    elif case in ("split","same_amount"):
+        assert hit["registered_link"]["proof_hit"]==[one,1]
+        previous=[dict(hit,fingerprint="old")]
+        assert not proof_match(None,None,row,previous,cache).get("target")
+        next_row=dict(row,amount="201.00") if case=="split" else dict(row,at="2026-12-17T15:01:00+08:00")
+        other=proof_match(None,None,next_row,previous,cache)
+        assert other["registered_link"]["proof_hit"]==[two,1]
+        from incoming_proof_match import occupied_payments
+        assert occupied_payments(previous,cache['plans'])=={hit["registered_link"]["payment_id"]}
+    else:
+        assert not hit.get("target") and hit["amount_review"]
+
+
 @pytest.mark.parametrize("payer",["**星","星星","一番星","ALEXANDRA","O.Alexandra","一番天"])
 def test_name_modes(payer):
     row,cache,_=sample(name=payer)
@@ -44,15 +137,13 @@ def test_name_modes(payer):
     assert not proof_match(None,None,row,[dict(result,fingerprint="old")],cache).get("target")
 
 
-@pytest.mark.parametrize("why",["time","day","amount","currency","multiple","name","unread","review","round","date_only"])
+@pytest.mark.parametrize("why",["time","day","amount","multiple","unread","review","round","date_only"])
 def test_manual(why):
     row,cache,tx=sample("2000.00" if why=="round" else "179.90")
     if why=="time":tx["transaction_time"]="12:03:01"
     if why=="day":tx["transaction_date"]="2026/12/16"
     if why=="amount":tx["payer"]["amount"]="179.91"
-    if why=="currency":tx["payer"]["currency"]="USD"
     if why=="multiple":cache["proof_plans"].append(dict(cache["plans"][0],payment_id="q"))
-    if why=="name":tx["payer"]["account_name"]="无关"
     if why=="unread":cache["proof_docs"].clear()
     if why=="review":tx["review_fields"]=["transactions[0].payer.amount"]
     if why=="date_only":row["date_only"]=True
@@ -66,7 +157,38 @@ def test_legacy():
     assert proof_match(None,None,row,[],cache) is None
 
 
-@pytest.mark.parametrize("payer,group",[("对账客户0","proof_exact"),("代付张三","proof_direct")])
+@pytest.mark.parametrize('currency',['USD',None,'人民币'])
+def test_clock_ignores_currency_but_preserves_all_values(currency):
+    from incoming_proof_match import payment_evidence, clock_candidates
+    row,cache,tx=sample('358.00')
+    tx['payer']['currency']=currency
+    tx['review_fields']=['transactions[0].payer.currency']
+    plan=cache['plans'][0]
+    plan['currency']='EUR'
+    assert payment_evidence(None,row,plan,cache)['group']=='proof_review'
+    (_,_,proof),=clock_candidates(None,row,cache)
+    assert proof['currency']==('CNY' if currency=='人民币' else currency)
+    result=proof_match(None,None,row,[],cache)
+    assert result['registered_link']['currency']=='EUR'
+    assert '流水 CNY 358.00' in result['match_details'][1]
+    assert '登记 EUR 358.00' in result['match_details'][1]
+    assert '不换汇' in result['match_details'][1]
+
+
+def test_clock_transfer_and_time_only_ignore_currency():
+    row,cache,tx=sample('358.00')
+    plan=cache['plans'][0]
+    plan.update(start_date=None,currency='EUR',customer_proof_images=['customer'])
+    tx.update(transaction_date=None)
+    tx['payer']['currency']='USD'
+    cache['proof_docs']['customer']=deepcopy(cache['proof_docs'][plan['proof_images'][0]])
+    cache['proof_docs']['customer']['transactions'][0]['payer']['currency']='CNY'
+    result=proof_match(None,None,row,[],cache)
+    assert result['proof_recommended'] and not result.get('target')
+
+
+@pytest.mark.parametrize("payer,group",[("对账客户0","proof_exact"),("代付张三","proof_direct"),
+                                        ("仅时分","recommend"),("登记差额","delta")])
 def test_saved_registration_to_receipt(context,monkeypatch,payer,group):
     import translation_payment_service as service
     import finance_payment_screenshots as receipts
@@ -90,9 +212,12 @@ def test_saved_registration_to_receipt(context,monkeypatch,payer,group):
     tx=doc['transactions'][0]
     tx['payer']=dict(tx['payer'],account_name=payer,amount='-500.01',currency='人民币元')
     tx.update(transaction_date='2026-12-01',transaction_time='09:33:01')
+    if group=='recommend':
+        tx['transaction_date']=None
     save_read(db,image,'a'*64,doc,actor.id)
     data=PaymentConfirmationWrite(is_paid=True,payment_option='full',payment_account='广州公司公账',
-        payment_timing=dict(date='2026-11-20'),full_payment_amount='500.01',full_payment_total_key='incl:CNY',mismatch_reason='测试按实际登记核对',
+        payment_timing=dict(start='2026-11-20',end='2026-12-01') if group=='recommend' else dict(date='2026-11-20'),
+        full_payment_amount='501.01' if group=='delta' else '500.01',full_payment_total_key='incl:CNY',mismatch_reason='测试按实际登记核对',
         proofs='![截图]('+signed_reference(image)+')')
     service.save(db,order,[],service.read(db,order)['version'],actor.id,data)
     db.commit()
@@ -104,11 +229,23 @@ def test_saved_registration_to_receipt(context,monkeypatch,payer,group):
     result=incoming.process(db,actor,receipt,uuid4(),data)
     db.commit()
     entry,=incoming.records(db)
+    if group in ('recommend','delta'):
+        assert not result['booked'] and not entry.get('registered_link') and not entry.get('target')
+        details=read_details(db,actor,receipt,entry)
+        item,=details['proof_clock']
+        if group=='recommend':
+            assert entry['proof_recommended']['payment_id']==item['payment_id']
+            assert item['proof']['recommended']
+        else:
+            assert not details['payments'] and item['proof']['delta']=='1.00'
+        return
     assert result.get('linked')==1 and not result['booked'],entry.get('reason')
     assert entry['registered_link']['proof_hit']==[str(image),1]
     assert entry['amount_comparison']['rank_counts'][group]==1
     details=read_details(db,actor,receipt,entry)
     assert details['payments'][0]['proof']['gap']==180
+    assert details['proof_clock'][0]['proof']['gap']==180
+    assert entry['amount_comparison']['rank_counts']['proof_clock']==1
     assert details['payments'][0]['payment_id']==entry['registered_link']['payment_id']
     unit,=incoming.candidates(db,actor,summary=True)
     assert unit['received']=='500.01'
@@ -127,11 +264,63 @@ def test_proof_tabs(change,group):
     assert payment_evidence(None,row,cache["plans"][0],cache)["group"]==group
 
 
-def test_name_missing_time_tab_and_manual():
+def test_name_missing_time_tab_and_clock_match():
     from incoming_proof_match import payment_evidence
     row,cache,tx=sample(name="")
     assert payment_evidence(None,row,cache["plans"][0],cache)["group"]=="proof_time"
-    assert proof_match(None,None,row,[],cache)["amount_review"]
+    assert proof_match(None,None,row,[],cache)["registered_link"]["payment_id"]=="p"
+
+
+@pytest.mark.parametrize("amount,day,manual,clock,delta,mode,kind,outcome",[
+    ("179.90","2026/12/17",None,"12:03",0,"A","match","auto"),
+    ("179.90",None,"2026-12-17","12:03",0,"A","match","auto"),
+    ("2000","2026/12/17",None,"12:03",0,"A","round","B"),
+    ("2100","2026/12/17",None,"12:03",0,"A","match","auto"),
+    ("5000","2026/12/17",None,"12:03",0,"A","match","auto"),
+    ("10000","2026/12/17",None,"12:03",0,"A","match","auto"),
+    ("2000",None,None,"12:03",0,"B","round","C"),
+    ("2100",None,None,"12:03",0,"B","match","B"),
+    ("179.90",None,None,"12:03",0,"B","match","B"),
+    ("200",None,None,"11:57",0,"B","round","C"),
+    ("179.90","2026-12-16",None,"12:00",0,"A","late","C"),
+    ("179.90",None,"2026-12-15","13:00",0,"A","late","C"),
+    ("179.90","2026-12-17",None,"12:03:01",0,"A","late","C"),
+    ("179.90",None,None,"12:03:01",0,"B","late","C"),
+    ("179.90","2026-12-17",None,"12:03",2,"A","amount","C"),
+    ("179.90",None,None,"12:03",3,"B","amount","C"),
+])
+def test_clock_modes(amount,day,manual,clock,delta,mode,kind,outcome):
+    from incoming_proof_match import clock_candidates
+    from decimal import Decimal
+    row,cache,tx=sample(amount,"另一人")
+    tx.update(transaction_date=day,transaction_time=clock)
+    tx['payer']['account_name']=None
+    cache['plans'][0].update(start_date=manual,amount=str(Decimal(amount)+delta))
+    (_,_,item),=clock_candidates(None,row,cache)
+    assert (item['mode'],item['kind'])==(mode,kind)
+    result=proof_match(None,None,row,[],cache) or {}
+    assert bool(result.get('registered_link'))==(outcome=='auto')
+    assert bool(result.get('target'))==(outcome=='auto')
+    assert bool(result.get('proof_recommended'))==(outcome=='B')
+
+
+def test_cross_day_clock_uses_elapsed_time_and_preserves_snapshot():
+    from incoming_proof_match import clock_candidates, corrected_clock_snapshot
+    row,cache,tx=sample('179.90')
+    tx.update(transaction_date='2026-12-15',transaction_time='13:00')
+    (_,_,proof),=clock_candidates(None,row,cache)
+    assert proof['gap']==47*3600 and proof['cross_day']
+    old=dict(proof=dict(proof,mode='B',gap=3600,recommended=True))
+    corrected,=corrected_clock_snapshot([old],row)
+    assert corrected['proof']==dict(proof,recommended=False)
+    assert old['proof']['gap']==3600 and old['proof']['recommended']
+    row['at']='2026-12-16T00:01:00+08:00'
+    _,cache,tx=sample('179.90')
+    tx.update(transaction_date='2026-12-15',transaction_time='23:59')
+    (_,_,proof),=clock_candidates(None,row,cache)
+    assert proof['gap']==120 and proof['kind']=='late'
+    result=proof_match(None,None,row,[],cache)
+    assert not result.get('target') and not result.get('proof_recommended')
 
 
 @pytest.mark.parametrize("name,payer",[("李小华","**华"),("张三","张 三"),("O.Alexandra","Alexandra（2）")])
@@ -144,7 +333,7 @@ def test_direct(name,payer):
     assert "按水单所在项目关联" in result["match_details"][0]
 
 
-@pytest.mark.parametrize("why",["round","limit","missing","late","cross","account","currency","amount","review"])
+@pytest.mark.parametrize("why",["round","limit","missing","late","cross","account","amount","review"])
 def test_direct_review(why):
     row,cache,tx=sample({"round":"500","limit":"2000"}.get(why,"358"),"张三")
     tx["payer"]["account_name"]="张三"
@@ -152,10 +341,59 @@ def test_direct_review(why):
     if why=="late":tx["transaction_time"]="12:03:01"
     if why=="cross":tx["transaction_date"]="2026-12-18"
     if why=="account":cache["plans"][0]["method"]="赵震锋中行"
-    if why=="currency":tx["payer"]["currency"]="USD"
     if why=="amount":tx["payer"]["amount"]="358.01"
     if why=="review":tx["review_fields"]=["transactions[0].transaction_time"]
     assert proof_match(None,None,row,[],cache)["amount_review"]
+
+
+def test_split_proof_saved_once_and_linked_across_uploads(context,monkeypatch):
+    import translation_payment_service as service
+    import finance_payment_screenshots as receipts
+    from editor_screenshot_service import signed_reference
+    from payment_proof_store import EditorScreenshot, save_read
+    from translation_payment_confirmation import PaymentConfirmationWrite
+    from tests.test_incoming_payments import sample as statement
+    from tools.apply_payment_proof_read_migration import apply_migration
+    from datetime import datetime
+
+    _,db,clients,_,actor=context
+    apply_migration(db.connection())
+    monkeypatch.setattr(incoming,'now',lambda:datetime(2026,12,2,tzinfo=incoming.ZONE))
+    order=project(db,clients[0],'1','2026-11',True)
+    independent(db,actor,order)
+    images=[uuid4(),uuid4()]
+    amounts=['180.00','320.00']
+    for image,amount,char in zip(images,amounts,'ab'):
+        db.add(EditorScreenshot(id=image,blob_sha256=char*64,uploaded_by=actor.id))
+        db.flush()
+        doc=deepcopy(DOCUMENT)
+        tx=doc['transactions'][0]
+        tx['payer'].update(account_name='对账客户0',amount=amount,currency='人民币元')
+        tx.update(transaction_date='2026-12-01',transaction_time='09:31:01',transaction_serial_number=char)
+        save_read(db,image,char*64,doc,actor.id)
+    data=PaymentConfirmationWrite(is_paid=True,payment_option='full',payment_account='广州公司公账',
+        payment_timing=dict(date='2026-12-01'),full_payment_amount='500.00',full_payment_total_key='excl:CNY',
+        proofs=' '.join('![截图]('+signed_reference(image)+')' for image in images))
+    service.save(db,order,[],service.read(db,order)['version'],actor.id,data)
+    db.commit()
+    for n,amount in enumerate(amounts,1):
+        receipt=receipts.Receipt(account='gz_gf',created_by=actor.id,content='test',results={})
+        db.add(receipt)
+        db.flush()
+        result=incoming.process(db,actor,receipt,uuid4(),statement(amount))
+        db.commit()
+        entries=incoming.records(db)
+        assert result.get('linked')==1 and not result['booked'], [r.get('reason') for r in entries]
+        assert {r['registered_link']['proof_hit'][0] for r in entries}==set(map(str,images[:n]))
+        assert len({r['registered_link']['payment_id'] for r in entries})==n
+        unit,=incoming.candidates(db,actor,summary=True)
+        assert unit['received']=='500.00'
+        assert [item['amount'] for item in receipts.payment_status(db,actor)]==amounts[n:]
+        assert all(r['amount_comparison']['rank_counts']['proof_clock']==1 for r in entries)
+        from incoming_comparisons import payment_review_states
+        details=dict(payments=[],projects=[dict(key=unit['key'],full=True)])
+        payment_review_states(db,details)
+        assert ('1/2' in details['projects'][0]['review_status'])==(n==1)
 
 
 def test_direct_and_directory_disagree():

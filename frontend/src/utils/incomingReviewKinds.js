@@ -17,7 +17,7 @@ export const reviewHints={
 export const assignmentHints={
   ...reviewHints,
   '未匹配结算单元':'结算单元指独立收款的单个订单、合并订单或对账单。已找到客户和项目，但无法确定本笔归属。例如待收 3,000 元，实际只付 1,000 元。请核实订单、账期、付款阶段与差额，确认后人工匹配并填写说明。',
-  '客户无项目':'请到「客户管理 → 财务信息」查看笔译、口译、标注和招聘四类项目。有记录时请查找应收或待收金额与本笔进账相近的客户和项目，仍无法确认请联系赵震锋。四类项目均无记录时，可能是 2026 年 9 月 1 日以前（不含当天）的项目。请在原财务总表（Excel）核实并登记，确认后选择“新系统以前的项目”并填写说明。'
+  '客户无项目':'请先核实项目的客户归属。请到「客户管理 → 财务信息」查看笔译、口译、标注和招聘四类项目。有记录时请查找应收或待收金额与本笔进账相近的客户和项目，仍无法确认请联系赵震锋。四类项目均无记录时，可能是 2026 年 9 月 1 日以前（不含当天）的项目。请在原财务总表（Excel）核实并登记，确认后选择“新系统以前的项目”并填写说明。'
 }
 export function reviewKind(row,amountCount=0){
   if(row.recheck_conflict)return '再次提取结果冲突'
@@ -29,25 +29,50 @@ export function reviewKind(row,amountCount=0){
 
 
 export const registrationState='人工登记后系统核对'
-const pending='已系统自动匹配但存疑'
+export const linkedPending='系统已关联，待人工确认'
+export const recommendedPending='系统已推荐，待人工确认'
+export const selectionPending='需人工选择匹配'
+export const manualStates=[linkedPending,recommendedPending,selectionPending]
+export const reviewActions={
+  '系统已成功核对':'无需操作',
+  '系统已成功核对（可能需退定金）':'核实退款',
+  '人工已核对':'无需操作',
+  [linkedPending]:'确认已有付款关联',
+  [recommendedPending]:'确认推荐的结算单元',
+  [selectionPending]:'从候选中选择',
+  '未匹配客户':'确定客户',
+  '客户无项目':'核实项目的客户归属',
+  '未匹配结算单元':'查找对应项目',
+  '识别异常，待核实':'修正流水信息'
+}
+// 保留后台原始状态和存档，用实际关联区分确认与选择，不能用候选排序推断推荐。
+export function reviewDisplayStatus(row,status){
+  if(!['需人工核对','已系统自动匹配但存疑','仅金额匹配'].includes(status))return status
+  if(row.target)return row.registered_link?linkedPending:recommendedPending
+  if(row.proof_recommended)return recommendedPending
+  if(row.payer_review||row.recheck_conflict||row.possible_income||row.unverified_amount||['户名识别不一致','再次提取结果冲突'].includes(row.review_kind))return '识别异常，待核实'
+  if(row.no_projects||row.reason?.includes('系统中没有该客户的项目'))return '客户无项目'
+  return selectionPending
+}
 export const stateChildren={
-  '需人工核对':[...Object.keys(reviewHints),'其他情况'],
+  [selectionPending]:[...Object.keys(reviewHints),'其他情况'],
+  [recommendedPending]:['同金额多个结算单元','已匹配但存在疑点','其他情况'],
+  '识别异常，待核实':['户名识别不一致','再次提取结果冲突','收入或金额存疑','其他情况'],
   '人工已核对':['人工关联已有付款','人工匹配应收项目'],
-  [registrationState]:['系统已成功核对',pending,'需人工核对','人工已核对']
+  [registrationState]:['系统已成功核对',linkedPending,selectionPending,'人工已核对']
 }
 export const childKey=(parent,child)=>parent+' / '+child
 export function registrationResult(row,status){
   if(row.archived_override||row.excluded||row.recheck_conflict)return ''
   if(row.registered_link && row.target)return status
-  return row.registration_checked&&!row.target?'需人工核对':''
+  return row.registration_checked&&!row.target && [selectionPending,'需人工核对'].includes(status)?status:''
 }
 export function reviewStateKeys(row,status,kind){
   const keys=new Set([status])
-  if(status==='需人工核对'||status===pending){
-    keys.add('需人工核对')
+  if([selectionPending,recommendedPending,'需人工核对','识别异常，待核实'].includes(status)){
     const reason=kind==='近似匹配'?'近似匹配':row.mask_priority?'星号户名待确认':row.reason?.includes('整百金额')?'整百金额':
       row.registration_checked&&!row.target?'已有付款登记待核实':reviewHints[kind]?kind:'其他情况'
-    keys.add(childKey('需人工核对',reason))
+    keys.add(childKey(status,stateChildren[status]&&!stateChildren[status].includes(reason)?'其他情况':reason))
   }
   if(status==='人工已核对')keys.add(childKey(status,row.registered_link?'人工关联已有付款':'人工匹配应收项目'))
   const result=registrationResult(row,status)

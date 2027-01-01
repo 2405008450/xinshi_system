@@ -1,7 +1,7 @@
 <template>
   <div class="full-payment-match" v-loading="loading">
     <div class="full-payment-inputs" :class="{'with-account':$slots.account}">
-      <el-form-item :label="fromDetails?'实收金额':'已付全款金额'" :prop="`${prefix}.fullPaymentAmount`" :rules="[{validator:validateAmount,trigger:'change'}]"><ReadonlyField v-if="fromDetails||incomingMatched" :model-value="value.fullPaymentAmount==null?'待填写各次实际金额':paymentAmount(value.fullPaymentAmount)" source="auto" /><FinanceNumberInput :module="module" :client-id="clientId" v-else :model-value="value.fullPaymentAmount??undefined" :min="0" :precision="2" :controls="false" aria-label="已付全款金额" @focus="editingAmount=true" @blur="editingAmount=false" @update:model-value="update('fullPaymentAmount',$event??null)" /></el-form-item>
+      <el-form-item :label="fromDetails?'实收金额':'已付全款金额'" :prop="`${prefix}.fullPaymentAmount`" :rules="[{validator:validateAmount,trigger:'change'}]"><ReadonlyField v-if="fromDetails||incomingMatched||value.fullReceipts?.length" :model-value="value.fullPaymentAmount==null?'待填写各次实际金额':paymentAmount(value.fullPaymentAmount)" source="auto" /><FinanceNumberInput :module="module" :client-id="clientId" v-else :model-value="value.fullPaymentAmount??undefined" :min="0" :precision="2" :controls="false" aria-label="已付全款金额" @focus="editingAmount=true" @blur="editingAmount=false" @update:model-value="update('fullPaymentAmount',$event??null)" /></el-form-item>
       <el-form-item label="付款币种"><el-select :disabled="incomingMatched" :model-value="value.fullPaymentCurrency" aria-label="付款币种" @update:model-value="update('fullPaymentCurrency',$event)"><el-option v-for="currency in currencies" :key="currency" :value="currency" /></el-select></el-form-item>
       <slot name="account" />
       <el-form-item :label="referenceFieldLabel"><div class="full-payment-reference"><ReadonlyField :model-value="reference?`${reference.currency} ${paymentAmount(reference.amount)}`:'暂无可匹配总价'" source="auto" :aria-label="referenceFieldLabel" /><span v-if="reference&&!fixedCharge&&!summaryLabel" class="full-payment-tax-mode">{{referenceTaxLabel}}</span><div v-if="$slots.match" class="payment-match-actions"><slot name="match" /></div></div><p v-if="fixedCharge" class="full-payment-hint full-payment-reference-hint">请在上面计费口径调整含税/不含税固定收费。</p></el-form-item>
@@ -37,10 +37,10 @@ let sequence=0,controller
 const currencies=computed(()=>[...new Set(['CNY','USD','HKD','EUR','GBP','JPY',...totals.value.map(item=>item.currency)])])
 const sameAmount=(a,b)=>Math.round(Number(a)*100)===Math.round(Number(b)*100)
 const referenceKey=computed(()=>`${value.value.matchedOrderIds.length&&!props.fromDetails?'orders':props.summaryLabel==='对账单'?'statement':props.summaryLabel==='订单汇总'?'monthly':'billing'}:${value.value.fullPaymentCurrency}`)
-const reference=computed(()=>totals.value.find(item=>item.key===referenceKey.value))
+const reference=computed(()=>totals.value.find(item=>item.key===(props.summaryLabel==='对账单'?'statement:':props.summaryLabel==='订单汇总'?'monthly:':'billing:')+value.value.fullPaymentCurrency)||totals.value.find(item=>item.key===referenceKey.value))
 const referenceTaxLabel=computed(()=>({incl_tax:'含税',excl_tax:'不含税',mixed:'按子订单计费口径'})[reference.value?.taxMode]||'项目计费口径')
 const fixedCharge=computed(()=>!value.value.matchedOrderIds.length&&!props.summaryLabel&&props.pricingMode==='fixed')
-const referenceFieldLabel=computed(()=>value.value.matchedOrderIds.length&&!props.fromDetails?'所选订单计费合计':props.summaryLabel?`对应${props.summaryLabel}总价`:fixedCharge.value?`${({incl_tax:'（含税）',excl_tax:'（不含税）'})[reference.value?.taxMode||props.billingTaxMode]||'（含税/不含税）'}固定收费`:'对应项目总价')
+const referenceFieldLabel=computed(()=>reference.value?.key.startsWith('orders:')?'所选订单计费合计':props.summaryLabel?`对应${props.summaryLabel}总价`:fixedCharge.value?`${({incl_tax:'（含税）',excl_tax:'（不含税）'})[reference.value?.taxMode||props.billingTaxMode]||'（含税/不含税）'}固定收费`:'对应项目总价')
 const status=computed(()=>loading.value||value.value.fullPaymentAmount==null||(props.summaryLabel&&!totals.value.length)?'pending':reference.value&&reference.value.currency===value.value.fullPaymentCurrency&&sameAmount(reference.value.amount,value.value.fullPaymentAmount)?'matched':'mismatch')
 const paymentGap=computed(()=>{
   const due=reference.value,paid=value.value

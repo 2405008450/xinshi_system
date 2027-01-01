@@ -69,6 +69,8 @@ def prepare_project_payment(db, project, payload, before, billing, module):
                 # 合并和特殊结算有独立的计划入口，不能在其中某一张母单上另存一份。
                 statement = {}
         if not linked and not only_plan(confirmation):
+            from translation_payment_confirmation import guard_receipts
+            guard_receipts(db,project.id,registration(before)['confirmation'],confirmation)
             if module=='interpretation':
                 from interpretation_payment_registration import prepare
                 prepare(payload, before, billing, plan_totals=statement)

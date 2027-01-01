@@ -3,7 +3,7 @@
     <section class="finance-unit-price-region" data-dialog-field-search-group data-dialog-field-search-group-title="单价">
       <h4>单价</h4>
       <div class="finance-unit-price-content"><slot name="unit" /></div>
-      <FinanceSettingsDisclosure v-if="$slots.fees" title="整理与排版费用" class="finance-additional-fees" :reset-key="resetKey"><slot name="fees" /></FinanceSettingsDisclosure>
+      <FinanceSettingsDisclosure v-if="$slots.fees" title="其他费用" class="finance-additional-fees" :reset-key="resetKey"><slot name="fees" /></FinanceSettingsDisclosure>
     </section>
     <section class="finance-total-price-region" data-dialog-field-search-group data-dialog-field-search-group-title="总价">
       <h4>总价</h4>

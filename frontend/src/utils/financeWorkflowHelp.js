@@ -1,3 +1,5 @@
+import { fullReceiptsHelp, parentChargeHelp } from './jan01OperationsHelp.js'
+import { additionalServicePricesHelp } from './dec05RegressionHelp.js'
 import { shot31, incoming31 } from './dec31OperationsHelp.js'
 import { ledger29, process29, developmentLinks29, forwarding29 } from './dec29OperationsHelp.js'
 import { thread25 } from './dec25OperationsHelp.js'
@@ -26,7 +28,7 @@ import {invoiceTaxHelpSection} from './nov30HelpContent.js'
 // 帮助与实际入口共用术语；截图使用系统开发测试客户，不展示真实客户资料。
 import { customerManagementAccess } from './customerManagementHelp.js'
 
-export const financeHelpUpdatedAt = '2026-12-31'
+export const financeHelpUpdatedAt = '2027-01-01'
 
 export const financeWorkflowOverview = {
   id: 'workflow-overview',
@@ -130,7 +132,7 @@ export const financeEntryComparison = [
 ]
 
 export const financeWorkflowSections = [
- incoming31,ledger29,process29,developmentLinks29,forwarding29,
+ fullReceiptsHelp,parentChargeHelp,additionalServicePricesHelp,incoming31,ledger29,process29,developmentLinks29,forwarding29,
  ...financeDec22,incomingStatusHelp,proofDec25,thread25,reviewDec24,payerDec24,threadDec24,
  ...financeDec20,
  ...financeDec17Sections,
@@ -335,7 +337,7 @@ financeWorkflowSections.push({id:'oral-translation-parity',title:'口译与笔�
  '客户管理→财务信息→口译可维护独立的客户/子客户设置，不会覆盖笔译设置。单据需求保存后双向同步；项目保存单价后自动回写客户参考价，并更新匹配项目。主动同步按钮仍保留确认与版本校验。',
  '多单或子客户结算的单据按月份及期次隔离，切换账期结算对象后，新单据采用相应客户名称和资料。合并及特殊结算在实际对账单中登记付款；查账追账按有效单据金额、付款核对，不再重复累计源项目。客户付款账期支持自由填写。']})
 
-financeWorkflowSections.push({id:'full-payment-verification',title:'已付全款的核对结果与客户支付凭证',images:[shot31('proof','付款时间、付款方式与客户支付截图及备注')],paragraphs:['选择已付全款后，按付款币种核对实际金额与对应项目、合并订单或账单总价。加载总价和刷新核对结果属于系统读取，不应清空核对键或制造未保存草稿。','固定收费的计费口径在上方费用区调整；核对区显示系统总价。金额不一致时补充原因，所选币种与总价币种必须对应。','在“客户支付截图及备注”粘贴图片或点“导入截图文件”。登记和确认付款时无需另填信实收款截图。中转付款请区分客户和客户经理的支付截图。历史凭证及备注可查付款修改记录，行政确认人和时间为系统只读记录。']})
+financeWorkflowSections.push({id:'full-payment-verification',title:'已付全款的核对结果与客户支付凭证',images:[shot31('proof','付款时间、付款方式与客户支付截图及备注')],paragraphs:['选择已付全款后，按付款币种核对实际金额与对应项目、合并订单或账单总价。加载总价和刷新核对结果属于系统读取，不应清空核对键或制造未保存草稿。','固定收费的计费口径在上方费用区调整；核对区显示系统总价。金额不一致时补充原因，所选币种与总价币种必须对应。','在“客户支付截图及备注”粘贴图片或点“导入截图文件”。登记和确认付款时无需另填信实收款截图。在下方“中转后支付”中上传客户经理支付截图，两处截图分别自动提取。历史凭证及备注可查付款修改记录，行政确认人和时间为系统只读记录。']})
 
 financeWorkflowSections.push(invoiceTaxHelpSection)
 

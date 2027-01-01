@@ -4,6 +4,7 @@
       <span>文件类型二级</span>
       <OrderCertificateField :row="row" :disabled="!billingEditable || state.saving" @retry="emit('retry-certificate', $event)" />
     </div>
+    <AdditionalFeesPopover v-if="row.priceAggregate&&field==='unitPrice'" :row="row" :disabled="!billingEditable" :prepare="prepare" @saved="emit('saved',$event)"/>
     <el-popover v-if="row.priceAggregate&&field==='unitPrice'&&row.prices?.length" v-model:visible="aggregateVisible"
       title="子订单汇总单价" trigger="click" placement="bottom-end" :width="420" :persistent="false" popper-class="finance-price-settings-popper">
       <template #reference><el-button link type="primary" aria-label="查看子订单汇总单价">子订单汇总 · {{row.prices.length}} 项</el-button></template>

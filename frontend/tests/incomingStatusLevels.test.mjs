@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {reviewStateKeys,childKey,registrationState} from '../src/utils/incomingReviewKinds.js'
+import {reviewDisplayStatus,reviewActions,manualStates,reviewStateKeys,childKey,registrationState} from '../src/utils/incomingReviewKinds.js'
 
 test('一级和二级可跨组多选，重叠流水只出现一次',()=>{
   const rows=[
@@ -26,4 +26,31 @@ test('LULU微信近似匹配同时属于人工登记复核，原因只计入近�
   assert.ok(keys.has(childKey('需人工核对','近似匹配')))
   assert.ok(keys.has(childKey(registrationState,'需人工核对')))
   assert.ok(!keys.has(childKey('需人工核对','已有付款登记待核实')))
+})
+
+
+test('已关联、已推荐和仅有候选互斥，按实际操作分别计数',()=>{
+  const rows=[
+    [{target:{},registered_link:{}},'已系统自动匹配但存疑','系统已关联，待人工确认','确认已有付款关联'],
+    [{target:{},reason:'同金额有多个结算单元'},'需人工核对','系统已推荐，待人工确认','确认推荐的结算单元'],
+    [{options:[{key:'first'}],registration_checked:true},'需人工核对','需人工选择匹配','从候选中选择']
+  ]
+  for(const [row,raw,label,action] of rows){
+    const status=reviewDisplayStatus(row,raw)
+    assert.equal(status,label)
+    assert.equal(reviewActions[status],action)
+    const keys=reviewStateKeys(row,status,'同金额多个结算单元')
+    assert.deepEqual(manualStates.filter(key=>keys.has(key)),[label])
+    if(row.registered_link||row.registration_checked)assert.ok(keys.has(childKey(registrationState,status)))
+    else assert.ok(keys.has(childKey(status,'同金额多个结算单元')))
+  }
+})
+
+test('识别异常、客户无项目及最终核对状态有独立提示',()=>{
+  assert.equal(reviewDisplayStatus({review_kind:'户名识别不一致'},'需人工核对'),'识别异常，待核实')
+  assert.equal(reviewDisplayStatus({no_projects:true},'需人工核对'),'客户无项目')
+  assert.equal(reviewActions['客户无项目'],'核实项目的客户归属')
+  for(const label of ['已覆盖','人工已核对','系统已成功核对','系统已成功核对（可能需退定金）']){
+    assert.equal(reviewDisplayStatus({target:{},registered_link:{}},label),label)
+  }
 })

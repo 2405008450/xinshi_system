@@ -1,5 +1,5 @@
 import {formatFinanceAmount} from './financeAmountDisplay.js'
-import {additionalFeeLines} from './additionalServiceFees.js'
+import {translationFees} from './additionalServiceFees.js'
 import {quotationLineCents,quotationMoney} from './quotation.js'
 
 // 折扣按百分数输入。先取该币种的折前金额（分），手工调整只影响最终结算。
@@ -23,14 +23,12 @@ export function orderDiscountPreview(order,kind,totals){
   const fixed=order.pricingMode==='fixed'
   const aggregate=order.discountBases?.[incl?'inclTax':'exclTax']
   const base=fixed?(incl?order.adjustedTotalInclTax:order.adjustedTotal):(aggregate||totals)?.[currency]
-  const fees=additionalFeeLines(order.additionalFees||{},{matrix:order.wordCountMatrix}).filter(row=>row.currency===currency)
+  const fees=translationFees(order.additionalFees||{},{matrix:order.wordCountMatrix},kind).charges.filter(row=>row.currency===currency)
   if(!fees.length)return discountPreview(base,rate,currency,'translation',order)
   // 整理和排版逐项折算、逐项取分，普通工作量的自动计算值已经包含这些费用。
   let sum=0n,discounted=0n
   for(const fee of fees){
-    const tax=incl?'incl_tax':'excl_tax'
-    const unit=fee.tax_basis===tax||!incl&&fee.tax_basis==='legacy'?fee.amount:fee.tax_prices?.['unit_price_'+tax]
-    const cents=quotationLineCents({quantity:fee.quantity,unit_price:unit},6)
+    const cents=fee.cents
     if(cents==null)return '折后金额待计算'
     sum+=cents
     discounted+=reduced(cents,rate)

@@ -49,6 +49,7 @@
 const ModuleHelpEntry=defineAsyncComponent(()=>import('./ModuleHelpEntry.vue'))
 const InvoiceTaxGuidance=defineAsyncComponent(()=>import('./InvoiceTaxGuidance.vue'))
 import {ElMessage} from 'element-plus'
+import {noticeDue, PRICE_NOTICE} from '@/utils/financeOpeningNotice'
 import {INVOICE_PRIORITY_NOTICE,isInvoiceWindowTitle} from '@/utils/invoiceOpeningNotice'
 import {resolveDialogHelpScope} from '@/utils/dialogUsageHelp'
 import DialogUsageInstructions from './DialogUsageInstructions.vue'
@@ -76,6 +77,7 @@ const props = defineProps({
   defaultMaximized: { type: Boolean, default: false },
   maximizeTarget: { type: String, default: '' },
   invoiceGuidance: { type: Boolean, default: false },
+  priceOpeningNotice: { type: Boolean, default: false },
   invoiceOpeningNotice: { type: Boolean, default: false },
   invoiceGuidancePlacement: { type: String, default: 'body' },
   helpScope: {type:String,default:'auto',validator:value=>['auto','local','module','none'].includes(value)},
@@ -89,16 +91,17 @@ const attrs=useAttrs(),minimized=ref(false),restoring=ref(false),minimizedTitle=
 const resolvedHelpScope=computed(()=>resolveDialogHelpScope({scope:props.helpScope,title:attrs.title,classes:attrs.class}))
 const showInvoiceGuidance=computed(()=>props.invoiceGuidance||isInvoiceWindowTitle(attrs.title))
 const invoiceNoticeReady=ref(false)
-let invoiceTimer,invoiceNotice
+let openingTimer,openingNotice
 watch(()=>props.modelValue,visible=>{
-  clearTimeout(invoiceTimer);invoiceNotice?.close();invoiceNotice=null
-  invoiceNoticeReady.value=!visible||!props.invoiceOpeningNotice
-  if(visible&&props.invoiceOpeningNotice){
-    invoiceNotice=ElMessage({message:INVOICE_PRIORITY_NOTICE,type:'info',duration:3000,showClose:false})
-    invoiceTimer=setTimeout(()=>{invoiceNotice?.close();invoiceNotice=null;invoiceNoticeReady.value=true},3000)
+  clearTimeout(openingTimer);openingNotice?.close();openingNotice=null
+  const showInvoice = visible && props.invoiceOpeningNotice && noticeDue('invoice')
+  invoiceNoticeReady.value = !showInvoice
+  if(showInvoice){
+    openingNotice=ElMessage({message:INVOICE_PRIORITY_NOTICE,type:'info',duration:3000,showClose:false})
+    openingTimer=setTimeout(()=>{openingNotice?.close();openingNotice=null;invoiceNoticeReady.value=true},3000)
   }
 },{immediate:true})
-onBeforeUnmount(()=>{clearTimeout(invoiceTimer);invoiceNotice?.close()})
+onBeforeUnmount(()=>{clearTimeout(openingTimer);openingNotice?.close()})
 function maximizeBounds(){
   const target=props.maximizeTarget&&document.querySelector(props.maximizeTarget)
   if(!target)return null
@@ -175,6 +178,10 @@ const handleModelValueUpdate = (value) => {
 
 const handleOpen = async () => {
   if(restoring.value)return
+  if(props.priceOpeningNotice && noticeDue('price')){
+    openingNotice=ElMessage({message:PRICE_NOTICE,type:'info',duration:3000,showClose:false})
+    openingTimer=setTimeout(()=>{openingNotice?.close();openingNotice=null},3000)
+  }
   if (props.resetOnOpen) await resetPosition()
   else await nextTick()
   if (props.defaultMaximized || attrs.fullscreen === true || attrs.fullscreen === '') geometry.maximize()

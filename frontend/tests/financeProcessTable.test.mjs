@@ -2,6 +2,22 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {arrangeFinanceProcessRows,financeProcessFieldValue,financeProcessColumnDefinition} from '../src/utils/financeProcessTable.js'
 
+test('中转筛选排除普通付款，可交叉筛选客户截图和部分缺图',()=>{
+  const rows=[
+    {id:'plain',has_payment_proof:true,transfer_enabled:false},
+    {id:'missing',has_payment_proof:true,transfer_enabled:true,has_transfer_proof:false,missing_transfer_proof:true},
+    {id:'ok',hasPaymentProof:false,transferEnabled:true,hasTransferProof:true},
+    {id:'partial',hasPaymentProof:false,transferEnabled:true,hasTransferProof:true,missingTransferProof:true}
+  ]
+  const ids=(...values)=>arrangeFinanceProcessRows(rows,{has_payment_proof:values}).map(row=>row.id)
+  assert.deepEqual(ids('中转截图无'),['missing'])
+  assert.deepEqual(ids('中转截图有'),['ok'])
+  assert.deepEqual(ids('缺少中转截图（含部分缺失）'),['missing','partial'])
+  assert.deepEqual(ids('有','已启用中转后支付'),['missing'])
+  assert.deepEqual(ids('无','中转截图有','中转截图部分缺失'),['ok','partial'])
+  assert.ok(financeProcessColumnDefinition({key:'has_payment_proof'},rows).options.some(o=>o.label==='无中转截图'))
+})
+
 const row=(id,order,filled=true,children=[])=>({id,order_no:order,project_name:id,children,completion:{workload:filled,price:filled},requirements:{quotation:true,tax:true},quotation_required:false,tax_mode:'excl_tax',missingChildren:{},statement_required:true,statement_known:true,boards:[]})
 test('流程列按同一项目组合筛选，保留命中子订单的上下文并在分页前自然排序',()=>{
   const input=[row('parent','TP-10',true,[row('target','TP-10.2',false),row('other','TP-10.1')]),row('second','TP-2')]

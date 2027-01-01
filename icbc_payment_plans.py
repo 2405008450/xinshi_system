@@ -35,6 +35,9 @@ def _entries(unit, source, registration, *, include_incomplete=False):
                          actual_amount=confirmation.get('full_payment_amount'),
                          payment_timing=confirmation.get('payment_timing'),
                          payment_time=registration.get('full_payment_received_on'))]
+        if confirmation.get('full_receipts'):
+            payments = [dict(part, stage_type='full', currency=confirmation.get('full_payment_currency') or 'CNY')
+                        for part in confirmation['full_receipts']]
     else:
         payments = registration.get('payments') or []
     # 笔译（含特殊结算）没有逐笔币种，只有登记尾款后才会确认整组实收币种。
@@ -64,15 +67,23 @@ def _entries(unit, source, registration, *, include_incomplete=False):
             dates = None
         if dates or include_incomplete:
             label = {'full': '全款', 'deposit': '定金', 'mid': f'第{mid}次进度款', 'final': '尾款'}[stage]
+            if stage=='full' and len(payments)>1:
+                label=f'全款第{index}笔'
             detail = payment.get('id') or f'legacy-{index}'
             extra = {}
-            if payment.get("proofs"):
-                from editor_screenshot_service import references
-                ids = sorted(map(str, references(payment["proofs"])))
-                if ids:
-                    extra["proof_images"] = ids
             timing = payment.get('payment_timing') or {}
             transfer = timing.get('transfer') if isinstance(timing, dict) else None
+            from editor_screenshot_service import references
+            customer = sorted(map(str, references(payment.get("proofs") or "")))
+            if isinstance(transfer, dict):
+                # 客户付给经办人的凭证仅用于交叉核实，不是公司收款凭证。
+                manager = sorted(map(str, references(transfer.get("proofs") or "")))
+                if manager:
+                    extra.update(proof_images=manager, customer_proof_images=customer)
+                else:
+                    extra.update(transfer_proof_missing=True, proof_images=[])
+            elif customer:
+                extra["proof_images"] = customer
             if dates and isinstance(transfer, dict) and isinstance(transfer.get('project'), dict):
                 extra.update(transfer_operator=transfer.get('operator_name') or '',
                              transfer_order=transfer['project'].get('order_no') or '')
@@ -195,4 +206,6 @@ def payment_plans(db, units, *, include_incomplete=False):
             groups[_special if unit.get('special') else _translation].append(unit)
         else:
             groups[_business].append(unit)
-    return [payment for reader, batch in groups.items() for payment in reader(db, batch, include_incomplete=include_incomplete)]
+    plans = [payment for reader, batch in groups.items() for payment in reader(db, batch, include_incomplete=include_incomplete)]
+    from incoming_proof_match import expand_customer_proofs
+    return expand_customer_proofs(db, plans)

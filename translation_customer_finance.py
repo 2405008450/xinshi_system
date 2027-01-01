@@ -78,7 +78,21 @@ class TableRateDraft(rates.RateInput):
     amount: Decimal | None = Field(default=None,ge=0,max_digits=14,decimal_places=4)
 
 
+def reset_parent_amounts(db,user,project,parents,key,requested):
+    ancestors=set()
+    while key in parents:
+        key=parents[key]
+        ancestors.add(key)
+    for uid in requested:
+        parent=str(uid)
+        entry=getattr(project,'order_total_adjustments',{}).get(parent)
+        if parent not in ancestors or not entry or not aggregates_children(project,parent):
+            raise HTTPException(409,'母单调整已变化，请刷新后重试')
+        save_order_total_adjustment(db,project,parent,{'excl_tax':None,'incl_tax':None},entry['currency'],user.id)
+
+
 class PriceWrite(BaseModel):
+    reset_parent_amounts:list[UUID]=Field(default_factory=list,max_length=50)
     model_config = ConfigDict(extra='forbid')
     record_initial_finance: bool = False
     clear_finance: bool = False
@@ -248,7 +262,13 @@ def settlement_candidates(db, scopes):
         SubClient, SubClient.id == TranslationProject.sub_client_id,
     ).filter(TranslationProject.annotation_migrated_at.is_(None), customer.in_({client for client, _ in missing_scopes}))
     if documents_ready(db):
-        query = query.outerjoin(TranslationProjectDocuments, TranslationProjectDocuments.project_id == TranslationProject.id).add_columns(TranslationProjectDocuments.quotation_data)
+        document = TranslationProjectDocuments.quotation_data
+        if 'revenue_project_amount_cache' in db.info and db.get_bind().dialect.name=='postgresql':
+            from sqlalchemy import JSON
+            document = func.json_build_object('_billing_period',document['_billing_period'],
+                '_payment_method',document['_payment_method'],'_paid_monthly_members',
+                document['_paid_monthly_members'],type_=JSON)
+        query = query.outerjoin(TranslationProjectDocuments, TranslationProjectDocuments.project_id == TranslationProject.id).add_columns(document)
     else:
         query = query.add_columns(literal(None))
     if finance_defaults_ready(db):
@@ -271,7 +291,7 @@ def settlement_candidates(db, scopes):
         recorded = documents.get('_payment_method')
         explicit_modes[order_id] = recorded
         mode = recorded or ('sub_client' if sub_client_id else default_mode)
-        settings[order_id]=(bool(paid),mode,documents.get('_paid_monthly_members',[]),sub_client_id)
+        settings[order_id]=(bool(paid),mode,documents.get('_paid_monthly_members') or [],sub_client_id)
     periods = settlement_period_numbers(db, records)
     explicit_monthly_groups = {(client,month,periods.get(order_id)) for order_id,client,month,_ in records
                                if explicit_modes[order_id] in ('monthly','statement')}
@@ -720,8 +740,9 @@ def tree(project, billing_month=None, *, summary_only=False, include_billing_tax
             billing_month=effective_billing_month(project,owner),recorded_billing_month=row.billing_month if row else None,statement_required=bool(getattr(project,'statement_required',True)),
             quotation_required=bool(getattr(project,'effective_quotation_required',project.quotation_required)),invoice_requirement_override=getattr(project,'effective_invoice_required',None),quotation_draft=getattr(project,'quotation_draft',None),document_notes=dict(getattr(project,'document_notes',{}) or {}),invoice_data=getattr(project,'invoice_data',{}),statement_required_explicit=bool(getattr(project,'statement_required_explicit',False)),
             explanation=row.remarks or '' if row else '',word_count_matrix=owner.word_count_matrix)
-        from project_billing_periods import fields,translation_view
-        nodes[key].update(fields(translation_view(project)))
+        if amount_cache is None:
+            from project_billing_periods import fields,translation_view
+            nodes[key].update(fields(translation_view(project)))
         nodes[key]['additional_fees']=(getattr(project,'additional_service_fees',{}) or {}).get(key,{})
         nodes[key]['word_count_matrix_source']=getattr(owner,'word_count_matrix_source','project' if owner is project else 'suborder')
         if split_role(owner):
@@ -733,8 +754,9 @@ def tree(project, billing_month=None, *, summary_only=False, include_billing_tax
                 if name in categories[key]:
                     nodes[key][name] = categories[key][name]
         nodes[key]['prices']=rates.order_rates(db,owner,owner.language_pair or project.language_pair,meta) if db else []
-        from translation_price_review import notice
-        nodes[key]['price_change_notice']=notice(db,[project.id])
+        if amount_cache is None:
+            from translation_price_review import notice
+            nodes[key]['price_change_notice']=notice(db,[project.id])
         effective_client_id=project.client_id or (project.sub_client.parent_client_id if project.sub_client else None)
         nodes[key]['client_id']=str(effective_client_id) if effective_client_id else None
         nodes[key]['sub_client_id']=str(project.sub_client_id) if project.sub_client_id else None
@@ -994,9 +1016,7 @@ def tree(project, billing_month=None, *, summary_only=False, include_billing_tax
             finish_source(node)
     if include_billing_tax_mode:
         if amounts_only:
-            if amount_cache is not None:
-                from copy import deepcopy
-                amount_cache[amount_key]=deepcopy(root)
+            # 营收只遍历每笔含税口径的最终结果一次，只有同组的计税前树需要复用。
             return {'item':root,'version':None}
         from translation_project_invoices import invoice_required
         for node in nodes.values():
@@ -1815,6 +1835,7 @@ def _apply_finance(db, user, project_id, payload, *, allow_incomplete=False):
         project_status(db, project_id)
     owners,numbers,parents=hierarchy(project);by_id={str(row.id):row for row in owners};key=str(payload.order_id)
     if key not in by_id: raise HTTPException(422,'订单不属于该笔译项目')
+    reset_parent_amounts(db,user,project,parents,key,payload.reset_parent_amounts)
     mode=payload.order_pricing_mode or order_pricing_modes(db,project).get(key)
     split = split_role(by_id[key])
     if split == 'summary' and (mode == 'fixed' or not payload.documents_only and payload.pricing_mode == 'fixed'):
@@ -3045,6 +3066,7 @@ class TablePriceWrite(PriceWrite):
 
 
 class TablePatch(BaseModel):
+    reset_parent_amounts:list[UUID]=Field(default_factory=list,max_length=50)
     model_config=ConfigDict(extra='forbid')
     record_initial_finance:bool=False
     version:str
@@ -3064,8 +3086,9 @@ class TablePatch(BaseModel):
 
 
 def save_table_cell(db,user,project_id,payload):
-    changes=payload.model_dump(exclude_unset=True,exclude={'version','order_id','document_consistency_review','record_initial_finance'})
+    changes=payload.model_dump(exclude_unset=True,exclude={'version','order_id','document_consistency_review','record_initial_finance','reset_parent_amounts'})
     review = {'document_consistency_review': payload.document_consistency_review} if payload.document_consistency_review is not None else {}
+    if payload.reset_parent_amounts:review['reset_parent_amounts']=payload.reset_parent_amounts
     if not changes:raise HTTPException(422,'没有需要保存的字段')
     guard=crud.get_translation_project(db,project_id)
     order_key=str(payload.order_id)
@@ -3148,6 +3171,7 @@ def save_table_cell(db,user,project_id,payload):
     if inherits_fixed_pricing(project, parents, str(owner.id)) and set(changes)-{'explanation','customer_explanation'}:
         raise HTTPException(422,'该订单继承上级固定收费，请在上级订单调整计价方式及金额')
     before=audit.capture(project)
+    reset_parent_amounts(db,user,project,parents,order_key,payload.reset_parent_amounts)
     affected_tax_peers = []
     if 'billing_tax_mode' in changes:
         attach_monthly_payment_peers(db,[project])

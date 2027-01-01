@@ -3,13 +3,30 @@ from decimal import Decimal
 from uuid import UUID
 
 
-def has_customer_proof(registration):
+def payment_proof_flags(registration):
+    """保留每类凭证的存在/缺失信息，多笔中转不能因其中一笔上传而忽略其他缺图。"""
     from editor_screenshot_service import references
     registration = registration or {}
     confirmation = registration.get('confirmation') or {}
-    return bool(references(confirmation.get('proofs') or '')
-                or references(confirmation.get('payment_details_proofs') or {})
-                or any(references(item.get('proofs') or '') for item in registration.get('payments') or []))
+    flags = set()
+    def collect(timing, proofs):
+        if references(proofs or ''):
+            flags.add('customer')
+        transfer = timing.get('transfer') if isinstance(timing,dict) else None
+        if isinstance(transfer,dict):
+            flags.add('transfer' if references(transfer.get('proofs') or '') else 'missing')
+
+    for part in (confirmation, *(confirmation.get('full_receipts') or []), *(registration.get('payments') or [])):
+        collect(part.get('payment_timing'), part.get('proofs'))
+    timings = confirmation.get('payment_details_timing') or {}
+    proofs = confirmation.get('payment_details_proofs') or {}
+    for uid in timings.keys() | proofs.keys():
+        collect(timings.get(uid),proofs.get(uid))
+    return flags
+
+
+def has_customer_proof(registration):
+    return 'customer' in payment_proof_flags(registration)
 
 
 def linked_payment_roots(entries, module):
@@ -42,12 +59,12 @@ def attach_process_payments(db, module, items, *, projects=None):
     def root(row):
         return str(row.get('billing_root_id') or row.get('root_id') or row['id'])
 
-    proofs = set()
+    from collections import defaultdict
+    proofs = defaultdict(set)
     if module == 'translation':
         # attach_documents 已按页加载付款登记和流水，复用本次结果。
         for project in projects:
-            if has_customer_proof({'confirmation': project.payment_confirmation}):
-                proofs.add(str(project.id))
+            proofs[str(project.id)].update(payment_proof_flags({'confirmation': project.payment_confirmation}))
         special = [row for row in rows if row.get('payment_method') == 'special' and row.get('client_id')]
         if special:
             from customer_statement_workspace import StatementWorkspace as Workspace
@@ -58,24 +75,29 @@ def attach_process_payments(db, module, items, *, projects=None):
                 payments = states.get(str(row['client_id']), {})
                 periods = {0, row.get('settlement_period_number') or 0}
                 periods.update(b.get('period_number') or 0 for b in row.get('statement_status') or [])
-                if any(has_customer_proof(payments.get(f"{row['billing_month']}:{part}")) for part in periods):
-                    proofs.add(root(row))
+                for part in periods:
+                    proofs[root(row)].update(payment_proof_flags(payments.get(f"{row['billing_month']}:{part}")))
     else:
         from interpretation_customer_finance import InterpretationCustomerFinance as Finance, ready
         for row in rows:
-            if has_customer_proof(row['payload'].get('payment_registration')):
-                proofs.add(root(row))
+            proofs[root(row)].update(payment_proof_flags(row['payload'].get('payment_registration')))
         clients = {UUID(str(row['client_id'])) for row in rows if row.get('client_id')}
         if clients and ready(db):
             for boards, in db.query(Finance.payload['_oral_workspace']['boards']).filter(Finance.client_id.in_(clients)):
                 for board in boards or []:
-                    if (board.get('status') == 'active' and board.get('group','').startswith(module + ':')
-                            and has_customer_proof(board.get('payment_registration'))):
-                        proofs.update(str(line['root_id']) for line in board['statement']['rows']
-                                      if line.get('counted_in_total', True))
+                    if board.get('status') == 'active' and board.get('group','').startswith(module + ':'):
+                        flags = payment_proof_flags(board.get('payment_registration'))
+                        if flags:
+                            for line in board['statement']['rows']:
+                                if line.get('counted_in_total', True):
+                                    proofs[str(line['root_id'])].update(flags)
     incoming = linked_payment_roots(records(db), module)
     for row in rows:
-        row['has_payment_proof'] = root(row) in proofs
+        flags = proofs[root(row)]
+        row['has_payment_proof'] = 'customer' in flags
+        row['transfer_enabled'] = bool(flags & {'transfer','missing'})
+        row['has_transfer_proof'] = 'transfer' in flags
+        row['missing_transfer_proof'] = 'missing' in flags
         row['has_incoming'] = root(row) in incoming
 
 
@@ -88,7 +110,8 @@ def process_row(row):
             'source_language_id','target_language_id','language_directions','pricing_mode','price_aggregate',
             'fixed_pricing_from','adjusted_total','adjusted_total_incl_tax','amount','metric','prices',
             'word_count_matrix','ledger_word_count_filled','ledger_unit_price_filled','missing_child_orders',
-            'page_split','page_split_own','billed_by_parent','has_payment_proof','has_incoming')
+            'page_split','page_split_own','billed_by_parent','has_payment_proof','has_incoming',
+            'transfer_enabled','has_transfer_proof','missing_transfer_proof')
     return {**{key:row[key] for key in fields if key in row},
             'children':[process_row(child) for child in row.get('children',[])]}
 
