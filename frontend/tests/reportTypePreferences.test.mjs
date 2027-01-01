@@ -1,8 +1,17 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
 import {buildReportTypeTree} from '../src/utils/reportTypeCatalog.js'
 import {defaultTypePreferences,moveTypeSiblings,preferenceTree,orderTypeSelection,visibleTypeValues,readTypePreferences,writeTypePreferences} from '../src/utils/reportTypePreferences.js'
 const options=[{value:'甲::一',path:['甲','一']},{value:'甲::二',path:['甲','二']},{value:'甲::三',path:['甲','三']},{value:'乙::一',path:['乙','一']}],tree=buildReportTypeTree(options)
+test('工作报告类型选择器的搜索框和复选框均不参与全局草稿恢复',()=>{
+ const source=readFileSync(new URL('../src/views/schedule/components/ReportTypeSelector.vue',import.meta.url),'utf8')
+ const picker=source.match(/<section\b[^>]*class="report-type-selector"[^>]*>([\s\S]*?)<\/section>/)
+ assert.ok(picker)
+ assert.match(picker[0],/^<section\b[^>]*data-auto-draft="off"/)
+ assert.match(picker[1],/v-model="keyword"/)
+ assert.match(picker[1],/class="report-type-search-results"[\s\S]*?<el-checkbox\b/)
+})
 test('同级多选上移下移保持所选之间顺序，不能跨父分类',()=>{
  assert.deepEqual(moveTypeSiblings(['a','b','c','d'],['b','c'],'up'),['b','c','a','d'])
  assert.deepEqual(moveTypeSiblings(['a','b','c','d'],['b','c'],'down'),['a','d','b','c'])
