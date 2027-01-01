@@ -417,6 +417,49 @@ def registration_review(row):
     return '已调整匹配'
 
 
+def _display_owners(db, rows):
+    """只补充展示信息，不更新已保存的通知、分派和权限。"""
+    from models import SubClient
+    from sqlalchemy import JSON, func, type_coerce
+    clients = defaultdict(list)
+    threads = defaultdict(list)
+    for row in rows:
+        uid = row.pop('_profile_client', None)
+        if uid:
+            try:
+                clients[UUID(str(uid))].append(row)
+            except ValueError:
+                pass
+        ref = (row.get('delivery') or {}).get('thread_ref')
+        if ref and row.get('receipt'):
+            threads[row['receipt'], str(ref)].append(row)
+    if clients:
+        parents = dict(db.query(SubClient.id,SubClient.parent_client_id)
+                       .filter(SubClient.id.in_(list(clients))).all())
+        roots = {parents.get(uid,uid) for uid in clients}
+        states = responsibility_states(db,roots)[0]
+        for uid, group in clients.items():
+            primary = states.get(('sub_client',str(uid)),{}).get('primaries') if uid in parents else None
+            primary = primary or states.get(('client',str(parents.get(uid,uid))),{}).get('primaries',[])
+            for row in group:
+                row['profile_manager_names'] = [m['name'] for m in primary if m.get('name')]
+    if not threads:
+        return
+    # 仅提取子会话创建信息，不传输聊天正文或整个会话。
+    links = func.json_each(Receipt.results['_incoming_threads']).table_valued('key','value',joins_implicitly=True)
+    link = type_coerce(links.c.value, JSON)
+    items = db.query(Receipt.id,link['client_id'].as_string(),link['sender'].as_string(),
+                     link['owners'],link['names']).select_from(Receipt,links).filter(
+                         Receipt.id.in_({UUID(r) for r,_ in threads})).all()
+    senders = {str(uid):name or username for uid,name,username in
+               db.query(AppUser.id,AppUser.full_name,AppUser.username).filter(
+                   AppUser.id.in_({UUID(sender) for _,_,sender,_,_ in items if sender}))}
+    for receipt,ref,sender,owners,names in items:
+        for row in threads.get((str(receipt),ref),()):
+            row['thread_sender'] = senders.get(sender)
+            row['thread_recipients'] = dict(zip(owners or [],names or []))
+
+
 def decorate_rows(db, rows, user, *, saved_only=False):
     # 打开窗口时以当时保存的通知对象为准，不按当前档案重新认领客户。
     routing = {} if saved_only else recipients(db, [r for r in rows if not r.get('archived_override')])
@@ -464,6 +507,7 @@ def decorate_rows(db, rows, user, *, saved_only=False):
                 row['manager_reason'] = '未匹配客户'
             else:
                 row['manager_reason'] = '未记录客户归属'
+        row['_profile_client'] = uid or (row.get('target') or {}).get('client') or manual_client(row)
         row.update(can_designate=not uid and (masked_payer(row) or not delivery.get('client') and (not matched or ambiguous)),
                    registration_review=registration_review(row), review_kind=kind(row), assignable=pending(row), assignment_token=identity(row),
                    primary_managers=people, notified=bool(delivery.get('sent_at') and people
@@ -473,6 +517,9 @@ def decorate_rows(db, rows, user, *, saved_only=False):
             old = originals[row['receipt'],row['image']]
             row['conflict_originals'] = [payments.conflict_snapshot(r) for r in
                 payments.conflict_candidates(row,old,row['account'])]
+
+    if db is not None:
+        _display_owners(db, rows)
 
 
 def notice_id(image, owner, recipient):
@@ -822,6 +869,8 @@ def _result_fields(row):
               'name_review','short_name_review','sub_client_review','shop_payment_amount','shop_actual_amount','icbc_detail_amount',
               'icbc_transaction_amount','reviewer','reviewed_at','processed_at','match_note','duplicate_detected_at')
     result = {k:row[k] for k in fields if k in row}
+    if row.get('proof_recommended'):
+        result['proof_recommended'] = True
     for key in ('target','removed_target'):
         if row.get(key):
             result[key] = {k:row[key][k] for k in ('key','label','period','clientName','module','currency',
@@ -1224,7 +1273,8 @@ def match_assigned(db, user, receipt, assignment, image, line, data):
             raise HTTPException(409,'请从核对明细重新选择项目')
         for mode in ('saved','current'):
             details = read_details(db,user,receipt,row,mode=mode)
-            unit = next((item for group in ('exact','near','payments','projects')
+            groups = ('proof_clock',) if data.proof_clock and data.registration_only else ('exact','near','payments','projects')
+            unit = next((item for group in groups
                          for item in details.get(group,[]) if item.get('key')==key and str(item.get('client'))==str(candidate)),None)
             if unit:
                 break

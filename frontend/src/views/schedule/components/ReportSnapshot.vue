@@ -31,7 +31,13 @@
         </template>
       </div>
     </div>
-    <div class="report-type-actions"><el-button :type="sortByType?'primary':'default'" @click="sortByType=!sortByType">{{sortByType?'恢复原顺序':'按任务类型排序'}}</el-button></div>
+    <div class="report-type-actions">
+      <el-button :type="sortByType?'primary':'default'" @click="sortByType=!sortByType">{{sortByType?'恢复原顺序':'按任务类型排序'}}</el-button>
+      <template v-if="!sortByType && visibleItems.length">
+        <el-button :disabled="visibleItems.every(row=>expanded.has(row.key))" @click="expandAll">全部展开</el-button>
+        <el-button :disabled="!visibleItems.some(row=>expanded.has(row.key))" @click="expanded.clear()">全部收起</el-button>
+      </template>
+    </div>
     <section v-if="sortByType" class="report-type-summary">
       <p>项目工作优先显示。点击“项目 / 任务”中的名称可查看任务详情，恢复原顺序后可逐项反馈。多选任务在各分类分别计时，报告总计不重复。</p>
       <div v-if="multipleCount" class="multiple-notice">
@@ -65,15 +71,15 @@
       </section>
     </section>
     <template v-else>
-    <article v-for="(item,index) in report.items" :key="item.display_metadata?._feedback_key||item.id||index" v-show="matchesItem(item)" :data-search-item-index="index" :data-search-item-id="item.id" :class="{'is-child':item.display_metadata?.parent_item_key}">
+    <article v-for="{item,index,key} in visibleItems" :key="key" :data-search-item-index="index" :data-search-item-id="item.id" :class="{'is-child':item.display_metadata?.parent_item_key}">
       <small v-if="['consultation_handoff','technical_development'].includes(item.display_metadata?.source)">{{item.display_metadata.source==='technical_development'?'开发任务':'新咨询对接'}} · 添加时间：{{formatBusinessDateTime(item.display_metadata.added_at)}}</small>
       <header>
         <el-tag v-if="item.display_metadata?.lunch_overtime" type="warning">中午加班 {{item.display_metadata.lunch_start}}–{{item.display_metadata.lunch_end}}</el-tag>
         <strong>{{outline[index]}} {{item.display_metadata?.parent_item_key?'└ 二级工作':'·'}} {{item.task_name||item.task_type}}</strong>
-        <el-button v-if="index===3" link type="primary" :aria-expanded="fourthOpen" @click="fourthOpen=!fourthOpen">{{fourthOpen?'收起':'展开'}}详情</el-button>
+        <el-button link type="primary" :aria-expanded="expanded.has(key)" @click="toggleItem(key)">{{expanded.has(key)?'收起':'展开'}}详情</el-button>
         <el-button v-if="feedback" link type="primary" @click="$emit('feedback',item.display_metadata?._feedback_key||item.id)">反馈此项</el-button>
       </header>
-      <template v-if="index!==3 || fourthOpen">
+      <template v-if="expanded.has(key)">
       <p v-if="item.display_metadata?.lunch_overtime">已声明中午确实加班，且未顺延下午上班时间。</p><el-descriptions :column="2" border size="small"><el-descriptions-item label="工作类型" :span="2">{{reportDisplayTypes(item).map(value=>value.replaceAll('::',' / ')).join('、')}}</el-descriptions-item><el-descriptions-item label="订单号"><ReportItemLink v-if="item.display_metadata?.order_no" :row="item" kind="project" :text="item.display_metadata.order_no" /><span v-else>-</span></el-descriptions-item><el-descriptions-item label="项目名称"><ReportItemLink v-if="item.task_name" :row="item" kind="task" :text="item.task_name" /><span v-else>-</span></el-descriptions-item><el-descriptions-item label="客户名" :span="2">{{reportClientName(item)||'-'}}</el-descriptions-item><el-descriptions-item label="具体任务" :span="2"><ScreenshotText v-if="screenshotIds(item.progress_content).length" :text="item.progress_content" /><ReportItemLink v-else-if="item.progress_content" :row="item" kind="task" :text="item.progress_content" /><span v-else>-</span></el-descriptions-item><el-descriptions-item label="工作量">{{item.display_metadata?.quantity??'-'}} {{item.display_metadata?.quantity_unit==='其他'?item.display_metadata?.quantity_unit_other:item.display_metadata?.quantity_unit}}</el-descriptions-item><el-descriptions-item label="耗时">{{durationLabel(item.duration_minutes)}}</el-descriptions-item><el-descriptions-item v-if="item.result_content" label="工作成果" :span="2"><ScreenshotText :text="item.result_content" /></el-descriptions-item></el-descriptions>
       </template>
     </article>
@@ -105,9 +111,7 @@ const snapshotRoot=ref(),expandedSections=ref([])
 const props=defineProps({report:{type:Object,required:true},feedback:Boolean,hideUnfinished:Boolean})
 const totalMinutes=computed(()=>(props.report.items||[]).reduce((sum,item)=>sum+(Number(item.duration_minutes)||0),0))
 const sortByType=ref(false)
-const fourthOpen=ref(false)
 const workTotals=computed(()=>reportWorkTotals(props.report.items||[]))
-watch(()=>props.report.id||props.report.report_date,()=>{fourthOpen.value=false})
 const typeSummary=computed(()=>summarizeReportTypes(props.report.items||[]))
 const multipleCount=computed(()=>{
   const numbers=new Set()
@@ -121,15 +125,29 @@ useFilterSession("views/schedule/components/ReportSnapshot.vue", { projectFilter
 let timer
 watch(projectFilter,value=>{clearTimeout(timer);if(!value)appliedFilter.value='';else timer=setTimeout(()=>{appliedFilter.value=value},400)})
 onBeforeUnmount(()=>clearTimeout(timer))
-function applyContentSearch(){clearTimeout(timer);sortByType.value=false;appliedFilter.value=projectFilter.value}
+function applyContentSearch(){clearTimeout(timer);sortByType.value=false;appliedFilter.value=projectFilter.value;if(filtering.value)expandAll()}
 watch([projectFilter,onlyLunch],()=>{sortByType.value=false})
 function resetContentSearch(){clearTimeout(timer);resetRememberedFilters(['projectFilter','appliedFilter','onlyLunch']);projectFilter.value='';appliedFilter.value='';onlyLunch.value=false}
 const reportSearchContext=computed(()=>reportSummarySearchText(props.report))
 const matchesItem=item=>(!onlyLunch.value||item.display_metadata?.lunch_overtime)&&matchesReportContent(item,appliedFilter.value,reportSearchContext.value)
-watch(appliedFilter,value=>{
-  const fourth=props.report.items?.[3]
-  if(value && fourth && matchesItem(fourth))fourthOpen.value=true
-})
+const items=computed(()=>(props.report.items||[]).map((item,index)=>({
+  item,index,key:item.display_metadata?._feedback_key||item.id||index
+})))
+const visibleItems=computed(()=>items.value.filter(({item})=>matchesItem(item)))
+const filtering=computed(()=>Boolean(appliedFilter.value.trim()||onlyLunch.value))
+const manualOpen=ref(new Set()),searchOpen=ref(new Set())
+const expanded=computed(()=>filtering.value?searchOpen.value:manualOpen.value)
+function toggleItem(key){
+  if(!expanded.value.delete(key))expanded.value.add(key)
+}
+function expandAll(){
+  for(const {key} of visibleItems.value)expanded.value.add(key)
+}
+watch(()=>props.report.id||props.report.report_date,()=>manualOpen.value.clear(),{flush:'sync'})
+watch([visibleItems,appliedFilter,onlyLunch],()=>{
+  searchOpen.value.clear()
+  if(filtering.value)expandAll()
+},{immediate:true})
 const filteredUnfinished=computed(()=>(props.report.unfinished_tasks||[]).filter(item=>matchesItem(item)))
 watch(appliedFilter,value=>{if(value&&filteredUnfinished.value.length&&!expandedSections.value.includes('unfinished'))expandedSections.value.push('unfinished')})
 const outline=computed(()=>reportOutline(props.report.items||[]))
@@ -137,7 +155,8 @@ async function focusSearchTarget(target){
  if(!target)return
  if(target.kind==='item'){
   sortByType.value=false
-  if(target.item_id ? props.report.items?.[3]?.id===target.item_id : Number(target.index)===3)fourthOpen.value=true
+  const row=(target.item_id && items.value.find(({item})=>item.id===target.item_id))||items.value[Number(target.index)||0]
+  if(row)manualOpen.value.add(row.key)
  }
  clearTimeout(timer);projectFilter.value='';appliedFilter.value='';onlyLunch.value=false
  if(target.kind==='unfinished')expandedSections.value=['unfinished']
@@ -162,6 +181,8 @@ defineEmits(['feedback'])
 .work-totals{display:flex;flex-wrap:wrap;align-items:center;gap:8px 18px;font-size:14px;color:#64748b}
 .work-totals :deep(.report-item-link){font-weight:600}
 .report-snapshot article>header strong{flex:1;min-width:0}
+.report-type-actions{display:flex;flex-wrap:wrap;gap:8px}
+.report-type-actions .el-button+.el-button{margin-left:0}
 .report-snapshot :deep(.el-descriptions__table>tbody){display:block;width:100%}
 .report-snapshot :deep(.el-descriptions__table>tbody>tr){display:grid;grid-template-columns:16% 34% 16% 34%;width:100%}
 .report-snapshot :deep(.el-descriptions__cell){box-sizing:border-box;min-width:0;width:auto!important;border:0;border-top:1px solid var(--el-border-color-lighter);border-left:1px solid var(--el-border-color-lighter);overflow-wrap:anywhere}

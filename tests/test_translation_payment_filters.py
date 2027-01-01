@@ -159,7 +159,12 @@ def test_finance_header_filters_combine_before_pagination(context):
         save_documents(db,row,statement_required=row is not excluded,payment_method='individual',actor_id=actor.id)
         save_tax(db,actor,row,row,'excl_tax' if row is excluded else 'incl_tax')
     db.commit()
-    for row in (first,second,excluded):paid(db,actor,row,[],option='full')
+    for row in (first,second,excluded):
+        due=next(item for item in confirmation.project_totals(db,row.id)['items'] if item['key']=='billing:CNY')
+        service.save(db,row,[],service.read(db,row)['version'],actor.id,
+            confirmation.PaymentConfirmationWrite(is_paid=True,payment_option='full',
+                full_payment_amount=due['amount'],full_payment_total_key=due['key']))
+        db.commit()
     params={'pricing_mode':'fixed','payment_status':'full','statement_required':True,
             'project_statuses':['confirmed'],'include_payment_status':True,'limit':1}
     pages=[http.get('/translation-customer-finance/page',params={**params,'skip':skip}) for skip in (0,1)]

@@ -1,5 +1,5 @@
 import {isIncomingMatched,possibleDepositRefund} from './paymentConfirmation.js'
-import {paymentTiming} from './paymentTiming.js'
+import {paymentTiming,paymentTimingPayload} from './paymentTiming.js'
 import {businessDateTimeInputValue} from './dateTime.js'
 
 export function paymentDetailsForm(rows=[]){
@@ -19,7 +19,7 @@ export function paymentDetailsForm(rows=[]){
 }
 export function paymentDetailsPayload(rows=[]){
   return paymentDetailsForm(rows).map(({confirmed_by_name,confirmed_at,incoming_matched,mid_no,possible_deposit_refund,currency,...row})=>({...row,planned_amount:row.planned_amount??null,actual_amount:row.actual_amount??null,
-    payment_timing:row.payment_timing||{},
+    payment_timing:paymentTimingPayload(row.payment_timing),
     payment_time:row.payment_timing?.date?row.payment_timing.date+'T'+(row.payment_timing.time||'00:00:00')+'+08:00':null}))
 }
 export const paymentDetailsSignature=rows=>JSON.stringify(paymentDetailsPayload(rows))

@@ -1498,7 +1498,11 @@ def _attach_word_count_matrices(
 
     import preliminary_word_count as preliminary
     import translation_duration_metrics as duration
-    metric_rows=db.query(WordCountMetric).filter(or_(*filters)).all()+preliminary.rows(db,project_map,sub_order_map)+duration.rows(db,project_map,sub_order_map,arrangement_map)
+    metric_query=db.query(WordCountMetric)
+    if 'revenue_project_amount_cache' in db.info:
+        metric_query=metric_query.with_entities(WordCountMetric.project_id,WordCountMetric.sub_order_id,
+            WordCountMetric.arrangement_id,WordCountMetric.dimension,WordCountMetric.metric_type,WordCountMetric.count_value)
+    metric_rows=metric_query.filter(or_(*filters)).all()+preliminary.rows(db,project_map,sub_order_map)+duration.rows(db,project_map,sub_order_map,arrangement_map)
     for metric in metric_rows:
         if metric.project_id in project_map and metric.dimension in dimensions:
             project_map[metric.project_id].word_count_matrix[metric.dimension][metric.metric_type] = float(metric.count_value) if metric.metric_type in {'minutes','hours'} else metric.count_value
@@ -2522,7 +2526,7 @@ def translation_finance_loaders():
         selectinload(root.customer_charge_items),
         selectinload(root.sub_orders).load_only(
             child.id, child.parent_project_id, child.sub_order_no, child.sub_project_name, child.language_pair,
-            child.status, child.customer_deadline_time, child.remarks, child.file_type_secondary,
+            child.status, child.customer_deadline_time, child.remarks, child.file_type_secondary, child.network_file_path,
             child.created_at, child.updated_at,
         ).selectinload(child.customer_charge_items),
     ]

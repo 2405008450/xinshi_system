@@ -107,6 +107,35 @@ def reconcile(before, payload, reason, group=None, target=None):
         raise HTTPException(422, dict(code='special_difference_reason', boards=missing))
 
 
+def _revenue_workspaces(db, model, field, clients, translation):
+    if translation and db.get_bind().dialect.name == 'postgresql':
+        # 只传回有效特殊结算单及所属任务，不传印章、历史版本或普通对账单。
+        from sqlalchemy import text
+        return db.execute(text("""
+            SELECT b.boards, (
+                SELECT json_object_agg(t.key, json_build_object(
+                    'board_id', t.value->'board_id', 'rows', t.value->'rows'))
+                FROM json_each(CASE WHEN json_typeof(p.tasks)='object' THEN p.tasks ELSE '{}'::json END) t
+                WHERE t.value->>'board_id' = ANY(b.ids)
+                  AND COALESCE(t.value->>'pending', 'false') <> 'true'
+            )
+            FROM customer_statement_workspace w
+            CROSS JOIN LATERAL json_to_record(w.payload) AS p(boards json, tasks json)
+            CROSS JOIN LATERAL (
+                SELECT json_agg(json_build_object('id', board->'id',
+                    'settlement_scope', 'special')) AS boards, array_agg(board->>'id') AS ids
+                FROM json_array_elements(CASE WHEN json_typeof(p.boards)='array' THEN p.boards ELSE '[]'::json END) board
+                WHERE board->>'settlement_scope' = 'special'
+                  AND board->>'status' IS DISTINCT FROM 'void'
+            ) b
+            WHERE w.client_id = ANY(:clients) AND b.ids IS NOT NULL
+        """), {'clients': list(clients)})
+    columns = [model.payload[field]]
+    if translation:
+        columns.append(model.payload['tasks'])
+    return db.query(*columns).filter(model.client_id.in_(clients))
+
+
 def apply_revenue(db, entries):
     # Restrict both workspace reads and returned amounts to authorized projects.
     from uuid import UUID
@@ -124,10 +153,7 @@ def apply_revenue(db, entries):
                    if row['client_id'] and (row['module'] == 'translation') == translation}
         if not clients:
             continue
-        columns = [model.payload[field]]
-        if translation:
-            columns.append(model.payload['tasks'])
-        for values in db.query(*columns).filter(model.client_id.in_(clients)):
+        for values in _revenue_workspaces(db, model, field, clients, translation):
             boards = values[0] if translation else (values[0] or {}).get('boards')
             for board in boards or []:
                 if board.get('status') == 'void':

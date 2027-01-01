@@ -28,15 +28,26 @@ class Comparison(BaseModel):
     transactions: list[ProofFields] = Field(max_length=100)
 
 
+_PERIOD = r"[ap]\.?\s*m\.?|上午|下午|凌晨|中午|晚上|早上"
+
+
 def parsed_stamp(value):
     text = unicodedata.normalize("NFKC", value or "").strip()
     text = re.sub(r"\s*([年月日时分秒:./-])\s*", r"\1", text)
     text = text.translate(str.maketrans({"年":"-", "月":"-", "日":" ", "时":":", "分":":", "秒":""}))
     text = text.rstrip(": ").replace("Z", "+00:00")
-    parts = re.fullmatch(r"(\d{4})[-./](\d{1,2})[-./](\d{1,2})[T\s]*(\d{1,2}):(\d{2})(:\d{2}(?:\.\d+)?)?([+-]\d{2}:?\d{2})?", text)
+    parts = re.fullmatch(r"(\d{4})[-./](\d{1,2})[-./](\d{1,2})[T\s]*"
+                         rf"({_PERIOD})?\s*(\d{{1,2}}):(\d{{2}})(:\d{{2}}(?:\.\d+)?)?"
+                         rf"\s*({_PERIOD})?\s*([+-]\d{{2}}:?\d{{2}})?", text, re.I)
     if not parts:
         return None
-    year, month, day, hour, mins, seconds, zone = parts.groups()
+    year, month, day, before, hour, mins, seconds, after, zone = parts.groups()
+    if before or after:
+        if (before and after) or not 1 <= int(hour) <= 12:
+            return None
+        period = (before or after).lower()
+        pm = period.startswith("p") or period in ("下午","中午") or (period=="晚上" and int(hour)!=12)
+        hour = str(int(hour) % 12 + (12 if pm else 0))
     try:
         dt = datetime.fromisoformat(f"{year}-{month:0>2}-{day:0>2}T{hour:0>2}:{mins}{seconds or ''}{zone or ''}")
         return business_datetime(dt)
@@ -83,11 +94,31 @@ def currency(value):
                 code, code if re.fullmatch("[A-Z]{3}", code) else None)
 
 
+def proof_times(day, clock, timestamp):
+    """仅水单允许无时段的 1 至 12 点双解，流水和明确时区的时间保持原义。"""
+    raw = " ".join(filter(None, [day, clock]))
+    stamp = parsed_stamp(timestamp)
+    separate = parsed_stamp(raw) if clock else None
+    if stamp and clock:
+        separate = parsed_stamp((day or stamp.date().isoformat())+" "+clock)
+        if not separate or separate.replace(microsecond=0)!=stamp.replace(microsecond=0):
+            return ()
+    stamp = stamp or separate or parsed_stamp(day)
+    if not stamp or (day and transaction_day(day) not in (None, stamp.date().isoformat())):
+        return ()
+    source = unicodedata.normalize("NFKC", raw+" "+(timestamp or ""))
+    if 1 <= stamp.hour <= 12 and not re.search(rf"{_PERIOD}|Z|[+-]\d{{2}}:?\d{{2}}\s*$",source,re.I):
+        return stamp, stamp.replace(hour=(stamp.hour+12)%24)
+    return (stamp,)
+
+
 def normalize(row):
     name = clean(row.name)
-    stamp = parsed_stamp(" ".join(filter(None, [row.day, row.clock]))) or parsed_stamp(row.timestamp)
+    times = proof_times(row.day,row.clock,row.timestamp)
+    stamp = times[0] if times else None
     return dict(name=name or None, amount=normalized_amount(row.amount), currency=currency(row.currency),
                 at=stamp.isoformat() if stamp else None, review=row.review,
+                alternate_at=times[1].isoformat() if len(times)>1 else None,
                 day=stamp.date().isoformat() if stamp else transaction_day(row.day))
 
 
@@ -179,7 +210,11 @@ def compare_proofs(db, user, payload):
             item["status"] = "请选择付款方式后比对流水"
         else:
             candidates = index[item["at"][:10],item["amount"]]
-            item.update(compare(item,[r for r in candidates if within_window(item["at"],r["at"])]))
+            item.update(compare(item,[r for r in candidates if within_window(item["at"],r["at"])
+                                      or (item["alternate_at"] and within_window(item["alternate_at"],r["at"]))]))
+            if item["alternate_at"]:
+                item["status"] += (f"。时间可能存在差异，水单未标明上下午，已比对 "
+                                   f"{item['at'][11:19]} 和 {item['alternate_at'][11:19]}")
             for match in item["matches"]:
                 match["account"] = {**COMPANY, **PERSONAL}.get(match["account"],match["account"])
     return items

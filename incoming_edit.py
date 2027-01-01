@@ -109,7 +109,7 @@ def _reset_match(row, account):
     """核心信息变化后清除旧候选，再次自动核对和人工匹配均使用订正后的信息。"""
     for key in ('match_name', 'matched_client', 'match_details', 'suggestions', 'similar', 'no_projects',
                 'duplicate_detected_at', 'amount_only', 'match_note', 'mask_priority',
-                'wechat_near', 'wechat_payer_text', 'registration_clients', 'registration_checked',
+                'wechat_near', 'wechat_payer_text', 'registration_clients', 'registration_checked', 'proof_recommended',
                 'possible_duplicates', 'recheck_conflict', 'sub_client_review', 'possible_income', 'unverified_amount', 'amount_review', 'payer_review'):
         row.pop(key, None)
     row.update(reason='已人工订正，可再次自动核对或人工匹配', options=[], manual_input=True)

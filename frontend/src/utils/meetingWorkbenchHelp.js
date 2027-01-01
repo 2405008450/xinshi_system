@@ -1,12 +1,13 @@
+import { reportDetailsHelp } from './jan01OperationsHelp.js'
 import { shot31, reports31 } from './dec31OperationsHelp.js'
 const eveShot=(name,alt)=>({src:`/help/20261219/eve-${name}.png`,alt,caption:alt+'（演示数据）'})
 import {meetingDec14HelpSections} from './dec14CollaborationHelp.js'
 import {reportSubmissionHelp,attendancePopoverHelp} from './dec02AfternoonHelp.js'
 const reportImage=(name,alt)=>({src:`/help/20261219/report-${name}.png`,alt,caption:alt+'（演示数据，点击放大）'})
-export const meetingWorkbenchHelpUpdatedAt='2026-12-31'
+export const meetingWorkbenchHelpUpdatedAt='2027-01-01'
 const meetingShot=(name,caption)=>({src:`/help/20261202/${name}.jpg`,alt:caption,caption:caption+'（演示数据，点击放大）'})
 export const meetingWorkbenchHelpSections=[
- reports31,
+ reportDetailsHelp,reports31,
  ...meetingDec14HelpSections,
  {id:'meeting-report-project-identities',group:'会议安排',title:'会议报告带入全部关联项目及客户',images:[{src:'/help/20261206/meeting-multiple-project-select.jpg',alt:'增加会议关联项目',caption:'选择项目类型后可逐项增加关联项目（演示数据）'},{src:'/help/20261206/meeting-report-projects.jpg',alt:'多项目与无项目的报告带入',caption:'多项目逐行对应订单号、项目名称和客户名；无项目时使用会议主题（演示数据）'}],paragraphs:['新增会议时可以增加多个关联项目，支持笔译、口译、标注、招聘四类，最多50项；同一项目重复选择时合并。项目会议原有首个项目入口仍保留，其他会议也可选填关联项目。','确认实际时间并填入报告后，每名实际参会人（含召开人）仍只生成一条会议工作项。所有关联项目按相同顺序逐行带入订单号、项目名称、客户名，会议耗时只计算一次。','没有关联项目时，项目名称带入会议主题，不再使用开发任务名称。已有单项目会议仍可带入客户名；本次规则用于之后的首次确认，已确认会议不会重写或重复生成历史报告。']},
  {id:'meeting-association-agenda-record-entry',group:'会议安排',title:'议程与回执、记录与任务两个入口',images:[{src:'/help/20261206/meeting-agenda-receipt-zones.jpg',alt:'议程与回执的三个区域',caption:'基本信息、议程、参与人员与回执；参会人默认展开本人议程（演示数据）'},{src:'/help/20261206/meeting-organizer-agenda-default.jpg',alt:'召开人默认展开第一项议程',caption:'第一项展开，其他议程默认折叠，可手动展开（演示数据）'},{src:'/help/20261206/meeting-records-tasks.jpg',alt:'独立的记录与任务窗口',caption:'仅显示会议记录及任务安排（演示数据）'}],paragraphs:['会议列表去掉详情列，操作区提供议程与回执、记录与任务两个按钮。','议程与回执分为会议基本信息、会议议程、参与人员与回执三个区域。基本信息保留编号、主题、召开人、时间、地点、说明及可点击展开的关联信息。','召开人默认只展开第一项议程；收到会议邀请的参会人，从通知或列表进入时默认展开本人参与的议程，其余折叠。本人参与多项时展开对应各项；点击议程标题可自行展开或收起。刷新回执保留当前展开状态。','记录与任务独立显示会议记录和已安排任务。召开人和受邀人员均可编辑记录、新增任务并在固定底部保存。召开人可查看全部任务，其他人可查看自己安排或执行的任务。']},
@@ -107,7 +108,7 @@ meetingWorkbenchHelpSections.push(
   '点击“按任务类型排序”，项目工作排在最前面。任务按分类中首次出现的顺序重新编号，可能与原始序号不同。',
   '同一序号出现在多个分类时，点击橙色的“第…项同时勾选了…个分类”查看所选分类。图中交付沟通在两个子类各显示 15 分钟，在沟通与协作大类和报告总计中都只计 15 分钟。核对总耗时请看报告顶部。',
   '在“项目 / 任务”列点击蓝色名称。序号“1、2”表示两条记录合并展示，详情可分别查看每条的任务、耗时和成果。',
-  '点击“恢复原顺序”，找到要沟通的任务，点击“反馈此项”。原始第 4 项默认收起，点击“展开详情”查看，点击“收起详情”折叠。搜索命中该项时会自动展开。'],
+  '点击“恢复原顺序”后，各项详情默认收起，可逐项点“展开详情”或“收起详情”，也可用“全部展开”和“全部收起”操作当前列表。搜索命中的任务自动展开，清空搜索后恢复原来的展开状态。点击“反馈此项”可反馈对应任务。'],
   images:[reportImage('sorted','分类排序、展开多选说明及恢复原顺序'),reportImage('merged','点击产品手册，分别核对 30 分钟和 45 分钟的记录'),reportImage('fourth','原始第 4 项右侧的展开详情与反馈此项'),reportImage('expanded','查看资料归档的工作成果后可收起详情')]},
  {id:'reports-feedback-audience',group:'工作报告',title:'工作项反馈：指定人员、部门或全部',steps:[
   '选择报告中的具体工作项，在反馈/回复区域填写沟通内容；同一工作项可多次往返回复。',

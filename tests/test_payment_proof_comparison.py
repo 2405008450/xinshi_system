@@ -34,6 +34,13 @@ def test_match(monkeypatch):
     assert not check(name='*aC')['matches']
     assert check(currency='$')['matches'][0]['review']
     assert '不完整' in check(clock=None)['status']
+    assert '时间可能存在差异' in check()['status']
+    assert not check(clock='9:03 PM')['matches']
+    rows.append(dict(row,at='2026-12-15T21:03:00+08:00',transaction_no=4))
+    assert len(check()['matches'])==2
+    assert [hit['number'] for hit in check(clock='下午9:03')['matches']]==[4]
+    assert not check(clock='9:03 AM')['alternate_at']
+    assert not check(clock=None,timestamp='2026-12-15T09:03:00+08:00')['alternate_at']
     rows.append(row)
     assert '人工核实' in check()['status']
     monkeypatch.setattr(hr_access,'can_manage_hr',lambda *_:False)
@@ -66,7 +73,10 @@ def test_read_table_migration_and_replacement():
             save_read(db,image,"a"*64,{"n":n},user)
             assert documents(db,[image])=={str(image):{"n":n}}
         doc={'transactions':[{'transaction_amount':'12.34'}]}
-        metadata=save_read(db,image,"a"*64,doc,user,duration_ms=3210)
+        attempts=[{'error':'JSON 格式异常'},{'issues':{'transactions[0].currency':'字段类型不正确'}}]
+        metadata=save_read(db,image,"a"*64,doc,user,duration_ms=3210,attempts=attempts)
+        assert saved_read(db,image)['extraction']['attempts']==attempts
+        assert documents(db,[image])=={str(image):doc}
         assert metadata['at'].endswith('+08:00') and metadata['duration_ms']==3210
         assert saved_read(db,image)==dict(doc,extraction=metadata)
         for reason in ('超时','识别失败'):

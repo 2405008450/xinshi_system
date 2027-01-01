@@ -3,12 +3,12 @@ import assert from 'node:assert/strict'
 import {setImmediate as tick} from 'node:timers/promises'
 import {createFinanceTableEditing} from '../src/composables/financeTableQueue.js'
 
-function setup(t,count=1){
+function setup(t,count=1,parentChargeChoice){
   t.mock.timers.enable({apis:['setTimeout']})
   const rows=Array.from({length:count},(_,id)=>({id,rootId:id,explanation:'',customerExplanation:'',prices:[]}))
   const calls={reads:0,writes:[],refresh:0,active:0,max:0}
   const editor=createFinanceTableEditing(()=>{},{
-    debounce:true,afterBatch:()=>calls.refresh++,
+    debounce:true,parentChargeChoice,afterBatch:()=>calls.refresh++,
     getLocalizedErrorMessage:e=>e.message,
     async getCustomerFinanceProject(id){
       calls.reads++
@@ -38,6 +38,21 @@ function setup(t,count=1){
   const advance=async ms=>{t.mock.timers.tick(ms);await tick()}
   return {editor,calls,edit,advance,state,rows}
 }
+
+test('母单金额选择随保存队列提交，取消时不写入，备注不触发确认',async t=>{
+  const choices=[]
+  const {edit,advance,calls}=setup(t,3,async (root,id)=>{
+    choices.push(id)
+    return id===0?['parent']:null
+  })
+  edit(0,'fixed','pricingMode')
+  edit(1,'fixed','pricingMode')
+  edit(2,'note')
+  await advance(3000)
+  assert.deepEqual(choices,[0,1])
+  assert.deepEqual(calls.writes.map(p=>p.order_id),[0,2])
+  assert.deepEqual(calls.writes[0].reset_parent_amounts,['parent'])
+})
 
 test('table debounce merges fields, restarts on input and refreshes once for 50 orders',async t=>{
   const {edit,advance,calls,editor}=setup(t,50)

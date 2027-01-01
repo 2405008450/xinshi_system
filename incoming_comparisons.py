@@ -8,6 +8,8 @@ from fastapi import HTTPException
 from incoming_receivable_hints import _compare_dates, compare_amount
 from incoming_comparison_dates import ranked_details, uses_ranked_dates, lacks_payer_name
 
+DETAIL_GROUPS = ('exact','near','payments','projects','proof_clock')
+
 
 def collect(db, row, cache, report, details, exact, nearest, payments):
     from icbc_matching import _owners, masked_clients, manual_payer, masked_aliases, wallet_mask
@@ -153,12 +155,21 @@ def collect(db, row, cache, report, details, exact, nearest, payments):
                 projects.append(item)
     details.update(projects=projects, names=owners, currency=code, name_threshold=.5)
     if ranked_dates:
+        from incoming_proof_match import clock_candidates
+        details['proof_clock'] = []
+        for plan, _, proof in clock_candidates(db,dict(row,amount=report['amount'],currency=code),cache):
+            proof['recommended'] = row.get('proof_recommended') == dict(key=plan['unit']['key'],
+                payment_id=plan['payment_id'],image=proof['image'],number=proof['number'])
+            fields = {k:plan.get(k) for k in ('payment_id','start_date','end_date','amount','currency','stage_label','method')}
+            details['proof_clock'].append(dict(describe(plan['unit']),proof=proof,date_status='unknown',**fields))
         ranked = ranked_details(row, details)['ranked']
         report['project_count'] = len(projects)
         report['rank_counts'] = dict(exact=len(ranked),
             combined_date=sum(bool(i['names'] and i['rule']) for i in ranked),
             combined=sum(bool(i['names'] and not i['rule']) for i in ranked),
             eligible=sum(bool(not i['names'] and i['rule']) for i in ranked))
+        if details['proof_clock']:
+            report['rank_counts']['proof_clock'] = len(details['proof_clock'])
         for payment in details['payments']:
             if proof := payment.get('proof'):
                 group = proof['group']
@@ -182,11 +193,12 @@ def payment_review_states(db, details):
     """只补充可见候选的当前核对状态，保留原比对快照及排序。"""
     from incoming_payments import _translation_entries, payment_review_status
 
-    payments = details['payments']
+    payments = details['payments'] + details.get('proof_clock',[])
     projects = details['projects']
     keys = {p['key'] for p in payments + projects if p.get('key')}
     by_payment = {}
     by_unit = defaultdict(list)
+    split = defaultdict(set)
     if keys and db is not None:
         for _, entry in _translation_entries(db, (), keys):
             if entry.get('excluded') or entry.get('archived_override') or not entry.get('target'):
@@ -197,7 +209,16 @@ def payment_review_states(db, details):
             if uid:
                 by_payment[uid] = status
             if entry.get('stage', 'full') in ('full', 'final'):
+                link = entry.get('registered_link') or {}
+                if link.get('original_payment_id'):
+                    split[key,link['original_payment_id'],link['customer_count']].add(uid)
+                    continue
                 by_unit[key].append(status)
+    for (key,_,total),ids in split.items():
+        if len(ids)<total:
+            by_unit[key].append(f'客户水单已关联 {len(ids)}/{total} 笔，待核对')
+        else:
+            by_unit[key].extend(by_payment[uid] for uid in sorted(ids))
     for payment in payments:
         uid = payment.get('payment_id')
         if uid:
@@ -245,6 +266,11 @@ def read_details(db,user,receipt,row,*,assigned=False,mode='saved',display=False
     if saved:
         details = snapshot['details']
         report = row['amount_comparison']
+        if details.get('proof_clock'):
+            from incoming_proof_match import corrected_clock_snapshot
+            items = list(corrected_clock_snapshot(details['proof_clock'],row))
+            details = dict(details,proof_clock=items)
+            report = dict(report,rank_counts=dict(report.get('rank_counts') or {},proof_clock=len(items)))
     elif mode!='current':
         return dict(saved=False,missing=True)
     else:
@@ -252,38 +278,39 @@ def read_details(db,user,receipt,row,*,assigned=False,mode='saved',display=False
         report = compare_amount(db,user,row,{},details=details)
         if not report:
             raise HTTPException(422,'该流水缺少可比对的金额或币种')
+    groups = tuple(k for k in DETAIL_GROUPS if k in details)
     if assigned:
         report = {k:v for k,v in report.items() if k!='customer_hint'}
         client = (row.get('delivery') or {}).get('client')
         directory = client_directory(db)
         # 未指定客户的多人通知也允许查看自己负责的候选。
         from incoming_thread_ranking import primary_lookup
-        units = [item for group in ('exact','near','payments','projects') for item in details[group]]
+        units = [item for group in groups for item in details[group]]
         lookup = primary_lookup(db,units) if db is not None else lambda unit: ()
         def visible(item):
             return (client and unit_matches_client(directory,client,item)) or any(
                 str(p['id'])==str(user.id) for p in lookup(item))
         details = {**details,'names':{k:v for k,v in details['names'].items() if str(k)==str(client)}}
-        for group in ('exact','near','payments','projects'):
+        for group in groups:
             details[group] = [dict(item,names=[n for n in item['names'] if n in details['names'].values()])
                               for item in details[group] if visible(item)]
     if lacks_payer_name(row):
         # 已分派的客户不能当作截图中识别的付款人。旧快照也按此口径展示。
         details = dict(details, names={}, projects=[])
-        for group in ('exact','near','payments'):
+        for group in groups:
             details[group] = [dict(item, names=[]) for item in details[group]]
     if mode=='orders':
         return dict(order_details=order_details(db,details))
     orders = {}
     details = dict(details)
-    for group in ('exact','near','payments','projects'):
+    for group in groups:
         details[group] = [dict(item) for item in details[group]]
         for item in details[group]:
             if info := item.pop('order_info',None):
                 orders.setdefault(item['module'],{}).setdefault(item['client'],{}).update(info)
     if db is not None:
         from incoming_thread_ranking import primary_lookup
-        units=[item for group in ('exact','near','payments','projects') for item in details[group]]
+        units=[item for group in groups for item in details[group]]
         display_primaries(db,units,lookup if assigned else primary_lookup(db,units))
     payment_review_states(db, details)
     return dict(saved=saved,restricted=assigned,report=report,order_details=orders,
@@ -339,7 +366,7 @@ def order_details(db, details):
     """只批量补齐当前用户可见的订单，旧快照也按订单号逐项定位，不能共用代表项目。"""
     from incoming_payments import project_models, incoming_search_date
     wanted = defaultdict(lambda: defaultdict(set))
-    for group in ('exact','near','payments','projects'):
+    for group in DETAIL_GROUPS:
         for item in details.get(group,[]):
             if not item.get('module') or not item.get('client'):
                 continue

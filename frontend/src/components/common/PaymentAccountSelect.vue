@@ -17,6 +17,7 @@ const emit=defineEmits(['update:modelValue'])
 const {items:accounts,loading,error,canAdd,load,add}=useBusinessOptions('payment_account')
 const items=computed(()=>props.extra&&!accounts.value.some(row=>row.name===props.extra)
  ? [{id:'operator',name:props.extra},...accounts.value] : accounts.value)
+defineExpose({names:computed(()=>items.value.map(row=>row.name)),loading})
 function refreshOnOpen(visible){
  // 首次加载由挂载触发。展开时保留已加载账户，避免重复取消正在进行的请求。
  if(visible && !loading.value) void load(true)

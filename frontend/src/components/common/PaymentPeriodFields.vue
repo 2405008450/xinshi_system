@@ -12,8 +12,9 @@
       <template v-else-if="range===false">
         <el-date-picker type="date" :disabled="disabled" :validate-event="false" value-format="YYYY-MM-DD" :model-value="value.date" placeholder="选择付款日期"
           @update:model-value="date=>update({date})"/>
-        <el-time-picker :model-value="value.time" :validate-event="false" :disabled="disabled||!value.date" value-format="HH:mm:ss" placeholder="时间（选填）"
+        <el-time-picker :model-value="value.time" :validate-event="false" :disabled="disabled||(allowPending&&!value.date)" value-format="HH:mm:ss" placeholder="时间（选填）"
           @update:model-value="time=>update({time})"/>
+        <small v-if="value.time&&!value.date" class="missing-day">请补填付款日期</small>
       </template>
     </div>
   </el-form-item>
@@ -27,11 +28,12 @@ const pending=v=>props.allowPending&&v==='pending'
 const range=ref(pending(props.value)?'pending':!!props.value.start),field=ref()
 watch(()=>props.value,v=>{
   if(pending(v))range.value='pending'
-  else if(v.start||v.date||range.value==='pending')range.value=!!v.start
+  else if(v.start||v.date||v.time||range.value==='pending')range.value=!!v.start
   if(pending(v)||validPaymentPeriod(v))field.value?.clearValidate()
 })
 let editing
 function update(fields){
+  if(props.allowPending && 'date' in fields && !fields.date)fields={...fields,time:null}
   // 同一轮内日期和时钟可能接连触发，后一个更新不能覆盖刚选择的日期。
   editing=updatePaymentPeriod(editing??(pending(props.value)?{}:props.value),fields)
   emit('change',editing)
@@ -52,6 +54,7 @@ const rules=[{required:true,validator:(_rule,_value,done)=>{
 </script>
 <style scoped>
 .payment-period{display:flex;align-items:center;flex-wrap:wrap;gap:8px;width:100%}
+.missing-day{color:#b42318}
 .payment-period :deep(.el-date-editor){flex:1 1 155px;min-width:0;max-width:100%}
 .payment-period :deep(.el-date-editor--daterange){flex-basis:260px}
 </style>

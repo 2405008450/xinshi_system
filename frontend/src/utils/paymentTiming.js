@@ -9,6 +9,28 @@ export function paymentTiming(row) {
   return {date, time}
 }
 
+// 仅提交付款接口约定的字段，避免把项目选择器的展示属性传入严格校验的嵌套对象。
+export function paymentTimingPayload(value) {
+  if (!value || typeof value !== 'object') return value ?? {}
+  const pick = (source, keys) => Object.fromEntries(keys.filter(k => Object.hasOwn(source,k)).map(k => [k,source[k]]))
+  const period = ['date','time','start','end','payer','remark']
+  const timing = pick(value,[...period,'transfer'])
+  const via = timing.transfer
+  if (via && typeof via === 'object') {
+    timing.transfer = pick(via,[...period,'proofs','payer_account','operator_name','channel','project','method','recipient','name'])
+    if (via.project && typeof via.project === 'object') {
+      timing.transfer.project = pick(via.project,['module','project_id','order_no','client_name','project_name','received_at'])
+    }
+  }
+  for (const part of [timing,timing.transfer]) {
+    if (!part || typeof part !== 'object') continue
+    for (const key of ['payer','remark']) {
+      if (part[key] == null || part[key] === '') delete part[key]
+    }
+  }
+  return timing
+}
+
 export function paymentTimingLabel(value) {
   if (!value) return ''
   const label = value.start ? [value.start,value.end].join(' 至 ') : [value.date,value.time].filter(Boolean).join(' ')
@@ -24,7 +46,6 @@ export function updatePaymentPeriod(value, fields) {
     next.date = next.time = null
   } else {
     next.start = next.end = null
-    if (!next.date) next.time = null
   }
   return next
 }
@@ -36,6 +57,7 @@ function validDay(day) {
 }
 
 export function paymentPeriodError(value) {
+  if (value?.time && !value.date && !value.start && !value.end) return '已填写时间，请补填付款日期'
   if (value?.start || value?.end) {
     if (value.date || value.time) return '付款日期与付款区间同时存在，请重新选择当前日期或区间'
     if (!validDay(value.start) || !validDay(value.end)) return '请选择完整有效的开始日期和结束日期'
@@ -48,4 +70,17 @@ export function paymentPeriodError(value) {
 
 export function validPaymentPeriod(value) {
   return !paymentPeriodError(value)
+}
+
+// 两段付款均为香港本地日历值。只有客户最早付款时间晚于负责人最晚转款时间才提示。
+export function customerPaidAfterTransfer(timing) {
+  const customer=timing?.transfer
+  if (!customer || !validPaymentPeriod(customer) || !validPaymentPeriod(timing)) return false
+  const first=customer.date || customer.start
+  const last=timing.date || timing.end
+  if (first!==last) return first>last
+  if (!customer.time || !timing.time) return false
+  // HH:mm、HH:mm:ss 和后台返回的微秒精度统一比较。
+  const clock=value=>value.replace(/[:.]/g,'').padEnd(12,'0')
+  return clock(customer.time)>clock(timing.time)
 }

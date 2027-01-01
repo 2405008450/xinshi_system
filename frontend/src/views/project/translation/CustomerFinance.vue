@@ -195,7 +195,7 @@
               </el-popover>
             </template>
           </div>
-          <div v-else-if="column.key==='unitPrice'"><div v-if="showCertificateField(row)">文件类型二级：<OrderCertificateField v-if="row.certificateReadState" :row="row" disabled @retry="retryCertificate"/><template v-else>{{row.certificateCategory||'—'}}</template></div><div v-for="(price,index) in row.prices||[]" :key="price.id||index" class="finance-language-price"><strong>{{certificateDirection(price.languagePair||row.languagePair,isCertificateClient(row))||'待选择语种方向'}}</strong><span class="finance-cell">{{taxPriceSummary(price.taxPrices,price.currency,price.unitSize+'计价单位',false,value=>formatFinanceUnitPrice(value,'translation','-',row.clientId||clientId))||'税口径未填写'}}</span><CustomerPriceFields :client-id="row.clientId||clientId" v-if="!price.taxPrices" readonly :amount="price.amount" :currency="price.currency" :unit-size="price.unitSize" :metric-type="price.metric" /></div><span v-if="row.pricingMode==='fixed'">固定收费（不涉及单价）</span><span v-else-if="!row.prices?.length">未设置单价</span></div><span v-else class="finance-cell">{{ cell(row,column.key) }}</span>
+          <div v-else-if="column.key==='unitPrice'"><div v-if="showCertificateField(row)">文件类型二级：<OrderCertificateField v-if="row.certificateReadState" :row="row" disabled @retry="retryCertificate"/><template v-else>{{row.certificateCategory||'—'}}</template></div><div v-for="(price,index) in row.prices||[]" :key="price.id||index" class="finance-language-price"><strong>{{certificateDirection(price.languagePair||row.languagePair,isCertificateClient(row))||'待选择语种方向'}}</strong><span class="finance-cell">{{taxPriceSummary(price.taxPrices,price.currency,price.unitSize+'计价单位',false,value=>formatFinanceUnitPrice(value,'translation','-',row.clientId||clientId))||'税口径未填写'}}</span><CustomerPriceFields :client-id="row.clientId||clientId" v-if="!price.taxPrices" readonly :amount="price.amount" :currency="price.currency" :unit-size="price.unitSize" :metric-type="price.metric" /></div><span v-if="row.pricingMode==='fixed'">固定收费（不涉及单价）</span><span v-else-if="!row.prices?.length">未设置单价</span><AdditionalFeesPopover v-if="!specialSettlementView && row.additionalFeeLines?.length" :row="row" disabled/></div><span v-else class="finance-cell">{{ cell(row,column.key) }}</span>
           <FinancePageSplitHint v-if="column.key==='orderNo'" :row="row" />
           <details v-if="column.key==='unitPrice' && row.priceDirectionMismatches?.length">
             <summary style="color:var(--el-color-danger)">{{row.priceDirectionMismatches.length}} 个子订单单价方向不一致</summary>
@@ -257,7 +257,7 @@
       </el-pagination>
       </template>
     </details>
-    <DraggableFormDialog :key="editor.id" v-model="editorVisible" destroy-on-close help-scope="module" class="customer-finance-dialog" data-auto-draft="off" width="min(1280px, calc(100vw - 32px))" top="5vh" append-to-body :close-on-click-modal="false" :before-close="closeEditor" @opened="locateInvoiceRequirement" @closed="emit('editor-closed')">
+    <DraggableFormDialog :key="editor.id" v-model="editorVisible" price-opening-notice destroy-on-close help-scope="module" class="customer-finance-dialog" data-auto-draft="off" width="min(1280px, calc(100vw - 32px))" top="5vh" append-to-body :close-on-click-modal="false" :before-close="closeEditor" @opened="locateInvoiceRequirement" @closed="emit('editor-closed')">
       <template #header>
         <DialogFieldSearchHeader class="finance-editor-heading" ref="fieldSearchRef" v-model="fieldSearchKeyword" :title="editorTitle" copyable-title :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch">
           <template #actions>
@@ -343,6 +343,7 @@
             </FinanceSettingsDisclosure>
           </div>
 
+          <ParentChargeBreakdown v-if="editor.priceAggregate" :children="editor.children||[]" :billing="editor.billingTotals" saved/>
           <component v-if="reviewTitle || isSplitSource(editor) || showMotherBillingTotal"
             :is="reviewTitle ? FinanceSettingsDisclosure : 'section'"
             v-bind="reviewTitle ? {title:reviewTitle,resetKey:`${editor.id}:${editorVisible}`} : {}"
@@ -469,7 +470,9 @@
 </template></CustomerTranslationPriceEditor>
 
 
-</template><p v-else>单价按子订单汇总或随上级订单设置。</p><p v-if="editor.pricingMode==='fixed'&&!editor.priceAggregate">当前采用固定收费，在下方总价区域填写金额。</p></template><template #fees><AdditionalServicePrices :client-id="editor.clientId" v-model="editor.additionalFees" :matrix="editor.wordCountMatrix" :tax-basis="editor.billingTaxMode||editor.effectiveBillingTaxMode||'excl_tax'" :readonly="!canWrite||saving"/></template><template #total><template v-if="!editor.priceAggregate&&!editor.fixedPricingFrom">          <section class="finance-settlement-section">
+</template><p v-else>单价按子订单汇总或随上级订单设置。</p><p v-if="editor.pricingMode==='fixed'&&!editor.priceAggregate">当前采用固定收费，在下方总价区域填写金额。</p></template><template #fees><AdditionalServicePrices :client-id="editor.clientId" v-model="editor.additionalFees" :matrix="editor.wordCountMatrix" :tax-basis="editor.billingTaxMode||editor.effectiveBillingTaxMode||'excl_tax'" :readonly="!canWrite||saving"/>
+<AdditionalFeeSync v-if="editorVisible&&canWrite&&!localTarget&&!saving&&original" :key="editor.id+treeVersion" :row="editor" :version="treeVersion" :dirty="editorSignature()!==original" @synced="refreshAfterFeeSync"/>
+</template><template #total><template v-if="!editor.priceAggregate&&!editor.fixedPricingFrom">          <section class="finance-settlement-section">
             <div class="finance-settlement-heading"><h4>{{regionTitle(editor.pricingMode==='fixed'?'固定收费':'总价与说明')}}</h4><BillingTaxModeField :model-value="editor.billingTaxMode" :order="editor" :disabled="saving || !!editor.fixedPricingFrom || (editor.subClientId && editor.settlementParty==='client')" @update:model-value="changeEditorBillingTax" /></div>
             <div class="finance-settlement-row" :class="{'finance-settlement-row--fixed':editor.pricingMode==='fixed'}">
             <FinanceAmountCell :client-id="editor.clientId" tabs project-follows-basis :billing-basis="effectiveBillingTaxMode(editor)" :reset-key="`${editor.id}:${editorVisible}`" :excl="Object.fromEntries(paymentDraftTotals(editor,calculatedTotals).filter(item=>item.key.startsWith('excl:')).map(item=>[item.currency,item.amount]))" :incl="Object.fromEntries(paymentDraftTotals(editor,calculatedTotals).filter(item=>item.key.startsWith('incl:')).map(item=>[item.currency,item.amount]))" :project="Object.fromEntries(paymentDraftTotals(editor,calculatedTotals).filter(item=>item.key.startsWith('billing:')).map(item=>[item.currency,item.amount]))"><template #default="{basis}"><div class="finance-settlement-grid" :class="{'finance-settlement-grid--fixed':editor.pricingMode==='fixed'}">
@@ -683,6 +686,8 @@ import {formatFinanceGap} from '@/utils/financeGap'
 import { useFilterSession } from '@/composables/useFilterSession'
 
 
+import AdditionalFeesPopover from '@/components/common/AdditionalFeesPopover.vue'
+import AdditionalFeeSync from '@/components/common/AdditionalFeeSync.vue'
 import AdditionalServicePrices from '@/components/common/AdditionalServicePrices.vue'
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
@@ -703,6 +708,7 @@ import WordCountDeadlineHint from './components/WordCountDeadlineHint.vue'
 import {previewStatementProjects,getStatementPreference} from '@/api/customerStatements'
 import {clientManagementTarget} from '@/utils/clientManagementWindow'
 import ClientManagementLink from '@/components/common/ClientManagementLink.vue'
+import {serviceFeePayload} from '@/utils/additionalServiceFees'
 import {calculateTaxOrderPriceTree} from '@/utils/translationQuantityBasis'
 import CustomerFinanceModuleTabs from '@/components/common/CustomerFinanceModuleTabs.vue'
 import SubClientPeriodProjects from '@/components/common/SubClientPeriodProjects.vue'
@@ -718,6 +724,8 @@ import BillingTaxModeSelect from '@/components/common/BillingTaxModeSelect.vue'
 import {requestPricingModeSwitch} from '@/utils/pricingModeSwitch'
 import {billingTaxLabel,effectiveBillingTaxMode,hasFixedFeeAmount} from '@/utils/billingTaxMode'
 import {saveCustomerFinanceTable} from '@/api/translationCustomerFinance'
+import ParentChargeBreakdown from '@/components/common/ParentChargeBreakdown.vue'
+import {parentChargeChoice} from '@/utils/parentCharge'
 import {useFinanceTableEditing} from '@/composables/useFinanceTableEditing'
 import {createFinanceOrderViews} from '@/utils/financeOrderViews'
 import {onPageInvalidated} from '@/utils/sharedPageReads'
@@ -2237,6 +2245,10 @@ async function onTablePriceSaved(result,reload=true){
   }
   if(reload)await load({fromTable:true})
 }
+async function refreshAfterFeeSync(){
+  await rebaseEditorAfterLibrary()
+  await onTablePriceSaved()
+}
 function onSameMonthSynced(){emit('saved')}
 function paymentConfirmationInput(value){
   if(!value)return null
@@ -2430,7 +2442,7 @@ async function rebaseEditorAfterLibrary(saved,{preserveDraft=true}={}){
   updateOrderNavigation(match)
   const fresh={...copySavedValue(selected),certificateRates:data.referencePrices?.certificateRates,...totalAdjustmentDraft(selected),...documentDraft(data.item,selected),clientId:data.item.clientId,clientShortName:data.item.clientShortName,prices:(selected.prices||[]).map(price=>({...price,taxPrices:taxPriceForm(price.taxPrices),amount:price.amount==null?undefined:Number(price.amount),unitSize:Number(price.unitSize||1)})),adjustedTotal:selected.adjustedTotal==null?undefined:Number(selected.adjustedTotal),adjustedTotalInclTax:selected.adjustedTotalInclTax==null?undefined:Number(selected.adjustedTotalInclTax),paymentConfirmation:paymentConfirmationForm(data.item.paymentConfirmation),paymentDraft:paymentDetailsForm(data.payment?.payments),paymentVersion:data.payment?.version||''}
   if(preserveDraft&&JSON.stringify(signature.at(-1)||{})!==JSON.stringify(before.at(-1)||{})){
-    if(JSON.stringify(fresh.additionalFees||{})!==JSON.stringify(before.at(-1)||{})&&JSON.stringify(fresh.additionalFees||{})!==JSON.stringify(draft.additionalFees||{}))throw new Error('整理／排版单价已在其他窗口修改，请核对后重新保存')
+    if(JSON.stringify(fresh.additionalFees||{})!==JSON.stringify(before.at(-1)||{})&&JSON.stringify(fresh.additionalFees||{})!==JSON.stringify(draft.additionalFees||{}))throw new Error('其他费用已在其他窗口修改，请核对后重新保存')
   }
   if(preserveDraft&&draft.clearedAll)fresh.clearedAll=true
   editor.value=fresh;loadDocumentReview(data);await nextTick();original.value=editorSignature();originalPaymentConfirmation.value=JSON.stringify(fresh.paymentConfirmation);originalPaymentDetails.value=paymentDetailsSignature(fresh.paymentDraft)
@@ -2590,16 +2602,20 @@ async function save(){
     const taxPayload={billing_tax_mode:!draft.priceAggregate&&!draft.fixedPricingFrom?taxChange:undefined}
     const reviewPayload=reviewApplicable.value||savedDocumentReview.value
       ? {document_consistency_review:{snapshot:reviewSnapshot.value,reason:reviewReason}} : {}
+    const reset=reviewRoot.value&&draft.id!==draft.rootId&&(!paymentOnly||feesChanged||taxChange)
+      ?await parentChargeChoice(reviewRoot.value,draft.id):[]
+    if(reset==null)return
+    const parentPatch=reset.length?{reset_parent_amounts:reset}:{}
     const savedFinance=modeOnly
-      ?await saveCustomerFinanceTable(draft.rootId,{version:treeVersion,order_id:draft.id,pricing_mode:mode,...reviewPayload})
-      :await saveCustomerFinanceProject(draft.rootId,paymentOnly?{...documents,...paymentPayload,...reviewPayload,...taxPayload,additional_fees:feesChanged?draft.additionalFees||{}:undefined,documents_only:true}:{
+      ?await saveCustomerFinanceTable(draft.rootId,{version:treeVersion,order_id:draft.id,pricing_mode:mode,...reviewPayload,...parentPatch})
+      :await saveCustomerFinanceProject(draft.rootId,paymentOnly?{...parentPatch,...documents,...paymentPayload,...reviewPayload,...taxPayload,additional_fees:feesChanged?serviceFeePayload(draft.additionalFees):undefined,documents_only:true}:{
         ...documents,
         ...paymentPayload,
         ...reviewPayload,
-        order_pricing_mode:orderMode,clear_finance:cleared,
+        ...parentPatch,order_pricing_mode:orderMode,clear_finance:cleared,
         total_adjustment:Object.keys(totalAdjustment).length?totalAdjustment:undefined,
         ...taxPayload,
-        additional_fees:draft.additionalFees||{},pricing_mode:draft.priceAggregate?'metric':mode,currency:draft.currency||'CNY',
+        additional_fees:serviceFeePayload(draft.additionalFees),pricing_mode:draft.priceAggregate?'metric':mode,currency:draft.currency||'CNY',
         prices:draft.priceAggregate||mode==='fixed'||cleared?null:draft.prices.map(ratePayload),
         adjusted_total:draft.adjustedTotal??null,adjusted_total_incl_tax:draft.adjustedTotalInclTax??null,
         explanation:draft.explanation||'',customer_explanation:draft.customerExplanation||'',billing_month:draft.billingMonth||null,
@@ -2731,7 +2747,7 @@ async function persistForForm(target,saved,parent=saved){
   const find=node=>node.id===saved.id?node:(node.children||[]).map(find).find(Boolean)
   const owner=find(data.item)
   if(!owner)throw new Error('项目已保存，请重新打开价格与付款补充客户说明')
-  const payload={version:data.version,order_id:owner.id,record_initial_finance:true,additional_fees:draft.additionalFees||{},customer_explanation:draft.customerExplanation}
+  const payload={version:data.version,order_id:owner.id,record_initial_finance:true,additional_fees:serviceFeePayload(draft.additionalFees),customer_explanation:draft.customerExplanation}
   if(!owner.priceAggregate&&draft.pricingMode!=='fixed'&&draft.prices.length)payload.prices=draft.prices.map((row,index)=>ratePayload({...row,id:owner.prices?.[index]?.id||null}))
   await saveCustomerFinanceTable(rootId,payload)
   if(draft.statementChanged||draft.paymentMethod||Object.keys(draft.documents||{}).length||draft.billingTaxMode){

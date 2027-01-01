@@ -107,3 +107,21 @@ def test_fee_discount_preview_respects_rounding_and_manual_final():
     node['additional_fees']['sorting']=dict(amount='1.00',quantity_mode='manual',quantity_override=None)
     apply_translation(node)
     assert 'excl_tax' not in node['discounted_totals']
+
+
+def test_translation_fee_rollup_and_missing_basis():
+    fees=ServiceFees.model_validate(dict(
+        sorting=dict(amount=10,quantity_mode='manual',quantity_override=2,discount=50),
+        layout=dict(amount=5,quantity_mode='manual',quantity_override=2),
+        courier=dict(amount=12,tax_prices=dict(unit_price_incl_tax=14)),
+        custom=[dict(name='装订',unit='本',amount=5,quantity_override=2,excl=8),
+                dict(name='加急',unit='小时',currency='USD',amount=20,discount=80)],
+        groups={'services:CNY':dict(discount=90),'total:CNY':dict(discount=50)}))
+    assert fees.courier.unit=='次' and fees.courier.quantity_override==1
+    node=dict(additional_fees=fees.model_dump(mode='json'),totals_excl_tax={'CNY':'100.00'})
+    apply_translation(node)
+    assert node['totals_excl_tax']=={'CNY':'119.00','USD':'16.00'}
+    assert node['totals_incl_tax']=={}
+    assert node['additional_fee_lines'][3]['adjusted_fees']['excl_tax']=='8.00'
+    with pytest.raises(ValidationError):
+        ServiceFees(custom=[dict(name=' ',unit='本',amount=2)])

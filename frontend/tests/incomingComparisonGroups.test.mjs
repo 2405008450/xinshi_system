@@ -1,5 +1,39 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {clockSections,rankedComparisonTabs,comparisonTabCounts,proofGapLabel,hasProofTabs,proofTabs,comparisonTitles} from '../src/utils/incomingComparisonGroups.js'
+
+test('仅相关登记有水单时显示独立四项，未识别的截图也可核实',()=>{
+  assert.deepEqual(proofTabs.map(key=>comparisonTitles[key]),[
+    '水单：客户名＋同额＋日期＋时间','水单：户名＋同额＋日期＋时间','水单：同额＋日期＋时间','水单：待核实'])
+  assert.deepEqual(rankedComparisonTabs.slice(0,4),proofTabs)
+  assert.equal(hasProofTabs({ranked:[],payments:[{}],proof_clock:[]}),false)
+  assert.equal(hasProofTabs({ranked:[],payments:[{proof:{group:'proof_review'}}]}),true)
+  assert.equal(hasProofTabs({ranked:[],proof_clock:[{proof:{mode:'A'}}]}),true)
+})
+
+test('跨日与同日超时按实际时长共同排序',()=>{
+  const rows=[172800,181,169200,120].map(gap=>({proof:{mode:'A',kind:'late',gap}}))
+  assert.deepEqual(clockSections(rows,'A')[2].list.map(i=>i.proof.gap),[120,181,169200,172800])
+  assert.equal(proofGapLabel(169200),'1 天 23 小时 0 分 0 秒')
+  assert.equal(proofGapLabel(181),'3 分 1 秒')
+})
+import {reviewDisplayStatus,recommendedPending,selectionPending} from '../src/utils/incomingReviewKinds.js'
+
+test('水单日期时间金额单独统计，按时差或登记金额差排序，推荐不等于关联',()=>{
+  const entry=(mode,kind,gap,delta=0)=>({proof:{mode,kind,gap,delta}})
+  const data={ranked:[],proof_clock:[entry('A','late',501),entry('A','late',181),
+    entry('A','amount',30,'11.00'),entry('A','amount',170,'2.00'),entry('B','round',10)]}
+  assert.equal(rankedComparisonTabs.length,10)
+  assert.equal(comparisonTabCounts({},data).proof_clock,5)
+  const rows=rankedComparisonGroups(data).proof_clock
+  const [,round,late,amount]=clockSections(rows,'A')
+  assert.equal(round.list.length,0)
+  assert.deepEqual(late.list.map(i=>i.proof.gap),[181,501])
+  assert.deepEqual(amount.list.map(i=>i.proof.delta),['2.00','11.00'])
+  assert.equal(clockSections(rows,'B')[1].list.length,1)
+  assert.equal(reviewDisplayStatus({proof_recommended:true},'需人工核对'),recommendedPending)
+  assert.equal(reviewDisplayStatus({},'需人工核对'),selectionPending)
+})
 import {candidateBasis,ownerHeading,customerTip,comparisonMatchTarget,matchesComparison,rankedComparisonGroups,firstComparisonTab} from '../src/utils/incomingComparisonGroups.js'
 
 test('人工进账核对入口优先打开非空结果，户名待核实仍展示同额和日期候选',()=>{
@@ -69,8 +103,11 @@ test('水单按登记分组，四项符合优先，保留每笔的付款编号',
   const groups=rankedComparisonGroups(data)
   assert.equal(firstComparisonTab(data,'alipay'),'proof_exact')
   assert.deepEqual(groups.proof_exact.map(i=>i.payment_id),['p3','p1'])
-  assert.equal(groups.proof_time.length,1)
-  assert.equal(groups.proof_review.length,1)
+  assert.equal(groups.proof_time,undefined)
+  assert.equal(groups.proof_review.length,2)
+  const current=rankedComparisonGroups({...data,proof_clock:[{payment_id:'p0',proof:{mode:'A'}}]})
+  assert.equal(current.proof_review.length,1)
+  assert.equal(current.proof_clock.length,1)
   assert.deepEqual(comparisonMatchTarget(groups.proof_exact[0]),{payment:true,paymentId:'p3'})
 })
 

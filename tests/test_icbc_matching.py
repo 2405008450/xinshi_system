@@ -38,6 +38,28 @@ def transaction(amount='1,234.50', stamp='2026-11-27 23:59:59'):
     return dict(row, account=bank.ACCOUNT)
 
 
+def test_clock_manual_cross_currency_requires_current_proof(setup,monkeypatch):
+    import payment_proof_store as store
+    image=str(uuid4())
+    plan=registered(currency='USD',proof_images=[image])
+    setup.append(plan)
+    row=transaction()
+    assert not bank.registration_options(None,None,row,[])['options']
+    monkeypatch.setattr(store,'available',lambda db:True)
+    doc=dict(transactions=[dict(transaction_amount='1234.50',currency='EUR',
+                                transaction_date='2026-11-27',transaction_time='23:50')])
+    monkeypatch.setattr(store,'documents',lambda db,ids:{image:doc})
+    probe=dict(row,_proof_clock_unit=plan['unit']['key'])
+    option,=bank.registration_options(None,None,probe,[],registration_only=True)['options']
+    assert option['registration']['currency']=='USD' and option['gap']=='0.00'
+    args=(None,None,probe,[],option['key'],option['signature'],'')
+    result=bank.confirm_registration(*args,registration_only=True)
+    assert result['registered_link']['currency']=='USD' and '不换汇' in result['match_details'][-2]
+    doc['transactions'][0]['transaction_amount']='1234.51'
+    with pytest.raises(HTTPException):
+        bank.confirm_registration(*args,registration_only=True)
+
+
 @pytest.mark.parametrize('day,expected', [('2026-11-21',False), ('2026-11-22',True),
                                            ('2026-12-02',True), ('2026-12-03',False)])
 def test_five_natural_days(setup,day,expected):

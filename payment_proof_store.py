@@ -21,7 +21,7 @@ def available(db):
     return db is not None and hasattr(db, "connection") and inspect(db.connection()).has_table(PaymentProofRead.__tablename__)
 
 
-def save_read(db, image_id, digest, document, user_id, *, duration_ms=None, error=None):
+def save_read(db, image_id, digest, document, user_id, *, duration_ms=None, error=None, attempts=None):
     from fastapi import HTTPException
     image = db.query(EditorScreenshot).filter_by(id=image_id, blob_sha256=digest,
         retention_kind="business").with_for_update().first()
@@ -29,6 +29,8 @@ def save_read(db, image_id, digest, document, user_id, *, duration_ms=None, erro
         raise HTTPException(409, "截图已改变，请重新读取")
     stamp = now()
     metadata = dict(at=stamp.isoformat(), duration_ms=duration_ms, error=error)
+    if attempts:
+        metadata["attempts"] = attempts
     if error:
         previous = db.query(PaymentProofRead).filter_by(image_id=image_id,blob_sha256=digest).first()
         document = dict(previous.document) if previous else {}
@@ -51,11 +53,12 @@ def saved_read(db, image_id):
     return dict(document,extraction=metadata)
 
 
-def documents(db, ids):
+def documents(db, ids, *, with_digest=False):
     if not ids:
         return {}
-    return {str(uid): {k:v for k,v in doc.items() if k!='_extraction'}
-            for uid,doc in db.query(PaymentProofRead.image_id, PaymentProofRead.document)
+    return {str(uid): {**{k:v for k,v in doc.items() if k!='_extraction'},
+                       **({'_digest':digest} if with_digest else {})}
+            for uid,doc,digest in db.query(PaymentProofRead.image_id, PaymentProofRead.document, PaymentProofRead.blob_sha256)
             .join(EditorScreenshot, EditorScreenshot.id==PaymentProofRead.image_id)
             .filter(PaymentProofRead.image_id.in_(ids), EditorScreenshot.retention_kind=="business",
                     EditorScreenshot.blob_sha256==PaymentProofRead.blob_sha256)

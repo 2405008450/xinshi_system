@@ -2,8 +2,46 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {businessPaymentForm,businessPaymentPayload} from '../src/utils/businessFinancePayment.js'
 import {paymentDetailsForm,paymentDetailsPayload} from '../src/utils/paymentDetails.js'
-import {paymentTimingLabel,updatePaymentPeriod,paymentPeriodError} from '../src/utils/paymentTiming.js'
+import {paymentTimingLabel,updatePaymentPeriod,paymentPeriodError,customerPaidAfterTransfer} from '../src/utils/paymentTiming.js'
 import {formatValidationErrors} from '../src/utils/errorMessages.js'
+
+test('中转时间只在能确定客户晚付时提示，区间重叠和同一时刻不提示',()=>{
+  const date='2026-12-31',later='2027-01-01'
+  const check=(transfer,manager)=>customerPaidAfterTransfer({...manager,transfer})
+  assert.equal(customerPaidAfterTransfer({date}),false)
+  assert.equal(check({date:later},{date}),true)
+  assert.equal(check({date,time:'12:01'},{date,time:'12:00:59'}),true)
+  assert.equal(check({date,time:'12:01:00.000000'},{date,time:'12:01'}),false)
+  assert.equal(check({date,time:'12:01'},{date}),false)
+  assert.equal(check({time:'12:01'},{date,time:'11:00'}),false)
+  assert.equal(check({date},{date:later}),false)
+  assert.equal(check({start:later,end:later},{start:date,end:date}),true)
+  assert.equal(check({start:date,end:later},{date,time:'10:00'}),false)
+  assert.equal(check({date:later},{start:date,end:later}),false)
+  assert.equal(check({date:later},{start:date}),false)
+})
+
+test('全款与分期同日中转保留凭证及项目，排除界面字段和空白扩展项',()=>{
+  const project={module:'translation',order_no:'TP-001',project_id:'id',client_name:'测试',project_name:'文档',received_at:null}
+  const transfer={date:'2026-12-31',method:'测试工作微信',channel:'微信支付',payer_account:'测试公司微信',operator_name:'测试',proofs:'凭证',project}
+  const timing={date:'2026-12-31',time:null,transfer}
+  const source={...timing,remark:'',transfer:{...transfer,payer:null,remark:'',project:{...project,label:'展示文字'},expanded:true}}
+  const form=businessPaymentForm({confirmation:{is_paid:true,payment_option:'full',payment_timing:source},payments:[{payment_timing:source}]})
+  const saved=businessPaymentPayload(form)
+  assert.deepEqual(saved.confirmation.payment_timing,timing)
+  assert.deepEqual(saved.payments[0].payment_timing,timing)
+  assert.equal(source.transfer.expanded,true)
+  source.transfer.remark='付款备注'
+  assert.equal(paymentDetailsPayload([{payment_timing:source}])[0].payment_timing.transfer.remark,'付款备注')
+})
+
+test('中转字段报错区分账号和项目，重复提示仅显示一次',()=>{
+  const error=key=>({loc:['body','confirmation','payment_timing','transfer',...key],type:'extra_forbidden',msg:'内容格式不正确'})
+  const text=formatValidationErrors([error(['payer_account']),error(['payer_account']),error(['project','order_no'])])
+  assert.equal(text.match(/付款账户/g).length,1)
+  assert.match(text,/关联项目 · 订单号/)
+  assert.doesNotMatch(text,/中转付款时间/)
+})
 
 test('单日与区间切换只保留当前模式，时间不覆盖日期，中转信息保留',()=>{
   const transfer={date:'2026-12-24',method:'微信'}

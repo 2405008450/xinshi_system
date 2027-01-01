@@ -13,7 +13,7 @@
           <template #actions><slot name="actions" /></template>
           <template v-if="matchOrders.length" #match-full>
             <el-button :disabled="incomingMatched" @click="openMatch()">{{matchLabel}}</el-button>
-            <span v-if="confirmation.matchedOrderIds?.length">已选 {{confirmation.matchedOrderIds.length}} 笔</span>
+            <span v-if="confirmation.matchedOrderIds?.length">已选 {{confirmation.matchedOrderIds.length}} 笔 · {{matchTotalsLabel(confirmation.matchedOrderIds)}}，全款仍按{{summaryLabel||'项目计费金额'}}核对</span>
           </template>
         </PaymentConfirmationFields>
         <TranslationSettlementNumbers v-if="projectId && !depositSelected" :project-id="projectId" :show-empty="isFull" />
@@ -54,6 +54,7 @@
             </el-col>
           </el-row>
           <PaymentProofFields :module="module" :incoming-matched="item.incoming_matched" v-model:proofs="item.proofs"
+            :amount="item.actual_amount" :currency="item.currency||confirmation.fullPaymentCurrency" @fill="fillProof(item,$event)"
             :path="`paymentDraft.${index}.payment_timing`" :method-path="`paymentDraft.${index}.payment_method`"
             v-model:timing="item.payment_timing" :method="item.payment_method" @update:method="item.payment_method=$event;syncFromDetails()"/>
           <el-row :gutter="12">
@@ -125,9 +126,11 @@ const matchTotalsLabel=ids=>formatMatchTotals(matchTotals(ids),props.module,prop
 const effectiveDraftTotals=computed(()=>{
   const ids=confirmation.value?.matchedOrderIds
   if(!isFull.value||!ids?.length||!props.matchOrders.length)return props.draftTotals
-  return Object.entries(matchTotals(ids)).map(([currency,amount])=>({
+  const billing=props.draftTotals?.filter(item=>/^(billing|monthly|statement):/.test(item.key))??
+    Object.entries(form.value.billingTotals||{}).map(([currency,amount])=>({key:'billing:'+currency,label:'项目计费金额',currency,amount}))
+  return [...billing,...Object.entries(matchTotals(ids)).map(([currency,amount])=>({
     key:`orders:${currency}`,label:'所选订单计费合计',currency,amount,
-  }))
+  }))]
 })
 function openMatch(row=null){
   if(row?row.incoming_matched:incomingMatched.value)return
@@ -168,6 +171,13 @@ function updateConfirmation(value){
   if(!confirmation.value.isPaid){payments.value=[];confirmation.value=clearPaymentSelection(confirmation.value);return}
   ensureFirstDeposit()
   if(hasFinal.value)syncFromDetails()
+}
+function fillProof(item,{amount,method,timing}){
+  if(item.incoming_matched||!payments.value.includes(item))return
+  if(amount!=null)item.actual_amount=amount
+  if(method)item.payment_method=method
+  if(timing)item.payment_timing=timing
+  syncFromDetails()
 }
 function syncFromDetails(){
   if(isFull.value)return

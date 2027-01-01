@@ -5,6 +5,43 @@ from tests.test_customer_statements import context,project
 import translation_revenue as revenue
 
 
+def test_other_modules_use_one_readonly_session_and_fall_back_when_busy(monkeypatch):
+    from types import SimpleNamespace
+    from contextlib import contextmanager
+    import database
+
+    pool = SimpleNamespace(size=lambda: 5, checkedout=lambda: 1)
+    engine = SimpleNamespace(pool=pool, dialect=SimpleNamespace(name='postgresql'))
+    primary = SimpleNamespace(get_bind=lambda: engine, new=[], dirty=[], deleted=[],
+                              in_nested_transaction=lambda: False)
+    events = []
+    reader = SimpleNamespace(execute=lambda sql: events.append(str(sql)))
+
+    @contextmanager
+    def session():
+        try:
+            yield reader
+        finally:
+            events.append('closed')
+
+    def collect(db, module, **filters):
+        assert filters['fields'] == {'manager': 'selected'}
+        return module, db is reader
+
+    monkeypatch.setattr(database, 'engine', engine)
+    monkeypatch.setattr(database, 'SessionLocal', session)
+    monkeypatch.setattr(revenue, 'other_entries', collect)
+    options = dict(fields={'manager': 'selected'}, payment_status='all', detail_key=None)
+    with revenue.other_modules(primary, 'all', **options) as results:
+        with revenue.other_modules(primary, 'all', **options) as concurrent:
+            assert concurrent() == [(m, False) for m in revenue.PROJECT_TYPES[1:]]
+    assert results() == [(m, True) for m in revenue.PROJECT_TYPES[1:]]
+    pool.checkedout = lambda: 4
+    with revenue.other_modules(primary, 'all', **options) as busy:
+        assert busy() == [(m, False) for m in revenue.PROJECT_TYPES[1:]]
+    assert events == ['SET TRANSACTION READ ONLY', 'closed']
+
+
 def test_ranking_preserves_money_and_comparisons_without_processing_intermediate_months(context,monkeypatch):
     http,db,clients,_,_=context
     http.app.include_router(revenue.router)

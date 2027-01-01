@@ -33,13 +33,17 @@ def payment_vision(image_id: UUID, request: Request, db: Session = Depends(get_d
     uid = user.id
     db.rollback()
     started = perf_counter()
+    attempts = []
     try:
-        document = read_image(content, mime)
+        document = read_image(content, mime, attempts=attempts)
     except HTTPException as exc:
+        if attempts:
+            attempts[-1].setdefault('error', str(exc.detail))
         save_read(db, image_id, digest, None, uid, duration_ms=round((perf_counter()-started)*1000),
-                  error=str(exc.detail))
+                  error=str(exc.detail), attempts=attempts)
         raise
-    metadata = save_read(db, image_id, digest, document, uid, duration_ms=round((perf_counter()-started)*1000))
+    metadata = save_read(db, image_id, digest, document, uid, duration_ms=round((perf_counter()-started)*1000),
+                         attempts=attempts)
     return dict(document,extraction=metadata)
 
 

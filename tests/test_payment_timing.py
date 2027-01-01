@@ -115,7 +115,8 @@ def test_transfer_project_lookup_and_receipt(environment):
     timing = dict(date='2026-12-03', transfer=via)
     with pytest.raises(ValidationError):
         ProjectPayment(payment_timing=timing, payment_method='LULU微信')
-    via.update(project=snapshot, operator_name='测试', payer_account='测试公司微信')
+    via.update(project=snapshot, operator_name='测试', payer_account='测试公司微信',
+               date='2026-12-04', remark='负责人先行垫付')
     payment = dict(payment_method='LULU微信', actual_amount='30', payment_timing=timing)
     write(order.id, PaymentWrite(version=read(db, order)['version'], payments=[payment]), db, actor)
     saved = read(db, order)
@@ -124,6 +125,7 @@ def test_transfer_project_lookup_and_receipt(environment):
     entry, = _entries({}, 'test', saved)
     assert entry['transfer_operator'] == '测试' and entry['transfer_order'] == order.order_no
     assert transfer['payer_account'] == '测试公司微信'
+    assert transfer['date']=='2026-12-04' and transfer['remark']=='负责人先行垫付'
     assert entry['method'] == 'LULU微信' and entry['start_date'] == '2026-12-03'
 
 
@@ -161,3 +163,14 @@ def test_manager_proof_is_separate_and_retained(environment, full):
     assert row['payment_timing']['transfer']['proofs'] == proof
     assert (row['proofs'], row['receipt_proofs']) == ('客户凭证', '公司凭证')
     assert db.get(EditorScreenshot, image_id).expires_at is None
+    from icbc_payment_plans import _entries
+    from uuid import uuid4
+    customer = uuid4()
+    row['proofs'] = signed_reference(customer)
+    plan, = _entries({}, 'test', saved)
+    assert plan['proof_images'] == [str(image_id)]
+    assert plan['customer_proof_images'] == [str(customer)]
+    row['payment_timing']['transfer'].pop('proofs')
+    assert not next(_entries({}, 'test', saved))['proof_images']
+    row['payment_timing'].pop('transfer')
+    assert next(_entries({}, 'test', saved))['proof_images'] == [str(customer)]

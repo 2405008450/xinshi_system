@@ -47,13 +47,13 @@
           <el-table-column v-if="!showMatched" label="结算单元 / 核对结果" min-width="244"><template #default="{row}">
             <IncomingResult :key="rowKey(row)" :row="displayRow(row)" :kind="row.review_kind||row.status"
               :on-candidate="canPick(row)?item=>matcher.start(row,null,item):undefined"
-              :status="row.status==='仅金额匹配'?'需人工核对':row.match_status||row.status"/>
+              :status="reviewDisplayStatus(row,row.status==='仅金额匹配'?row.status:row.match_status||row.status)"/>
           </template></el-table-column>
           <el-table-column label="进账金额" min-width="120"><template #default="{row}">
             <span v-if="row.display_update?.amount||row.display_update?.ocr_income" :title="updateTip" style="color:#00695c">{{displayRow(row).currency||'CNY'}} {{row.display_update.amount||row.display_update.ocr_income}}</span>
             <span v-else>{{row.currency||'CNY'}} {{row.amount||row.possible_income||'待核实'}}</span><div v-if="!row.fingerprint">待核实</div></template></el-table-column>
           <el-table-column v-if="showMatched" label="核对结果" min-width="260"><template #default="{row}">
-            <div v-if="row.match_status"><el-tag size="small" :type="row.match_status==='人工已核对'?'success':'info'">{{row.match_status}}</el-tag></div>
+            <div v-if="row.match_status"><el-tag size="small" :type="row.match_status==='人工已核对'?'success':'info'">{{reviewDisplayStatus(row,row.match_status)}}</el-tag></div>
             <strong v-if="row.filled_only">{{row.final.actor}} 已填写 · 待核对入账</strong>
             <strong v-else-if="row.status==='新系统以前的项目'">{{row.label}} · 原表登记</strong>
             <strong v-else>{{row.label}} · {{stages[row.stage]||'已匹配'}}</strong>
@@ -133,6 +133,7 @@ import IncomingThreadDialog from './IncomingThreadDialog.vue'
 import api from '@/api'
 import {ElMessage,ElMessageBox} from 'element-plus'
 import IncomingOriginal from './IncomingOriginal.vue'
+import {reviewDisplayStatus} from '@/utils/incomingReviewKinds'
 import IncomingResult from './IncomingResult.vue'
 import IncomingPayerCandidate from './IncomingPayerCandidate.vue'
 import {reviewVersion} from '@/utils/incomingAccounts'

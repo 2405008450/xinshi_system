@@ -1,3 +1,4 @@
+import { reportDetailsHelp } from './jan01OperationsHelp.js'
 import { reports31 } from './dec31OperationsHelp.js'
 import { developmentLinks29 } from './dec29OperationsHelp.js'
 import { lunch25 } from './dec25OperationsHelp.js'
@@ -13,9 +14,9 @@ const screenshotSizes={"tertiary-entry":[1468,400],"tertiary-create":[560,442],"
 const screenshot=(name,caption)=>({src:'/help/20261129/work-report-'+name+'.png',width:screenshotSizes[name]?.[0],height:screenshotSizes[name]?.[1],alt:caption,caption:caption+'（演示数据，点击可放大）'})
 const currentScreenshot=(name,caption)=>({src:'/help/20261130/work-report-'+name+'.png',alt:caption,caption:caption+'（当前界面，演示数据，点击可放大）'})
 const reportShot=(name,caption)=>({src:'/help/20261212/report-'+name+'.png',alt:caption,caption:caption+'（演示数据，点击可放大）'})
-export const workReportHelpUpdatedAt='2026-12-31'
+export const workReportHelpUpdatedAt='2027-01-01'
 export const workReportHelpSections=[
- reports31,
+ reportDetailsHelp,reports31,
  developmentLinks29,
  lunch25,
  reportDec16Help,

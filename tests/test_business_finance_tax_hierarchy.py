@@ -123,6 +123,29 @@ def test_recursive_rollup_snapshot_no_duplicate_and_stale_guard(environment,monk
     assert finance.context(db,'annotation',parent)['billing_totals']=={'CNY':'104.00'}
 
 
+def test_restore_annotation_parent_amount(environment,monkeypatch):
+    db,users=environment
+    actor=users[0]
+    monkeypatch.setattr('permission_service.user_has_permission',lambda *_:True)
+    client,parent,_=seed(db)
+    child=AnnotationProject(id=uuid4(),order_no='AP-261101-990',project_name='child',client_id=client.id,
+                            parent_project_id=parent.id,child_sequence_no=1,project_types=['text'])
+    db.add(child)
+    db.commit()
+    original=finance.record(db,'annotation',parent.id).payload
+    original['settlement_adjustments']=[dict(currency='CNY',excl_amount='230',excl_discount=90)]
+    finance.append(db,'annotation',parent,original,actor)
+    db.commit()
+    data=deepcopy(finance.record(db,'annotation',child.id).payload)
+    data.pop('invoice',None)
+    data['reset_parent_revision']=finance.record(db,'annotation',parent.id).revision
+    data['rates']=[dict(direction='text',currency='CNY',unit='条',amount='100',quantity='1')]
+    finance.save_finance('annotation',child.id,finance.Write.model_validate(data),db,actor)
+    db.commit()
+    adjustment=finance.record(db,'annotation',parent.id).payload['settlement_adjustments'][0]
+    assert adjustment.get('excl_amount') is None and adjustment['excl_discount']==90
+
+
 def test_settlement_partial_update_preserves_prices_notes_and_revision(environment,monkeypatch):
     db,users=environment;monkeypatch.setattr('permission_service.user_has_permission',lambda *_:True)
     _,parent,_=seed(db)

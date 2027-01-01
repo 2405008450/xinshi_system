@@ -51,6 +51,7 @@ class CycleWrite(StrictInput):
 
 
 class Write(StrictInput):
+    reset_parent_revision:int|None=Field(default=None,ge=0,exclude=True)
     dispatch_cycle: CycleWrite | None = Field(default=None, exclude=True)
     # 老窗口可能回传快照中的来源标记，保存时仅读取服务端原值。
     choice_snapshot: dict | None = Field(default=None,alias='_project_settlement_choices',exclude=True)
@@ -140,7 +141,7 @@ def subject_defaults(db,project,payload,module):
 def month(project,payload):
     if (getattr(project,'idempotency_key',None) or '').startswith(cycles.PREFIX):
         return project.idempotency_key.split(':')[-1]
-    if payload.get('settlement',{}).get('billing_month'):return payload['settlement']['billing_month']
+    if (payload.get('settlement') or {}).get('billing_month'):return payload['settlement']['billing_month']
     match=re.match(r'^[A-Z]+-(\d{4}|\d{2})(\d{2})\d{2}-',project.order_no or '')
     if match:return (match[1] if len(match[1])==4 else '20'+match[1])+'-'+match[2]
     from annotation_progress_time import business_datetime
@@ -207,7 +208,8 @@ def raw_records(db,module,projects):
     History=source.ProjectCustomerFinanceHistory
     ranked=select(History.id,func.row_number().over(partition_by=History.project_id,order_by=(History.created_at.desc(),History.id.desc())).label('position')).where(
         History.module==module,History.project_id.in_([item.id for item in projects]),History.after['_ledger'].as_string().is_not(None)).subquery()
-    values={row.project_id:row.after['_ledger'] for row in db.query(History).join(ranked,History.id==ranked.c.id).filter(ranked.c.position==1).all()}
+    values={uid:ledger for uid,ledger in db.query(History.project_id,History.after['_ledger']).join(
+        ranked,History.id==ranked.c.id).filter(ranked.c.position==1)}
     return values
 
 
@@ -518,6 +520,21 @@ def save_finance(module, uid, data, db, user):
         promote_payment_proofs(db,payload['payment_registration'])
     from interpretation_settlement_settings import sync_project
     sync_project(db,user,project,previous.payload,payload,module=module)
+    if data.reset_parent_revision is not None:
+        if module!='annotation' or not project.parent_project_id:
+            raise HTTPException(422,'仅汇总计费的标注子单可恢复母单汇总')
+        from business_finance_hierarchy import party
+        parent=source.owner(db,module,project.parent_project_id,True)
+        saved=record(db,module,parent.id)
+        if (saved.revision!=data.reset_parent_revision or party(parent)!=party(project)
+                or saved.payload.get('aggregate_children') is False
+                or saved.payload.get('settlement',{}).get('pricing_mode')=='fixed'):
+            raise HTTPException(409,'母单已变化，请刷新后重试')
+        restored=deepcopy(saved.payload)
+        for adjustment in restored.get('settlement_adjustments') or []:
+            for field in ('excl_amount','incl_amount','legacy_amount'):
+                adjustment.pop(field,None)
+        append(db,module,parent,restored,user,prior_payload=saved.payload)
     append(db,module,project,payload,user,prior_payload=previous.payload)
     project_saved(db,user,module,project,previous.payload,payload)
 

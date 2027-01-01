@@ -313,6 +313,24 @@ def test_lulu_transfer_evidence(environment, ledger, payer, day, note, amount, m
         assert review_kind(row) == '近似匹配'
 
 
+@pytest.mark.parametrize('account,method',[('lulu','LULU微信'),('alipay','公司（赵震锋）支付宝')])
+def test_missing_manager_screenshot_blocks_regular_link(ledger,account,method):
+    from icbc_payment_plans import _entries
+    _,plans=ledger
+    customer=f'![截图](screenshot://{uuid4()})'
+    timing=dict(date='2026-11-27',transfer=dict(date='2026-11-27',method='熊旺工作微信',
+        channel='微信支付',operator_name='熊旺',proofs='只有备注',project=dict(module='translation',
+        project_id=str(uuid4()),order_no='TP-261101-001',client_name='模拟客户',project_name='测试')))
+    plan,=_entries(registered()['unit'],'test',dict(payments=[dict(stage_type='full',payment_method=method,
+        actual_amount='1234.50',proofs=customer,payment_timing=timing)]))
+    assert plan['transfer_proof_missing'] and not plan.get('proof_images')
+    plans.append(plan)
+    row=dict(account=account,payer='熊旺',currency='CNY',amount='1234.50',
+             transaction_remark='TP-261101-001',at='2026-11-27T12:00:00+08:00',fingerprint='demo')
+    result=bank.resolve_personal(None,None,row,[],{})
+    assert not result.get('target') and '缺少中转截图' in result['reason']
+
+
 def test_lulu_requires_unique_unused_registration(ledger):
     _, plans = ledger
     plan = registered(method='LULU微信', transfer_operator='熊旺', transfer_order='TP-261101-001')

@@ -112,7 +112,16 @@ export function fieldLabelFromLocation(location) {
   if (parts.includes('payment_timing')) {
     const i = parts.findIndex(key=>key==='payment_draft'||key==='payments')
     const prefix = i >= 0 && Number.isInteger(parts[i+1]) ? '付款明细第' + (parts[i+1]+1) + '笔' : '实际付款'
-    return prefix + (parts.includes('transfer')?'的中转付款时间':'的付款时间')
+    const transfer = parts.includes('transfer')
+    const key = parts.at(-1)
+    const section = prefix + (transfer?' · 中转后支付':'')
+    if (transfer && parts.includes('project')) {
+      const fields = {module:'项目类型',project_id:'项目编号',order_no:'订单号',client_name:'客户名称',project_name:'项目名称',received_at:'接稿或确认时间'}
+      return section+' · 关联项目'+(Object.hasOwn(fields,key)?' · '+fields[key]:'')
+    }
+    const fields = {payer:'付款人',remark:'付款备注',proofs:'客户经理支付截图及备注',method:'客户付款接受账户',channel:'付款方式',operator_name:'操作人',payer_account:'付款账户',recipient:'接受人',name:'接受人姓名',date:'付款日期',time:'付款时分秒',start:'付款区间开始日期',end:'付款区间结束日期'}
+    if (Object.hasOwn(fields,key)) return section+' · '+fields[key]
+    return transfer?section:prefix+'的付款时间'
   }
   const resumeIndex = parts.indexOf('resume_profile')
   if (resumeIndex >= 0 && parts.includes('professional_domains')) {
@@ -155,7 +164,7 @@ export function formatValidationErrors(errors, url = '') {
   const path = url.split('?')[0]
   const statementExport = /(?:^|\/)translation-statement-workspaces\/[^/]+\/(?:excel|pdf)\/?$/.test(path)
   const invoiceRequest = /(?:^|\/)invoice-workflow\/requests\/(?:preview|batch)\/?$/.test(path)
-  return errors.map((item) => {
+  const messages = errors.map((item) => {
     const location = item?.loc || []
     if (statementExport && location[0] === 'query') {
       const labels = { mode: '母子订单显示方式', settlement_scope: '结算范围', client_name_mode: '客户名称显示方式', sub_client_display: '子客户显示方式' }
@@ -176,8 +185,11 @@ export function formatValidationErrors(errors, url = '') {
       ? INVOICE_REQUEST_FIELD_LABELS[invoiceField]
       : prefix + fieldLabelFromLocation(location)
     const message = String(item?.msg || '').trim()
+    if(location.includes('payment_timing') && item.type==='extra_forbidden')
+      return label+'：当前后台不支持此字段，请保留已填内容并核对前后台版本'
     return hasChinese(message) ? `${label}：${message}` : validationMessageByType(item, label)
-  }).join('；')
+  })
+  return [...new Set(messages)].join('；')
 }
 
 export function statusFallback(status, fallback = '操作失败，请稍后重试') {

@@ -32,6 +32,61 @@ class SyncScope(BaseModel):
     prices:list[rates.RateInput]|None=Field(default=None,min_length=1,max_length=100)
 
 
+class FeeSyncScope(SyncScope):
+    mode:Literal['prices','items']
+    keys:list[Annotated[str,Field(pattern=r'^(sorting|layout|courier|custom[0-9]+)$')]]=Field(min_length=1)
+    target_ids:list[UUID]|None=Field(default=None,min_length=1)
+    prices:None=None
+    edited_price_ids:None=None
+
+
+def merge_selected_fees(source, destination, payload):
+    from additional_service_fees import ServiceFees
+    result=ServiceFees.model_validate(destination).model_dump(mode='json')
+    original=ServiceFees.model_validate(source).model_dump(mode='json')
+    changes=[]
+    seen=set()
+    for key in dict.fromkeys(payload.keys):
+        custom=key.startswith('custom')
+        if custom:
+            index=int(key[6:])
+            item=original['custom'][index] if index<len(original['custom']) else None
+        else:
+            item=original[key]
+        if not item or item['amount'] is None:
+            raise HTTPException(422,'所选费用缺少单价，请先保存来源订单')
+        label=item['name'] if custom else {'sorting':'整理','layout':'排版','courier':'快递'}[key]
+        if custom:
+            if label in seen:
+                raise HTTPException(422,'请分别同步同名的自定义费用')
+            seen.add(label)
+            matches_by_name=[i for i,row in enumerate(result['custom']) if row['name']==label]
+            if len(matches_by_name)>1:
+                return None,'存在多条同名费用，无法确定同步目标'
+            old=result['custom'][matches_by_name[0]] if matches_by_name else None
+        else:
+            old=result[key]
+        if old and old['amount'] is not None and (old['unit'],old['currency'])!=(item['unit'],item['currency']):
+            return None,label+'的单位或币种不一致'
+        if payload.mode=='items':
+            updated=item
+        else:
+            updated=dict(old or {},unit=item['unit'],currency=item['currency'])
+            if not old and (custom or key=='courier'):
+                updated.update(quantity_override=0,quantity_mode='manual')
+            if custom:
+                updated['name']=label
+            for field in ('amount','tax_prices','tax_basis'):
+                updated[field]=item[field]
+        if custom:
+            if old:result['custom'][matches_by_name[0]]=updated
+            else:result['custom'].append(updated)
+        else:
+            result[key]=updated
+        changes.append({'label':label,'before':old,'after':updated})
+    return ServiceFees.model_validate(result).model_dump(mode='json'),changes
+
+
 def target_months(payload):
     if payload.edited_price_ids and payload.scope=='same_sub_client_month':
         raise HTTPException(422,'调价后仅可选择同客户或本项目子订单')
@@ -79,6 +134,7 @@ def sync_count(db,order_id):
 
 
 def plan(db,project_id,payload,lock=False):
+    fee_sync=isinstance(payload,FeeSyncScope)
     months=target_months(payload)
     allowed_months=set(months)
     project_children=payload.scope=='project_children'
@@ -203,12 +259,23 @@ def plan(db,project_id,payload,lock=False):
                 reason='统计口径不一致，客户统计与我司统计不能互相同步' if different_basis else '项目子类型、语种方向、实际计量单位、币种或计价数量不匹配，或来源存在多个匹配项'
                 skipped.append({'order_no':root.order_no if owner is root else owner.sub_order_no,'reason':reason})
                 continue
-            targets.append({'project_id':str(root.id),'order_id':str(owner.id),'order_no':order_no,'project_name':root.project_name if owner is root else owner.sub_project_name,
+            fee_data={}
+            if fee_sync:
+                updated,changes=merge_selected_fees(
+                    source.additional_service_fees.get(str(source_owner.id),{}),
+                    root.additional_service_fees.get(owner_id,{}),payload)
+                if updated is None:
+                    skipped.append({'order_no':order_no,'reason':changes})
+                    continue
+                fee_data={'fees':updated,'changes':changes}
+            targets.append({**fee_data,'project_id':str(root.id),'order_id':str(owner.id),'order_no':order_no,'project_name':root.project_name if owner is root else owner.sub_project_name,
                             'billing_month':target_month,'language_pair':owner.language_pair or root.language_pair,'before':existing,'prices':selected})
             owners[str(owner.id)]=(root,owner)
             if str(root.id) not in versions:versions[str(root.id)]=finance.version(root)
     targets.sort(key=lambda row:(row['billing_month'] or '',row['project_id'],row['order_no']))
     token=hashlib.sha256(json.dumps({'versions':versions,'order':payload.order_id,'scope':payload.scope,'period':payload.period,'months':months,'month':payload.billing_month,'source':source_prices,'targets':targets},sort_keys=True,default=str).encode()).hexdigest()
+    if fee_sync:
+        token=hashlib.sha256(json.dumps([token,payload.mode,payload.keys]).encode()).hexdigest()
     return {'client_id':str(client_id) if client_id else None,'client_name':source.client_short_name or source.client_name,
             'sub_client_name':source.sub_client.client_short_name if same_sub_client and source.sub_client else None,
             'billing_month':payload.billing_month,'months':months,'directions':sorted(directions),'targets':targets,'skipped':skipped,'token':token,'sync_count':sync_count(db,payload.order_id)},owners
@@ -219,6 +286,12 @@ def apply(db,user,project_id,payload):
     preview,owners=plan(db,project_id,payload,True)
     if not payload.token or preview['token']!=payload.token:raise HTTPException(409,'匹配订单或单价已变化，请重新预览后确认')
     if not preview['targets']:raise HTTPException(422,'没有匹配订单可同步')
+    fee_sync=isinstance(payload,FeeSyncScope)
+    if fee_sync:
+        ids=set(map(str,payload.target_ids or []))
+        if not ids or not ids.issubset(owners):
+            raise HTTPException(422,'请从本次预览选择目标订单')
+        preview['targets']=[row for row in preview['targets'] if row['order_id'] in ids]
     source=finance.crud.get_translation_project(db,project_id)
     source_snapshot=audit.capture(source)[str(payload.order_id)]
     captured={};roots={};moment=business_now().replace(tzinfo=None)
@@ -229,6 +302,12 @@ def apply(db,user,project_id,payload):
             project_status(db, root.id)
             captured[root.id]=audit.capture(root)
             roots[root.id]=root
+        if fee_sync:
+            from additional_service_fees import ServiceFees,save_translation
+            save_translation(db,root,owner.id,ServiceFees.model_validate(target['fees']),user.id)
+            owner.updated_at=moment
+            root.updated_at=moment
+            continue
         owned={str(row.id):row for row in owner.customer_charge_items}
         for data in target['prices']:
             charge=owned.get(data.get('id'))
@@ -262,6 +341,8 @@ def apply(db,user,project_id,payload):
     sync_types={'project_children':'project_child_prices','same_month':'same_month_prices','same_sub_client_month':'same_sub_client_month_prices'}
     after['sync_operation']={'type':sync_types[payload.scope],'count':count,'billing_month':payload.billing_month,'period':payload.period,'months':preview['months'],'targets':[row['order_no'] for row in preview['targets']],
         'prices':json.loads(json.dumps([row.model_dump() for row in payload.prices],default=str)) if payload.prices is not None else source_snapshot.get('prices',[])}
+    if fee_sync:
+        after['sync_operation'].update(type='additional_fees',mode=payload.mode,keys=payload.keys,prices=[])
     db.add(audit.TranslationFinanceEventItem(event_id=event.id,order_id=payload.order_id,order_no=source_snapshot['order_no'],project_name=source_snapshot['project_name'] or '-',before_snapshot=source_snapshot,after_snapshot=after))
     db.commit()
     return {'updated_orders':len(preview['targets']),'sync_count':count}
@@ -287,3 +368,19 @@ def preview(project_id:UUID,payload:SyncScope,db=Depends(get_db)):
 def execute(project_id:UUID,payload:SyncScope,db=Depends(get_db),user=Depends(get_current_user)):
     try:return apply(db,user,project_id,payload)
     except Exception:db.rollback();raise
+
+
+@router.post('/project/{project_id}/sync-fees/preview',dependencies=[Depends(require_permission('projects:write'))])
+def preview_fees(project_id:UUID,payload:FeeSyncScope,db=Depends(get_db)):
+    result=plan(db,project_id,payload)[0]
+    result['targets']=[{key:row[key] for key in ('order_id','order_no','project_name','billing_month','changes')} for row in result['targets']]
+    return result
+
+
+@router.post('/project/{project_id}/sync-fees/apply',dependencies=[Depends(require_permission('projects:write'))])
+def execute_fees(project_id:UUID,payload:FeeSyncScope,db=Depends(get_db),user=Depends(get_current_user)):
+    try:
+        return apply(db,user,project_id,payload)
+    except Exception:
+        db.rollback()
+        raise

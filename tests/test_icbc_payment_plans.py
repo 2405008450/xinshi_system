@@ -3,6 +3,7 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import event
+from fastapi import HTTPException
 
 from icbc_payment_plans import payment_plans
 from tests.test_chat_participant_access import environment
@@ -227,6 +228,12 @@ def test_icbc_process_links_registered_payment_without_double_counting(context, 
     independent(db, actor, order)
     if stage == 'full':
         data = full(amount, payment_timing=dict(date='2026-11-25'), full_payment_total_key='incl:CNY')
+        with pytest.raises(HTTPException) as mismatch:
+            service.save(db, order, [], service.read(db, order)['version'], actor.id,
+                         PaymentConfirmationWrite(**data['confirmation']))
+        assert mismatch.value.status_code==422 and '不匹配' in mismatch.value.detail
+        db.rollback()
+        data['confirmation']['mismatch_reason']='客户按含税价支付，实际计费口径不同'
         service.save(db, order, [], service.read(db, order)['version'], actor.id,
                      PaymentConfirmationWrite(**data['confirmation']))
     else:

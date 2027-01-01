@@ -20,7 +20,7 @@ function checkPriceDirections(prices,previous,current){
   })
 }
 
-export function createFinanceTableEditing(onSaved, {debounce=false,afterBatch,getCustomerFinanceProject,saveCustomerFinanceTable,getLocalizedErrorMessage}){
+export function createFinanceTableEditing(onSaved, {debounce=false,afterBatch,parentChargeChoice,getCustomerFinanceProject,saveCustomerFinanceTable,getLocalizedErrorMessage}){
   const states=reactive(new Map()),waiting=new Set(), ready=new Set()
   let idleTimer, maxTimer, running, disposed=false
   const draftValue=(field,value,previous)=>field==='prices'?copyFinanceValue(value).map((price,index)=>({...price,_config:previous?.[index]?._config||false})):copyFinanceValue(value)
@@ -89,6 +89,12 @@ export function createFinanceTableEditing(onSaved, {debounce=false,afterBatch,ge
         else patch[financePatchKeys[field]]=financeFieldValue(field,change.value)
       }
       if(!pending.size||disposed)return false
+      if(parentChargeChoice && Object.keys(patch).some(k=>['pricing_mode','currency','prices','adjusted_total','adjusted_total_incl_tax','total_adjustment','billing_tax_mode'].includes(k))){
+        const reset=await parentChargeChoice(current.item,state.row.id)
+        if(disposed)return false
+        if(reset==null)throw new Error('已取消保存，请核对母单调整金额')
+        if(reset.length)patch.reset_parent_amounts=reset
+      }
       let result=current
       if(Object.keys(patch).length>2){
         try{

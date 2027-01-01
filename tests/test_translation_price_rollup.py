@@ -116,6 +116,23 @@ def test_finance_pagination_counts_child_orders_and_keeps_ancestor_context(data)
     assert first['client_subtotals']==second['client_subtotals']
     assert first_root['totals_excl_tax']==second_root['totals_excl_tax']=={'CNY':'53.00'}
 
+def test_explicit_parent_reset_in_same_edit_keeps_discount(data):
+    db,actor,root,middle,leaf,page,sibling=data
+    def change(order,amount,reset=()):
+        current=finance.read(db,root.id)
+        return finance.save_table_cell(db,actor,root.id,finance.TablePatch(
+            version=current['version'],order_id=order.id,total_adjustment=amount,
+            reset_parent_amounts=reset))['item']
+    change(root,dict(excl_tax=230,excl_discount=90))
+    assert change(leaf,dict(excl_discount=30))['totals_excl_tax']['CNY']=='230.00'
+    with pytest.raises(HTTPException):
+        change(leaf,dict(excl_discount=31),[sibling.id])
+    result=change(leaf,dict(excl_discount=32),[root.id])
+    assert result['total_adjustment']['excl_discount']==90
+    assert 'excl_tax' not in result['total_adjustment']
+    assert result['totals_excl_tax']['CNY']==result['discounted_totals']['excl_tax']
+
+
 def test_leaf_edit_updates_all_ancestors_and_parent_http_writes_are_rejected(data):
     db,actor,root,middle,leaf,page,sibling=data
     current=finance.read(db,root.id)

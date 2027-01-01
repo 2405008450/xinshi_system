@@ -307,3 +307,27 @@ def test_draft_prices_work_when_source_has_no_saved_prices(environment):
     preview,_=sync.plan(db,source.id,scope)
     assert str(child.id) in {row['order_id'] for row in preview['targets']}
     assert not source.customer_charge_items
+
+
+@pytest.mark.parametrize('mode,expected',[('prices','3'),('items','2')])
+def test_fee_sync_preserves_translation_and_unselected_orders(environment,mode,expected):
+    from additional_service_fees import save_translation,ServiceFees
+    db,(owner,_,_)=environment
+    source,target,child,third,_=setup(db,owner)
+    save_translation(db,source,source.id,ServiceFees(courier=dict(amount=20,quantity_override=2,discount=90),
+                     custom=[dict(name='装订',unit='本',amount=4)]),owner.id)
+    save_translation(db,target,child.id,ServiceFees(courier=dict(amount=8,quantity_override=3)),owner.id)
+    db.commit()
+    scope=sync.FeeSyncScope(order_id=source.id,version=finance.read(db,source.id)['version'],
+        billing_month='2026-11',keys=['courier','custom0'],mode=mode)
+    preview=sync.preview_fees(source.id,scope,db)
+    scope.token=preview['token']
+    scope.target_ids=[child.id]
+    assert sync.apply(db,owner,source.id,scope)['updated_orders']==1
+    finance.read(db,target.id)
+    fees=target.additional_service_fees[str(child.id)]
+    assert fees['courier']['quantity_override']==expected
+    assert fees['courier']['amount']=='20'
+    assert fees['custom'][0]['name']=='装订'
+    assert str(third.id) not in target.additional_service_fees
+    assert finance.primary(child).unit_price_excl_tax==Decimal('.7')

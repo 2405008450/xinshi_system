@@ -27,7 +27,7 @@
     <OrderBillingPeriodDialog v-if="billingTarget" :module="module" :project-id="String(billingTarget.id)" :month="billingTarget.billing_month" @close="billingTarget=null" @saved="billingTarget=null;load()" />
     <RecruitmentCandidateFinanceDialog :dispatch="salaryGroupProject.project_subtype==='全职外派'" v-if="salaryGroupVisible" v-model="salaryGroupVisible" :project-id="salaryGroupProject.id" :project-name="salaryGroupProject.project_name" :candidate-ids="salaryGroupIds" :can-write="canWrite" @salary-saved="load"/>
     <FinanceInvoiceWorkspace v-if="invoiceVisible" v-model="invoiceVisible" :module="module" :scope-order="actionRow?{id:invoiceId,clientId:actionRow.client_id}:undefined" :query="query" :can-write="canWrite" @saved="load" />
-    <DraggableFormDialog v-model="editVisible" @closed="emit('editor-closed')" help-scope="module" class="business-finance-editor" width="min(1280px, calc(100vw - 32px))" top="5vh" append-to-body :close-on-click-modal="false" :before-close="beforeEditClose">
+    <DraggableFormDialog v-model="editVisible" price-opening-notice @closed="emit('editor-closed')" help-scope="module" class="business-finance-editor" width="min(1280px, calc(100vw - 32px))" top="5vh" append-to-body :close-on-click-modal="false" :before-close="beforeEditClose">
       <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" :title="label+'价格与付款 · '+(editing?.order_no||'')" copyable-title :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch"><template v-if="editing" #actions><span class="recruitment-finance-meta" @mousedown.stop><span>{{editing.project_name}}</span><span>客户简称：{{editing.client_name||'-'}}</span><FinanceWindowManagers :rows="[editing]"/></span></template></DialogFieldSearchHeader></template>
       <div ref="editBody"><AppForm v-if="editing&&editVisible" ref="editForm" :model="draft" label-position="top" :disabled="!canWrite||saving" data-auto-draft="off">
         <el-button v-if="editing.dispatch_cycle&&!editing.dispatch_cycle.is_parent" link type="primary"
@@ -52,6 +52,7 @@
   </el-card>
 </template>
 <script setup>
+import {confirmParentCharge} from '@/utils/parentCharge'
 import DispatchCycle from '@/components/common/DispatchCycle.vue'
 import {paymentStatusFilterOptions,possibleDepositRefund,fullDepositRefundOption} from '@/utils/paymentConfirmation'
 import {matchesLedgerPaymentStatus} from '@/utils/ledgerPaymentStatus'
@@ -340,6 +341,19 @@ async function save(){
     emit('draft-saved', JSON.parse(JSON.stringify({revision:0,...payload})))
     editVisible.value=false
     return
+  }
+  if(module.value==='annotation'&&editing.value.billed_by_parent&&editing.value.parent_project_id){
+    const original=JSON.parse(baseline)
+    const changed=['rates','settlement_adjustments','additional_fees','workload_counts','aggregate_children'].some(k=>JSON.stringify(original[k])!==JSON.stringify(draft.value[k]))
+      ||original.settlement.tax_basis!==draft.value.settlement.tax_basis||original.settlement.pricing_mode!==draft.value.settlement.pricing_mode
+    if(changed){
+      const parent=await api.get('/business-finance/annotation/project/'+editing.value.parent_project_id)
+      if(parent.price_aggregate&&parent.payload.settlement_adjustments?.some(a=>a.excl_amount!=null||a.incl_amount!=null||a.legacy_amount!=null)){
+        const reset=await confirmParentCharge(parent.order_no)
+        if(reset==null)return
+        if(reset)payload.reset_parent_revision=parent.revision
+      }
+    }
   }
   await api.put(`/business-finance/${module.value}/project/${editing.value.id}`,{revision:editing.value.revision,...payload},{timeout:60000,retry:false})
   committed=true

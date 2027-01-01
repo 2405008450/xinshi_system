@@ -352,7 +352,13 @@ def _plans(db, user, row, previous, cache, *, manual=False, other_currencies=Non
         preferred = {**contact_clients(db,row,cache), **preferred}
     if 'plans' not in cache:
         cache['plans'] = payment_plans(db, _units(db,user,cache))
-    used = {p['registered_link']['payment_id'] for p in previous if p.get('target') and p.get('registered_link')}
+    clock_ids = None
+    if manual and row.get('_proof_clock_unit'):
+        from incoming_proof_match import clock_candidates
+        clock_ids = {(p['unit']['key'],p['payment_id']) for p,_,_ in clock_candidates(db,row,cache)
+                     if p['unit']['key']==row['_proof_clock_unit']}
+    from incoming_proof_match import occupied_payments
+    used = occupied_payments(previous,cache['plans'])
     day = date.fromisoformat(row['at'][:10])
     amount = Decimal(row['amount'])
     unique = set()
@@ -380,7 +386,13 @@ def _plans(db, user, row, previous, cache, *, manual=False, other_currencies=Non
             fields.pop('transfer_order', None)
             fields.pop('transfer_operator', None)
         issues = []
-        if plan['currency'] != row.get('currency','CNY'):
+        if clock_ids is not None:
+            if key not in clock_ids:
+                continue
+            fields['proof_clock'] = True
+            if plan['currency'] != row.get('currency','CNY'):
+                issues.append('币种不同，仅比较金额数值，不换汇')
+        elif plan['currency'] != row.get('currency','CNY'):
             if other_currencies is not None and _matches_account(row, plan):
                 other_currencies.add(plan['currency'])
             # 只有人工候选查询和人工提交才可折算。自动核对永远不读取外币汇率。
@@ -409,7 +421,9 @@ def _plans(db, user, row, previous, cache, *, manual=False, other_currencies=Non
             issues.append('登记金额不同')
         if issue := _date_issue(days, plan):
             issues.append(issue)
-        if plan.get("proof_images"):
+        if plan.get('transfer_proof_missing'):
+            issues.append('已启用中转后支付，缺少中转截图，请补充客户经理支付截图')
+        elif plan.get("proof_images"):
             issues.append("客户水单未通过自动核对，请核实原凭证")
         if amount % 100 == 0:
             issues.append(ROUND_REVIEW)
@@ -429,6 +443,8 @@ def round_registration_clients(db, user, row, previous, cache):
 
 def _link(item, manual=False):
     payment = dict(item['payment'], signature=item['signature'])
+    if payment.get('original_payment_id'):
+        payment['proof_hit'] = [payment['proof_images'][0],1]
     unit = {k:v for k,v in item['unit'].items() if k not in ('balances','_pricing')}
     return dict(target=unit, registered_link=payment, stage=payment['stage'], matched_client=True,
                 match_name=unit.get('clientName') or '', options=[],
@@ -529,7 +545,7 @@ def _wechat_registration(row, plans, directory, owners, receivables, details):
     exact, near, same = [], [], []
     for item in plans:
         payment, unit = item['payment'], item['unit']
-        if payment.get('proof_images') or not _matches_account(row, payment):
+        if payment.get('transfer_proof_missing') or payment.get('proof_images') or not _matches_account(row, payment):
             continue
         transfer = 'transfer_order' in payment
         operator = payment.get('transfer_operator')
@@ -673,7 +689,9 @@ def resolve_personal(db, user, row, previous, cache):
     elif same_amount:
         on_time = sum(not _date_issue(p['days'], p['payment']) for p in same_amount)
         details.append(f'同额登记中 {on_time} 条符合付款日期或区间，{sum(p["occupied"] for p in same_amount)} 条已关联流水')
-    if row['account'] == WECHAT and same_amount:
+    if same_amount and all(p['payment'].get('transfer_proof_missing') for p in same_amount):
+        reason = '已启用中转后支付，缺少中转截图，请补充客户经理支付截图'
+    elif row['account'] == WECHAT and same_amount:
         reason = '未找到可唯一关联的同额付款登记，请人工核实'
     elif len(exact) > 1:
         reason = f'有 {len(exact)} 条付款登记符合条件，请人工选择'
@@ -827,7 +845,9 @@ def confirm_registration(db, user, row, previous, choice, signature, difference_
     details.extend(_registration_customer(item, masked or _owners(db, row, cache), cache))
     payment = item['payment']
     details.append(f'人工关联{payment["method"]}已登记的{payment["stage_label"]}，原币实收 {payment["currency"]} {payment["amount"]}')
-    if conversion := payment.get('conversion'):
+    if payment.get('proof_clock'):
+        details.append(f"流水 {row.get('currency') or 'CNY'} {row['amount']}，仅比较数值，相差 {item['gap']}，不换汇")
+    elif conversion := payment.get('conversion'):
         details.append(f'折算人民币 {conversion["converted"]} 元，与进账相差 {item["gap"]} 元，保留原币实收')
     else:
         details.append('付款登记与进账同币种、同金额' if not Decimal(item['gap'])

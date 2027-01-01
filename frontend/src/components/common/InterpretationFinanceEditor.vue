@@ -1,7 +1,7 @@
 <template>
   <span>
     <el-button v-if="!hideTrigger" :disabled="!targetId&&!deferSave" :link="scope==='project'&&!deferSave" type="primary" @click="open()">{{scope==='client'?'口译参考价及调整记录':'价格与付款'}}</el-button>
-    <DraggableFormDialog v-model="visible" append-to-body class="interpretation-finance-dialog" width="min(1280px, calc(100vw - 32px))" top="5vh" :before-close="close" :close-on-click-modal="false">
+    <DraggableFormDialog v-model="visible" append-to-body class="interpretation-finance-dialog" :price-opening-notice="scope!=='client' && !historyOnly" width="min(1280px, calc(100vw - 32px))" top="5vh" :before-close="close" :close-on-click-modal="false">
       <template #header>
         <DialogFieldSearchHeader class="interpretation-finance-heading" ref="fieldSearchRef" v-model="fieldSearchKeyword" :title="scope==='client'?'客户口译参考价':`${historyOnly?'修改记录':'价格与付款'}${context.order_no?' · '+context.order_no:''}`" copyable-title :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch">
           <template v-if="scope==='project'" #actions>
