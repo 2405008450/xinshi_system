@@ -1,4 +1,4 @@
-import { createRouter, createWebHistory,createMemoryHistory } from 'vue-router'
+import { createRouter, createWebHistory,createMemoryHistory,loadRouteLocation } from 'vue-router'
 import {
   canAccessRoute,
   hasPermission,
@@ -597,6 +597,7 @@ router.beforeEach(async (to, from, next) => {
     return
   }
 
+  void loadRouteLocation(to).catch(()=>{})
   next()
 })
 

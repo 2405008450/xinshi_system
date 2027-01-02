@@ -79,20 +79,28 @@ export function proofSuggestion(documents, accounts, label, selected='') {
   const row=rows[0]
   const field=key=>{
     const value=key.split('.').reduce((v,k)=>v?.[k],row)
-    if (row.review_fields?.includes('transactions[0].'+key) || /\[UNK\]|•|X{3,}/i.test(value||'')) return ''
+    if (/\[UNK\]|•|X{3,}/i.test(value||'')) return ''
     if (!key.startsWith('payee.') && /[*＊]/.test(value||'')) return ''
     return clean(value)
   }
   const usePayer=!missing(row.payer?.amount)
   const cents=money(field(usePayer?'payer.amount':'transaction_amount'))
   const code=currency(field(usePayer&&row.payer.currency?'payer.currency':'currency'))
-  const {date,time}=stamp(field('transaction_date'),field('transaction_time'),field('timestamp'))
+  const {date,time:transactionTime}=stamp(field('transaction_date'),field('transaction_time'),field('timestamp'))
+  const time=transactionTime || (!row.transaction_time && !row.timestamp
+    ? clockOnly(normalizePeriod(documents[0].screen_time)).time : undefined)
   const receiverName=field('payee.account_name')
+  const channel=clean(documents[0].bank_name || documents[0].document_type)
+  const alipayName='公司(赵震锋)支付宝'
+  const alipay=receiverName.replace(/\s+/g,'')==='赵震锋'
+    && [field('payee.bank_name') || channel,documents[0].document_type].some(v=>/支付宝|alipay/i.test(v))
+    && (!row.payee?.bank_name || /支付宝|alipay/i.test(field('payee.bank_name')))
   const shopWechat=receiverName.replace(/\s+/g,'')==='广州信实翻译服务有限公司'
     && field('payee.bank_name').replace(/\s+/g,'')==='财付通支付科技有限公司'
   const luluAlias=receiverName==='琴姐' || /^Vicky\s+Lu(?:\s*\(\s*\*\*锋\s*\))?$/.test(receiverName)
   const payee=[field('payee.account_number'),receiverName].filter(Boolean)
   const matches=name=>payee.some(value=>sameReceiver(value,name))
+    || (alipay && clean(name)===alipayName)
     || (luluAlias && clean(name)==='LULU微信')
     || (shopWechat && clean(name)==='店铺公司微信')
   const hits=accounts.filter(matches)
@@ -101,20 +109,23 @@ export function proofSuggestion(documents, accounts, label, selected='') {
   if (!cents||!code) warnings.push(label+'金额或币种不明确，请核实')
   if (!time) warnings.push(label+(date?'时间点':'日期和时间')+'未确定，请核实')
   if (!account) warnings.push(label+'收款账户未唯一匹配，请核实'+(payee.length?'（'+payee.join(' / ')+'）':''))
-  return {warnings,cents,code,date,time,account,payer}
+  return {warnings,cents,code,date,time,account,payer,screenOnly:!!time&&!transactionTime}
 }
 
 export function proofPatch({timing={},method,amount,code,customer,manager,source,modern}) {
   const warnings=[...customer.warnings,...manager.warnings]
   const next={...timing}
   if (timing.transfer) next.transfer={...timing.transfer}
-  const patch={}
+  const patch={},changes=[]
   const assign=(side,obj,key,value,label)=>{
     if (missing(value)) return
     if (missing(obj[key])) {
       if (side===source) obj[key]=value
     } else if (key==='method' ? !sameReceiver(obj[key],value) : clean(obj[key])!==clean(value)) {
-      warnings.push(label+'与截图不一致，截图为 '+value)
+      if(side===source){
+        changes.push({kind:key==='method'?'account':key==='payer_account'?'payer':key,label,before:obj[key],after:value})
+        obj[key]=value
+      }else warnings.push(label+'与截图不一致，截图为 '+value)
     }
   }
   const period=(side,obj,info,label)=>{
@@ -128,15 +139,18 @@ export function proofPatch({timing={},method,amount,code,customer,manager,source
       return
     }
     assign(side,obj,'date',info.date,label+'日期')
-    if ((!info.date || obj.date===info.date) && !(obj.time?.length===5 && obj.time+':00'===info.time))
+    if ((!info.screenOnly||!obj.time) && (!info.date || obj.date===info.date) && !(obj.time?.length===5 && obj.time+':00'===info.time))
       assign(side,obj,'time',info.time,label+'时间')
   }
   const values={method,amount}
   period('customer',modern?next.transfer:next,customer,'客户付款')
   assign('customer',modern?next.transfer:values,'method',customer.account,'客户付款收款账户')
-  if (customer.cents && customer.code) {
-    if (customer.code!==code) warnings.push('客户截图币种 '+customer.code+' 与付款币种 '+code+' 不一致，请核实')
-    else if (missing(amount) && source==='customer') values.amount=customer.cents/100
+  if (customer.cents) {
+    if (customer.code && customer.code!==code) warnings.push('客户截图币种 '+customer.code+' 与付款币种 '+code+' 不一致，请核实')
+    else if (source==='customer' && (missing(amount)||Math.round(Number(amount)*100)!==customer.cents)){
+      values.amount=customer.cents/100
+      if(!missing(amount))changes.push({kind:'amount',label:'实际付款金额',before:amount,after:values.amount})
+    }
     else if (!missing(amount) && Math.round(Number(amount)*100)!==customer.cents)
       warnings.push('实际金额与客户截图不一致，截图为 '+(customer.cents/100).toFixed(2)+' '+code)
   }
@@ -154,5 +168,25 @@ export function proofPatch({timing={},method,amount,code,customer,manager,source
   if (values.amount!==amount) patch.amount=values.amount
   if (values.method!==method) patch.method=values.method
   if (JSON.stringify(next)!==JSON.stringify(timing)) patch.timing=next
-  return {patch,warnings}
+  return {patch,warnings,changes}
+}
+
+export function paymentField(source,kind,modern){
+  if(kind==='amount')return ['amount']
+  if(kind==='account')return modern&&source==='customer'?['timing','transfer','method']:['method']
+  if(kind==='payer')return ['timing','transfer','payer_account']
+  return modern&&source==='customer'?['timing','transfer',kind]:['timing',kind]
+}
+
+export function restorePaymentField(current,change,modern){
+  const path=paymentField(change.source,change.kind,modern)
+  if(path.reduce((v,k)=>v?.[k],current)!==change.after)return
+  const patch={}
+  let target=patch,original=current
+  for(const key of path.slice(0,-1)){
+    original=original[key]
+    target=target[key]={...original}
+  }
+  target[path.at(-1)]=change.before
+  return patch
 }

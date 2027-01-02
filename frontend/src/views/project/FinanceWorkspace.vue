@@ -8,10 +8,10 @@
         <el-button size="small" @click="revenueVisible=true">营收统计</el-button>
       </template>
     </RouteSectionNavigation>
-    <FinanceWorkflowHelp v-model="helpVisible" />
+    <DeferredWindow :active="helpVisible"><FinanceWorkflowHelp v-model="helpVisible" /></DeferredWindow>
     <FinanceInvoiceWorkspace v-if="multiVisible" v-model="multiVisible" module="multi" @saved="mainTable?.reloadProjects?.()" />
     <BusinessFinanceLedgerDialog v-if="ledgerVisible" v-model="ledgerVisible" @saved="mainTable?.reloadProjects?.()" />
-    <RevenueStatisticsDialog v-model="revenueVisible" />
+    <DeferredWindow :active="revenueVisible"><RevenueStatisticsDialog v-model="revenueVisible" /></DeferredWindow>
     <el-card v-if="activeModule === 'payments' && canManageHr()" shadow="never" class="payment-management">
       <details>
         <summary>项目付款</summary>
@@ -46,8 +46,9 @@ import { computed, defineAsyncComponent, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { canManageHr } from '@/utils/permission.js'
 import RouteSectionNavigation from '@/components/common/RouteSectionNavigation.vue'
-import FinanceWorkflowHelp from '@/components/common/FinanceWorkflowHelp.vue'
-import RevenueStatisticsDialog from '@/components/common/RevenueStatisticsDialog.vue'
+import DeferredWindow from '@/components/common/DeferredWindow.js'
+const FinanceWorkflowHelp=defineAsyncComponent(()=>import('@/components/common/FinanceWorkflowHelp.vue'))
+const RevenueStatisticsDialog=defineAsyncComponent(()=>import('@/components/common/RevenueStatisticsDialog.vue'))
 
 const BusinessFinanceLedgerDialog=defineAsyncComponent(()=>import('@/components/common/BusinessFinanceLedgerDialog.vue'))
 const FinanceInvoiceWorkspace=defineAsyncComponent(()=>import('@/components/common/FinanceInvoiceWorkspace.vue'))

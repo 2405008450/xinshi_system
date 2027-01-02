@@ -1,4 +1,5 @@
 import {matchesSearchFields} from './searchMatching.js'
+import {businessDateTimeInputValue} from './dateTime.js'
 import {accountsWithoutPayerName} from './incomingAccounts.js'
 
 export function matchesComparison(item,orders,keyword){
@@ -89,8 +90,8 @@ export function proofGapLabel(gap){
 }
 
 export function clockSections(items, mode){
-  const labels={match:'三方同额，时差不超过 3 分钟（不受整百限制）',round:'2,000 元以内（含）的整百金额，待人工确认',
-    late:mode==='A'?'三方同额，跨日或时差超过 3 分钟':'三方同额，时差超过 3 分钟',amount:'水单与流水同额，登记金额不同，时差不超过 3 分钟'}
+  const labels={match:'三方同额，时差不超过 5 分钟（不受整百限制）',round:'2,000 元以内（含）的整百金额，待人工确认',
+    late:mode==='A'?'三方同额，跨日或时差超过 5 分钟':'三方同额，时差超过 5 分钟',amount:'水单与流水同额，登记金额不同，时差不超过 5 分钟'}
   return Object.entries(labels).map(([kind,label])=>{
     const list=items.filter(i=>i.proof.mode===mode&&i.proof.kind===kind)
     list.sort((a,b)=>(kind==='amount'?Number(a.proof.delta)-Number(b.proof.delta):0)||a.proof.gap-b.proof.gap)
@@ -98,8 +99,49 @@ export function clockSections(items, mode){
   })
 }
 
-export function rankedComparisonGroups(data){
+export function topComparisonCandidates(groups,account){
+  const seen=new Set(),result=[]
+  for(const tab of rankedComparisonTabs){
+    if(disabledComparisonTab(account,tab))continue
+    const items=groups[tab]||[]
+    const sections=tab==='proof_clock'
+      ? ['A','B'].flatMap(mode=>clockSections(items,mode))
+      : [{list:items}]
+    for(const {list,label} of sections){
+      for(const item of list){
+        const id=item.key||item.orderNo||item.payment_id
+        const key=id?JSON.stringify([item.module,item.client,id]):item
+        if(seen.has(key))continue
+        seen.add(key)
+        result.push({tab,item,label})
+        if(result.length===3)return result
+      }
+    }
+  }
+  return result
+}
+
+function reviewDate(item,transaction){
+  const proofDay=item.proof.day
+  const start=proofDay||item.start_date
+  const range=!proofDay&&item.is_range
+  const end=range?item.end_date:start
+  if(!start||!end||end<start)return item
+  const days=Math.max(0,Date.parse(start)-transaction,transaction-Date.parse(end))/86400000
+  if(!Number.isFinite(days))return item
+  const source=proofDay?'水单日期 '+start:range?'登记付款区间':'登记付款日期'
+  const label=days?'与流水相差 '+days+' 天':range?'流水日在区间内':'与流水同日'
+  return {...item,reviewDays:days,reviewDateHint:item.proof.gap==null?
+    source+' · '+label+'，仅按日期排序，无法核实 5 分钟时差':''}
+}
+
+export function rankedComparisonGroups(data,at){
   const groups=comparisonGroups(data)
+  const transaction=at&&Date.parse(businessDateTimeInputValue(at).slice(0,10))
+  if(Number.isFinite(transaction)){
+    groups.proof_review=groups.proof_review.map(item=>reviewDate(item,transaction))
+      .sort((a,b)=>distance(a.reviewDays)-distance(b.reviewDays)||distance(a.proof.gap)-distance(b.proof.gap))
+  }
   groups.combined_date.sort(byRule)
   groups.combined.sort((a,b)=>Number(b.method_same)-Number(a.method_same)||distance(a.created_gap)-distance(b.created_gap))
   groups.eligible.sort(byRule)
@@ -109,6 +151,25 @@ export function rankedComparisonGroups(data){
 }
 
 // 仅登记候选由第一笔付款复制而来，多笔时不能用其 ID 替用户做选择。
+export function confirmedCandidate(item){
+  if(item.registrations?.length)return item.registrations.every(confirmedCandidate)
+  return !!item.review_status && item.review_status.split('、').every(
+    status=>status==='系统已成功核对'||status==='人工已核对')
+}
+
+export function confirmedComparisons(data){
+  // 同一付款可能同时出现在水单、付款登记和项目中，优先保留水单依据。
+  const result=[],payments=new Set(),units=new Set()
+  for(const item of [...(data.proof_clock||[]),...(data.payments||[]),...(data.projects||[])]){
+    if(!confirmedCandidate(item))continue
+    if(item.payment_id ? payments.has(item.payment_id) : item.key && units.has(item.key))continue
+    if(item.payment_id)payments.add(item.payment_id)
+    if(item.key)units.add(item.key)
+    result.push(item)
+  }
+  return result
+}
+
 export function comparisonMatchTarget(item){
   const payment=!!(item.registration_only || item.date_status || item.payment_id)
   const paymentId=item.registration_only && item.registrations?.length

@@ -2794,7 +2794,9 @@ def page(excluded_customers:str='',manager_basis:str=Query('customer',pattern='^
             if ledger_audit:ledger_summary=summary(matched)
         if ledger_view:
             from finance_settlement_ledger import build as build_ledger
-            if include_payment_status:attach_payment_status(db,{'items':settlement_nodes},settlement_states=payment_states)
+            if include_payment_status:
+                attach_payment_status(db,{'items':settlement_nodes},settlement_states=payment_states,
+                                      check_amount=not db.info.get('incoming_ledger_read'))
             from translation_project_invoices import attach as attach_ledger_invoices
             if invoice_list:
                 attach_ledger_invoices(db,{'items':settlement_nodes},details={

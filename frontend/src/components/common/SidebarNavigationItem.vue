@@ -1,5 +1,5 @@
 <template>
-  <el-menu-item :index="index" :route="destination" :aria-label="label" :title="label" class="sidebar-navigation-item">
+  <el-menu-item :index="index" :route="destination" :aria-label="label" :title="label" class="sidebar-navigation-item" @mouseenter="preload" @focusin="preload" @pointerdown="preload">
     <el-icon v-if="icon"><component :is="icon" /></el-icon>
     <template #title>
       <span class="sidebar-navigation-title">
@@ -26,6 +26,7 @@ import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { TopRight } from '@element-plus/icons-vue'
 import { rememberedModulePath } from '@/utils/moduleNavigationMemory'
+import {preloadNavigation} from '@/utils/navigationPreload.js'
 
 const props = defineProps({
   index: { type: String, required: true },
@@ -36,6 +37,7 @@ const router = useRouter()
 // 使用路由生成链接，动态菜单入口变化时同步更新目标地址。
 const destination = computed(() => rememberedModulePath(props.index))
 const href = computed(() => router.resolve(destination.value).href)
+function preload(){void preloadNavigation(router,destination.value)}
 </script>
 
 <style scoped>

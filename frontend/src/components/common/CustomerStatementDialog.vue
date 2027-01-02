@@ -112,7 +112,7 @@ async function applyManager() {
   resetManagerDraft()
   managerPickerVisible.value=false
 }
-watch(()=>props.modelValue,()=>{managerOverride.value=null;cancelManagerPicker()})
+watch(()=>props.modelValue,()=>{managerOverride.value=null;cancelManagerPicker()},{immediate:true})
 watch(()=>props.managerQuery,()=>{managerOverride.value=null},{deep:true})
 function confirmClose(){return invoiceWorkspace.value?.confirmClose() ?? true}
 async function beforeClose(done){if(await confirmClose())done()}
@@ -136,7 +136,7 @@ function refreshHistory(){window.dispatchEvent(new CustomEvent('customer-stateme
 const emit=defineEmits(['update:modelValue','saved','invoice-saved'])
 const body=ref()
 const {fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField,clearFieldSearch}=useDialogFieldSearch(body)
-watch(()=>props.modelValue,visible=>{clearFieldSearch();if(!visible)invoiceVisible.value=false})
+watch(()=>props.modelValue,visible=>{clearFieldSearch();if(!visible)invoiceVisible.value=false},{immediate:true})
 </script>
 <style scoped>
 .special-invoice-button{margin-left:auto;margin-right:12px}

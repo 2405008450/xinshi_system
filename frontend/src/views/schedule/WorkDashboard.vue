@@ -176,16 +176,17 @@
       <template #footer><div ref="fieldWorkReportFooter" class="field-work-report-footer" /><el-button @click="fieldWorkReportOpen = false">关闭</el-button></template>
     </DraggableFormDialog>
     <MeetingHelp v-model="meetingHelpVisible" workbench />
-    <ShiftMatrixDialog
+    <DeferredWindow :active="matrixVisible"><ShiftMatrixDialog
       v-model="matrixVisible"
       :reference-date="scheduleDate"
       :on-leave-count="onLeaveCount"
-    />
+    /></DeferredWindow>
   </el-card>
 </template>
 
 <script setup>
 import { useFilterSession } from '@/composables/useFilterSession'
+import DeferredWindow from '@/components/common/DeferredWindow.js'
 
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'

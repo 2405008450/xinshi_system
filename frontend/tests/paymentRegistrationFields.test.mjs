@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import vm from 'node:vm'
 import {readFileSync} from 'node:fs'
-import {computed,ref,watch,effectScope} from 'vue'
+import {shallowReactive,computed,ref,watch,effectScope} from 'vue'
 import {paymentConfirmationForm,fixFirstDepositStage,clearPaymentSelection,switchPaymentSelection} from '../src/utils/paymentConfirmation.js'
 import {paymentDetailsForm,paymentDetailsPayload,paymentDetailsSignature} from '../src/utils/paymentDetails.js'
 import {businessPaymentForm,businessPaymentPayload} from '../src/utils/businessFinancePayment.js'
@@ -23,7 +23,9 @@ function editor(t,props={matchOrders:[],canConfirm:true}){
   const scope=effectScope();t.after(()=>scope.stop())
   const form=ref({paymentConfirmation:paymentConfirmationForm({isPaid:true,paymentOption:'deposit'}),paymentDraft:[]})
   const emitted=[]
-  const ctx={form,computed,ref,watch,paymentConfirmationForm,fixFirstDepositStage,clearPaymentSelection,emitted,formatFinanceAmount,
+  const ctx={form,shallowReactive,computed,ref,watch,paymentConfirmationForm,fixFirstDepositStage,clearPaymentSelection,emitted,formatFinanceAmount,
+    // 金额与付款状态的 VM 测试不挂载界面；提示事件由独立组件负责。
+    usePaymentNotice:()=>({}),
     defineProps:()=>props,defineEmits:()=>(...args)=>emitted.push(args)}
   vm.createContext(ctx)
   const source=readFileSync(new URL('../src/components/common/PaymentRegistrationFields.vue',import.meta.url),'utf8')

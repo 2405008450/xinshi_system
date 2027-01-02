@@ -39,6 +39,7 @@ with sync_playwright() as p:
   pop=page.locator('.el-popper.test-'+key+':visible')
   expect(pop).to_be_visible()
   return pop
+ expect(select_root('single')).to_contain_text('甲')
  pop=open_select('single')
  pop.get_by_text('乙',exact=True).click()
  page.wait_for_function('state.single===1')

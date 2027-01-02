@@ -87,9 +87,7 @@
       <el-main class="main-content">
         <RouteSectionNavigation v-if="isSystemSection" :items="systemNavigation" label="系统管理二级导航" class="system-section-navigation" />
         <router-view v-slot="{ Component, route }">
-          <transition name="fade-transform" mode="out-in">
-            <component v-if="Component" :is="Component" :key="route.path" />
-          </transition>
+          <component v-if="Component" :is="Component" :key="route.path" />
         </router-view>
       </el-main>
     </el-container>
@@ -828,22 +826,6 @@ const handleLogout = async () => {
   justify-content: center;
   min-height: 400px;
   color: var(--color-primary);
-}
-
-/* 页面切换动画 */
-.fade-transform-leave-active,
-.fade-transform-enter-active {
-  transition: opacity 220ms ease, transform 220ms ease;
-}
-
-.fade-transform-enter-from {
-  opacity: 0;
-  transform: translateY(6px);
-}
-
-.fade-transform-leave-to {
-  opacity: 0;
-  transform: translateY(-4px);
 }
 
 /* 响应式 */

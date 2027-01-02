@@ -13,6 +13,55 @@ def empty_samples(monkeypatch):
     monkeypatch.setattr(progress,'_samples',deque(maxlen=progress._samples.maxlen))
 
 
+@pytest.mark.parametrize('stage',['ledger','saving'])
+def test_retry_after_ledger_timeout_uses_saved_ocr(environment,monkeypatch,stage):
+    import incoming_payments
+    import incoming_assignments
+    from io import BytesIO
+    from PIL import Image
+    from uuid import UUID
+    db,(actor,*_)=environment
+    image=uuid4()
+    buf=BytesIO()
+    Image.new('RGB',(40,20),'white').save(buf,'PNG')
+    db.add(f.Blob(sha256='b'*64,content=buf.getvalue(),byte_size=len(buf.getvalue()),content_type='image/png'))
+    db.add(f.Image(id=image,blob_sha256='b'*64,uploaded_by=actor.id,retention_kind='business'))
+    db.commit()
+    saved=f.save('shop',f.Edit(content=f'![截图]({f.screenshots.signed_reference(image)})'),db,actor)
+    rid=UUID(saved['id'])
+    key=(actor.id,'shop',rid,image)
+    op=uuid4()
+    monkeypatch.setattr(f,'get_user_permission_codes',lambda *_:['finance:write'])
+    monkeypatch.setattr(f,'recognize',lambda *_:dict(layout='aligned',columns=1,rows=[[dict(text='CNY 123')]]))
+    module,name=(incoming_payments,'process') if stage=='ledger' else (incoming_assignments,'commit_image')
+    real=getattr(module,name)
+    def timeout(db,user,row,*args,**kwargs):
+        assert progress.status(key)['phase']=='checking'
+        progress.phase('ledger')
+        assert progress.status(key)['phase']=='ledger'
+        row.results={**row.results,'_incoming':[{'invalid':True}]}
+        db.flush()
+        raise TimeoutError()
+    def fail_commit(db,row,*args,**kwargs):
+        assert progress.status(key)['phase']=='saving'
+        db.flush()
+        raise TimeoutError()
+    monkeypatch.setattr(module,name,timeout if stage=='ledger' else fail_commit)
+    with pytest.raises(HTTPException,match='识别结果已保存'):
+        f.ocr('shop',rid,image,1,db,actor,operation_id=op)
+    assert progress.status(key)['phase']=='pending'
+    assert f.saved_operation('shop',rid,image,op,db,actor)['state']=='failed'
+    record=db.get(f.Receipt,rid)
+    assert '_pending_ocr' in record.results and '_pending_ocr' not in f.serialize(record)['results']
+    assert str(image) not in record.results and not record.results.get('_incoming')
+    monkeypatch.setattr(module,name,real)
+    monkeypatch.setattr(f,'recognize',lambda *_:pytest.fail('重复识别'))
+    result=f.ocr('shop',rid,image,1,db,actor)
+    assert result[str(image)]['rows'][0][0]['text']=='CNY 123'
+    assert '_pending_ocr' not in db.get(f.Receipt,rid).results
+    assert len(f.ocr('shop',rid,image,1,db,actor)['_events'])==2
+
+
 def test_receipt(environment,monkeypatch,empty_samples):
     db,(actor,other,_) = environment
     f.Receipt.__table__.drop(db.connection(),checkfirst=True)
@@ -40,7 +89,12 @@ def test_receipt(environment,monkeypatch,empty_samples):
         on_phase('restoring')
         return next(results)
     monkeypatch.setattr(f,'recognize',recognize)
-    assert f.ocr('shop',rid,uid,1,db,actor)[str(uid)]==table
+    operation=uuid4()
+    assert f.ocr('shop',rid,uid,1,db,actor,operation_id=operation)[str(uid)]==table
+    result=f.saved_operation('shop',rid,uid,operation,db,actor)
+    assert result['state']=='saved' and result['results'][str(uid)]==table
+    assert f.saved_operation('shop',rid,uid,uuid4(),db,actor)['state']=='pending'
+    assert f.saved_operation('shop',rid,uid,operation,db,other)['state']=='pending'
     assert table['elapsed_seconds']>0
     assert f.ocr('shop',rid,uid,1,db,actor)[str(uid)]==table
     assert len(progress._samples)==1  # 打开缓存原表不产生新样本。

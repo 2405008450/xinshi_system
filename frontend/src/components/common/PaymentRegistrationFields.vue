@@ -36,16 +36,17 @@
               <el-button link type="danger" :disabled="item.incoming_matched" @click="removePayment(index)">移除</el-button>
             </div>
           </div>
-          <el-form-item v-if="currencyOptions" label="付款币种"><el-select v-model="item.currency" :disabled="item.incoming_matched" @change="syncFromDetails"><el-option v-for="currency in currencyOptions" :key="currency" :value="currency" /></el-select></el-form-item>
+          <el-form-item v-bind="paymentNotice" v-if="currencyOptions" label="付款币种"><el-select v-model="item.currency" :disabled="item.incoming_matched" @change="syncFromDetails"><el-option v-for="currency in currencyOptions" :key="currency" :value="currency" /></el-select></el-form-item>
           <el-form-item v-else-if="showReceiptCurrency" label="付款币种"><ReadonlyField :model-value="item.currency || confirmation.fullPaymentCurrency || 'CNY'" source="auto" /></el-form-item>
           <el-row :gutter="12">
             <el-col :xs="12" :md="6"><el-form-item label="阶段"><ReadonlyField v-if="item.incoming_matched||(index===0&&depositSelected)" :model-value="item.incoming_matched?stageLabels[item.stage_type]+(item.mid_no||''):'定金'" source="auto" /><el-select v-else v-model="item.stage_type" @change="syncFromDetails"><el-option label="中期款" value="mid" /><el-option label="尾款" value="final" :disabled="hasFinal && item.stage_type!=='final'" /></el-select></el-form-item></el-col>
             <el-col :xs="12" :md="6"><el-form-item label="期次"><ReadonlyField :model-value="String(index+1)" source="auto" /></el-form-item></el-col>
             <el-col :xs="12" :md="6"><el-form-item label="预定金额"><FinanceNumberInput :module="module" :client-id="clientId" v-model="item.planned_amount" :disabled="item.incoming_matched" :min="0" :precision="2" :controls="false" /></el-form-item></el-col>
             <el-col :xs="12" :md="6">
-              <el-form-item label="实际金额" :prop="`paymentDraft.${index}.actual_amount`"
+              <el-form-item v-bind="item.incoming_matched?{}:paymentNotice" label="实际金额" :prop="`paymentDraft.${index}.actual_amount`"
                 :rules="hasFinal&&!item.incoming_matched?[{required:true,type:'number',message:'登记尾款后请填写每次实际金额',trigger:'change'}]:[]">
                 <FinanceNumberInput :module="module" :client-id="clientId" v-model="item.actual_amount" :disabled="item.incoming_matched" @change="syncFromDetails" :min="0" :precision="2" :controls="false" />
+            <PaymentReviewLink :reader="proofReaders[index]?.reader" kind="amount"/>
                 <div v-if="matchOrders.length" class="payment-detail-match">
                   <el-button link type="primary" :disabled="item.incoming_matched" @click="openMatch(item)">{{matchLabel}}</el-button>
                   <span v-if="item.matched_order_ids?.length">已选 {{item.matched_order_ids.length}} 笔 · {{matchTotalsLabel(item.matched_order_ids)}}</span>
@@ -53,7 +54,7 @@
               </el-form-item>
             </el-col>
           </el-row>
-          <PaymentProofFields :module="module" :incoming-matched="item.incoming_matched" v-model:proofs="item.proofs"
+          <PaymentProofFields :ref="el=>proofReaders[index]=el" :module="module" :incoming-matched="item.incoming_matched" v-model:proofs="item.proofs"
             :amount="item.actual_amount" :currency="item.currency||confirmation.fullPaymentCurrency" @fill="fillProof(item,$event)"
             :path="`paymentDraft.${index}.payment_timing`" :method-path="`paymentDraft.${index}.payment_method`"
             v-model:timing="item.payment_timing" :method="item.payment_method" @update:method="item.payment_method=$event;syncFromDetails()"/>
@@ -75,11 +76,14 @@
 </template>
 
 <script setup>
+import {usePaymentNotice} from '@/composables/usePaymentNotice'
+const paymentNotice=usePaymentNotice()
 import FinanceNumberInput from '@/components/common/FinanceNumberInput.vue'
 import {formatFinanceAmount} from '@/utils/financeAmountDisplay'
+import PaymentReviewLink from './PaymentReviewLink.vue'
 import PaymentProofFields from './PaymentProofFields.vue'
 import RegisteredPaymentReviews from './RegisteredPaymentReviews.vue'
-import {computed,ref,watch} from 'vue'
+import {shallowReactive,computed,ref,watch} from 'vue'
 import {formatBusinessDateTime} from '@/utils/dateTime'
 import {effectiveBillingTaxMode} from '@/utils/billingTaxMode'
 import FinanceSettingsDisclosure from './FinanceSettingsDisclosure.vue'
@@ -189,6 +193,7 @@ function removePayment(index){
   if(payments.value[index]?.incoming_matched)return
   payments.value=payments.value.filter((_item,i)=>i!==index).map((item,i)=>({...item,stage_no:i+1}));ensureFirstDeposit();syncFromDetails()}
 watch(()=>form.value.paymentConfirmation,ensureFirstDeposit,{immediate:true})
+const proofReaders=shallowReactive({})
 </script>
 <style scoped>
 .payment-details > summary{width:fit-content;max-width:100%;padding:6px 0;color:var(--el-color-primary);cursor:pointer;font-weight:600}

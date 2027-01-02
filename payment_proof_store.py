@@ -3,6 +3,7 @@ from sqlalchemy import Column, DateTime, ForeignKey, JSON, String, Uuid, inspect
 from models import Base
 from editor_screenshot_models import EditorScreenshot
 from chat_time import api_time, now
+from payment_proof_qwen import correct_receiver
 
 
 class PaymentProofRead(Base):
@@ -50,13 +51,13 @@ def saved_read(db, image_id):
         return None
     document = dict(record.document)
     metadata = document.pop('_extraction',None) or dict(at=api_time(record.read_at).isoformat())
-    return dict(document,extraction=metadata)
+    return dict(correct_receiver(document),extraction=metadata)
 
 
 def documents(db, ids, *, with_digest=False):
     if not ids:
         return {}
-    return {str(uid): {**{k:v for k,v in doc.items() if k!='_extraction'},
+    return {str(uid): {**{k:v for k,v in correct_receiver(doc).items() if k!='_extraction'},
                        **({'_digest':digest} if with_digest else {})}
             for uid,doc,digest in db.query(PaymentProofRead.image_id, PaymentProofRead.document, PaymentProofRead.blob_sha256)
             .join(EditorScreenshot, EditorScreenshot.id==PaymentProofRead.image_id)

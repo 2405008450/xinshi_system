@@ -2,7 +2,7 @@
   <el-popover :title="assigned?'邀请同事核对':'通知客户主负责人'" ref="pop" trigger="click" placement="left" :width="420" :popper-style="{maxWidth:'calc(100vw - 32px)'}" @show="load">
     <template #reference>
       <span class="thread-trigger">
-        <el-button v-if="assigned" link type="primary">{{row.thread_ref?'追加 @':'创建子会话'}}</el-button>
+        <el-button v-if="assigned" link type="primary">{{row.thread_ref?'补充通知':'创建子会话'}}</el-button>
         <el-tooltip v-else :content="threadLabel" placement="top" :show-after="250">
           <el-button link type="primary" :aria-label="threadLabel"><el-icon :size="18"><ChatDotRound/></el-icon></el-button>
         </el-tooltip>
@@ -14,9 +14,13 @@
       <div>{{row.transaction_no?'流水截图 · 第'+row.transaction_no+'笔':'流水截图 · 笔次待核实'}}</div>
       <el-alert v-if="error" :title="error" type="error" :closable="false"/>
       <template v-else-if="options">
+        <template v-if="options.existing_message">
+          <el-button link type="primary" @click="open({room:options.room,message:options.existing_message})">打开子会话</el-button>
+          <div v-if="options.auto_names.length">已自动通知 {{options.auto_names.join('、')}}。补充通知默认排除这些人，仍可单独选择。</div>
+        </template>
         <div v-if="options.candidate_names">候选客户（待核实） · {{options.candidate_names.join('、')||'暂无候选'}}。请手动选择通知对象。</div>
         <el-select :teleported="false" :model-value="owners" multiple filterable collapse-tags collapse-tags-tooltip :multiple-limit="20" @update:model-value="choose" :placeholder="assigned?'@客户部或销售部同事（可多选）':'@客户主负责人（可多选）'">
-          <el-option value="all" label="全体（销售部+客户部）" :disabled="!options.all_staff?.length"/>
+          <el-option value="all" :label="options.auto_names?.length?'其余人员（销售部+客户部）':'全体（销售部+客户部）'" :disabled="!options.all_staff?.length"/>
           <el-option v-for="p in options.people" :key="p.id" :value="p.id" :label="p.name+(p.member?'':'（未入群）')"/>
         </el-select>
         <div v-if="allStaff">将 @ 销售部和客户部共 {{options.all_staff.length}} 人</div>
@@ -25,7 +29,7 @@
         <div>请在该子会话中沟通。行政与财务部全体默认加入群和本子会话，不单独 @。群成员可查看讨论、核对结果和完整流水截图（含其他行），截图仅供查看。</div>
         <el-checkbox v-model="notify">同时给所选人员发送铃铛通知</el-checkbox>
         <el-alert v-if="invites.length" type="warning" :closable="false" :title="invites.join('、')+' 尚未入群。邀请后可查看群内历史消息。'"/>
-        <el-button type="primary" :loading="saving" :disabled="!owners.length" @click="start">{{invites.length?'邀请入群并':''}}{{row.thread_ref?'在原子会话中发送 @':'发送 @ 并创建子会话'}}</el-button>
+        <el-button type="primary" :loading="saving" :disabled="!owners.length" @click="start">{{invites.length?'邀请入群并':''}}{{(options.existing_message||row.thread_ref)?'在原子会话中补充通知':'发送 @ 并创建子会话'}}</el-button>
       </template>
     </div>
   </el-popover>
@@ -37,7 +41,7 @@ import {ElMessageBox} from 'element-plus'
 import api from '@/api'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 const props=defineProps({row:Object,assigned:Boolean})
-const threadLabel=computed(()=>props.row.delivery?.thread_ref?'打开子会话':'@主负责人并创建子会话')
+const threadLabel=computed(()=>props.row.delivery?.thread_ref?(props.row.delivery.thread_scope==='top3'?'补充通知或打开子会话':'打开子会话'):'@主负责人并创建子会话')
 const emit=defineEmits(['sent','open-thread'])
 const pop=ref(),owners=ref([]),text=ref(''),notify=ref(true),options=ref(),loading=ref(false),saving=ref(false),error=ref('')
 const editor=ref()

@@ -19,6 +19,23 @@ def test_single_json_fence():
             proof.parse_document(invalid)
 
 
+def test_receiver_correction_new_and_saved():
+    doc = deepcopy(proof.DOCUMENT)
+    row = doc['transactions'][0]
+    row['payer'] = dict(row['payer'],account_name='赵震锋',amount='300.00',currency='CNY')
+    corrected = proof.correct_receiver(doc)
+    assert corrected == proof.parse_document(json.dumps(doc)) == proof.correct_receiver(corrected)
+    assert row['payer']['account_name']=='赵震锋'
+    first = corrected['transactions'][0]
+    assert first['payer']['account_name'] is None and first['payer']['amount']=='300.00'
+    assert first['payee']['account_name']=='赵震锋'
+    row['payee'] = dict(row['payee'],account_name='其他人')
+    doc['transactions'].append(dict(row,payer=dict(row['payer'],account_name='赵震锋公司')))
+    first,second = proof.correct_receiver(doc)['transactions']
+    assert first['payer']['account_name']=='其他人' and 'transactions[0].payer.account_name' in first['review_fields']
+    assert second == doc['transactions'][1]
+
+
 @pytest.mark.parametrize('symbol',['¥','￥'])
 def test_rmb_symbol_in_amount_or_currency(symbol):
     doc = deepcopy(proof.DOCUMENT)
@@ -70,6 +87,11 @@ def test_image_request_and_two_transactions(monkeypatch):
         assert headers['Authorization'] == 'Bearer test-only'
         assert json['model'] == 'qwen/qwen4-35b-a3b'
         assert json['reasoning_effort'] == 'none'
+        system = json['messages'][0]['content']
+        assert '翻拍' in system and '手机屏幕左上角' in system
+        assert '只有状态栏时间时不得把它填作交易时间' in system
+        reminder = json['messages'][1]['content'][-1]['text']
+        assert all(term in reminder for term in ('输出前再检查', '状态栏', 'screen_time', 'transaction_time'))
         assert json['messages'][1]['content'][0]['image_url']['url'] == 'data:image/png;base64,YWJj'
         return httpx.Response(200, request=httpx.Request('POST', url),
                               json={'choices': [{'message': {'content': result}}]})
@@ -147,7 +169,9 @@ def test_keep_valid_fields_without_guessing_amount(monkeypatch):
     assert 'extra' not in saved and saved['remarks'] is None
     assert 'transactions[0].remarks' in saved['review_fields']
     assert 'transactions[0].payer.amount' in attempts[0]['issues']
-    assert list(proof_rows(result)) == []
+    (_,candidate), = proof_rows(result)
+    assert candidate['review_required'] and '交易金额' in candidate['review_labels']
+    assert float(candidate['amount']) == 13
 
 
 @pytest.mark.parametrize('replies,status', [([{'message':{'content':'{}'}}]*3,502),([429],429)])

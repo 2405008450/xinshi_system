@@ -25,10 +25,12 @@ export function retrySnapshot(rows) {
 }
 
 export async function runRetries(jobs,post,progress,stopped,describe){
+  const batchId=jobs.length>1?globalThis.crypto?.randomUUID?.():null
   for(const job of jobs){
     if(stopped())break
     try{
-      const result=await post(job.path,job.payload,{timeout:120000,retry:false})
+      const result=await post(job.path,job.payload,{timeout:300000,retry:false,
+        ...(batchId?{params:{batch_id:batchId}}:{})})
       if(result.retry_only)progress('compared',job,result.retry_summary)
       else progress(result.target&&!result.reason?'matched':'pending',job)
     }catch(error){

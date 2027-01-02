@@ -1,3 +1,5 @@
+import { receiptQueueHelp, proofReviewHelp, incomingCandidatesHelp, incomingNotifyHelp } from './jan02OperationsHelp.js'
+import { windowPerformanceHelp } from './windowPerformanceHelp.js'
 import { fullReceiptsHelp, parentChargeHelp, reportDetailsHelp } from './jan01OperationsHelp.js'
 import { chat31, incoming31, reports31 } from './dec31OperationsHelp.js'
 import { ledger29, process29, development29, developmentLinks29, forwarding29 } from './dec29OperationsHelp.js'
@@ -101,7 +103,9 @@ export function buildModuleHelp(path,title,context={}){
  if(/chat|会话|聊天/.test(path+currentTitle))sections.push(...technicalManagementHelpSections.filter(section=>section.id==='chat-development-subtask'))
  if(/recruitment/.test(path)||/招聘/.test(currentTitle))sections.push(...(/finance|invoice|statement|对账|发票|价格与付/.test(path+currentTitle)?[]:[recruitmentSalaryHelpSection]),recruitmentSourceHelp)
  if(/会话|消息|沟通/.test(currentTitle)||/chat/.test(path))sections.push(translationDeadlineHelpSection)
- const allSections=[
+ const allSections=[windowPerformanceHelp,
+  ...(/finance|incoming|payment|财务|进账|付款/.test(path+currentTitle) ? [receiptQueueHelp, proofReviewHelp, incomingCandidatesHelp, incomingNotifyHelp] :
+     /chat|会话|聊天/.test(path+currentTitle) ? [incomingNotifyHelp] : []),
  ...(/work-report|daily-report|工作报告/.test(path+currentTitle)?[reportDetailsHelp,reports31]:[]),
  ...(/finance-management|incoming|进账|付款/.test(path+currentTitle)?[incoming31]:[]),
  ...(/chat|会话|聊天/.test(path+currentTitle)?[chat31]:[]),

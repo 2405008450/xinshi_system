@@ -57,9 +57,18 @@ def create_order(context, module, details):
             fixed_totals=[dict(amount=TOTAL, tax_prices=dict(total_incl_tax=TOTAL))],
             payment_registration=payment if details else None))
     else:
-        client, annotation, recruitment = seed(db)
-        recruitment.order_no = 'HP-261101-001'
-        order = annotation if module == 'annotation' else recruitment
+        if module == 'development':
+            from development_models import DevelopmentProject
+            order = DevelopmentProject(order_no='DP-261101-001', client_id=client.id,
+                client_manager_id=actor.id, project_manager_id=actor.id, assignee_id=actor.id,
+                created_by=actor.id, project_name='开发测试', project_subtype='开发',
+                project_status='进行中', customer_consultation_time=created, delivery_time=created)
+            db.add(order)
+            db.flush()
+        else:
+            client, annotation, recruitment = seed(db)
+            recruitment.order_no = 'HP-261101-001'
+            order = {'annotation': annotation, 'recruitment': recruitment}[module]
         order.created_at = created
         payload = business.record(db, module, order.id).payload
         if module == 'recruitment':

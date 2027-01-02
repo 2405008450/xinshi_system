@@ -304,7 +304,7 @@
       <template #footer><el-button @click="arrangementHistoryVisible=false">关闭</el-button></template>
     </DraggableFormDialog>
     <CustomerQuotationDialog v-model="quotationVisible" :draft="form.quotationDraft" :draft-project="quotationDocumentProject" defer-save @update:draft="applyQuotationDraft" />
-    <CustomerStatementDialog :client-context="statementContext" :billing-month="statementContext?.month" settlement-scope="standard" @saved="onStatementRequiredSaved" v-model="statementVisible" />
+    <DeferredWindow :active="statementVisible"><CustomerStatementDialog :client-context="statementContext" :billing-month="statementContext?.month" settlement-scope="standard" @saved="onStatementRequiredSaved" v-model="statementVisible" /></DeferredWindow>
     <DraggableFormDialog
       v-model="dialogVisible"
       class="project-editor-dialog"
@@ -901,7 +901,7 @@
 
     <ReuseTranslationProjectDialog v-model="reuseProjectVisible" :applying="reuseProjectLoading" @reuse="reuseProjectInformation" />
     <CustomerDirectionHistoryDialog v-model="directionHistoryVisible" :client-id="form.clientId || ''" :client-name="form.clientShortName || form.clientName || ''" :project-id="form.id || ''" @apply="applyHistoricalDirections" />
-    <TranslationStatisticsDialog v-model="statisticsVisible" />
+    <DeferredWindow :active="statisticsVisible"><TranslationStatisticsDialog v-model="statisticsVisible" /></DeferredWindow>
     <TranslationSubClientQueryDialog v-if="subClientQueryVisible" :can-open-directory="canReadClients"
       @close="subClientQueryVisible = false" @open-directory="openSubClientDirectory" />
     <BusinessNumberDeletionHistory v-model="orderDeletionHistoryVisible" kind="translation" />
@@ -1152,8 +1152,9 @@ import { preservePendingMotherFile } from '@/utils/translationSmallCreate'
 import OriginalProjectInformation from './components/OriginalProjectInformation.vue'
 import ReuseTranslationProjectDialog from './components/ReuseTranslationProjectDialog.vue'
 import {reusableTranslationValues} from '@/utils/translationProjectReuse'
-import TranslationCustomerFinance from './CustomerFinance.vue'
 import {notifyFinanceDirection} from '@/utils/financeDirectionSync'
+import {deferredPublicComponent} from '@/components/common/deferredPublicComponent.js'
+const TranslationCustomerFinance=deferredPublicComponent(()=>import('./CustomerFinance.vue'),['openForForm','persistForForm','openOrderPricing'],['persistForForm'])
 import {projectFinanceFields} from '@/utils/projectFinanceFields'
 import { hasPermission } from '@/utils/permission'
 import { useClientContactAccess } from '@/composables/useClientContactAccess'
@@ -1224,6 +1225,7 @@ import {draftStringify} from '@/utils/autoDraftStore'
 import {useProjectChatDock} from '@/composables/useProjectChatDock'
 import CustomerQuotationDialog from '@/components/common/CustomerQuotationDialog.vue'
 import CustomerStatementDialog from '@/components/common/CustomerStatementDialog.vue'
+import DeferredWindow from '@/components/common/DeferredWindow.js'
 import {customerStatementContext} from '@/utils/customerStatementContext'
 import {applyStatementRequirementResult} from '@/utils/statementRequirementSync'
 const SUB_ORDER_PREVIEW_LIMIT = 10

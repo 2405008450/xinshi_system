@@ -45,7 +45,7 @@ async function load(){
 }
 function search(){page.value=1;load()}
 watch(keyword,value=>{stop();if(!props.modelValue)return;if(!value.trim())search();else timer=setTimeout(search,400)})
-watch(()=>props.modelValue,visible=>{stop();if(visible){rows.value=[];selected.value=null;load()}})
+watch(()=>props.modelValue,visible=>{stop();if(visible){rows.value=[];selected.value=null;load()}},{immediate:true})
 onBeforeUnmount(stop)
 </script>
 <style scoped>

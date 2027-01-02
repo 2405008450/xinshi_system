@@ -11,6 +11,7 @@ from io import BytesIO
 from threading import Timer
 from time import monotonic
 import payment_screenshot_progress as progress
+from incoming_batch_ledger import batch as ledger_batch
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -106,6 +107,7 @@ def keep_original(row,image):
 def remove_images(row,user,removed):
     for image in removed:
         key=str(image)
+        clear_pending_ocr(row,key)
         if key in row.results.get('_upload_names', {}):
             names = dict(row.results['_upload_names'])
             del names[key]
@@ -119,8 +121,19 @@ def remove_images(row,user,removed):
             row.results.pop(key,None)
 
 
+def clear_pending_ocr(row,image):
+    pending=dict(row.results.get('_pending_ocr') or {})
+    if pending.pop(str(image),None) is not None:
+        results=dict(row.results)
+        if pending:
+            results['_pending_ocr']=pending
+        else:
+            results.pop('_pending_ocr',None)
+        row.results=results
+
+
 def public_results(results):
-    return {k:v for k,v in (results or {}).items() if k not in ('_incoming_threads','_comparison_details')}
+    return {k:v for k,v in (results or {}).items() if k not in ('_incoming_threads','_comparison_details','_pending_ocr')}
 
 
 def serialize(row):
@@ -237,6 +250,11 @@ def save(key:str, data:Edit, db=Depends(get_db), user=Depends(write)):
                 row.results = {**row.results, '_archived_at': now().isoformat()}
                 row.draft_key = None
                 row.revision += 1
+                pending=row.results.get('_pending_ocr',{})
+                if old_id in pending:
+                    # 单图草稿转为历史记录后，入口变为“再次提取”。
+                    row.results={**row.results,'_pending_ocr':{**pending,old_id:{
+                        **pending[old_id],'revision':row.revision,'force':True}}}
                 db.flush()
                 row = Receipt(account=key, draft_key=key, created_by=user.id, revision=0, results={})
                 data = data.model_copy(update={'content': added_token})
@@ -349,8 +367,30 @@ def matching_result(row,image_id,automatic,audit):
                 booked=sum(bool(r.get('target') and not r.get('registered_link')) for r in lines))
 
 
+@router.get('/{key}/{uid}/ocr/{image_id}/result/{operation_id}')
+def saved_operation(key:str, uid:UUID, image_id:UUID, operation_id:UUID,
+                    db=Depends(get_db), user=Depends(read)):
+    """仅回读本人的已提交操作，不重新执行提取、匹配或通知。"""
+    check_account(key)
+    record=db.query(Receipt.content,Receipt.results['_events'],Receipt.revision).filter_by(
+        id=uid,account=key).first()
+    if not record or image_id not in screenshots.references(record[0]):
+        raise HTTPException(404,'记录中没有该截图')
+    event=next((e for e in reversed(record[1] or []) if e.get('image')==str(image_id)
+                and e.get('operation_id')==str(operation_id) and e.get('actor_id')==str(user.id)),None)
+    if event is None:
+        return {'state':'pending'}
+    if event['action']=='提取失败':
+        return {'state':'failed','error':event.get('error')}
+    row=db.query(Receipt).filter_by(id=uid,account=key,revision=record[2]).first()
+    if not row or image_id not in screenshots.references(row.content):
+        raise HTTPException(409,'记录已更新，请查看历史记录')
+    return dict(state='saved',revision=row.revision,results=public_results(row.results))
+
+
 @router.post('/{key}/{uid}/ocr/{image_id}')
-def ocr(key:str, uid:UUID, image_id:UUID, revision:int, db=Depends(get_db), user=Depends(read),force:bool=False):
+def ocr(key:str, uid:UUID, image_id:UUID, revision:int, db=Depends(get_db), user=Depends(read),force:bool=False,
+        operation_id:UUID|None=None,batch_id:UUID|None=None):
     from PIL import Image as PILImage
     job_key = (user.id,key,uid,image_id)
     check_account(key)
@@ -370,64 +410,98 @@ def ocr(key:str, uid:UUID, image_id:UUID, revision:int, db=Depends(get_db), user
     def failure(message):
         if writable:
             current=lookup(lock=True)
-            log_event(current,user,image_id,'提取失败',error=message,
+            log_event(current,user,image_id,'提取失败',error=message,operation_id=str(operation_id) if operation_id else None,
                       filename=current.results.get('_upload_names', {}).get(str(image_id)))
             db.commit()
 
     row = lookup()
     if not force and isinstance(row.results.get(str(image_id)),dict):
         return public_results(row.results)
-    content = db.query(Blob.content).join(Image,Image.blob_sha256==Blob.sha256).filter(Image.id==image_id).scalar()
-    if not content:
-        failure('找不到截图')
-        raise HTTPException(404,'找不到截图')
-    db.rollback()
+    # 单独保存识别原表，不作为已核对结果，也不覆盖原来的有效流水。
+    checkpoint=(row.results.get('_pending_ocr') or {}).get(str(image_id)) if writable else None
+    if checkpoint and checkpoint['revision']==revision and checkpoint['force']==force:
+        table=checkpoint['table']
+        started=monotonic()
+        db.rollback()
+    else:
+        content = db.query(Blob.content).join(Image,Image.blob_sha256==Blob.sha256).filter(Image.id==image_id).scalar()
+        if not content:
+            failure('找不到截图')
+            raise HTTPException(404,'找不到截图')
+        db.rollback()
+        try:
+            with PILImage.open(BytesIO(content)) as source:
+                pixels = round(source.width*source.height*min(1,2400/max(source.size))**2)
+        except (ValueError,OSError,PILImage.DecompressionBombError) as exc:
+            failure('截图格式无效，请重新上传')
+            raise HTTPException(422,'截图格式无效，请重新上传') from exc
+        try:
+            with progress.queued(job_key,pixels,revision) as job:
+                table = recognize(content,job.advance,mobile=True) if key=='sz_pa_mobile' else recognize(content,job.advance)
+                table['elapsed_seconds'] = max(.1,round(monotonic()-job.started,1))
+        except HTTPException as exc:
+            failure(str(exc.detail))
+            raise
+        if not writable:
+            return public_results({**row.results,str(image_id):table})
+        started=job.started
+        row=lookup(lock=True)
+        if not force and isinstance(row.results.get(str(image_id)),dict):
+            return public_results(row.results)
+        checkpoint=dict(revision=revision,force=force,table=table,token=str(uuid4()))
+        pending={**row.results.get('_pending_ocr',{}),str(image_id):checkpoint}
+        row.results={**row.results,'_pending_ocr':pending}
+        db.commit()
+
     try:
-        with PILImage.open(BytesIO(content)) as source:
-            pixels = round(source.width*source.height*min(1,2400/max(source.size))**2)
-    except (ValueError,OSError,PILImage.DecompressionBombError) as exc:
-        failure('截图格式无效，请重新上传')
-        raise HTTPException(422,'截图格式无效，请重新上传') from exc
-    try:
-        with progress.queued(job_key,pixels,revision) as job:
-            table = recognize(content,job.advance,mobile=True) if key=='sz_pa_mobile' else recognize(content,job.advance)
-            table['elapsed_seconds'] = max(.1,round(monotonic()-job.started,1))
-    except HTTPException as exc:
-        failure(str(exc.detail))
+        with progress.processing(job_key), ledger_batch(db,user,('upload',key),batch_id if not force else None):
+            from incoming_payments import lock
+            lock(db)
+            row=lookup(lock=True)
+            current=(row.results.get('_pending_ocr') or {}).get(str(image_id))
+            if not current or current['token']!=checkpoint['token']:
+                raise HTTPException(409,'截图已更新，请重新打开核对')
+            clear_pending_ocr(row,image_id)
+            from incoming_payments import process
+            old=row.results.get(str(image_id))
+            keep_original(row,image_id)
+            row.results={**row.results,str(image_id):table}
+            automatic = can_auto_match(key,table) and (bool(row.draft_key) or force)
+            audit={}
+            counts=process(db,user,row,image_id,table,auto=automatic,reextract=force or old is not None,
+                           audit=audit,old_table=old)
+            progress.phase('saving')
+            table['processing_seconds'] = max(.1, round(monotonic() - started, 1))
+            log_event(row,user,image_id,'重新提取' if force else '提取',table=table,counts=counts,
+                      operation_id=str(operation_id) if operation_id else None,
+                      filename=row.results.get('_upload_names', {}).get(str(image_id)),
+                      matching=matching_result(row,image_id,automatic,audit),**audit)
+            if force:
+                row.revision+=1
+            archive_ready(row)
+            from incoming_assignments import commit_image
+            commit_image(db,row,image_id,actor=user,auto_threads=True)
+            results = row.results
+    except HTTPException:
         raise
-    if writable:
-        # 锁顺序与核对、删除一致，避免两份截图同时覆盖对方时互等。
-        from incoming_payments import lock
-        lock(db)
-    row = lookup(lock=writable)
-    if not force and isinstance(row.results.get(str(image_id)),dict):
-        return public_results(row.results)
-    results = {**row.results,str(image_id):table}
-    # 历史纯文字凭证按需还原。只读用户仅临时查看，不写入缓存。
-    if writable:
-        from incoming_payments import process
-        old=row.results.get(str(image_id))
-        keep_original(row,image_id)
-        row.results={**row.results,str(image_id):table}
-        automatic = can_auto_match(key,table) and (bool(row.draft_key) or force)
-        audit={}
-        counts=process(db,user,row,image_id,table,auto=automatic,reextract=force or old is not None,
-                       audit=audit,old_table=old)
-        table['processing_seconds'] = max(.1, round(monotonic() - job.started, 1))
-        log_event(row,user,image_id,'重新提取' if force else '提取',table=table,counts=counts,
-                  filename=row.results.get('_upload_names', {}).get(str(image_id)),
-                  matching=matching_result(row,image_id,automatic,audit),**audit)
-        if force:
-            row.revision+=1
-        archive_ready(row)
-        from incoming_assignments import commit_image
-        commit_image(db,row,image_id,actor=user,auto_threads=True)
-        results = row.results
+    except Exception as exc:
+        db.rollback()
+        import logging
+        logging.getLogger(__name__).exception('进账核对或保存异常 image=%s',image_id)
+        # 提交后的响应故障不能误报核对失败，也不能覆盖另一次操作。
+        current=lookup(lock=True)
+        pending=(current.results.get('_pending_ocr') or {}).get(str(image_id))
+        if not pending or pending['token']!=checkpoint['token']:
+            raise
+        message='截图识别结果已保存，进账核对未完成。请重试本张截图，将复用识别结果。'
+        failure(message)
+        raise HTTPException(422,message) from exc
     return public_results(results)
 
 
 @router.post('/{key}/{uid}/match/{image_id}')
-def match_image(key:str, uid:UUID, image_id:UUID, revision:int, db=Depends(get_db), user=Depends(write)):
+def match_image(key:str, uid:UUID, image_id:UUID, revision:int, db=Depends(get_db), user=Depends(write),
+                operation_id:UUID|None=None):
     from incoming_payments import needs_column_recovery, process, lock
     check_account(key)
     if not can_manage_hr(db,user):
@@ -443,13 +517,14 @@ def match_image(key:str, uid:UUID, image_id:UUID, revision:int, db=Depends(get_d
     if (not isinstance(table,dict) or not table.get('rows')
             or key=='sz_pa_web' and table.get('layout')!='pingan_web'
             or key in ('gz_gf','sh_gf') and needs_column_recovery(table)):
-        return ocr(key,uid,image_id,revision,db,user,force=True)
+        return ocr(key,uid,image_id,revision,db,user,force=True,operation_id=operation_id)
     if not can_auto_match(key,table):
         raise HTTPException(422,'请检查截图格式，使用再次提取或人工匹配')
     keep_original(row,image_id)
     audit={}
     counts=process(db,user,row,image_id,table,auto=True,reextract=True,match_only=True,audit=audit)
-    log_event(row,user,image_id,'匹配',counts=counts,matching=matching_result(row,image_id,True,audit),**audit)
+    log_event(row,user,image_id,'匹配',counts=counts,matching=matching_result(row,image_id,True,audit),
+              operation_id=str(operation_id) if operation_id else None,**audit)
     row.revision+=1
     from incoming_assignments import commit_image
     commit_image(db,row,image_id,actor=user,auto_threads=True)
@@ -1102,11 +1177,13 @@ def edit_receipt_entry(key:str,uid:UUID,image:UUID,line:int,data:ReceiptCorrecti
 
 
 @router.post('/{key}/{uid}/incoming/{image}/{line}')
-def review_payment(uid:UUID,image:UUID,line:int,data:Review,db=Depends(get_db),user=Depends(write),key:str='gz_gf'):
+def review_payment(uid:UUID,image:UUID,line:int,data:Review,db=Depends(get_db),user=Depends(write),key:str='gz_gf',
+                   batch_id:UUID|None=None):
     from incoming_payments import review
     writing = data.action != 'options'
     receipt=_review_receipt(db,user,uid,key,writing=writing)
-    result=review(db,user,receipt,image,line,**data.model_dump())
+    with ledger_batch(db,user,'retry',batch_id if data.action=='retry' else None):
+        result=review(db,user,receipt,image,line,**data.model_dump())
     if data.action=='retry' and result.get('retry_only'):
         if result.get('comparison_ref'):
             db.commit()

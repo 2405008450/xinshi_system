@@ -150,6 +150,15 @@ def options(uid:UUID,image:UUID,line:int,token:str,db=Depends(get_db),user=Depen
     room,member=assigned_room(db,user) if assigned else (finance_room(db,user),True)
     receipt = db.get(Receipt,uid)
     existing = (receipt.results.get(KEY) or {}).get(thread_key(uid,row,receipt.results))
+    delivery = row.get('delivery') or {}
+    if existing and delivery.get('thread_scope')=='top3' and (root:=root_message(db,room,existing)):
+        staff,admins=audience(db,room,user)
+        auto=set(delivery.get('auto_owners',[]))
+        return dict(room=str(room),existing_message=str(root.id),people=staff,
+                    all_staff=[p for p in staff if p['id'] not in auto],
+                    auto_names=[p['name'] for p in staff if p['id'] in auto],
+                    administration=admins,suggested=[],join_self=not member,
+                    candidate_names=candidate_names(db,receipt,row) if masked_payer(row) else None)
     if assigned:
         staff,admins=audience(db,room,user)
         return dict(room=str(room),people=staff,all_staff=staff,administration=admins,suggested=[],join_self=not member,
@@ -292,7 +301,7 @@ def start_automatic(db,user,uid,image,line,token,owners):
     row=next((dict(r,account=receipt.account) for r in receipt.results.get(payments.KEY,[])
               if r['image']==str(image) and r['line']==line and identity(r)==token),None)
     delivery=(row or {}).get('delivery') or {}
-    if (not row or masked_payer(row) or not pending(row) or delivery.get('fingerprint')!=token
+    if (not row or (masked_payer(row) and delivery.get('thread_scope')!='top3') or not pending(row) or delivery.get('fingerprint')!=token
             or delivery.get('thread_ref') or delivery.get('final') or delivery.get('auto_owners')!=owners
             or not set(owners).issubset(delivery.get('managers',{}))):
         db.rollback()
@@ -312,11 +321,13 @@ def _create_thread(db,user,room,receipt,row,data,*,automatic=False):
     root=None
     if key in links:
         root = root_message(db,room,links[key])
-        if root and not data.assigned:
+        if root and (automatic or (not data.assigned and (row.get('delivery') or {}).get('thread_scope')!='top3')):
             return dict(room=str(room),message=str(root.id))
     staff,admins = audience(db,room,user)
-    people = {p['id']:p for p in (staff if automatic or data.all_staff or data.assigned else primary_users(db,room,user))}
-    owners = list(people) if data.all_staff else list(dict.fromkeys(map(str,data.owners)))
+    delivery=row.get('delivery') or {}
+    excluded=set(delivery.get('auto_owners',[])) if root and delivery.get('thread_scope')=='top3' else set()
+    people = {p['id']:p for p in (staff if automatic or data.all_staff or data.assigned or excluded else primary_users(db,room,user))}
+    owners = [uid for uid in people if uid not in excluded] if data.all_staff else list(dict.fromkeys(map(str,data.owners)))
     if not owners or any(uid not in people for uid in owners):
         raise HTTPException(409,'客户主负责人已变化，请重新选择')
     selected = list(map(UUID,owners))
@@ -352,7 +363,7 @@ def _create_thread(db,user,room,receipt,row,data,*,automatic=False):
         receipt.results={**receipt.results,payments.KEY:entries}
         affected=set(selected)
     else:
-        if data.assigned:
+        if data.assigned or root:
             record_event(receipt,row,user,user.full_name or user.username,'子会话追加 @' if root else '创建子会话','、'.join(names))
         affected=attach_participants(db,receipt,row,selected,ref)
     payloads = []
@@ -360,7 +371,7 @@ def _create_thread(db,user,room,receipt,row,data,*,automatic=False):
         from project_chat_crud import _notification_payloads
         payloads = _notification_payloads(notifications(db,item,selected,user))
     receipt.results = {**receipt.results,KEY:links}
-    mention = '@全体（销售部+客户部）' if data.all_staff else ' '.join('@'+name for name in names)
+    mention = '@全体（销售部+客户部）' if data.all_staff and not excluded else ' '.join('@'+name for name in names)
     position = f"流水截图 · 第{number}笔" if number else '流水截图 · 笔次待核实'
     content = mention+' 【进账核对】'+position+' · '+item['status']+' · '+item['payer']+'\n'+(data.text.strip() or '请协助确认这笔进账归属。')+' 请在该子会话窗口沟通。'
     message = chat.send(db,user,room,ThreadMessage(client_message_id=uuid4() if root else ref,content=content,

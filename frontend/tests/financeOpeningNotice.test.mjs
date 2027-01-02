@@ -26,19 +26,19 @@ test('未打开也计入自然日，两个窗口、不同人员独立计时',()=
   assert.ok(!due('price',11))
   assert.ok(due('invoice',11))
   assert.ok(due('price',11,'B'))
-  assert.ok(!due('invoice',12))
+  assert.ok(due('invoice',12))
   assert.ok(due('price',19))
   assert.ok(!due('price',24))
   assert.ok(due('price',26))
 })
 
-test('发票只在提醒日显示，香港零点切换，错过顺延',()=>{
+for(const kind of ['price','invoice','payment'])test(kind+' 前十天、按周提醒日和每周仅一次，按账号隔离',()=>{
   const due=calendar()
-  assert.ok(due('invoice',1))
-  assert.ok(due('invoice',1.999))
-  assert.ok(!due('invoice',2))
-  assert.ok(!due('invoice',7.999))
-  assert.ok(due('invoice',8))
-  assert.ok(due('invoice',18))
-  assert.ok(!due('invoice',22))
+  for(let i=1;i<=55;i++){
+    const show=i<=10||[17,24,31,38,45,52].includes(i)
+    assert.equal(due(kind,i),show)
+    assert.equal(due(kind,i+0.99),show&&i<42)
+  }
+  assert.equal(due(kind,55,'B'),true)
+  assert.equal(due(kind,56,'B'),true)
 })

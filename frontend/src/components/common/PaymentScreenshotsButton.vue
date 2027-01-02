@@ -13,7 +13,7 @@
       <p v-if="processingAccount" role="status">{{processingAccount.name}} 正在处理。{{processingAccount.uploading?'可继续向该账户添加截图。':'请等待本次提取完成。'}}</p>
       <p v-if="paidLoading">正在查询已付全款记录和同额候选…</p>
       <el-alert v-if="paidError" type="warning" :title="paidError" :closable="false"/>
-      <p>四类项目共用，按收款账户长期保存。可多选或连续拖入截图，同一账户按添加顺序逐张处理，同名文件不重复接收。再次提取仅处理本账户最近一张有效存档，其他截图可在历史记录中单独选择。备注自动保存。</p>
+      <p>四类项目共用，按收款账户长期保存。多张截图依次处理，同名文件不重复接收。优先继续提取未完成的截图，没有未完成截图时可再次提取最近存档。其他截图可在历史记录中选择。备注自动保存。</p>
         <el-tabs v-model="group" class="app-secondary-tabs">
           <el-tab-pane v-for="(items,title) in config.groups" :key="title" :label="title" :name="title">
             <details class="receipt-panel incoming-group-summary">
@@ -32,12 +32,15 @@
                     />
                 </el-form-item>
               </AppForm>
-              <ReceiptUploadStatus v-if="a.queue" :queue="a.queue" @control="action=>controlUpload(a,action)"/>
+              <ReceiptUploadStatus v-if="a.queue" :queue="a.queue"
+                :stage="a.queue.image ? stages[progress[jobKey(a.key,a,a.queue.image)]?.phase] : '上传并保存截图'"
+                @control="action=>controlUpload(a,action)"/>
               <div class="receipt-actions">
                 <el-button type="primary" plain :aria-expanded="!!a.historyOpen" @click="toggleHistory(a)">历史记录</el-button>
                 <el-button v-if="config.can_write" type="primary"
                   :disabled="a.busy||a.uploading||a.loadingFiles"
-                  @click="repeatLatest(a)">再次提取</el-button>
+                  @click="repeatLatest(a)">{{unfinished(a).length?'继续提取未完成截图':'再次提取'}}</el-button>
+                <span v-if="unfinished(a).length&&!a.uploading" role="status">未完成 {{unfinished(a).length}} 张 · {{a.results._upload_names?.[unfinished(a)[0]]||shortId(unfinished(a)[0])}}</span>
                 <span v-if="a.loadingFiles" role="status">正在加载本账户存档列表…</span>
                 <span v-else-if="a.latest">最近存档 · {{formatBusinessDateTime(a.latest.archived_at)}} · 文件 {{shortId(a.latest.image)}}</span>
                 <span v-else-if="a.history&&!a.historyError">暂无可提取的存档</span>
@@ -118,8 +121,9 @@
                   <div>{{b.actor}} · {{formatBusinessDateTime(b.confirmed_at)}} · {{b.note}}</div>
                 </article>
               </details>
-              <details class="receipt-panel">
-                <summary>进账核对</summary>
+              <details class="receipt-panel" @toggle.self="revealReview">
+                <summary>进账核对 · {{entries.filter(r=>r.account===a.key&&r.line&&!r.archived_override).length}} 笔</summary>
+                <p v-if="unfinished(a).length&&!a.uploading" role="status">有 {{unfinished(a).length}} 张截图尚未完成提取，请在「进账截图」中继续提取。</p>
                 <IncomingReview v-bind="shared" :keys="[a.key]" v-on="events"/>
                 <template v-if="!automaticAccounts.includes(a.key)">
                   <p>本账户请人工核对。点击截图查看原图和识别结果。</p>
@@ -164,6 +168,7 @@ import api from '@/api'
 import {acknowledgeUnsavedModel} from '@/utils/windowUnsavedState'
 import ReceiptUploadStatus from './ReceiptUploadStatus.vue'
 import {newUploadQueue,enqueueScreenshots,applyUploadHistory,releaseUpload,waitForUpload,readQueuedImage} from '@/utils/receiptUploadQueue'
+import {recoverReceipt,uncertainResponse} from '@/utils/receiptOperation'
 import {uploadEditorScreenshot} from '@/utils/uploadEditorScreenshot'
 import {insertScreenshot,screenshotIds} from '@/utils/screenshotReferences'
 import {businessDateTimeInputValue,formatBusinessDateTime} from '@/utils/dateTime'
@@ -340,6 +345,7 @@ function enqueue(a,files){
   }
   if(a.busy)return ElMessage.info('请等待当前操作完成后添加截图')
   a.queue=newUploadQueue()
+  a.queue.batchId=globalThis.crypto?.randomUUID?.()
   enqueueScreenshots(a.queue,files)
   if(!a.queue.pending.length){a.queue.running=false;return}
   void runQueue(a,a.queue)
@@ -580,7 +586,7 @@ function previousText(before){
 }
 function extractionError(e,a,image,action){
   const status=e.response?.status
-  if(status===500||status===502||status===504||e.code==='ECONNABORTED'||e.code==='ETIMEDOUT'){
+  if(uncertainResponse(e)){
     const requestId=e.config?.headers?.['X-Request-ID']||e.response?.headers?.['x-request-id']
     const reason=status===500?'服务异常':'未及时收到处理结果'
     return a.name+' · 文件 '+shortId(image)+' · '+action+'时'+reason+'。请先查看历史记录，确认本次是否已保存，再决定是否重试。'+(requestId?' 请求编号 '+requestId:'')
@@ -617,12 +623,23 @@ async function repeat(a,r,id,matchOnly=false){
     else await history(a)
   }finally{a.busy=false;a.processing=false;a.activeJob=''}
 }
+function revealReview(event){
+  const panel=event.currentTarget
+  if(panel.open)requestAnimationFrame(()=>{
+    if(panel.open&&panel.isConnected)panel.scrollIntoView({block:'start',inline:'nearest'})
+  })
+}
+function unfinished(a){
+  return screenshotIds(a.content).filter(id=>!isTable(a.results[id]))
+}
 async function repeatLatest(a){
   if(a.busy||a.uploading||a.loadingFiles||processingElsewhere(a))return
-  if(!a.latest){
-    if(!(await history(a)))return
-    if(!a.latest)return ElMessage.info('本账户暂无可再次提取的存档')
-  }
+  const pending=unfinished(a)
+  if(pending.length===1)return save(a,pending[0])
+  if(pending.length)return ElMessage.info('有多张截图待处理，请点击相应截图旁的「重新读取」。')
+  if(!(await history(a)))return
+  if(!a.latest)return ElMessage.info('本账户暂无可再次提取的存档')
+  if(unfinished(a).length)return
   await repeat(a,a.latest,a.latest.image)
 }
 function toggleHistory(a){
@@ -691,7 +708,8 @@ const historyRows=computed(()=>Object.fromEntries(Object.values(accounts.value).
 const isTable=value=>Array.isArray(value?.rows)
 const progress=ref({}),previewId=ref(''),previewJob=ref('')
 const jobKey=(account,row,image)=>[account,row.id,image].join('/')
-const stages={queued:'等待识别',loading:'正在加载模型',recognizing:'正在识别',restoring:'正在还原表格'}
+const stages={queued:'等待识别',loading:'正在加载模型',recognizing:'正在识别图片',restoring:'正在还原表格',
+  ledger:'正在查询台账',checking:'正在核对进账',saving:'正在保存核对结果'}
 function completed(result){
   return '已读取完成'+(result.elapsed_seconds?' · 共耗时 '+result.elapsed_seconds+' 秒':'')+' · 查看原表'
 }
@@ -700,7 +718,7 @@ function progressLabel(id){
   if(!state)return '正在提交识别任务…'
   const elapsed=state.elapsed||0
   if(!state.phase)return '正在处理截图 · 已用 '+elapsed+' 秒'
-  if(state.phase==='checking')return '正在等待核对及保存结果 · 已用 '+elapsed+' 秒'
+  if(state.remaining==null)return stages[state.phase]+' · 已用 '+elapsed+' 秒'
   const ahead=state.ahead
   const remaining=Math.ceil(state.remaining-(performance.now()-state.updated)/1000)
   const stage=ahead?'等待识别（前面还有 '+ahead+' 张）':stages[state.phase]
@@ -729,11 +747,8 @@ async function submitImage(key,row,id,signal,force,matchOnly){
   async function check(){
     try{
       const state=await api.get(path,{signal:controller.signal,timeout:3500,savedSyncReplay:true,retry:false})
-      if(!controller.signal.aborted&&state.phase==='pending'&&progress.value[job]?.phase){
-        // OCR 已离开识别队列，后续核对和存档仍由原请求完成。
-        progress.value[job].phase='checking'
-        return
-      }
+      if(!controller.signal.aborted&&state.phase==='pending'&&['loading','recognizing','restoring'].includes(progress.value[job]?.phase))
+        progress.value[job]={phase:'checking',started,elapsed:Math.floor((performance.now()-started)/1000)}
       if(!controller.signal.aborted && stages[state.phase]){
         const updated=performance.now()
         progress.value[job]={...state,started,updated,elapsed:Math.floor((updated-started)/1000)}
@@ -747,9 +762,25 @@ async function submitImage(key,row,id,signal,force,matchOnly){
   try{
     const endpoint=matchOnly?[base,key,row.id,'match',id].join('/'):path
     const params=matchOnly?{revision:row.revision}:{revision:row.revision,force}
+    if(!force&&!matchOnly&&row.queue?.running&&row.queue.image===id&&row.queue.batchId)
+      params.batch_id=row.queue.batchId
+    const owner=localStorage.getItem('token')
     const requestId=globalThis.crypto?.randomUUID?.()
     const headers=requestId?{'X-Request-ID':requestId}:{}
-    return await api.post(endpoint,null,{params,headers,retry:false,timeout:300000,signal})
+    if(requestId)params.operation_id=requestId
+    try{
+      return await api.post(endpoint,null,{params,headers,retry:false,timeout:300000,signal})
+    }catch(error){
+      if(!requestId||!uncertainResponse(error))throw error
+      controller.abort()
+      clearTimeout(timer)
+      if(progress.value[job])progress.value[job].phase='checking'
+      const result=await recoverReceipt(
+        ()=>api.get(path+'/result/'+requestId,{timeout:5000,signal,retry:false,savedSyncReplay:true}),
+        requestId,id,()=>!disposed&&!signal?.aborted&&owner===localStorage.getItem('token'))
+      if(!result)throw error
+      return result
+    }
   }finally{
     controller.abort()
     clearInterval(tick)

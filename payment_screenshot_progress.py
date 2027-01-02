@@ -80,8 +80,36 @@ def estimate(pixels):
     return {'loading':10, 'recognizing':2+pixels/500_000, 'restoring':0.8}
 
 
+_processing = {}
+_current = ContextVar('receipt_processing', default=None)
+
+
+@contextmanager
+def processing(key):
+    with _condition:
+        if key in _processing:
+            raise HTTPException(409,'截图正在处理，请勿重复提交')
+        _processing[key] = 'checking'
+    token = _current.set(key)
+    try:
+        yield
+    finally:
+        _current.reset(token)
+        with _condition:
+            _processing.pop(key,None)
+
+
+def phase(name):
+    key = _current.get()
+    if key is not None:
+        with _condition:
+            _processing[key] = name
+
+
 def status(key):
     with _condition:
+        if key in _processing:
+            return dict(phase=_processing[key])
         now = monotonic()
         ahead = 0
         for count,(other,job) in enumerate(_jobs.items()):

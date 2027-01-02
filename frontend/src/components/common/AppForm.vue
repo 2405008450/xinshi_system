@@ -26,7 +26,8 @@
 </template>
 
 <script setup>
-import { nextTick, ref, getCurrentInstance, onMounted, onUpdated, onBeforeUnmount, useAttrs, watch,defineAsyncComponent } from 'vue'
+import { nextTick, ref, getCurrentInstance, onMounted, onUpdated, onBeforeUnmount, provide, useAttrs, watch,defineAsyncComponent } from 'vue'
+import {createLazyFormSections,lazyFormSectionsKey,registerLazyFormRoot,materializeFormSections} from '@/utils/lazyFormSections.js'
 import SavedDataConflict from './SavedDataConflict.vue'
 import {bindSavedForm,unbindSavedForm} from '@/utils/savedDataRegistry'
 import {bindUnsavedForm,unbindUnsavedForm,touchUnsavedForm} from '@/utils/windowUnsavedState'
@@ -47,6 +48,11 @@ defineOptions({
 const props=defineProps({savedSyncEnabled:{type:Boolean,default:true},numberScope:String,showNumberActions:{type:Boolean,default:true},numberField:{type:String,default:'orderNo'},numberActive:Boolean,numberParent:String,numberDate:String})
 
 const innerFormRef = ref(null)
+const lazySections=createLazyFormSections()
+provide(lazyFormSectionsKey,lazySections)
+let unregisterLazyRoot
+onMounted(()=>{unregisterLazyRoot=registerLazyFormRoot(()=>innerFormRef.value?.$el,lazySections,()=>innerFormRef.value?.$?.subTree)})
+onBeforeUnmount(()=>unregisterLazyRoot?.())
 const numberHistoryVisible=ref(false)
 const skipLoading=ref(false)
 const BusinessNumberDeletionHistory=defineAsyncComponent(()=>import('./BusinessNumberDeletionHistory.vue'))
@@ -102,6 +108,8 @@ const locateFirstError = async () => {
 
 const validate = async (callback) => {
   if (!innerFormRef.value) return false
+  await lazySections.ensureAll()
+  await materializeFormSections(innerFormRef.value.$el)
   await refreshClientIdentity()
     if(!await numbering.ensure()){if(typeof callback==='function'){await callback(false,{});return false}throw new Error(numbering.error.value||'请等待编号占用完成')}
     if(!await clientNumbering.ensure()){if(typeof callback==='function'){await callback(false,{});return false}throw new Error(clientNumbering.error.value||'请等待客户编号占用完成')}
@@ -130,6 +138,7 @@ const validate = async (callback) => {
 }
 
 const callInnerForm = (method) => (...args) => innerFormRef.value?.[method]?.(...args)
+const callCompleteForm = method => async (...args) => {await lazySections.ensureAll();await materializeFormSections(innerFormRef.value?.$el);return innerFormRef.value?.[method]?.(...args)}
 
 const clearValidate = (...args) => {
   serverError.value = ''
@@ -140,6 +149,8 @@ const resetFields = (...args) => {
   return innerFormRef.value?.resetFields(...args)
 }
 const applyServerErrors = async (error, aliases = {}, options = {}) => {
+  await lazySections.ensureAll()
+  await materializeFormSections(innerFormRef.value?.$el)
   const { matches, message } = resolveServerFieldErrors(error, innerFormRef.value?.fields || [], aliases)
   serverError.value = options.message || message
   for (const { field, message: fieldMessage } of matches) {
@@ -159,7 +170,7 @@ defineExpose({
   numberLeaseHeaders: numbering.headers,
   skipNumber: numbering.skip,
   validate,
-  validateField: callInnerForm('validateField'),
+  validateField: callCompleteForm('validateField'),
   resetFields,
   clearValidate,
   scrollToField: callInnerForm('scrollToField'),

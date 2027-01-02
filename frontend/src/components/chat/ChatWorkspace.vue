@@ -51,7 +51,8 @@
           <button v-if="item.key === 'attendance' || item.key === 'development-notes'" type="button"
             class="chat-workspace__rail-btn" :class="{'chat-workspace__attendance-button': item.key === 'attendance'}"
             :aria-label="item.label" :title="item.label" @click="openHiddenChatItem(item)">
-            <el-icon><component :is="item.icon" /></el-icon><small>{{ item.label }}</small>
+            <el-icon><component :is="item.icon" /></el-icon>
+            <small v-if="item.key !== 'development-notes'">{{ item.label }}</small>
           </button>
           <button v-else type="button" class="chat-workspace__rail-btn" :title="item.key === 'messages' && mentionTotal ? `${mentionTotal} 条未读提及，点击查看` : item.key === 'ai-translation-platform' ? '打开 AI 翻译平台（自动单点登录）' : item.label" :aria-label="item.label" :aria-pressed="pane === item.key" :class="{ 'is-active': pane === item.key }" @click="selectPane(item.key)" @contextmenu="openProjectMenu($event,item.key)" @keydown.shift.f10="openProjectMenu($event,item.key)">
             <el-badge :value="item.key === 'meetings' ? meetingAttentionCount : item.key === 'notifications' ? notificationBadgeTotal : messageBadgeTotal" :max="99" :hidden="item.key === 'meetings' ? !meetingAttentionCount : item.key === 'notifications' ? !notificationBadgeTotal : item.key !== 'messages' || !messageBadgeTotal" @click.stop="badgeClick(item.key)"><el-icon><component :is="item.icon" /></el-icon></el-badge><small><b v-if="item.key === 'notifications' && meetingAttentionCount" class="chat-meeting-notice">会</b><b v-if="item.key === 'messages' && mentionTotal" class="chat-mention-label">@</b>{{ item.shortLabel || item.label }}</small>

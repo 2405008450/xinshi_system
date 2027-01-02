@@ -23,12 +23,19 @@ def test_match(monkeypatch):
     row = dict(account='zzf_boc',amount='1200',at='2026-12-15T09:03:59+08:00',
                payer='abc',currency='CNY',transaction_no=3)
     rows = [row,dict(row,currency='USD'),dict(row,excluded=True),dict(row,date_only=True),
-            dict(row,at='2026-12-15T09:06:02+08:00'),dict(row,account='alipay')]
+            dict(row,at='2026-12-15T09:08:02+08:00'),dict(row,account='alipay')]
     monkeypatch.setattr(incoming_payments,'records',lambda _: rows)
     def check(**overrides):
         payload = Comparison(method='赵震锋中行',transactions=[dict(data,**overrides)])
         return compare_proofs(None,None,payload)[0]
-    assert check()['status'].startswith('三项相符')
+    assert '不超过 5 分钟' in check()['status']
+    assert len(check()['matches']) == 1
+    payload = Comparison(method='赵震锋中行',transactions=[data],registered_day='2026-12-15',registered_time='09:04:00')
+    both = compare_proofs(None,None,payload)[0]
+    assert len(both['matches']) == 2
+    assert '已同时比对登记时间' in both['status']
+    payload.transactions[0].day='2026-12-13'
+    assert len(compare_proofs(None,None,payload)[0]['matches'])==2
     assert check()['matches'][0]['number']==3
     assert check(name='*Bc')['matches'][0]['review']
     assert not check(name='*aC')['matches']

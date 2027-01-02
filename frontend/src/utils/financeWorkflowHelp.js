@@ -1,3 +1,4 @@
+import { receiptQueueHelp, proofReviewHelp, incomingCandidatesHelp, incomingNotifyHelp } from './jan02OperationsHelp.js'
 import { fullReceiptsHelp, parentChargeHelp } from './jan01OperationsHelp.js'
 import { additionalServicePricesHelp } from './dec05RegressionHelp.js'
 import { shot31, incoming31 } from './dec31OperationsHelp.js'
@@ -28,7 +29,7 @@ import {invoiceTaxHelpSection} from './nov30HelpContent.js'
 // 帮助与实际入口共用术语；截图使用系统开发测试客户，不展示真实客户资料。
 import { customerManagementAccess } from './customerManagementHelp.js'
 
-export const financeHelpUpdatedAt = '2027-01-01'
+export const financeHelpUpdatedAt = '2027-01-02'
 
 export const financeWorkflowOverview = {
   id: 'workflow-overview',
@@ -132,6 +133,7 @@ export const financeEntryComparison = [
 ]
 
 export const financeWorkflowSections = [
+  receiptQueueHelp, proofReviewHelp, incomingCandidatesHelp, incomingNotifyHelp,
  fullReceiptsHelp,parentChargeHelp,additionalServicePricesHelp,incoming31,ledger29,process29,developmentLinks29,forwarding29,
  ...financeDec22,incomingStatusHelp,proofDec25,thread25,reviewDec24,payerDec24,threadDec24,
  ...financeDec20,

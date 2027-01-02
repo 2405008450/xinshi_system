@@ -5,6 +5,7 @@
     :title="''"
     :trigger="attrs.trigger ?? (isFilter ? 'click' : undefined)"
     :visible="minimized ? true : visible"
+    :persistent="$attrs.persistent ?? visited"
     :popper-class="normalizeClass([$attrs.popperClass || $attrs['popper-class'], title && 'app-window-popover', geometry.state.maximized && 'app-window-popover--maximized'])"
     :popper-style="[$attrs.popperStyle || $attrs['popper-style'], windowStyle]"
     :on-update:visible="minimized ? undefined : updateVisible"
@@ -60,6 +61,7 @@ function applyFilter(){draftScope.value?.apply();close()}
 function cancelFilter(){draftScope.value?.cancel();close()}
 const emit = defineEmits(['update:visible', 'window-close'])
 const attrs = useAttrs()
+const visited=ref(attrs.visible===true)
 const selectionGroups = shallowReactive(new Map()), selectionSummary = ref()
 provide(multiSelectionContext, selectionGroups)
 function confirmSelection() {
@@ -102,6 +104,7 @@ function updateVisible(value) {
   if (minimized.value) return
   // 鼠标拖到浮窗外后释放，不应被原生 click-outside 当成关闭操作。
   if (value === false && (geometry.state.dragging||isAdvancedFilterDockDragging())) return
+  if(value)visited.value=true
   locallyClosed.value = !value
   localVisible.value = value
   emit('update:visible', value)
@@ -120,7 +123,7 @@ function drag(event) {
   if (!event.target.closest('button,a,input,textarea,select')) geometry.start(event)
 }
 watch(() => attrs.visible, value => {
-  if (value === true) locallyClosed.value = false
+  if (value === true) {locallyClosed.value = false;visited.value=true}
   if (value === false) reset()
 })
 defineExpose({

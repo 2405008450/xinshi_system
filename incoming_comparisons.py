@@ -317,7 +317,7 @@ def read_details(db,user,receipt,row,*,assigned=False,mode='saved',display=False
                 **{**details, **ranked_details(row, details)})
 
 
-def display_primaries(db, units, lookup):
+def display_primaries(db, units, lookup, *, include_ids=False):
     """仅为可见候选排序，保留通知分派的原始负责人顺序。"""
     from client_primary_managers import MODELS, project_query, identities, identity
 
@@ -330,6 +330,8 @@ def display_primaries(db, units, lookup):
                 key = str(person.get('id') or person.get('key') or 'name:'+person['name'])
                 people.setdefault(key, person['name'])
         item['primary_names'] = list(people.values())
+        if include_ids:
+            item['primary_ids'] = list(people)
         if len(people) < 2:
             continue
         numbers = set(item.get('orders') or [])
@@ -359,6 +361,8 @@ def display_primaries(db, units, lookup):
             linked.update(managers.get((item['module'], str(item.get('client')), number), ()))
         keys = sorted(people, key=lambda key: key not in linked)
         item['primary_names'] = [people[key] for key in keys]
+        if include_ids:
+            item['primary_ids'] = keys
         item['linked_primary_count'] = sum(key in linked for key in keys)
 
 

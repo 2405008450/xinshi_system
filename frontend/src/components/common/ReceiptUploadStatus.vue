@@ -11,12 +11,14 @@
     <template v-else-if="queue.running">
       <div v-if="queue.paused">{{queue.waiting?'已暂停，继续后从当前截图重新识别':'正在暂停，等待当前操作返回'}} · {{queue.current}}</div>
       <div v-else-if="queue.current">
-        正在处理第 {{queue.done+queue.failed.length+1}} 张 · {{queue.current}}
+        正在处理第 {{queue.done+queue.failed.length+1}} 张 · {{queue.current}} · {{stage||'等待处理结果'}}
         · 已用 {{durationText(queue.elapsed)}} · {{eta.remaining?'预计还需 '+durationText(eta.remaining):'已超过预计时间，仍在处理'}}
       </div>
       <div v-else>正在核对文件名和历史耗时…</div>
       <div>排队 {{queue.pending.length}} 张<template v-if="eta.mean">
-        · 排队文件预计 {{durationText(eta.waiting)}} · 含当前剩余共约 {{durationText(eta.total)}}
+        <template v-if="queue.pending.length"> · 排队文件预计 {{durationText(eta.waiting)}}</template>
+        <template v-if="queue.current&&!eta.remaining"> · 总剩余时间暂无法估算</template>
+        <template v-else-if="eta.total"> · 含当前剩余共约 {{durationText(eta.total)}}</template>
         <small>（{{queue.samples.length?'最近 '+queue.samples.length+' 张平均':'暂无历史，暂估'}}每张 {{durationText(eta.mean)}}）</small>
       </template></div>
     </template>
@@ -35,7 +37,7 @@
 import {computed} from 'vue'
 defineEmits(['control'])
 import {dropPending,durationText,queueTiming} from '@/utils/receiptUploadQueue'
-const props=defineProps({queue:{type:Object,required:true}})
+const props=defineProps({queue:{type:Object,required:true},stage:String})
 const eta=computed(()=>queueTiming(props.queue))
 </script>
 <style scoped>

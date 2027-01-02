@@ -63,7 +63,7 @@ function searchableControl(name, component, defaults) {
     name, inheritAttrs: false,
     props: { immediateSelection: Boolean },
     setup(props, { attrs, slots, expose }) {
-      const control = ref(), keyword = ref(''), selectedLabels = new Map()
+      const control = ref(), keyword = ref(''), selectedLabels = new Map(), visited=ref(false)
       const selection = component === ElTransfer ? null : useSelectConfirmation(control, attrs,
         component === ElCascader ? 'cascader' : component === ElSelectV2 ? 'virtual' : 'select')
       if (getCurrentInstance()) onBeforeUnmount(() => selection?.dispose())
@@ -79,6 +79,7 @@ function searchableControl(name, component, defaults) {
         // 多选后清空搜索词；显式配置保留行为时仍以业务调用方为准。
         const selectionDefaults = component === ElSelect && !('reserveKeyword' in attrs) && !('reserve-keyword' in attrs)
           ? { reserveKeyword: false } : {}
+        if(component===ElSelect&&!('persistent' in attrs))selectionDefaults.persistent=visited.value
         // ElSelect 的选项收集 watcher 也会调用默认插槽；先在本组件渲染时
         // 求值，避免 watcher 在渲染之外执行父组件插槽而丢失依赖跟踪。
         let content = slots, optionCount = 0
@@ -128,6 +129,13 @@ function searchableControl(name, component, defaults) {
           onVisibleChange: confirmable.visible,
           ...(confirmable.active.value ? { validateEvent: false } : {}),
         } : {}
+        if (component === ElSelect && !('persistent' in attrs)) {
+          const original = confirmation.onVisibleChange ?? attrs.onVisibleChange
+          confirmation.onVisibleChange = value => {
+            if (value) visited.value = true
+            for (const handler of [original].flat()) handler?.(value)
+          }
+        }
         return h(component, { ...selectionDefaults, ...presentation, ...attrs, ...extra, ...confirmation, ref: control }, content)
       }
     },

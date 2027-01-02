@@ -12,8 +12,10 @@
       <template v-else-if="range===false">
         <el-date-picker type="date" :disabled="disabled" :validate-event="false" value-format="YYYY-MM-DD" :model-value="value.date" placeholder="选择付款日期"
           @update:model-value="date=>update({date})"/>
+        <slot name="date-review"/>
         <el-time-picker :model-value="value.time" :validate-event="false" :disabled="disabled||(allowPending&&!value.date)" value-format="HH:mm:ss" placeholder="时间（选填）"
           @update:model-value="time=>update({time})"/>
+        <slot name="time-review"/>
         <small v-if="value.time&&!value.date" class="missing-day">请补填付款日期</small>
       </template>
     </div>

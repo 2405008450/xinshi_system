@@ -762,3 +762,10 @@
     transition-duration: 0.01ms !important;
   }
 }
+/* 数据就绪后缩短遮罩退出过渡，并立即恢复控件交互。 */
+body .el-loading-mask {
+  transition-duration: 80ms;
+}
+body .el-loading-mask.el-loading-fade-leave-active {
+  pointer-events: none;
+}

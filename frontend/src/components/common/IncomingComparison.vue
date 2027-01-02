@@ -2,16 +2,28 @@
   <div ref="panel" class="comparison">
     <div class="comparison-heading">
       <strong :title="data.saved&&row?.display_update?updateTip:undefined" :style="data.saved&&row?.display_update?{color:'#00695c'}:undefined">{{row?.display_update?.payer||row?.assigned_client||row?.payer||'客户名待核实'}} · {{data.currency}} {{data.report.amount}} · {{transactionTime}} · {{data.saved?(row?.display_update?'新规则比对 · 原状态保留':'核对时保存的明细'):'当前台账查询结果'}}</strong>
+      <el-button size="small" type="success" plain :disabled="!confirmed.length" :aria-pressed="showConfirmed"
+        @click.stop="showConfirmed=!showConfirmed">{{showConfirmed?'返回候选':'查看已核对（'+confirmed.length+'）'}}</el-button>
       <IncomingOriginal v-if="row?.image" :row="row" @viewing="$emit('viewing',$event)"/>
     </div>
     <p v-if="!data.saved">查询结果仅在当前窗口内复用，可能与原核对数量不同。未改写流水或付款记录。</p>
     <p v-if="data.restricted">仅显示当前权限范围内的项目和数量。</p>
+    <p v-if="showConfirmed">以下候选已由系统或人工核对，可能关联的是其他流水，仅供查看。</p>
+    <template v-else>
     <el-button v-if="data.saved && rankedComparison && !showProofs && active!=='projects'" link type="primary"
       @click.stop="emit('current')">按当前台账查询</el-button>
     <details v-if="showProofs" class="explanation">
       <summary>1225水单新增</summary>
       <p v-for="line in proofDec25.steps" :key="line">{{line}}</p>
     </details>
+    <div v-if="rankedComparison" class="recommend-heading">
+      <strong>{{preview?'前三推荐':'其他候选'}}</strong>
+      <el-button size="small" :aria-expanded="showOthers" @click.stop="showOthers=!showOthers">
+        {{showOthers?'返回前三推荐':'其他候选'}}
+      </el-button>
+    </div>
+    <div v-if="preview&&!recommendations.length" class="empty">暂无推荐项目</div>
+    <template v-if="!preview">
     <nav v-for="group in tabGroups" :key="group.label" :aria-label="group.label" :class="{'proof-tabs':group.keys===proofTabs}">
       <button v-for="key in group.keys" :key="key" type="button" :aria-pressed="active===key"
         :disabled="disabledTab(key)" :title="disabledTab(key)?'此账户未提供客户名':undefined"
@@ -27,7 +39,7 @@
     <p v-if="withoutPayerName">此账户未提供客户名，灰色选项卡不可用。</p>
     <template v-if="rankedComparison">
       <div v-if="active==='proof_clock'">
-        <p>定金、全款、进度款只比较金额数值，不换汇，不要求币种或客户名一致。日期缺失时可用登记的付款日期，手机状态栏时间不参与核对。</p>
+        <p>定金、全款、进度款只比较金额数值，不换汇，不要求币种或客户名一致。分别比对水单时间和登记时间，任一组同日且相差不超过 5 分钟即可满足时间条件。缺日期可用登记的付款日期。</p>
         <p v-if="data.saved&&!data.proof_clock">旧记录未保存此项，请按当前台账查询。</p>
         <el-button v-if="data.saved" link type="primary" @click.stop="emit('current')">按当前台账查询</el-button>
         <nav>
@@ -35,12 +47,12 @@
             {{m==='A'?'日期＋时间点':'仅时间点（缺日期）'}} {{groups.proof_clock.filter(i=>i.proof.mode===m).length}}
           </button>
         </nav>
-        <p v-if="clockMode==='A'">跨日按实际相隔时长从短到长排列，需人工选择。同日三方同额、时差不超过 3 分钟且唯一符合时，2,000 元以内（含）的整百金额仅推荐（B），其他金额可自动核对。</p>
-        <p v-else>仅缺少可用日期时比较钟点。三方同额、时差不超过 3 分钟且唯一符合时，2,000 元以内（含）的整百金额需人工选择（C），其他金额仅推荐（B）。</p>
+        <p v-if="clockMode==='A'">跨日按实际相隔时长从短到长排列，需人工选择。同日三方同额、时差不超过 5 分钟且唯一符合时，2,000 元以内（含）的整百金额仅推荐（B），其他金额可自动核对。</p>
+        <p v-else>仅缺少可用日期时比较钟点。三方同额、时差不超过 5 分钟且唯一符合时，2,000 元以内（含）的整百金额需人工选择（C），其他金额仅推荐（B）。</p>
         <p>账户不符、多笔命中、重复或冲突均不自动关联。</p>
       </div>
       <p v-else-if="active.startsWith('proof_')">
-        {{active==='proof_direct'?'水单付款户名与流水对方户名相符，可代付。仍须同日相差不超过 3 分钟，排除 2,000 元以内（含）的整百金额、多笔命中和重复关联。':active==='proof_exact'?'同日相差不超过 3 分钟，仍须排除 2,000 元以内（含）的整百金额、重复关联和多笔命中。':'请核实水单及收款账户，具体原因见各笔。'}}
+        {{active==='proof_direct'?'水单付款户名与流水对方户名相符，可代付。水单或登记时间须与流水同日相差不超过 5 分钟，排除 2,000 元以内（含）的整百金额、多笔命中和重复关联。':active==='proof_exact'?'水单或登记时间须与流水同日相差不超过 5 分钟，仍须排除 2,000 元以内（含）的整百金额、重复关联和多笔命中。':'请核实水单及收款账户，具体原因见各笔。'}}
         <el-button v-if="data.saved" link type="primary" @click.stop="emit('current')">按当前台账查询</el-button>
       </p>
       <p v-else-if="active==='near'">按金额差额从小到大排列。</p>
@@ -76,14 +88,17 @@
     <p v-if="rankedComparison&&data.saved&&!data.report.rank_counts">已按当前日期规则对保存的明细重新分组。</p>
     <div v-if="active==='projects'">含已登记全款的项目</div>
     <div v-if="!groups[active].length" class="empty">{{applied?'没有符合搜索条件的记录':data.restricted?'当前权限范围内没有相应明细':'没有符合条件的记录'}}</div>
-    <section v-for="section in sections" :key="section.kind">
-      <button v-if="clockTab && section.kind!=='match'" type="button" class="clock-toggle"
+    </template>
+    </template>
+    <section v-for="section in (showConfirmed?confirmedSections:preview?recommendations:sections)" :key="section.kind">
+      <button v-if="!preview&&clockTab && section.kind!=='match'" type="button" class="clock-toggle"
         :aria-expanded="opened.has(section.kind)" @click="toggleSection(section.kind)">
         {{opened.has(section.kind)?'▼':'▶'}} {{section.label}}（{{section.list.length}}）
       </button>
-      <template v-if="!clockTab||section.kind==='match'||opened.has(section.kind)">
-      <strong v-if="clockTab&&section.kind==='match'">{{section.label}}（{{section.list.length}}）</strong>
-    <article v-for="(item,index) in section.entries" :key="[active,item.key,item.payment_id,section.offset+index].join('-')">
+      <template v-if="preview||!clockTab||section.kind==='match'||opened.has(section.kind)">
+      <strong v-if="!preview&&clockTab&&section.kind==='match'">{{section.label}}（{{section.list.length}}）</strong>
+    <article v-for="(item,index) in section.entries" :key="[section.tab,item.key,item.payment_id,section.offset+index].join('-')">
+      <div v-if="preview" class="recommend-source">{{tabTitle(section.tab)}}<template v-if="section.label"> · {{item.proof.mode==='A'?'日期＋时间点':'仅时间点'}} · {{section.label}}</template></div>
       <div class="unit-title">
         <b>{{section.offset+index+1}}. {{item.clientName}}<span class="primary-names">（主负责人：<template v-for="(name,i) in item.primary_names" :key="i"><template v-if="i">、</template><span
           :class="{'linked-primary':i<item.linked_primary_count}"
@@ -101,11 +116,11 @@
           <IncomingOrderNumber :number="number" :order="orderFor(item,number)" @expand="resolveOrder(item,number)" @price="openPrice(item,number)"/>
         </div>
       </div>
-      <div v-if="active==='projects'&&item.candidate_name" :class="(item.name_manual_only||item.name_basis?.includes('星号位置匹配'))?'warn':'ok'">
+      <div v-if="section.tab==='projects'&&item.candidate_name" :class="(item.name_manual_only||item.name_basis?.includes('星号位置匹配'))?'warn':'ok'">
         {{item.candidate_name}} · {{candidateBasis(row,item)}}
         <strong v-if="item.name_manual_only||item.name_basis?.includes('星号位置匹配')"> · 仅供人工核对</strong>
       </div>
-      <div v-else-if="!clockTab&&item.names.length" :class="item.manual_basis||item.short_name_match||item.payer_unverified||item.masked_match||item.contact_match?'warn':'ok'">
+      <div v-else-if="!section.clock&&item.names.length" :class="item.manual_basis||item.short_name_match||item.payer_unverified||item.masked_match||item.contact_match?'warn':'ok'">
         候选客户名 {{item.names.join('、')}}
         <strong v-if="item.manual_basis||item.short_name_match||item.payer_unverified||item.masked_match||item.contact_match">
           <template v-if="item.payer_unverified"> · 户名待核实</template>
@@ -116,17 +131,19 @@
           <template v-if="item.manual_basis||item.short_name_match||item.payer_unverified||item.masked_match||item.contact_only"> · 仅供人工核对</template>
         </strong>
       </div>
-      <div>账期 {{item.period||'—'}} · 来单 {{item.date||'—'}} · 建单 {{item.created?formatBusinessDateTime(item.created):'—'}}</div>
+      <div>账期 {{item.period||'—'}} · <span class="date-help" title="系统实际创建项目的时间">建单 {{item.created?formatBusinessDateTime(item.created):'—'}}</span></div>
       <div v-if="item.proof?.time_notice" class="warn">{{item.proof.time_notice}}</div>
-      <template v-if="clockTab">
+      <div v-if="item.proof?.review_labels?.length" class="warn">水单提取结果待复核 · {{item.proof.review_labels.join('、')}}</div>
+      <template v-if="section.clock">
         <strong v-if="item.proof.recommended&&!row?.target" class="warn">系统已推荐，待人工确认（B）</strong>
-        <div>水单 {{item.proof.image}} · 第 {{item.proof.number}} 笔 · {{item.proof.day||'无日期'}}{{item.proof.manual?'（登记日期）':''}} {{item.proof.clock}} · {{item.proof.currency||'币种未识别'}} {{item.proof.amount}}</div>
+        <div>水单 {{item.proof.image}} · 第 {{item.proof.number}} 笔 · {{item.proof.registered_used?'登记时间 ':''}}{{item.proof.day||'无日期'}}{{item.proof.manual&&!item.proof.registered_used?'（登记日期）':''}} {{item.proof.clock}} · {{item.proof.currency||'币种未识别'}} {{item.proof.amount}}</div>
         <div>与流水相差 {{proofGapLabel(item.proof.gap)}}{{item.proof.cross_day?'（跨日）':''}} · 登记金额差 {{item.proof.delta}}</div>
         <div v-if="item.proof.issues.length" class="warn">{{item.proof.issues.join(' · ')}}</div>
       </template>
-      <template v-else-if="item.proof&&active.startsWith('proof_')">
-        <div v-if="item.proof.number">水单 {{item.proof.image}} · 第 {{item.proof.number}} 笔 · {{item.proof.name||'户名未识别'}} · {{item.proof.currency}} {{item.proof.amount}} · {{item.proof.at?formatBusinessDateTime(item.proof.at):item.proof.day||'时间待核实'}}</div>
+      <template v-else-if="item.proof&&section.tab.startsWith('proof_')">
+        <div v-if="item.proof.number">水单 {{item.proof.image}} · 第 {{item.proof.number}} 笔 · {{item.proof.name||'户名未识别'}} · {{item.proof.currency}} {{item.proof.amount}} · {{item.proof.at?formatBusinessDateTime(item.proof.at):item.proof.registered_used?'水单时间不完整':item.proof.day||'时间待核实'}}</div>
         <div v-if="item.proof.gap!=null">与流水相差 {{proofGapLabel(item.proof.gap)}}</div>
+        <div v-else-if="item.reviewDateHint">{{item.reviewDateHint}}</div>
         <div v-if="item.proof.issues.length" class="warn">{{item.proof.issues.join(' · ')}}</div>
         <div v-else-if="item.proof.group==='proof_direct'" class="ok">水单与流水户名、金额、日期和时间符合</div>
         <div v-else class="ok">客户名、金额、日期和时间符合</div>
@@ -134,7 +151,10 @@
       </template>
       <template v-if="item.date_status&&!item.registration_only">
         <div>{{item.method||'未填收款账户'}} · {{item.stage_label}} · {{item.currency||data.currency}} {{item.amount}}</div>
-        <div>登记日期 {{item.start_date||'—'}}{{item.end_date&&item.start_date!==item.end_date?' 至 '+item.end_date:''}}<template v-if="!clockTab"> · {{titles[item.date_status]}}</template></div>
+        <div>
+          <span class="date-help" title="价格与付款窗口中填写的付款日期或付款区间">登记日期 {{item.start_date||'—'}}{{item.end_date&&item.start_date!==item.end_date?' 至 '+item.end_date:''}}</span>
+          <template v-if="!section.clock"> · <span v-if="item.date_status==='same_day'" class="date-help" title="登记的付款日期与这笔流水的交易日期相同，仅比较日期，不比较具体时间">同日</span><template v-else>{{titles[item.date_status]}}</template></template>
+        </div>
         <div v-if="item.date_hint">{{item.distance!=null?'A · ':''}}{{item.date_hint}}</div>
       </template>
       <template v-else-if="item.balances">
@@ -158,26 +178,30 @@
         </div>
         <div v-for="hint in item.plan_hints" :key="hint">{{hint}}</div>
       </template>
-      <div v-if="onCandidate" class="match-action">
+      <div v-if="onCandidate&&!showConfirmed&&!confirmedCandidate(item)" class="match-action">
         <el-button type="primary" size="small" @click.stop="confirmCandidate(item)">确认关联</el-button>
       </div>
     </article>
-    <el-pagination v-if="section.list.length" :current-page="section.page" v-model:page-size="pageSize"
+    <el-pagination v-if="!showConfirmed&&!preview&&section.list.length" :current-page="section.page" v-model:page-size="pageSize"
       :total="section.list.length" :page-sizes="[10,20,50]" :pager-count="5" :teleported="false"
       size="small" layout="total, sizes, prev, pager, next" @update:current-page="p=>setPage(section.kind,p)" @size-change="page=1"/>
       </template>
     </section>
+    <el-pagination v-if="showConfirmed&&confirmed.length>10" v-model:current-page="confirmedPage"
+      v-model:page-size="confirmedSize" :total="confirmed.length" :page-sizes="[10,20,50]"
+      size="small" layout="total, sizes, prev, pager, next" @size-change="confirmedPage=1"/>
   </div>
 </template>
 <script setup>
 import {updateTip} from '@/utils/incomingOcr'
+import {confirmedCandidate,confirmedComparisons} from '@/utils/incomingComparisonGroups.js'
 import {computed,ref,watch,reactive,onBeforeUnmount} from 'vue'
 import {ElMessage} from 'element-plus'
 import IncomingOrderNumber from './IncomingOrderNumber.vue'
 import {formatBusinessDateTime} from '@/utils/dateTime'
 import IncomingOriginal from './IncomingOriginal.vue'
 import {proofDec25} from '@/utils/paymentProofHelp'
-import {candidateBasis,matchesComparison,rankedComparisonGroups,rankedComparisonTabs,comparisonTitles,disabledComparisonTab,clockSections,proofGapLabel,proofTabs,regularTabs,hasProofTabs,firstComparisonTab} from '@/utils/incomingComparisonGroups.js'
+import {topComparisonCandidates,candidateBasis,matchesComparison,rankedComparisonGroups,rankedComparisonTabs,comparisonTitles,disabledComparisonTab,clockSections,proofGapLabel,proofTabs,regularTabs,hasProofTabs,firstComparisonTab} from '@/utils/incomingComparisonGroups.js'
 import {accountsWithoutPayerName} from '@/utils/incomingAccounts'
 const emit=defineEmits(['viewing','price','current'])
 const props=defineProps({data:{type:Object,required:true},row:Object,kind:{type:String,required:true},onCandidate:Function,loadOrders:Function})
@@ -191,6 +215,18 @@ const transactionTime=computed(()=>{
 const rankedComparison=computed(()=>Array.isArray(props.data.ranked))
 const withoutPayerName=computed(()=>accountsWithoutPayerName.includes(props.row?.account))
 const disabledTab=key=>disabledComparisonTab(props.row?.account,key)
+const showOthers=ref(false)
+const showConfirmed=ref(false),confirmedPage=ref(1),confirmedSize=ref(10)
+const confirmed=computed(()=>confirmedComparisons(props.data))
+watch(()=>props.data,()=>{showConfirmed.value=false;confirmedPage.value=1})
+const confirmedSections=computed(()=>{
+  const start=(confirmedPage.value-1)*confirmedSize.value
+  return confirmed.value.slice(start,start+confirmedSize.value).map((item,i)=>({
+    kind:'confirmed-'+(start+i),tab:item.proof?.group||'confirmed',clock:!!item.proof?.mode,
+    offset:start+i,entries:[describe(item)]
+  }))
+})
+const preview=computed(()=>!showConfirmed.value&&rankedComparison.value&&!showOthers.value)
 const active=ref(props.kind),filterKind=ref('')
 const showProofs=computed(()=>hasProofTabs(props.data))
 watch([()=>props.kind,rankedComparison,withoutPayerName,showProofs],([kind,enabled])=>{
@@ -249,9 +285,14 @@ const groups=computed(()=>{
   return Object.fromEntries(Object.entries(result).map(([key,list])=>
     [key,list.filter(item=>matchesComparison(item,orders,applied.value))]))
 })
+const rankedGroups=computed(()=>rankedComparisonGroups(props.data,props.row?.at))
+const recommendations=computed(()=>topComparisonCandidates(rankedGroups.value,props.row?.account)
+  .map(({tab,item,label},offset)=>({
+    kind:tab+'-'+offset,tab,clock:tab==='proof_clock',label,offset,entries:[describe(item)]
+  })))
 const allGroups=computed(()=>{
   if(rankedComparison.value){
-    const result=rankedComparisonGroups(props.data)
+    const result={...rankedGroups.value}
     const kind=filterKind.value
     if(kind)for(const tab of ['exact','eligible'])result[tab]=result[tab].filter(i=>{
       if(kind==='net')return i.net_exact
@@ -286,7 +327,7 @@ const tabGroups=computed(()=>[
 const page=ref(1)
 const panel=ref(null)
 const pageSize=ref(10)
-watch([page,pageSize,active],()=>{if(panel.value)panel.value.scrollTop=0},{flush:'post'})
+watch([page,pageSize,active,preview,showConfirmed,confirmedPage,confirmedSize],()=>{if(panel.value)panel.value.scrollTop=0},{flush:'post'})
 watch([active,filterKind,()=>props.data],()=>page.value=1)
 const expanded=reactive(new Set())
 function toggle(item){if(!expanded.delete(item))expanded.add(item)}
@@ -343,7 +384,7 @@ const rows=computed(()=>{
   return list
 })
 watch([rows,page,pageSize],()=>expanded.clear())
-const clockTab=computed(()=>active.value==='proof_clock')
+const clockTab=computed(()=>!showConfirmed.value&&active.value==='proof_clock')
 const clockMode=ref('A'),opened=reactive(new Set()),pages=ref({})
 watch([active,()=>props.data,applied],()=>{
   opened.clear()
@@ -359,16 +400,20 @@ const sections=computed(()=>{
   return sets.map(section=>{
     const current=clockTab.value?pages.value[section.kind]||1:page.value
     const offset=(current-1)*pageSize.value
-    return {...section,page:current,offset,entries:section.list.slice(offset,offset+pageSize.value)}
+    return {...section,tab:active.value,clock:clockTab.value,page:current,offset,entries:section.list.slice(offset,offset+pageSize.value)}
   })
 })
 </script>
 <style scoped>
+.recommend-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:10px 0}
+.recommend-source{color:#245688;font-size:13px;margin-bottom:3px}
+.date-help{cursor:help}
 .comparison{height:100%;overflow:auto;overflow-wrap:anywhere;line-height:1.6}
 .clock-toggle{display:block;width:100%;text-align:left;background:#f1f5f9;color:#26384f;border:0;padding:9px 12px;margin:6px 0;cursor:pointer;font-weight:600}
 .comparison-search{display:flex;align-items:center;gap:8px;margin:8px 0}
 .comparison-heading strong{overflow-wrap:anywhere}
-.comparison-heading{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.comparison-heading{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.comparison-heading>.el-button{margin-right:auto}
 .proof-tabs{padding-bottom:10px;border-bottom:1px solid var(--el-border-color-lighter)}
 nav{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
 summary{cursor:pointer;color:var(--el-color-primary)}
