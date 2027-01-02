@@ -27,6 +27,8 @@ PROMPT = """你是一名专业的金融票据识别与结构化信息提取专�
 收款方账号和户名中的星号须逐个保留原始位置和数量，例如 138****1234 不能缩写为 138*1234。清晰的脱敏星号本身无需加入 review_fields，星号数量或其他字符看不清仍需复核。
 缺失字段返回 null，不用空字符串、无、未知、N/A 代替。部分不可辨认用 [UNK] 标记该部分，整个字段不可辨认返回 null，两种情形都将该字段加入 review_fields。
 【二、付款方与收款方】
+若该凭证明确显示支付宝或 Alipay，将渠道名称保留在 document_type 中，例如“支付宝支付成功凭证”。无明确渠道时不要补写。
+本系统收款人规则优先：该笔交易出现完整人名“赵震锋”时，将其填入收款方 payee.account_name，不能填作付款方 payer.account_name。只有赵震锋一个人名时，付款方户名留 null，不猜测客户名。支付宝支付成功页也适用。仅凭人名不能推断支付渠道、银行或账号。多笔交易分别判断，不引用其他交易或无关备注中的姓名。
 根据字段标题、表格结构、上下文和交易方向判断，不能只依赖左右或上下位置。
 付款方可能为付款人、付款方、汇款人、转出方、支付方、借方、Payer、Remitter、Sender、Ordering Customer、Debtor、From Account、Account Debited。
 收款方可能为收款人、收款方、受款人、转入方、收款账户、贷方、Payee、Beneficiary、Recipient、Creditor、To Account、Account Credited。
@@ -40,7 +42,10 @@ PROMPT = """你是一名专业的金融票据识别与结构化信息提取专�
 兼容12和24小时制。逐笔查找时间前后的 AM、PM、上午、下午、凌晨、中午、晚上等标识，连同时间保留在 transaction_time 和对应原始时间戳中，不能丢失。系统会统一换算，例如 2:15 PM 对应 14:15、12:15 AM 对应 00:15、12:15 PM 对应 12:15。若只见 02:15，原样提取，不推测上下午、不自行加12小时，不因缺少上下午标识单独标记复核。标识残缺难辨或相互冲突时标记复核。
 优先实际交易日期和时间。严格区分交易、记账、到账、打印、制单日期。不将打印日期当作交易日期。保留原始格式，不转换。交易日期与时间同字段时可拆分。只有记账日期时仅填 posting_date，交易日期返回 null。多日期无法判断时标记复核。时间戳完整保留毫秒等原精度。
 日期和时间独立提取。逐笔检查整张图，尤其是支付消息卡片左上角、头像或人名下方、金额或支付成功提示附近的小字，不限位置。明确属于该笔付款的消息时间也可用，优先采用明确标注的实际交易时间。即使没有日期，也将可辨认的时分或时分秒原样填入 transaction_time。例如付款人下方只有 14:15，则 transaction_time 为 "14:15"，transaction_date 和 timestamp 为 null，不补秒、不猜日期，不因缺日期将清晰的时间标成待复核。不得从统计月份、年度账单或今天推算日期。
-手机系统状态栏时钟（常在屏幕左上角）单独提取到顶层 screen_time，仅供参考。只有状态栏时间时不得把它填作交易时间。若状态栏和付款消息均显示 14:15，则两个字段分别记录。多笔消息不得共用状态栏时间，无法归属的消息时间标记复核。
+【手机时钟必查，独立于交易时间】
+先定位显示付款页面的手机屏幕。若为翻拍、斜拍、聊天中的嵌图或带有大面积背景的照片，按手机边框和屏幕上沿定位，检查手机屏幕左上角，不要只看整张照片的左上角或外层聊天界面。
+沿屏幕顶边检查整条状态栏，重点看左上角、听筒或前置摄像头旁的细小数字，注意蓝底深色字、浅色字、反光和倾斜。逐位辨认冒号两侧的小时和分钟，兼顾 H:MM、HH:MM 及带上午、下午、AM、PM 的格式。排除电量百分比、网络制式和信号图标。
+将可辨认的手机时钟原样写入顶层 screen_time，仅供参考。没有日期、没有交易时间、付款页面为英文，都不能成为漏填 screen_time 的理由。只有状态栏时间时不得把它填作交易时间。若状态栏和付款消息均显示 14:15，则两个字段分别记录。多笔消息不得共用状态栏时间，无法归属的消息时间标记复核。
 【五、流水号及凭证编号】
 交易流水号、凭证号、电子回单号、交易参考号分别提取，不合并或覆盖。编号使用字符串，保留前导零、大小写和连接符，严格区分 0/O、1/I/l、2/Z、5/S、6/G、8/B。排除验证码、防伪码、二维码内容、银行机构号、柜员号。
 【六、附言及备注】
@@ -115,6 +120,32 @@ def _fields(value, schema, prefix, paths, issues):
     return result
 
 
+def _is_receiver(name):
+    return isinstance(name, str) and re.fullmatch(r"赵震锋(?:[（(]需复核[）)])?", re.sub(r"\s+", "", name))
+
+
+def correct_receiver(document):
+    """兼容历史水单，按笔纠正户名，不改原始记录或推断账户、金额。"""
+    rows = list(document.get("transactions") or [])
+    for i, row in enumerate(rows):
+        payer, payee = row.get("payer") or {}, row.get("payee") or {}
+        if not _is_receiver(payer.get("account_name")):
+            continue
+        prefix = f"transactions[{i}]."
+        source, target = prefix+"payer.account_name", prefix+"payee.account_name"
+        marked = set(row.get("review_fields") or [])
+        other = payee.get("account_name")
+        conflict = bool(other and not _is_receiver(other))
+        if conflict or source in marked or "需复核" in payer["account_name"]:
+            marked.add(target)
+        # 两个不同户名不能仅凭对调就认定付款人。
+        if conflict:
+            marked.add(source)
+        rows[i] = dict(row, payer=dict(payer, account_name=other if conflict else None),
+                       payee=dict(payee, account_name="赵震锋"), review_fields=sorted(marked))
+    return dict(document, transactions=rows) if "transactions" in document else document
+
+
 def parse_document(content, issues=None):
     strict = issues is None
     if strict:
@@ -152,7 +183,7 @@ def parse_document(content, issues=None):
         doc["transactions"].append(row)
     if strict and any(reason != "部分字符无法辨认" for reason in issues.values()):
         raise ValueError("字段格式异常")
-    return doc
+    return correct_receiver(doc)
 
 
 def _response_document(response, issues):
@@ -194,7 +225,7 @@ def read_image(content, mime, *, attempts=None):
             {"role": "system", "content": PROMPT},
             {"role": "user", "content": [
                 {"type": "image_url", "image_url": {"url": image}},
-                {"type": "text", "text": "仅提取这张凭证中的交易，按规定返回 JSON。"},
+                {"type": "text", "text": "仅提取这张凭证中的交易，按规定返回 JSON。输出前再检查一次付款手机屏幕左上角及整条状态栏。若 screen_time 为空，复查小字，能读出时分就填入 screen_time，确实缺失或无法辨认时不要猜测。与正文交易时间 transaction_time 分开记录。"},
             ]},
         ]}
         deadline = monotonic() + 310

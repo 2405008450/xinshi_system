@@ -287,7 +287,7 @@ watch(visible, (isVisible, wasVisible) => {
     mailPreviewRequestId += 1
     mailDraft.pause()
   }
-})
+}, { immediate: true })
 
 const retryFailedMail = async () => {
   if (!latestFailedMail.value || !preview.can_send) return

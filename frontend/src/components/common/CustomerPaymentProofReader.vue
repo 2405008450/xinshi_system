@@ -40,12 +40,12 @@
               <span>{{ jobs[id].checks?.[i]?.name || row.payer.account_name || '户名未识别' }}</span>
               <span>{{ payerAmount(row,jobs[id].checks?.[i]) }}</span>
               <span>{{ displayTime(row,jobs[id].checks?.[i]) }}</span>
-              <b v-if="reviewFields(row,i).length" class="warning">需复核 {{ reviewFields(row,i).length }} 项</b>
+              <b v-if="reviewFields(row,i).length" class="warning">待复核 {{ reviewFields(row,i).length }} 项</b>
               <span>查看提取详情 ▾</span>
             </button>
           </template>
           <div class="proof-detail">
-            <p>提取时仅补全空白字段，请核实后保存。{{skipComparison?'中转后支付使用客户经理截图比对公司流水。':''}}</p>
+            <p>提取结果会更新付款字段，点击“已覆盖”可查看并恢复原值。{{skipComparison?'中转后支付使用客户经理截图比对公司流水。':''}}</p>
             <div v-if="!skipComparison && jobs[id].checks?.[i]">
               <strong>流水比对 · {{ method }}</strong>
               <p>{{ jobs[id].checks[i].status }}</p>
@@ -68,21 +68,40 @@
             <details><summary>查看整张截图的识别 JSON</summary><pre>{{ JSON.stringify(jobs[id].result,null,2) }}</pre></details>
           </div>
         </el-popover>
+        <template v-for="(row,i) in jobs[id].result.transactions" :key="'checks'+i">
+          <button v-for="field in fields(row,i,jobs[id].result).filter(f=>f.review)" :key="field.path"
+            type="button" class="review-link" @click.stop.prevent="openReview({id,i,...field})">{{field.label}}待复核</button>
+        </template>
         <span v-if="!jobs[id].result.transactions.length">未识别到交易，请核对原图。</span>
       </span>
     </span>
   </span>
+  <DraggableFormDialog v-if="focusField" v-model="visible" :title="label+' '+(ids.indexOf(focusField.id)+1)+' · 第 '+(focusField.i+1)+' 笔复核'"
+    width="min(1140px,95vw)" top="6vh" append-to-body @opened="locate" @close="releaseImage">
+    <div class="review-layout">
+      <div class="review-original">
+        <img v-if="original" :src="original" alt="付款截图原图" :class="{zoom}" @click="zoom=!zoom"/>
+        <span v-else>{{imageError||'正在加载原图…'}}</span>
+      </div>
+      <div class="review-list" ref="list">
+        <div v-for="field in currentFields" :key="field.path" :class="['review-row',{highlight:field.path===focusField.path}]">
+          <strong>{{field.label}}</strong><span>{{field.value??'无法辨认'}} <b v-if="field.review" class="warning">待复核</b></span>
+        </div>
+      </div>
+    </div>
+  </DraggableFormDialog>
 </template>
 <script setup>
-import {computed, nextTick, onBeforeUnmount, reactive, watch} from 'vue'
+import {computed, ref, nextTick, onBeforeUnmount, reactive, watch} from 'vue'
 import api from '@/api'
 import {screenshotIds} from '@/utils/screenshotReferences'
 import {formatBusinessDateTime} from '@/utils/dateTime'
 import {proofStatus,proofDuration,reviewFields} from '@/utils/paymentProofStatus'
+import DraggableFormDialog from './DraggableFormDialog.vue'
 import IncomingOriginal from './IncomingOriginal.vue'
 
-const props=defineProps({proofs:String,method:String,label:{type:String,default:'客户支付截图'},skipComparison:Boolean})
-const emit=defineEmits(['extracted'])
+const props=defineProps({timing:Object,overwrites:Array,proofs:String,method:String,label:{type:String,default:'客户支付截图'},skipComparison:Boolean})
+const emit=defineEmits(['extracted','restore-field'])
 const ids=computed(()=>screenshotIds(props.proofs))
 const jobs=reactive({})
 const statuses=computed(()=>Object.fromEntries(ids.value.map(id=>[id,proofStatus(jobs[id])])))
@@ -176,7 +195,48 @@ async function processQueue(){
   }finally{running=false}
 }
 const documents=computed(()=>ids.value.map(id=>jobs[id]?.error?null:jobs[id]?.result))
-defineExpose({documents,ids,async added(reference){
+const visible=ref(false),focusField=ref(),original=ref(''),imageError=ref(''),list=ref(),zoom=ref(false)
+let imageRequest
+function releaseImage(){
+  imageRequest?.abort()
+  if(original.value)URL.revokeObjectURL(original.value)
+  original.value=''
+}
+onBeforeUnmount(releaseImage)
+watch(ids,values=>{if(focusField.value&&!values.includes(focusField.value.id))visible.value=false})
+const currentFields=computed(()=>{
+  const {id,i}=focusField.value
+  const doc=jobs[id]?.result
+  return doc?.transactions[i]?fields(doc.transactions[i],i,doc):[]
+})
+function locate(){
+  const target=list.value?.querySelector('.highlight')
+  if(target)list.value.scrollTop=target.offsetTop-(list.value.clientHeight-target.offsetHeight)/2
+}
+async function openReview(field){
+  releaseImage()
+  focusField.value=field
+  visible.value=true
+  imageError.value=''
+  zoom.value=false
+  const controller=imageRequest=new AbortController()
+  try{
+    const result=await api.get('/editor-screenshots/'+field.id,{responseType:'blob',screenshotIds:[field.id],signal:controller.signal})
+    if(controller.signal.aborted)return
+    const blob=result.data??result
+    if(!blob.type?.startsWith('image/'))throw new Error()
+    original.value=URL.createObjectURL(blob)
+  }catch{
+    if(!controller.signal.aborted)imageError.value='原图加载失败，请检查截图查看权限后重试'
+  }
+}
+const reviews=computed(()=>ids.value.flatMap(id=>{
+  const doc=jobs[id]?.result
+  return doc?.transactions.flatMap((row,i)=>fields(row,i,doc).filter(f=>f.review).map(f=>({
+    ...f,id,i,key:f.path.replace(/^transactions\[\d+\]\./,'')
+  })))||[]
+}))
+defineExpose({overwrites:computed(()=>props.overwrites),restoreField:change=>emit('restore-field',change),documents,ids,reviews,openReview,async added(reference){
   await nextTick()
   for(const id of screenshotIds(reference))read(id)
 }})
@@ -195,7 +255,9 @@ function issueLabel(path){
     return match?'第 '+(Number(match[1])+1)+' 笔 ':names[part]||part
   }).join('')
 }
-watch([()=>props.method,()=>props.skipComparison],()=>ids.value.forEach(compare))
+const registered=computed(()=>props.timing?.date&&props.timing.time&&!props.timing.start
+  ? props.timing.date+'T'+props.timing.time : '')
+watch([()=>props.method,()=>props.skipComparison,registered],()=>ids.value.forEach(compare))
 async function compare(id){
   const job=jobs[id]
   if(!job?.result?.transactions.length)return
@@ -212,7 +274,8 @@ async function compare(id){
     review:!!row.review_fields.length
   }))
   try{
-    const checks=await api.post('/editor-screenshots/payment-comparison',{method:props.method||'',transactions},
+    const [registered_day,registered_time]=registered.value?registered.value.split('T'):[]
+    const checks=await api.post('/editor-screenshots/payment-comparison',{method:props.method||'',transactions,registered_day,registered_time},
       {signal:controller.signal,retry:false,skipDraftSubmit:true})
     if(!controller.signal.aborted)job.checks=checks
   }catch{ /* 保留识别原文，允许单独重试比对 */ }
@@ -232,8 +295,14 @@ function fields(row,i,doc){
   const result=[]
   function add(path,label,value){
     const review=reviewFields(row,i).includes(path)
+    if(path.endsWith('.transaction_time')&&!value&&!row.timestamp&&doc.screen_time&&doc.transactions.length===1){
+      result.push({path,label,value:doc.screen_time+'（手机状态栏，非交易原文）',review:true,screen:true})
+      return
+    }
     if(review||value!=null)result.push({path,label,value,review})
   }
+  if(doc.screen_time)result.push({path:'screen_time',label:'手机状态栏时间',value:doc.screen_time,
+    review:false})
   for(const key of ['document_type','bank_name'])add(key,names[key],doc[key])
   for(const [key,value] of Object.entries(row)){
     const path='transactions['+i+'].'+key
@@ -263,4 +332,13 @@ summary{cursor:pointer;color:var(--el-color-primary);margin-top:8px}
 .review-tag{user-select:none;vertical-align:middle}
 .proof-reader summary{cursor:pointer}
 pre{white-space:pre-wrap;user-select:text}
+.review-link{margin-right:10px;border:0;background:none;color:#b42318;text-decoration:underline;cursor:pointer;padding:3px 10px 3px 0}
+.review-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);height:67vh;gap:16px}
+.review-original,.review-list{overflow:auto;min-height:0;position:relative}
+.review-original{background:#f1f5f9}
+.review-original img{display:block;width:100%;height:100%;object-fit:contain;cursor:zoom-in}
+.review-original img.zoom{width:auto;height:auto;max-width:none;min-width:100%;cursor:zoom-out}
+.review-row{display:grid;grid-template-columns:36% minmax(0,1fr);padding:12px 8px;border-bottom:1px solid #dce3eb;overflow-wrap:anywhere;white-space:pre-wrap;user-select:text}
+.review-row.highlight{background:#fff1df;box-shadow:inset 4px 0 #b42318}
+@media(max-width:640px){.review-layout{gap:6px}.review-row{grid-template-columns:1fr}}
 </style>

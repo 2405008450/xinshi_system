@@ -6,7 +6,10 @@ import { fileURLToPath, URL } from 'node:url'
 import { transcriptionReportPlugin } from './tools/transcription-report-package.mjs'
 import localhostAlias from './plugins/localhostAlias.js'
 import lazyDisclosures from './plugins/lazyDisclosures.js'
+import deferredWindows from './plugins/deferredWindows.js'
 import screenshotValues from './plugins/screenshotValues.js'
+import {routeSupportChunks} from './tools/route-support-chunks.mjs'
+import previewAssetCache from './plugins/previewAssetCache.js'
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
@@ -19,12 +22,14 @@ export default defineConfig(({ mode }) => {
     plugins: [
       transcriptionReportPlugin(),
       localhostAlias(),
+      previewAssetCache(),
+      deferredWindows(),
       lazyDisclosures(),
       screenshotValues(),
       vue(),
       Components({ resolvers: [
         name => name==='ScreenshotValue' ? {name:'default',from:fileURLToPath(new URL('./src/components/common/ScreenshotValue.js',import.meta.url)).replaceAll('\\','/')} : undefined,
-        name => ({ElCollapseItem:'LazyCollapseItem',LazyDisclosureBody:'LazyDisclosureBody'}[name]?{name:'default',from:fileURLToPath(new URL(`./src/components/common/${name==='ElCollapseItem'?'LazyCollapseItem':'LazyDisclosureBody'}.js`,import.meta.url)).replaceAll('\\','/')}:undefined),
+        name => ({ElCollapseItem:'LazyCollapseItem',ElTabPane:'LazyTabPane',LazyDisclosureBody:'LazyDisclosureBody'}[name]?{name:'default',from:fileURLToPath(new URL(`./src/components/common/${{ElCollapseItem:'LazyCollapseItem',ElTabPane:'LazyTabPane',LazyDisclosureBody:'LazyDisclosureBody'}[name]}.js`,import.meta.url)).replaceAll('\\','/'),...(name==='ElTabPane'?{sideEffects:'element-plus/es/components/tab-pane/style/css'}:{})}:undefined),
         name => name === 'ElFormItem' ? { name: 'default', from: fileURLToPath(new URL('./src/components/common/ClientLinkFormItem.js', import.meta.url)).replaceAll('\\', '/'), sideEffects: 'element-plus/es/components/form/style/css' } : undefined,
         name => name === 'ElCheckboxGroup' ? { name: 'SelectionCheckboxGroup', from: fileURLToPath(new URL('./src/components/common/selectionCheckboxGroup.js', import.meta.url)).replaceAll('\\', '/'), sideEffects: 'element-plus/es/components/checkbox-group/style/css' } : undefined,
         name => name === 'ElPopover' ? { name: 'default', from: fileURLToPath(new URL('./src/components/common/WindowPopover.vue', import.meta.url)).replaceAll('\\', '/'), sideEffects: 'element-plus/es/components/popover/style/css' } : undefined,
@@ -57,6 +62,13 @@ export default defineConfig(({ mode }) => {
         }
       }
     },
-    build: { manifest: true }
+    build: {
+      manifest: true,
+      ...(process.env.WINDOW_PERFORMANCE_BUILD==='1'?{outDir:'../tmp/window-performance-dist'}:{}),
+      rollupOptions:{
+        ...(process.env.WINDOW_PERFORMANCE_BUILD==='1'?{input:{app:fileURLToPath(new URL('./index.html',import.meta.url)),performance:fileURLToPath(new URL('./tmp/window-performance.html',import.meta.url))}}:{}),
+        output:{codeSplitting:routeSupportChunks()},
+      },
+    }
   }
 })

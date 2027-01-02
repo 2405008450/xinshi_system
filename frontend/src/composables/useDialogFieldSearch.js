@@ -1,5 +1,6 @@
 import { matchesSearch, matchesSearchFields, searchTerms } from '@/utils/searchMatching'
 import { nextTick, onBeforeUnmount, ref } from 'vue'
+import {materializeFormSections} from '@/utils/lazyFormSections.js'
 import {
   focusFormTarget,
   revealFormTarget,
@@ -41,6 +42,7 @@ export const useDialogFieldSearch = (editorBodyRef, { readonly = false } = {}) =
   let highlightedElement = null
   let highlightTimer = null
   let suggestionTargets = new Map()
+  let searchSequence=0
 
   const clearHighlight = () => {
     if (highlightTimer) window.clearTimeout(highlightTimer)
@@ -50,6 +52,7 @@ export const useDialogFieldSearch = (editorBodyRef, { readonly = false } = {}) =
   }
 
   const clearFieldSearch = () => {
+    searchSequence++
     fieldSearchKeyword.value = ''
     suggestionTargets.clear()
     clearHighlight()
@@ -119,9 +122,12 @@ export const useDialogFieldSearch = (editorBodyRef, { readonly = false } = {}) =
     return Number.POSITIVE_INFINITY
   }
 
-  const fetchFieldSuggestions = (queryString, callback) => {
+  const fetchFieldSuggestions = async (queryString, callback) => {
+    const sequence=++searchSequence
     const keyword = searchTerms(queryString).map(normalize).join(' ')
     if (!keyword) return callback([])
+    await materializeFormSections(editorBodyRef.value)
+    if(sequence!==searchSequence)return
     const matches = collectFields()
       .map((item, index) => ({ item, index, score: scoreField(item, keyword) }))
       .filter(({ score }) => Number.isFinite(score))
@@ -131,6 +137,7 @@ export const useDialogFieldSearch = (editorBodyRef, { readonly = false } = {}) =
   }
 
   const locateDialogField = async (item) => {
+    await materializeFormSections(editorBodyRef.value)
     let target = suggestionTargets.get(item?.key)
     if (!target?.isConnected) {
       if (readonly) return false
@@ -151,6 +158,7 @@ export const useDialogFieldSearch = (editorBodyRef, { readonly = false } = {}) =
   }
 
   const locateDialogFieldByLabel = async (label, occurrence = 1) => {
+    await materializeFormSections(editorBodyRef.value)
     const normalizedLabel = normalize(label)
     const matches = collectFields().filter((item) => matchesSearch(normalize(item.searchLabel), normalizedLabel))
     return await locateDialogField(matches[Math.max(0, occurrence - 1)])

@@ -16,8 +16,8 @@ from payment_proof_comparison import within_window
     ("02:15",2,True,True),("02:15",14,True,True),("2:15 PM",14,True,False),
     ("2:15 AM",14,False,False),("上午2:15",2,True,False),("下午2:15",14,True,False),
     ("12:15 am",0,True,False),("12:15 PM",12,True,False),("12:15",0,True,True),
-    ("14:15",2,False,False),("00:15",12,False,False),("02:11:59",14,False,False),
-    ("2:12",14,True,True),("13:15 PM",13,False,False),
+    ("14:15",2,False,False),("00:15",12,False,False),("02:09:59",14,False,False),
+    ("2:10",14,True,True),("13:15 PM",13,False,False),
 ])
 def test_water_slip_period(clock,hour,auto,notice):
     row,cache,tx=sample("179.90","另一人")
@@ -40,9 +40,41 @@ def test_period_direct_and_occupied():
     assert not proof_match(None,None,other,[dict(row,**result)],cache).get("target")
 
 
+def test_review_can_rank_by_day_without_confirming_time():
+    from incoming_proof_match import payment_evidence
+    row, cache, tx = sample()
+    tx.update(transaction_time=None, review_fields=['transactions[0].payer.account_name'])
+    evidence = payment_evidence(None,row,cache['plans'][0],cache)
+    assert evidence['group']=='proof_review' and evidence['day']=='2026-12-17'
+    assert evidence.get('gap') is None and not (proof_match(None,None,row,[],cache) or {}).get('target')
+    assert evidence['review_labels']==['付款方户名']
+
+
+@pytest.mark.parametrize("field,label", [("transaction_date","交易日期"),("transaction_time","交易时间"),("payer.amount","付款方金额")])
+def test_review_value_is_visible_but_not_automatic(field,label):
+    from incoming_proof_match import payment_evidence, clock_candidates
+    row,cache,tx=sample()
+    tx['review_fields']=['transactions[0].'+field]
+    evidence=payment_evidence(None,row,cache['plans'][0],cache)
+    assert evidence['group']=='proof_review' and evidence['gap']==180
+    (_,_,clock),=clock_candidates(None,row,cache)
+    assert clock['review_labels']==evidence['review_labels']==[label]
+    assert clock['review_required'] and clock['issues']
+    assert proof_match(None,None,row,[],cache)['amount_review']
+
+
+def test_review_name_does_not_block_independent_clock_rule():
+    from incoming_proof_match import payment_evidence
+    row,cache,tx=sample()
+    tx['review_fields']=['transactions[0].payer.account_name']
+    evidence=payment_evidence(None,row,cache['plans'][0],cache)
+    assert evidence['group']=='proof_review' and evidence['name_basis']
+    assert proof_match(None,None,row,[],cache)['target']
+
+
 def test_same_day_boundary():
-    assert within_window("2026-12-11 09:03:00","2026-12-11 09:00:00")
-    assert not within_window("2026-12-11 09:03:01","2026-12-11 09:00:00")
+    assert within_window("2026-12-11 09:05:00","2026-12-11 09:00:00")
+    assert not within_window("2026-12-11 09:05:01","2026-12-11 09:00:00")
     assert not within_window("2026-12-11 00:01:00","2026-12-10 23:59:00")
 
 
@@ -140,7 +172,7 @@ def test_name_modes(payer):
 @pytest.mark.parametrize("why",["time","day","amount","multiple","unread","review","round","date_only"])
 def test_manual(why):
     row,cache,tx=sample("2000.00" if why=="round" else "179.90")
-    if why=="time":tx["transaction_time"]="12:03:01"
+    if why=="time":tx["transaction_time"]="12:05:01"
     if why=="day":tx["transaction_date"]="2026/12/16"
     if why=="amount":tx["payer"]["amount"]="179.91"
     if why=="multiple":cache["proof_plans"].append(dict(cache["plans"][0],payment_id="q"))
@@ -252,8 +284,8 @@ def test_saved_registration_to_receipt(context,monkeypatch,payer,group):
 
 
 @pytest.mark.parametrize("change,group", [
-    ({"transaction_time":"12:03:01"},"proof_review"),
-    ({"transaction_time":"12:03:00"},"proof_exact"),
+    ({"transaction_time":"12:05:01"},"proof_review"),
+    ({"transaction_time":"12:05:00"},"proof_exact"),
     ({"transaction_time":None},"proof_review"),
     ({"transaction_date":"2026/12/16"},"proof_review"),
 ])
@@ -272,20 +304,20 @@ def test_name_missing_time_tab_and_clock_match():
 
 
 @pytest.mark.parametrize("amount,day,manual,clock,delta,mode,kind,outcome",[
-    ("179.90","2026/12/17",None,"12:03",0,"A","match","auto"),
-    ("179.90",None,"2026-12-17","12:03",0,"A","match","auto"),
+    ("179.90","2026/12/17",None,"12:05",0,"A","match","auto"),
+    ("179.90",None,"2026-12-17","12:05",0,"A","match","auto"),
     ("2000","2026/12/17",None,"12:03",0,"A","round","B"),
-    ("2100","2026/12/17",None,"12:03",0,"A","match","auto"),
-    ("5000","2026/12/17",None,"12:03",0,"A","match","auto"),
-    ("10000","2026/12/17",None,"12:03",0,"A","match","auto"),
+    ("2100","2026/12/17",None,"12:05",0,"A","match","auto"),
+    ("5000","2026/12/17",None,"12:05",0,"A","match","auto"),
+    ("10000","2026/12/17",None,"12:05",0,"A","match","auto"),
     ("2000",None,None,"12:03",0,"B","round","C"),
-    ("2100",None,None,"12:03",0,"B","match","B"),
-    ("179.90",None,None,"12:03",0,"B","match","B"),
+    ("2100",None,None,"12:05",0,"B","match","B"),
+    ("179.90",None,None,"12:05",0,"B","match","B"),
     ("200",None,None,"11:57",0,"B","round","C"),
     ("179.90","2026-12-16",None,"12:00",0,"A","late","C"),
     ("179.90",None,"2026-12-15","13:00",0,"A","late","C"),
-    ("179.90","2026-12-17",None,"12:03:01",0,"A","late","C"),
-    ("179.90",None,None,"12:03:01",0,"B","late","C"),
+    ("179.90","2026-12-17",None,"12:05:01",0,"A","late","C"),
+    ("179.90",None,None,"12:05:01",0,"B","late","C"),
     ("179.90","2026-12-17",None,"12:03",2,"A","amount","C"),
     ("179.90",None,None,"12:03",3,"B","amount","C"),
 ])
@@ -302,6 +334,35 @@ def test_clock_modes(amount,day,manual,clock,delta,mode,kind,outcome):
     assert bool(result.get('registered_link'))==(outcome=='auto')
     assert bool(result.get('target'))==(outcome=='auto')
     assert bool(result.get('proof_recommended'))==(outcome=='B')
+
+
+@pytest.mark.parametrize("name",["一番星",""])
+@pytest.mark.parametrize("registered,expected_gap,linked",[
+    ("11:55:00",300,True),("12:05:01",301,False),("00:00:00",43200,False),
+])
+def test_registration_independent_of_full_receipt_time(name,registered,expected_gap,linked):
+    from incoming_proof_match import clock_candidates,payment_evidence
+    row,cache,tx=sample("179.90",name)
+    tx.update(transaction_date="2026-12-15",transaction_time="11:59")
+    plan=cache['plans'][0]
+    plan.update(start_date="2026-12-17",time=registered)
+    (_,_,clock),=clock_candidates(None,row,cache)
+    evidence=payment_evidence(None,row,plan,cache)
+    for candidate in (clock,evidence):
+        assert candidate["registered_used"] and candidate["gap"]==expected_gap
+        assert "按付款登记时间比对" in candidate["time_notice"]
+    assert bool((proof_match(None,None,row,[],cache) or {}).get('registered_link'))==linked
+    assert tx['transaction_date']=="2026-12-15"
+
+
+def test_both_times_match_once_and_range_does_not_supply_clock():
+    from incoming_proof_match import clock_candidates
+    for clock,is_range,gap in [('12:01',False,60),('12:04',False,180),('12:01',True,180)]:
+        row,cache,_=sample()
+        cache['plans'][0].update(start_date='2026-12-17',time=clock,is_range=is_range)
+        (_,_,candidate),=clock_candidates(None,row,cache)
+        assert candidate['gap']==gap
+        assert proof_match(None,None,row,[],cache)['registered_link']['payment_id']=='p'
 
 
 def test_cross_day_clock_uses_elapsed_time_and_preserves_snapshot():
@@ -338,7 +399,7 @@ def test_direct_review(why):
     row,cache,tx=sample({"round":"500","limit":"2000"}.get(why,"358"),"张三")
     tx["payer"]["account_name"]="张三"
     if why=="missing":tx["transaction_time"]=None
-    if why=="late":tx["transaction_time"]="12:03:01"
+    if why=="late":tx["transaction_time"]="12:05:01"
     if why=="cross":tx["transaction_date"]="2026-12-18"
     if why=="account":cache["plans"][0]["method"]="赵震锋中行"
     if why=="amount":tx["payer"]["amount"]="358.01"

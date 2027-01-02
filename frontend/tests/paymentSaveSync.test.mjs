@@ -15,7 +15,7 @@ const flush=async()=>{for(let i=0;i<6;i++){await Promise.resolve();await nextTic
 test('全款总价异步加载及保存通知刷新不清空核对键，不制造未保存草稿',async()=>{
   let resolve
   const changes=[],stops=[]
-  const ctx={ref,computed,paymentConfirmationForm,
+  const ctx={ref,computed,paymentConfirmationForm,usePaymentNotice:()=>({}),
     watch:(...args)=>{const stop=watch(...args);stops.push(stop);return stop},
     props:reactive({modelValue:paymentConfirmationForm({isPaid:true,paymentOption:'full',fullPaymentAmount:500,fullPaymentTotalKey:'billing:CNY'}),projectId:'p1',draftTotals:null}),
     emit:(event,value)=>{if(event==='update:modelValue')changes.push(value)},api:{get:()=>new Promise(done=>{resolve=done})},

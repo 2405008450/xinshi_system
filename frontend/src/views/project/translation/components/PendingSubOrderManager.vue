@@ -55,7 +55,7 @@ const editorBodyRef=ref(null)
 const {fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField,clearFieldSearch}=useDialogFieldSearch(editorBodyRef)
 const selected=computed(()=>rows.value.find(row=>row.id===selectedId.value))
 const directionOnly=computed(()=>isDirectionOnlySplit(props.form))
-watch(()=>props.modelValue,visible=>{if(visible){rows.value=pendingChildRows(props.form);selectedId.value=rows.value.find(row=>row.id===props.initialOrderId)?.id||rows.value[0]?.id||''}})
+watch(()=>props.modelValue,visible=>{if(visible){rows.value=pendingChildRows(props.form);selectedId.value=rows.value.find(row=>row.id===props.initialOrderId)?.id||rows.value[0]?.id||''}},{immediate:true})
 for(const key of ['serviceContent','customerRequirementProfessional','customerRequirementSpecial','remarks','fileTypeSecondary','customerDeadlineTime','languagePair','status']){
  watch(()=>[selected.value?.id,selected.value?.[key]],([id,value],[oldId,oldValue])=>{
   if(!id||id!==oldId||value===oldValue)return

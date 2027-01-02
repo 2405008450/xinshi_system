@@ -1,6 +1,7 @@
 """四类项目复用查账结算单元开票；单据发票按单元保存，避免拆单互相覆盖。"""
 from invoice_status import InvoiceStatus
 from copy import deepcopy
+from contextlib import contextmanager
 import hashlib
 import inspect
 import json
@@ -66,12 +67,25 @@ def matches_statement(unit,client_id,months,period):
     return str(value)==str(period)
 
 
+@contextmanager
+def incoming_ledger_scope(db):
+    previous = db.info.get('incoming_ledger_read')
+    db.info['incoming_ledger_read'] = True
+    try:
+        yield
+    finally:
+        if previous is None:
+            db.info.pop('incoming_ledger_read', None)
+        else:
+            db.info['incoming_ledger_read'] = previous
+
+
 def ledger(db,user,module,manager_ids=None,only_mine=False,manager_basis='customer',client_id=None,excluded_customers='',*,incoming=False,months=None,period=None,invoice_list=False):
     from invoice_special_units import units as special_units
     scoped=client_id and (months or period) and not incoming
     roots=statement_candidates(db,client_id,months,period) if scoped and module=='translation' else None
     standard=[] if roots==[] else standard_ledger(db,user,module,manager_ids,only_mine,manager_basis,client_id,excluded_customers,
-                             settlement_scope=None if incoming else 'standard',roots=roots,invoice_list=invoice_list)
+                             settlement_scope=None if incoming else 'standard',roots=roots,invoice_list=invoice_list,incoming=incoming)
     special=special_units(db,user,module,client_id,manager_ids,only_mine,manager_basis,standard,excluded_customers,months=months,invoice_list=invoice_list)
     if incoming:
         from incoming_special_units import with_special_units
@@ -81,7 +95,7 @@ def ledger(db,user,module,manager_ids=None,only_mine=False,manager_basis='custom
     return [u for u in result if matches_statement(u,client_id,months,period)] if scoped else result
 
 
-def standard_ledger(db,user,module,manager_ids=None,only_mine=False,manager_basis='customer',client_id=None,excluded_customers='',*,settlement_scope='standard',roots=None,invoice_list=False):
+def standard_ledger(db,user,module,manager_ids=None,only_mine=False,manager_basis='customer',client_id=None,excluded_customers='',*,settlement_scope='standard',roots=None,invoice_list=False,incoming=False):
     if module!='translation':
         from business_finance import ledger as read
         return read(module,client_id=client_id,only_mine=only_mine,manager_ids=manager_ids,manager_basis=manager_basis,excluded_customers=excluded_customers,db=db,user=user)['audit_units']
@@ -92,6 +106,10 @@ def standard_ledger(db,user,module,manager_ids=None,only_mine=False,manager_basi
     defaults.update(db=db,user=user,ledger_view=True,include_invoice_status=True,include_payment_status=not invoice_list,
                     manager_ids=manager_ids,only_mine=only_mine,manager_basis=manager_basis,excluded_customers=excluded_customers,client_id=client_id,
                     skip=0,limit=100000,settlement_scope=settlement_scope,audit_customer_groups=True,statement_root_filter=roots)
+    if incoming and not invoice_list:
+        # 进账只消费批量付款状态及实收，不逐单读取价格窗口的全款差异。
+        with incoming_ledger_scope(db):
+            return page(**defaults)['items']
     if not invoice_list:
         return page(**defaults)['items']
     from translation_page_payments import invoice_page_scope

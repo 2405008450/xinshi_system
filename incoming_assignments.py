@@ -268,8 +268,6 @@ def recipients(db, rows):
                     owner_rows[key]['manager_reason']='客户未设置主负责人'
             result[key]=(None,assigned)
     for key, invited in participants.items():
-        if special.get(key) in ZHAO_ONLY:
-            continue
         uid, assigned = result.get(key,(None,{}))
         result[key] = (uid, {**assigned, **{i:people[i] for i in invited if i in people}})
     for row in rows:
@@ -492,7 +490,7 @@ def decorate_rows(db, rows, user, *, saved_only=False):
         if masked_payer(row) and not manual_client(row) and not row.get('payer_review'):
             uid = None
             if not delivery.get('transfers'):
-                people = {k:v for k,v in people.items() if k in delivery.get('thread_owners',[])}
+                people = {k:v for k,v in people.items() if k in delivery.get('thread_owners',[]) or k in delivery.get('auto_owners',[])}
             row['manager_reason']='星号户名，不自动指定主负责人'
         matched = bool(uid or row.get('matched_client') or row.get('no_projects')
                        or (row.get('target') or {}).get('client'))
@@ -530,12 +528,11 @@ def plan_discussions(db,receipt,rows,routing):
     eligible=[]
     for row in rows:
         delivery=row.get('delivery') or {}
-        if (not pending(row) or masked_payer(row) or row.get('dispatch_reason') in ZHAO_ONLY
+        if (not pending(row)
                 or (delivery.get('fingerprint')==identity(row) and
                     (delivery.get('thread_ref') or delivery.get('final') or delivery.get('transfers')))):
             continue
-        if (routing.get(route_key(row),(None,{}))[1] or kind(row) in ('仅金额匹配','近似匹配')):
-            eligible.append(row)
+        eligible.append(row)
     if not eligible:
         return []
     staff={str(p.id):p.full_name or p.username for p in managers(db).order_by(AppUser.username)}
@@ -544,12 +541,14 @@ def plan_discussions(db,receipt,rows,routing):
     for row in eligible:
         key=route_key(row)
         client,original=routing.get(key,(None,{}))
-        if row.get('dispatch_reason')==DISCUSS[2]:
-            chosen,scope=staff,'all'
-        elif row['line'] in choices:
+        if row['line'] in choices and choices[row['line']][0]:
             chosen,scope=choices[row['line']]
+        elif masked_payer(row) or row.get('dispatch_reason') in ZHAO_ONLY:
+            continue
+        elif row.get('dispatch_reason')==DISCUSS[2]:
+            chosen,scope=staff,'all'
         else:
-            # 旧流水没有可验证的明细，不把快照缺失当作四个选项卡都为空。
+            # 无可通知的推荐人时，只保留已有明确通知对象，不再凑人数。
             chosen={k:v for k,v in original.items() if k in staff}
             if len(chosen)<2 and row.get('dispatch_reason') not in DISCUSS:
                 continue
@@ -614,7 +613,7 @@ def dispatch_image(db, receipt, image, rows, routing, remind_line=None, *, only_
             saved = entry.get('delivery') or {}
             if saved.get('fingerprint') == identity(entry) and pending(dict(entry,account=receipt.account)):
                 for owner in saved.get('managers',{}):
-                    if masked_payer(entry) and not entry.get('payer_review') and not manual_client(entry) and owner not in saved.get('thread_owners',[]) and not saved.get('transfers'):
+                    if masked_payer(entry) and not entry.get('payer_review') and not manual_client(entry) and owner not in saved.get('thread_owners',[]) and owner not in saved.get('auto_owners',[]) and not saved.get('transfers'):
                         continue
                     if not saved.get('final') or owner==saved['final']['owner_id']:
                         groups[owner].append(entry)

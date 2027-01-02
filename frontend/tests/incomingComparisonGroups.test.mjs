@@ -1,5 +1,48 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {topComparisonCandidates,confirmedCandidate,confirmedComparisons} from '../src/utils/incomingComparisonGroups.js'
+
+test('已核对按付款去重，保留水单详情和同项目不同笔付款',()=>{
+  const first={key:'a',payment_id:'p1',review_status:'系统已成功核对'}
+  const proof={...first,proof:{mode:'A'}}
+  const second={key:'a',payment_id:'p2',review_status:'人工已核对'}
+  const project={key:'b',review_status:'人工已核对、系统已成功核对'}
+  assert.deepEqual(confirmedComparisons({proof_clock:[proof],payments:[first,second],
+    projects:[{key:'a',review_status:first.review_status},project]}),[proof,second,project])
+})
+
+test('已核对的付款不能再次关联，混合登记仅保留待核对项',()=>{
+  const done={review_status:'系统已成功核对'}
+  const pending={review_status:'已人工登记付款（待流水进账核对）'}
+  assert.equal(confirmedCandidate({registrations:[done,done]}),true)
+  assert.equal(confirmedCandidate({...done,registrations:[done,pending]}),false)
+  assert.deepEqual([done,pending].filter(i=>!confirmedCandidate(i)),[pending])
+  assert.equal(confirmedCandidate({review_status:'已系统自动匹配但存疑'}),false)
+  assert.equal(confirmedCandidate({}),false)
+})
+
+test('前三推荐按页签顺序取不同结算单元，重复命中优先保留首个付款依据',()=>{
+  const groups={
+    proof_exact:[{key:'a',payment_id:'p1'},{key:'a',payment_id:'p2'}],
+    proof_direct:[{key:'a'},{key:'b'}],
+    proof_review:[{key:'c'}],combined_date:[{key:'d'}]
+  }
+  assert.deepEqual(topComparisonCandidates(groups,'alipay').map(({item,tab})=>[tab,item.payment_id||item.key]),
+    [['proof_exact','p1'],['proof_direct','b'],['proof_review','c']])
+  assert.deepEqual(topComparisonCandidates(groups,'shop').map(r=>r.item.key),['c'])
+})
+
+test('前三推荐复用水单分组和时差排序，不受折叠和分页影响',()=>{
+  const groups={proof_clock:[
+    {key:'a',proof:{mode:'B',kind:'match',gap:1}},
+    {key:'b',proof:{mode:'A',kind:'round',gap:20}},
+    {key:'c',proof:{mode:'A',kind:'match',gap:100}},
+    {key:'d',proof:{mode:'A',kind:'match',gap:60}}
+  ]}
+  assert.deepEqual(topComparisonCandidates(groups).map(r=>r.item.key),['d','c','b'])
+  assert.deepEqual(topComparisonCandidates({}),[])
+  assert.deepEqual(topComparisonCandidates({combined:[{key:'a'}],exact:[{key:'a'},{key:'b'}],near:[{key:'c'}]}).map(r=>r.item.key),['a','b','c'])
+})
 import {clockSections,rankedComparisonTabs,comparisonTabCounts,proofGapLabel,hasProofTabs,proofTabs,comparisonTitles} from '../src/utils/incomingComparisonGroups.js'
 
 test('仅相关登记有水单时显示独立四项，未识别的截图也可核实',()=>{
@@ -35,6 +78,18 @@ test('水单日期时间金额单独统计，按时差或登记金额差排序�
   assert.equal(reviewDisplayStatus({},'需人工核对'),selectionPending)
 })
 import {candidateBasis,ownerHeading,customerTip,comparisonMatchTarget,matchesComparison,rankedComparisonGroups,firstComparisonTab} from '../src/utils/incomingComparisonGroups.js'
+
+test('待核实优先使用水单日期，缺失时按登记日或区间排序，缺时间不生成时差',()=>{
+  const make=(id,start_date,day,gap)=>({id,start_date,proof:{group:'proof_review',day,gap}})
+  const payments=[make('unknown'),make('far','2026-12-29','2027-01-01'),
+    make('near','2026-12-28'),make('same','2026-12-29'),make('clock',null,'2026-12-29',70),
+    {...make('range','2026-12-25'),is_range:true,end_date:'2026-12-30'}]
+  const rows=rankedComparisonGroups({ranked:[],payments},'2026-12-28T17:00:00Z').proof_review
+  assert.deepEqual(rows.map(r=>r.id),['clock','same','range','near','far','unknown'])
+  assert.match(rows[1].reviewDateHint,/登记付款日期.*同日/)
+  assert.equal(rows[1].proof.gap,undefined)
+  assert.match(rows[4].reviewDateHint,/水单日期.*相差 3 天/)
+})
 
 test('人工进账核对入口优先打开非空结果，户名待核实仍展示同额和日期候选',()=>{
   const data={ranked:[],near:[{}],projects:[]}

@@ -696,6 +696,10 @@ def client_full_name(directory, uid, default):
 
 
 def client_directory(db):
+    # 同一提取事务内的核对、候选明细和通知共用一份客户目录。
+    cached=db.info.get('receipt_client_directory')
+    if cached and cached[0] is db.get_transaction():
+        return cached[1]
     from models import Client, SubClient
     from sub_client_hierarchy import SubClientHierarchy, ready
     directory = ClientDirectory(db.query(Client.id, Client.client_name, Client.english_name,
@@ -707,6 +711,8 @@ def client_directory(db):
                             ).outerjoin(SubClientHierarchy, SubClientHierarchy.sub_client_id == SubClient.id):
             directory.add(*row[:5], aliases=row[5:])
         directory.group_parent_names()
+    if db.info.get('receipt_directory_tx') is not None and db.info['receipt_directory_tx'] is db.get_transaction():
+        db.info['receipt_client_directory']=(db.get_transaction(),directory)
     return directory
 
 
@@ -1166,6 +1172,21 @@ def incoming_search_date(project, fallback=None):
     return fallback.isoformat() if fallback else None
 
 
+def _special_payment_states(db, client_ids):
+    """只读特殊结算付款字段，避免逐个客户加载整份对账工作区。"""
+    if not client_ids:
+        return {}
+    from customer_statement_workspace import Client, StatementWorkspace, require_ready
+    from fastapi import HTTPException
+    require_ready(db)
+    rows=db.query(Client.id, StatementWorkspace.payload['special_payments']).outerjoin(
+        StatementWorkspace, StatementWorkspace.client_id==Client.id).filter(Client.id.in_(client_ids))
+    result={str(uid):states or {} for uid,states in rows}
+    if len(result)!=len(client_ids):
+        raise HTTPException(404,'客户不存在')
+    return result
+
+
 def candidates(db,user,client_id=None,details=False,*,summary=False,on_unit=None,layered=False):
     from incoming_statement_amounts import prepare_amounts
     from incoming_special_units import linked_payment
@@ -1175,7 +1196,12 @@ def candidates(db,user,client_id=None,details=False,*,summary=False,on_unit=None
     models = project_models()
     result = []
     for module, label in MODULES.items():
-        units = ledger(db,user,module,client_id=client_id,incoming=True)
+        from payment_screenshot_progress import phase
+        phase('ledger')
+        try:
+            units = ledger(db,user,module,client_id=client_id,incoming=True)
+        finally:
+            phase('checking')
         if details or layered:
             prepare_amounts(db, module, units)
         ids = {UUID(str(k)) for u in units for k in u['ledger_root_ids']}
@@ -1196,7 +1222,10 @@ def candidates(db,user,client_id=None,details=False,*,summary=False,on_unit=None
         if module != 'translation':
             board_plans, board_schedules, unbilled = _board_plans(
                 db, module, schedule_units, check_units, include_schedules=details or layered)
-        special_payments = {}
+        if module=='translation':
+            special_payments = _special_payment_states(db,{
+                UUID(str(u.get('client_id') or client_id)) for u in units
+                if u.get('invoice_scope')=='special' and (u.get('client_id') or client_id)})
         special_boards = {}
         if module != 'translation':
             members = [p for u in units if u.get('invoice_scope') == 'special' for p in u.get('audit_projects') or []]
@@ -1244,13 +1273,9 @@ def candidates(db,user,client_id=None,details=False,*,summary=False,on_unit=None
             schedules = []
             shared = False
             if special and module=='translation':
-                from customer_statement_workspace import workspace
                 # 特殊结算的收款按工作区和本单进账计算，不能再叠加台账投影。
                 receipts = {}
-                if client not in special_payments:
-                    owner = workspace(db,UUID(str(client)))
-                    special_payments[client] = (owner.payload.get('special_payments') or {}) if owner else {}
-                states = special_payments[client]
+                states = special_payments[str(client)]
                 for key,data in states.items():
                     month,_,part=key.partition(':')
                     if month not in unit['ledger_months'] or (numbers and part!='0' and part not in numbers):
@@ -1570,6 +1595,19 @@ def save_amount_check(db, user, row, cache, receipt=None):
 
 
 def resolve(db,user,row,previous,cache,choice=None):
+    from incoming_batch_ledger import invalidate
+    result = _resolve_current(db,user,row,previous,cache,choice)
+    if result.get('target') and cache.get('_reused_ledger'):
+        # 重查整套规则（含候选唯一性），不能只复查旧快照选出的那一个项目。
+        invalidate()
+        cache.clear()
+        result = _resolve_current(db,user,row,previous,cache,choice)
+    if result.get('target'):
+        invalidate()
+    return result
+
+
+def _resolve_current(db,user,row,previous,cache,choice=None):
     from incoming_bindings import index, lookup
     if 'payer_bindings' not in cache:
         cache['payer_bindings'] = index(previous)
@@ -1835,6 +1873,7 @@ def parse_saved_table(account, table, auto=True):
 def process(db,user,receipt,image,table,auto=True,*,reextract=False,match_only=False,audit=None,old_table=None):
     lock(db)
     previous = list(records(db))
+    db.info['receipt_directory_tx']=db.get_transaction()
     cache = {}
     entries = list(receipt.results.get(KEY,[]))
     if audit is None:

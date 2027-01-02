@@ -46,6 +46,28 @@ def test_manual_receipts_and_bank_installments_on_different_roots_are_each_count
     assert settled['ledger_received_totals']=={'CNY':'623.40'}
 
 
+def test_incoming_ledger_skips_per_order_price_reads(context,monkeypatch):
+    import translation_payment_confirmation as confirmation
+    _,db,clients,_,actor=context
+    orders=[project(db,clients[0],key,fixed=True) for key in ('A','B')]
+    for order in orders:
+        documents(db,order,payment_method='monthly',actor_id=actor.id)
+    db.commit()
+    paid(db,actor,orders[0],[],option='full')
+    original=confirmation.project_totals
+    calls=[]
+    def count(*args,**kwargs):
+        calls.append(1)
+        return original(*args,**kwargs)
+    monkeypatch.setattr(confirmation,'project_totals',count)
+    actual,=standard_ledger(db,actor,'translation',client_id=clients[0].id,incoming=True)
+    assert not calls and 'incoming_ledger_read' not in db.info
+    expected,=standard_ledger(db,actor,'translation',client_id=clients[0].id)
+    assert calls
+    for field in ('ledger_payment_label','ledger_received_totals','ledger_payment_difference'):
+        assert actual[field]==expected[field]
+
+
 def test_merged_receipts_from_both_roots_and_bank_are_not_lost(context):
     _,db,clients,_,actor=context
     orders=[project(db,clients[0],key,fixed=True) for key in ('A','B')]

@@ -254,7 +254,7 @@
           </template>
           <template v-else>
           <span v-if="!row.payer&&!row.fingerprint" :class="row.shop_evidence||row.icbc_evidence?'party-income':'warning'">
-            {{row.ocr_payer_text?'户名待核实 · '+row.ocr_payer_text:row.shop_evidence||row.icbc_evidence?'未提供付款户名':'户名未识别'}}
+            {{row.alipay_other_income?'其他收入待核实 · '+row.alipay_other_income:row.ocr_payer_text?'户名待核实 · '+row.ocr_payer_text:row.shop_evidence||row.icbc_evidence?'未提供付款户名':'户名未识别'}}
           </span>
           <IncomingPayerCandidate v-else :row="row"/>
           <span v-if="row.payer_candidates?.length" class="warning">复读户名（待核实） {{row.payer_candidates.join('、')}}</span>
@@ -722,7 +722,7 @@
   </Teleport>
 </template>
 <script setup>
-import {comparisonMatchTarget,ownerHeading,customerTip} from '@/utils/incomingComparisonGroups.js'
+import {confirmedCandidate,comparisonMatchTarget,ownerHeading,customerTip} from '@/utils/incomingComparisonGroups.js'
 import IncomingResult from './IncomingResult.vue'
 import IncomingPayerCandidate from './IncomingPayerCandidate.vue'
 import {conversionText as describeConversion} from '@/utils/incomingResultText'
@@ -1299,12 +1299,12 @@ const candidateInfo=ref(null),linkChoice=ref(''),linkOwner=ref('')
 const linkChoices=computed(()=>{
  const item=candidateInfo.value
  if(!item)return []
- const records=(item.registrations||[]).map((p,index)=>({
+ const records=(item.registrations||[]).filter(p=>!confirmedCandidate(p)).map((p,index)=>({
    id:p.payment_id||'missing-'+index,
    item:{...item,registrations:[p],registration_only:true,payment_id:p.payment_id},
    text:['关联已有付款',p.method,p.stage_label,paymentDate(p),activeCurrency.value+' '+p.amount].filter(Boolean).join(' · ')
  }))
- if(!records.length)
+ if(!records.length&&!confirmedCandidate(item))
    records.push({id:'new',item,text:'登记新付款 · 待收 '+activeCurrency.value+' '+(item.remaining??'—')})
  return records
 })

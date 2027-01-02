@@ -110,7 +110,7 @@ import ProjectBillingPeriods from './ProjectBillingPeriods.vue'
 import {financeFormatter} from '@/utils/financeAmountDisplay'
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
-import {computed,nextTick,ref} from 'vue'
+import {computed,defineAsyncComponent,nextTick,ref} from 'vue'
 import CustomerRateStatus from './CustomerRateStatus.vue'
 import {expectedOrderPrices} from '@/utils/customerRateMatching'
 const priceActions=ref(null)
@@ -124,10 +124,10 @@ import {aggregatesOrderPrices,isSplitSummary,pricingAmounts} from '@/utils/finan
 import {fillCertificatePrice, certificateUnit, missingCertificateQuantity, showCertificateField} from '@/utils/certificatePricing'
 import OrderCertificateField from './OrderCertificateField.vue'
 import { certificateDirection, isCertificateClient } from '@/utils/translationCertificate'
-import LanguagePairSelect from '@/components/LanguagePairSelect.vue'
-import CustomerQuantityBasisSelect from './CustomerQuantityBasisSelect.vue'
+const LanguagePairSelect=defineAsyncComponent(()=>import('@/components/LanguagePairSelect.vue'))
+const CustomerQuantityBasisSelect=defineAsyncComponent(()=>import('./CustomerQuantityBasisSelect.vue'))
 import { screenshotEditorText, screenshotIds } from '@/utils/screenshotReferences'
-import ScreenshotText from './ScreenshotText.vue'
+const ScreenshotText=defineAsyncComponent(()=>import('./ScreenshotText.vue'))
 import ReadonlyField from './ReadonlyField.vue'
 import AdditionalFeesPopover from './AdditionalFeesPopover.vue'
 import FinanceTablePriceActions from './FinanceTablePriceActions.vue'

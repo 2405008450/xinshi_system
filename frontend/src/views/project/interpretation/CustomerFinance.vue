@@ -115,7 +115,8 @@ import {computed,nextTick,ref,reactive,onMounted,onBeforeUnmount,watch} from 'vu
 import {saveInterpretationFinance,getInterpretationFinancePage,saveInterpretationSettlementMode} from '@/api/interpretationCustomerFinance'
 import FinanceNoteCell from '@/components/common/FinanceNoteCell.vue'
 import InlineInterpretationRates from '@/components/common/InlineInterpretationRates.vue'
-import InterpretationFinanceEditor from '@/components/common/InterpretationFinanceEditor.vue'
+import {deferredPublicComponent} from '@/components/common/deferredPublicComponent.js'
+const InterpretationFinanceEditor=deferredPublicComponent(()=>import('@/components/common/InterpretationFinanceEditor.vue'),['open'])
 import FinanceChangeHistoryDialog from '@/components/common/FinanceChangeHistoryDialog.vue'
 const historyVisible=ref(false),historyOrder=ref(null)
 import TableColumnSettings from '@/components/common/TableColumnSettings.vue'

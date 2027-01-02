@@ -4,8 +4,31 @@ from decimal import Decimal
 from uuid import UUID
 from pydantic import ValidationError
 
-from payment_proof_comparison import ProofFields, normalize, within_window, transaction_day, proof_name_basis
+from payment_proof_comparison import (PROOF_WINDOW_SECONDS, ProofFields, normalize, within_window,
+                                      transaction_day, proof_name_basis, registered_stamp, parsed_stamp)
 from receipt_payer import clean
+
+
+def extraction_review(entry, index, *, clock_only=False):
+    payer = entry.get("payer") or {}
+    labels = {"payer.account_name":"付款方户名", "transaction_date":"交易日期",
+              "transaction_time":"交易时间", "timestamp":"交易时间戳",
+              "payer.amount":"付款方金额", "transaction_amount":"交易金额",
+              "payer.currency":"付款方币种", "currency":"交易币种",
+              "payee.account_name":"收款方户名", "payee.account_number":"收款方账号",
+              "payer.account_number":"付款方账号", "payee.amount":"收款方金额",
+              "payee.currency":"收款方币种", "payer.bank_name":"付款银行", "payee.bank_name":"收款银行",
+              "amount_in_words":"大写金额", "posting_date":"记账日期", "transaction_serial_number":"交易流水号",
+              "voucher_number":"凭证号", "receipt_number":"回单号", "reference_number":"参考号",
+              "postscript":"附言", "remarks":"备注", "summary":"摘要", "purpose":"用途",
+              "other_transaction_notes":"其他交易说明"}
+    required = {"transaction_date", "transaction_time", "timestamp",
+                "payer.amount" if payer.get("amount") else "transaction_amount"}
+    if not clock_only:
+        required.update({"payer.account_name", "payer.currency" if payer.get("amount") and payer.get("currency") else "currency"})
+    prefix = f"transactions[{index}]."
+    flagged = {key[len(prefix):] for key in entry.get("review_fields",[]) if key.startswith(prefix)}
+    return [label for key,label in labels.items() if key in flagged], bool(required & flagged)
 
 
 def proof_rows(doc):
@@ -14,16 +37,8 @@ def proof_rows(doc):
         fields = ProofFields(name=payer["account_name"], amount=payer["amount"] or entry["transaction_amount"],
             currency=(payer["currency"] if payer["amount"] else None) or entry["currency"],
             day=entry["transaction_date"], clock=entry["transaction_time"], timestamp=entry["timestamp"])
-        critical = {"payer.account_name", "transaction_date"}
-        if not fields.day:
-            critical.add("timestamp")
-        critical.add("payer.amount" if payer["amount"] else "transaction_amount")
-        critical.add("payer.currency" if payer["currency"] and payer["amount"] else "currency")
-        if any(f"transactions[{index}].{key}" in entry["review_fields"] for key in critical):
-            continue
         item = normalize(fields)
-        if any(f"transactions[{index}].{key}" in entry["review_fields"] for key in ("transaction_time","timestamp")):
-            item.update(at=None,alternate_at=None,day=transaction_day(fields.day))
+        item["review_labels"],item["review_required"] = extraction_review(entry,index)
         yield index+1, item
 
 
@@ -159,6 +174,8 @@ def prepare(db,cache):
         by_amount, by_day = defaultdict(set), defaultdict(set)
         for pos, plan in enumerate(plans):
             by_amount[plan["currency"],Decimal(plan["amount"])].add(pos)
+            if registered := plan_stamp(plan):
+                by_day[registered.date().isoformat()].add(pos)
             for image in plan["proof_images"]:
                 for _, proof in read_rows(cache,image):
                     if proof["day"]:
@@ -174,6 +191,35 @@ def read_rows(cache,image):
         except (ValidationError, KeyError, TypeError, ValueError):
             cache[key] = []
     return cache[key]
+
+
+def plan_stamp(plan):
+    if not plan.get("is_range"):
+        return registered_stamp(plan.get("start_date"),plan.get("time"))
+
+
+def screen_clock_only(doc, registered):
+    # 旧表单可能把状态栏时钟预填到付款时间，无法区分是否曾人工确认。
+    if not registered or not doc.get("screen_time"):
+        return False
+    return registered == parsed_stamp(f"{registered.date()} {doc['screen_time']}")
+
+
+def select_stamp(stamp, original, registered):
+    """两套日期时间分别核对，同日命中优先，其次取时差较小者，平手保留水单。"""
+    if not stamp or not registered:
+        return original,False,""
+    def rank(value):
+        gap = abs((stamp-value).total_seconds())
+        return (value.date()!=stamp.date() or gap>PROOF_WINDOW_SECONDS,gap)
+    use_registration = not original or rank(registered)<rank(original)
+    note = ""
+    if registered!=original:
+        source = "付款登记时间" if use_registration else "水单时间"
+        note = f"按{source}比对 · 登记 {registered:%Y-%m-%d %H:%M:%S}"
+        if original:
+            note += f" · 水单 {original:%Y-%m-%d %H:%M:%S}"
+    return registered if use_registration else original,use_registration,note
 
 
 def clock_index(cache):
@@ -194,11 +240,7 @@ def clock_index(cache):
                 code = "CNY" if raw == "元" else currency(raw)
                 if not amount:
                     continue
-                flags = set(entry.get("review_fields") or [])
-                keys = ("payer.amount" if payer.get("amount") else "transaction_amount",
-                        "transaction_time", "timestamp")
-                if any(f"transactions[{i}].{key}" in flags for key in keys):
-                    continue
+                labels,required = extraction_review(entry,i,clock_only=True)
                 day = transaction_day(entry.get("transaction_date"))
                 clock = entry.get("transaction_time")
                 manual = (not day and not entry.get("transaction_date") and not entry.get("timestamp")
@@ -208,13 +250,15 @@ def clock_index(cache):
                 # 无日期的时分仅用于比较钟点，不把流水日期补进水单。
                 times = proof_times(day or (None if entry.get("timestamp") else "2000-01-01"),
                                     clock, entry.get("timestamp"))
-                if not times:
+                registered = plan_stamp(plan)
+                if not times and screen_clock_only(doc,registered):
+                    required = True
+                    labels = [*labels,"登记时间与手机状态栏相同，水单无完整交易时间"]
+                if not times and not registered:
                     continue
-                if entry.get("timestamp"):
+                if times and entry.get("timestamp"):
                     day = times[0].date().isoformat()
-                if f"transactions[{i}].transaction_date" in flags and entry.get("transaction_date"):
-                    day = None
-                index[Decimal(amount)].append((plan,image,i+1,day,manual,times,code or raw))
+                index[Decimal(amount)].append((plan,image,i+1,day,manual,times,code or raw,labels,required,registered))
     cache["proof_clock_index"] = index
     return index
 
@@ -237,9 +281,9 @@ def clock_ranking(stamp, day, clock, amount, delta):
     when = datetime.combine(date.fromisoformat(day) if day else stamp.date(), clock, stamp.tzinfo)
     gap = abs((stamp-when).total_seconds())
     cross_day = bool(day and when.date()!=stamp.date())
-    if delta and gap>180:
+    if delta and gap > PROOF_WINDOW_SECONDS:
         return None
-    kind = ("amount" if delta else "late" if cross_day or gap>180 else
+    kind = ("amount" if delta else "late" if cross_day or gap > PROOF_WINDOW_SECONDS else
             "round" if requires_round_review(amount) else "match")
     return dict(mode="A" if day else "B",kind=kind,gap=gap,cross_day=cross_day)
 
@@ -274,21 +318,25 @@ def clock_candidates(db, row, cache):
         return
     prepare(db,cache)
     amount = Decimal(row["amount"])
-    for plan,image,number,day,manual,times,code in clock_index(cache).get(amount,()):
-        chosen, notice = nearest_time(stamp,day,times)
+    for plan,image,number,day,manual,times,code,labels,required,registered in clock_index(cache).get(amount,()):
+        chosen, notice = nearest_time(stamp,day,times) if times else (None,"")
+        chosen, registered_used, note = select_stamp(stamp,chosen,registered)
+        if registered_used:
+            day,manual = chosen.date().isoformat(),True
+        notice = " · ".join(filter(None, [notice if not registered_used else "",note]))
         clock = chosen.time()
         delta = abs(Decimal(plan["amount"])-amount)
         rank = clock_ranking(stamp,day,clock,amount,delta)
         if not rank:
             continue
-        issues = []
+        issues = ["本规则使用了待复核字段，须人工确认"] if required else []
         if not _matches_account(row,plan):
             issues.append("收款账户不一致或未登记")
         if issue := transfer_issue(plan, cache, compare_currency=False):
             issues.append(issue)
-        yield plan, image, dict(rank,day=day,manual=manual,clock=clock.isoformat(),time_notice=notice,
+        yield plan, image, dict(rank,day=day,manual=manual,registered_used=registered_used,clock=clock.isoformat(),time_notice=notice,
             delta=format(delta,'.2f'),number=number,image=image[:8],amount=format(amount,'.2f'),
-            currency=code,issues=issues)
+            currency=code,issues=issues,review_labels=labels,review_required=required)
 
 
 def transfer_issue(plan, cache, *, compare_currency=True):
@@ -352,20 +400,26 @@ def inspect_plan(db,row,plan,cache):
     operator = plan.get("transfer_operator")
     relevant = same_payment and (bool(owners) or not ids or bool(operator and operator in (query["payer"] or "")))
     conflict = transfer_issue(plan, cache)
+    registered = plan_stamp(plan)
+    stamp = None if row.get("date_only") else parsed_stamp(row.get("at"))
     choices = []
     for image in plan["proof_images"]:
         for number, proof in read_rows(cache,image):
             same_amount = bool(proof["amount"] and Decimal(proof["amount"])==amount)
-            same_day = bool(proof["day"] and proof["day"]==transaction_day(row.get("at")))
             notice = ""
             if proof.get("alternate_at") and not row.get("date_only"):
                 chosen, notice = nearest_time(parsed_stamp(row.get("at")),proof["day"],
                     (parsed_stamp(proof["at"]),parsed_stamp(proof["alternate_at"])))
                 proof = dict(proof,at=chosen.isoformat())
-            same_time = not row.get("date_only") and within_window(row.get("at"),proof["at"])
-            gap = None
-            if proof["at"] and not row.get("date_only") and (dt:=parsed_stamp(row.get("at"))):
-                gap = abs((dt-parsed_stamp(proof["at"])).total_seconds())
+            chosen, registered_used, note = select_stamp(stamp,parsed_stamp(proof["at"]),registered)
+            if registered_used and not proof["at"] and screen_clock_only(cache["proof_docs"].get(image,{}),registered):
+                proof = dict(proof,review_required=True,review_labels=[*proof["review_labels"],
+                             "登记时间与手机状态栏相同，水单无完整交易时间"])
+            notice = " · ".join(filter(None,[notice if not registered_used else "",note]))
+            day = chosen.date().isoformat() if chosen else proof["day"]
+            same_day = bool(day and day==transaction_day(row.get("at")))
+            same_time = bool(stamp and chosen and within_window(row.get("at"),chosen.isoformat()))
+            gap = abs((stamp-chosen).total_seconds()) if chosen and stamp else None
             common = False
             if owners or (same_amount and same_time):
                 proof_ids = name_hits(db,dict(account=row["account"],payer=proof["name"]),cache)
@@ -382,19 +436,22 @@ def inspect_plan(db,row,plan,cache):
             if proof["currency"]!=code:
                 issues.append("水单币种不符或未明确")
             if not same_time:
-                issues.append("日期或时分缺失" if gap is None else "不同日或超过 3 分钟")
+                issues.append("日期或时分缺失" if gap is None else "不同日或超过 5 分钟")
             if not owners and not direct:
                 issues.append("流水户名未命中登记客户")
             if not common and not direct:
                 issues.append("水单户名未命中登记客户")
             matched = same_payment and same_time and same_amount and proof["currency"]==code
             group = "proof_review"
-            if matched and not conflict:
+            if matched and not conflict and not proof["review_required"]:
                 group = "proof_exact" if owners and common else "proof_direct" if direct else "proof_time"
+            if proof["review_required"]:
+                issues.append("本规则使用了待复核字段，须人工确认")
             if requires_round_review(amount):
                 issues.append("2000 元以内（含）的整百金额，须人工核对")
-            item = dict(group=group,name_basis=direct,day=proof["day"],at=proof["at"],gap=gap,number=number,image=image[:8],time_notice=notice,
-                        name=proof["name"],currency=proof["currency"],amount=proof["amount"],issues=issues)
+            item = dict(group=group,name_basis=direct,day=day,at=proof["at"],registered_used=registered_used,gap=gap,number=number,image=image[:8],time_notice=notice,
+                        name=proof["name"],currency=proof["currency"],amount=proof["amount"],issues=issues,
+                        review_labels=proof["review_labels"],review_required=proof["review_required"])
             choices.append(({"proof_exact":0,"proof_direct":1,"proof_time":2,"proof_review":3}[group],
                             gap if gap is not None else float("inf"),image,item))
     if not choices:
@@ -458,6 +515,8 @@ def proof_match(db,user,row,previous,cache):
     # 日期完整且吻合时可免户名。只比钟点、2000 以内整百和差异项均不得直接写入关联。
     recommendations = {}
     for plan,image,check in clock_candidates(db,row,cache):
+        if check["review_required"] and check["kind"]!="late":
+            relevant = True
         if check["issues"]:
             continue
         if check["kind"] == "late":
@@ -483,7 +542,7 @@ def proof_match(db,user,row,previous,cache):
         (unit_key,payment_id,image,number),check = next(iter(recommendations.items()))
         if payment_id not in used and (image,number) not in occupied:
             why = "同日整百金额" if check["mode"]=="A" else "仅比较时间点，未核对日期"
-            return dict(review(why+"，水单、流水和登记同额，时差不超过 3 分钟"),
+            return dict(review(why+"，水单、流水和登记同额，时差不超过 5 分钟"),
                         proof_recommended=dict(key=unit_key,payment_id=payment_id,image=image[:8],number=number))
         return review("该笔付款登记或水单已关联其他流水")
     if not matches and len(recommendations)>1:
@@ -519,7 +578,7 @@ def proof_match(db,user,row,previous,cache):
     if plan.get('customer_sum'):
         amount_detail += f" · 客户水单 {plan['customer_count']} 张合计 {plan['customer_sum']}，与项目应收和登记实付一致"
     hit.update(reason="", match_details=[name_detail,amount_detail,
-        f"日期：同日相差不超过 3 分钟 · 水单 {image[:8]} 第 {number} 笔",
+        f"日期：同日相差不超过 5 分钟 · 水单 {image[:8]} 第 {number} 笔",
         *([check["time_notice"]] if check.get("time_notice") else []),
         "已关联原付款登记，未新增实收"])
     return hit

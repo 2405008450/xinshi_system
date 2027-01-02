@@ -12,6 +12,9 @@ from receipt_amount import amount
 from receipt_payer import clean, client_key
 
 
+PROOF_WINDOW_SECONDS = 5 * 60
+
+
 class ProofFields(BaseModel):
     model_config = ConfigDict(str_max_length=512, extra="forbid")
     name: str | None
@@ -25,6 +28,8 @@ class ProofFields(BaseModel):
 
 class Comparison(BaseModel):
     method: str = Field(default="", max_length=120)
+    registered_day: str | None = Field(default=None,max_length=10)
+    registered_time: str | None = Field(default=None,max_length=8)
     transactions: list[ProofFields] = Field(max_length=100)
 
 
@@ -74,7 +79,14 @@ def transaction_day(value):
 
 def within_window(left, right):
     a, b = parsed_stamp(left), parsed_stamp(right)
-    return bool(a and b and a.date()==b.date() and abs((a-b).total_seconds())<=180)
+    return bool(a and b and a.date()==b.date() and abs((a-b).total_seconds()) <= PROOF_WINDOW_SECONDS)
+
+
+def registered_stamp(day, clock):
+    """付款表的时间使用 24 小时制，不做水单的上下午双解。"""
+    if not day or not clock or not re.fullmatch(r'\d{1,2}:\d{2}(:\d{2})?',clock):
+        return None
+    return parsed_stamp(f"{day} {clock}")
 
 
 def normalized_amount(value):
@@ -162,9 +174,9 @@ def compare(item, candidates):
     if len(hits)>1:
         status = f"符合 {len(hits)} 笔，请人工核实"
     elif hits:
-        status = "三项相符（同日相差不超过 3 分钟）" if not hits[0]["review"] else "疑似相符，请核实户名、币种或复核项"
+        status = "三项相符（同日相差不超过 5 分钟）" if not hits[0]["review"] else "疑似相符，请核实户名、币种或复核项"
     else:
-        status = "未找到户名、金额和同日 3 分钟内均符合的流水，请核对币种和付款方式"
+        status = "未找到户名、金额和同日 5 分钟内均符合的流水，请核对币种和付款方式"
     if hits and Decimal(item["amount"])<=2000 and Decimal(item["amount"])%100==0:
         status += "，2000 以内整百需人工核对"
     return dict(item, status=status, matches=hits)
@@ -203,15 +215,22 @@ def compare_proofs(db, user, payload):
             stamp = minute(row.get("at"))
             if stamp:
                 index[stamp[:10],normalized_amount(row.get("amount"))].append(row)
+    registered = registered_stamp(payload.registered_day,payload.registered_time)
     for item in items:
-        if not item["name"] or "[UNK]" in item["name"] or not item["amount"] or not item["at"]:
+        stamps = [at for at in (item["at"],item["alternate_at"]) if at]
+        if registered:
+            stamps.append(registered.isoformat())
+        if not item["name"] or "[UNK]" in item["name"] or not item["amount"] or not stamps:
             item["status"] = "户名、金额或日期时分不完整，请人工核实"
         elif not accounts:
             item["status"] = "请选择付款方式后比对流水"
         else:
-            candidates = index[item["at"][:10],item["amount"]]
-            item.update(compare(item,[r for r in candidates if within_window(item["at"],r["at"])
-                                      or (item["alternate_at"] and within_window(item["alternate_at"],r["at"]))]))
+            days = dict.fromkeys(at[:10] for at in stamps)
+            candidates = [r for day in days for r in index[day,item["amount"]]
+                          if any(within_window(at,r["at"]) for at in stamps)]
+            item.update(compare(item,candidates))
+            if registered:
+                item["status"] += f"。已同时比对登记时间 {registered:%Y-%m-%d %H:%M:%S}"
             if item["alternate_at"]:
                 item["status"] += (f"。时间可能存在差异，水单未标明上下午，已比对 "
                                    f"{item['at'][11:19]} 和 {item['alternate_at'][11:19]}")

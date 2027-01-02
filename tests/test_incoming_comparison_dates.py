@@ -70,18 +70,23 @@ def test_amount_and_date_without_payer(account,method):
     item, = ranked_details(row,details)['ranked']
     assert item['rule']=='A' and item['method_same']
 @pytest.mark.parametrize('tabs,chosen',[
-    (['abbcd','ef','g','h'],'abc'),
-    (['ba','abcde','fg','h'],'bacde'),
-    (['ba','acd','bfge','abchij'],'bacdfgeh'),
-    (['','abc','de','fg'],'all'),
-    (['','','abcdefgh','i'],'abcdefgh'),
+    (['a','ab','c','d'],'abc'), (['','a','',''],'a'), (['','ab','',''],'ab'),
+    (['','','',''],''), (['a','b','c','d'],'abc'),
 ])
 def test_thread_selection_preserves_tab_order_and_distinct_people(tabs,chosen):
-    from incoming_thread_ranking import choose_people
+    from incoming_thread_ranking import choose_people,top_units
     staff={key:key for key in 'abcdefghij'}
-    selected,scope=choose_people(tabs,lambda key:[key],staff)
-    assert ''.join(selected)==('abcdefghij' if chosen=='all' else chosen)
-    assert scope==('all' if chosen=='all' else str(len(chosen)))
+    units=top_units([[dict(key=k,primary_ids=[k]) for k in tab] for tab in tabs])
+    selected,scope=choose_people(units,staff)
+    assert ''.join(selected)==chosen and scope=='top3'
+
+
+def test_top_three_shared_managers_do_not_expand_to_fourth_project():
+    from incoming_thread_ranking import choose_people,top_units
+    staff={k:k for k in 'abcd'}
+    for choices, expected in [('ab a c d','bac'), ('a a c d','ac'), ('ab bc c d','abc')]:
+        units=top_units([[dict(key=str(i),primary_ids=list(ids)) for i,ids in enumerate(choices.split())]])
+        assert ''.join(choose_people(units,staff)[0])==expected
 
 
 def test_payment_states_are_per_registration_and_skip_removed_links(monkeypatch):

@@ -113,6 +113,24 @@ def test_no_spending_or_unrelated_balance_rows():
     assert list(parse_alipay(source)) == []
 
 
+@pytest.mark.parametrize('icon,prefix,name',[
+    ('Q','–来','A.M.Z.SHAIF'), ('Q','-来','R.B.HARRISON'), ('?','-来','L.CHEONG'),
+    ('','-来','**强'), ('','来','**星'), ('','-来','*平')])
+def test_qr_missing_character_with_icon_or_mask(icon,prefix,name):
+    row,=parse_alipay(table([icon,'收钱码收款'+prefix+name,'+200.00'],['2026-12-1114:15:05']))
+    assert row['payer']==name and row['fingerprint']
+    assert bool(row.get('masked_payer'))==('*' in name)
+
+
+def test_other_transfer_income_requires_review():
+    stamp=['2026-12-1112:25:46','余额700.00元']
+    row,=parse_alipay(table(['￥','商银行转账','+700.00'],stamp,
+        ['银行转账','-120.00'],stamp,['退款银行转账','+140'],stamp,['转账','+200']))
+    assert row['amount']=='700.00' and row['at']=='2026-12-11T12:25:46+08:00'
+    assert row['alipay_other_income']=='商银行转账' and row['name_review']
+    assert not row.get('fingerprint') and not row.get('payer')
+
+
 @pytest.mark.parametrize('money', ['', '+1,23.00', '+€125.00', '+0.00', '+120.001', '+30.00 +60.00'])
 def test_invalid_amount_not_replaced_by_balance(money):
     row, = parse_alipay(table(['收钱码收款-来自甲公司', money], ['2026/11/26 13:16', '余额', '+125.00']))

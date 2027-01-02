@@ -19,6 +19,7 @@
       <template v-if="value.paymentOption==='full'&&$slots['match-full']" #match>
         <slot name="match-full" />
       </template>
+      <template #amount-review><PaymentReviewLink :reader="proofReaders.full?.reader" kind="amount"/></template>
     </FullPaymentMatchFields>
     <div v-if="value.isPaid&&value.paymentOption==='full'" class="payment-checks">
       <div>金额核对
@@ -39,10 +40,11 @@
           <strong>全款第 {{i+1}} 笔</strong>
           <el-tag v-if="value.incomingReviews.some(r=>r.paymentId?.endsWith(':'+part.id))" type="info">已有流水关联</el-tag>
           <el-button v-if="!partsLocked" link type="danger" @click="removePart(i)">移除</el-button>
-          <el-form-item :label="'实收金额 '+value.fullPaymentCurrency" :prop="prefix+'.fullReceipts.'+i+'.actual_amount'" :rules="[{validator:(_r,_v,done)=>done(part.actual_amount>0?undefined:new Error('请填写大于零的实收金额')),trigger:'blur'}]">
+          <el-form-item v-bind="partsLocked?{}:paymentNotice" :label="'实收金额 '+value.fullPaymentCurrency" :prop="prefix+'.fullReceipts.'+i+'.actual_amount'" :rules="[{validator:(_r,_v,done)=>done(part.actual_amount>0?undefined:new Error('请填写大于零的实收金额')),trigger:'blur'}]">
             <FinanceNumberInput :module="module" :client-id="clientId" :disabled="partsLocked" :min="0" :precision="2" :controls="false" :model-value="part.actual_amount??undefined" @update:model-value="changePart(i,{actual_amount:$event})"/>
+            <PaymentReviewLink :reader="proofReaders[part.id]?.reader" kind="amount"/>
           </el-form-item>
-          <PaymentProofFields :module="module" :incoming-matched="partsLocked" :path="prefix+'.fullReceipts.'+i+'.payment_timing'" :method-path="prefix+'.fullReceipts.'+i+'.payment_method'"
+          <PaymentProofFields :ref="el=>proofReaders[part.id]=el" :module="module" :incoming-matched="partsLocked" :path="prefix+'.fullReceipts.'+i+'.payment_timing'" :method-path="prefix+'.fullReceipts.'+i+'.payment_method'"
             :amount="part.actual_amount" :currency="value.fullPaymentCurrency" :timing="part.payment_timing" :method="part.payment_method" :proofs="part.proofs"
             @update:proofs="changePart(i,{proofs:$event})" @update:timing="changePart(i,{payment_timing:$event})" @update:method="changePart(i,{payment_method:$event})"
             @fill="fillPart(i,$event)"/>
@@ -50,7 +52,7 @@
         <el-button v-if="!partsLocked" :disabled="value.fullReceipts.length>=100" @click="setParts([...value.fullReceipts,newPart()])">新增一笔实收</el-button>
       </template>
     </template>
-    <PaymentProofFields :module="module" :incoming-matched="incomingMatched" :path="prefix+'.paymentTiming'" :method-path="prefix+'.paymentAccount'"
+    <PaymentProofFields :ref="el=>proofReaders.full=el" :module="module" :incoming-matched="incomingMatched" :path="prefix+'.paymentTiming'" :method-path="prefix+'.paymentAccount'"
       :amount="value.fullPaymentAmount" :currency="value.fullPaymentCurrency" @fill="fillProof"
       :timing="value.paymentTiming" :method="value.paymentAccount" @update:timing="update('paymentTiming',$event)" @update:method="update('paymentAccount',$event)"
       v-if="value.isPaid&&!detailsInPayments&&!value.fullReceipts.length" :proofs="value.proofs" @update:proofs="update('proofs',$event)"></PaymentProofFields>
@@ -65,12 +67,15 @@
   </div>
 </template>
 <script setup>
+import {usePaymentNotice} from '@/composables/usePaymentNotice'
+const paymentNotice=usePaymentNotice()
 import {createUuid} from '@/utils/uuid'
 import {formatFinanceAmount} from '@/utils/financeAmountDisplay'
 const paymentAmount=value=>formatFinanceAmount(value,props.module,2,'未填写','total',props.clientId)
 const listPageSize = ref(10)
-import {computed,ref} from 'vue'
+import {shallowReactive,computed,ref} from 'vue'
 import FinanceNumberInput from './FinanceNumberInput.vue'
+import PaymentReviewLink from './PaymentReviewLink.vue'
 import PaymentProofFields from './PaymentProofFields.vue'
 import api from '@/api'
 import {ElMessageBox,ElMessage} from 'element-plus'
@@ -157,6 +162,7 @@ function clearStatus(){if(!incomingMatched.value)emit('update:modelValue',clearP
 const historyVisible=ref(false),historyLoading=ref(false),historyError=ref(''),historyItems=ref([]),historyPage=ref(1),historyTotal=ref(0)
 async function loadHistory(){historyLoading.value=true;historyError.value='';try{const data=await api.get(props.historyUrl||`/translation-payments/${props.projectId}/confirmation-history`,{params:{page:historyPage.value,page_size:listPageSize.value}});historyItems.value=data.items;historyTotal.value=data.total}catch(e){historyError.value=getLocalizedErrorMessage(e,'付款修改记录加载失败')}finally{historyLoading.value=false}}
 function openHistory(){historyPage.value=1;historyItems.value=[];historyVisible.value=true;void loadHistory()}
+const proofReaders=shallowReactive({})
 </script>
 <style scoped>.full-part{border:1px solid var(--el-border-color);padding:12px;margin:12px 0;border-radius:6px}
 .payment-checks,.payment-checks>div{display:flex;align-items:center;gap:8px;flex-wrap:wrap}

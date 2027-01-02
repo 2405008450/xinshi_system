@@ -11,6 +11,9 @@ _STAMP = re.compile(
     r'(?<!\d)20\d{2}[-./年]\d{1,2}[-./月]\d{1,2}日?[\sT]*'
     r'\d{1,2}[:时]\d{2}(?:[:分]\d{2}秒?|分)?(?![\d:])')
 _OUTGOING = re.compile(r'支出|转出|提现|退款|付款给|付款码|消费|合计|汇总|余额')
+_ICON = r'(?:[Qq?¥￥]\s*)?'
+_QR_INCOMPLETE = re.compile(r'^'+_ICON+r'收钱码收款\s*[-−–—]?\s*来\s*')
+_OTHER_CREDIT = re.compile(r'^'+_ICON+r'([一-鿿]{0,14}银行转账|转账收入|转账到账|转入|其他收入|转账)\s*(\+\s*¥?\s*[\d,.]+)$')
 _DEBIT = re.compile(r'[-−–—]\s*[¥$€]?\s*\d')
 _REDACTED = re.compile(r'[•●×□…?]|\.{2,}|[¥$€]|(?:USD|EUR|美元|欧元)', re.I)
 
@@ -35,14 +38,14 @@ def _transaction(line, text, below):
         if '收钱码收款' not in prefix or '来' not in prefix or '+' not in prefix:
             return None
         # 只在收钱码的固定前缀后容忍漏读“自”，不能把任意含“来”的备注当户名。
-        missing = re.match(r'^收钱码收款\s*[-−–—]\s*来\s*', prefix)
+        missing = _QR_INCOMPLETE.match(prefix)
         body = prefix
         if missing:
             candidate = prefix[missing.end():]
             raw_name, income = split_receipt_amount(candidate)
             compact = ''.join(raw_name.split())
             if (income.startswith('+') and not _OUTGOING.search(candidate)
-                    and re.fullmatch(r'[一-鿿A-Za-z]+(?:[.·][一-鿿A-Za-z]+)*', compact)
+                    and re.fullmatch(r'[一-鿿A-Za-z*]+(?:[.·][一-鿿A-Za-z*]+)*', compact)
                     and len(compact) >= 2):
                 marker, body = '来', candidate
     body = body.lstrip(' :')
@@ -91,9 +94,21 @@ def parse_alipay(table):
     lines = list(_lines(table))
     entries = {}
     for i, (line, text) in enumerate(lines):
-        if '来自' not in text and '收钱码收款' not in text:
-            continue
-        row = _transaction(line, text, lines[i + 1][1] if i + 1 < len(lines) else '')
+        below = lines[i + 1][1] if i + 1 < len(lines) else ''
+        if '来自' in text or '收钱码收款' in text:
+            row = _transaction(line, text, below)
+        else:
+            # 无付款方的转入可为自有资金，保留原文但不生成自动入账指纹。
+            credit = _OTHER_CREDIT.fullmatch(text)
+            if not credit or _OUTGOING.search(text):
+                continue
+            amount, at = _amount(credit[2]), _timestamp(below)
+            if not amount or not at:
+                continue
+            row = dict(line=line, payer='', currency='CNY', counterparty='', serial='',
+                       amount=amount, at=at, date_only=False, alipay_evidence=True,
+                       alipay_other_income=credit[1], name_review=True,
+                       reason='支付宝其他收入（'+credit[1]+'），请人工核实是否为客户付款')
         if row is None:
             continue
         if line in entries:

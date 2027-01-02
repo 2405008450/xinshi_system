@@ -84,7 +84,8 @@ def currency_unit(unit, code):
 def _units(db, user, cache):
     from incoming_payments import candidates
     if 'units' not in cache:
-        cache['units'] = candidates(db, user, summary=True, layered=True)
+        from incoming_batch_ledger import read_units
+        cache['units'] = read_units(db,cache,lambda:candidates(db, user, summary=True, layered=True))
     return cache['units']
 
 

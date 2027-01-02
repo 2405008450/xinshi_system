@@ -1,7 +1,7 @@
 <template>
   <div class="full-payment-match" v-loading="loading">
-    <div class="full-payment-inputs" :class="{'with-account':$slots.account}">
-      <el-form-item :label="fromDetails?'实收金额':'已付全款金额'" :prop="`${prefix}.fullPaymentAmount`" :rules="[{validator:validateAmount,trigger:'change'}]"><ReadonlyField v-if="fromDetails||incomingMatched||value.fullReceipts?.length" :model-value="value.fullPaymentAmount==null?'待填写各次实际金额':paymentAmount(value.fullPaymentAmount)" source="auto" /><FinanceNumberInput :module="module" :client-id="clientId" v-else :model-value="value.fullPaymentAmount??undefined" :min="0" :precision="2" :controls="false" aria-label="已付全款金额" @focus="editingAmount=true" @blur="editingAmount=false" @update:model-value="update('fullPaymentAmount',$event??null)" /></el-form-item>
+    <div v-bind="fromDetails||incomingMatched?{}:paymentNotice" class="full-payment-inputs" :class="{'with-account':$slots.account}">
+      <el-form-item :label="fromDetails?'实收金额':'已付全款金额'" :prop="`${prefix}.fullPaymentAmount`" :rules="[{validator:validateAmount,trigger:'change'}]"><ReadonlyField v-if="fromDetails||incomingMatched||value.fullReceipts?.length" :model-value="value.fullPaymentAmount==null?'待填写各次实际金额':paymentAmount(value.fullPaymentAmount)" source="auto" /><FinanceNumberInput :module="module" :client-id="clientId" v-else :model-value="value.fullPaymentAmount??undefined" :min="0" :precision="2" :controls="false" aria-label="已付全款金额" @focus="editingAmount=true" @blur="editingAmount=false" @update:model-value="update('fullPaymentAmount',$event??null)" /><slot name="amount-review"/></el-form-item>
       <el-form-item label="付款币种"><el-select :disabled="incomingMatched" :model-value="value.fullPaymentCurrency" aria-label="付款币种" @update:model-value="update('fullPaymentCurrency',$event)"><el-option v-for="currency in currencies" :key="currency" :value="currency" /></el-select></el-form-item>
       <slot name="account" />
       <el-form-item :label="referenceFieldLabel"><div class="full-payment-reference"><ReadonlyField :model-value="reference?`${reference.currency} ${paymentAmount(reference.amount)}`:'暂无可匹配总价'" source="auto" :aria-label="referenceFieldLabel" /><span v-if="reference&&!fixedCharge&&!summaryLabel" class="full-payment-tax-mode">{{referenceTaxLabel}}</span><div v-if="$slots.match" class="payment-match-actions"><slot name="match" /></div></div><p v-if="fixedCharge" class="full-payment-hint full-payment-reference-hint">请在上面计费口径调整含税/不含税固定收费。</p></el-form-item>
@@ -17,6 +17,8 @@
 </template>
 
 <script setup>
+import {usePaymentNotice} from '@/composables/usePaymentNotice'
+const paymentNotice=usePaymentNotice()
 import FinanceNumberInput from '@/components/common/FinanceNumberInput.vue'
 import {formatFinanceAmount} from '@/utils/financeAmountDisplay'
 import {formatFinanceGap} from '@/utils/financeGap'

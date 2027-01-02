@@ -49,7 +49,8 @@ def test_incoming_routing(context,chat_env,monkeypatch,scenario):
                       created_by=boss.id,results={t.payments.KEY:[entry]})
     if scenario=='ranked':
         from incoming_comparisons import save_snapshot
-        save_snapshot(receipt,entry,dict(exact=[],payments=[],projects=[],currency='CNY'))
+        save_snapshot(receipt,entry,dict(exact=[],payments=[],projects=[],currency='CNY',
+            near=[dict(client=str(clients[0].id),key='near1',gap='1.00')]))
     db.add(receipt)
     db.commit()
     work.commit_image(db,receipt,image,actor=boss,auto_threads=True)
@@ -76,6 +77,17 @@ def test_incoming_routing(context,chat_env,monkeypatch,scenario):
             t.payments.refresh(db)
             assert one.id in bells() and len(work.inbox(db,one)['items'])==1
             assert 'target' not in receipt.results[t.payments.KEY][0]
+        return
+    if scenario=='ranked':
+        assert {m.user_id for m in db.query(DiscussionMention)}=={one.id}
+        opts=t.options(receipt.id,image,1,'token',db,boss)
+        assert not opts['suggested'] and opts['existing_message']
+        assert {p['id'] for p in opts['all_staff']}=={str(two.id)}
+        data=t.Start(room=room,uid=receipt.id,image=image,line=1,token='token',all_staff=True,invite=True)
+        assert t.start(data,db,boss)['message']==opts['existing_message']
+        assert db.query(DiscussionMessage).filter_by(reply_to_id=None).count()==1
+        assert db.query(DiscussionMention).filter_by(user_id=one.id).count()==1
+        assert db.query(DiscussionMention).filter_by(user_id=two.id).count()==1
         return
     if scenario!='transfer':
         assert bells()==({one.id,two.id} if scenario=='short' else {one.id,two.id,boss.id})

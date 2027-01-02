@@ -95,10 +95,10 @@ let openingTimer,openingNotice
 watch(()=>props.modelValue,visible=>{
   clearTimeout(openingTimer);openingNotice?.close();openingNotice=null
   const showInvoice = visible && props.invoiceOpeningNotice && noticeDue('invoice')
-  invoiceNoticeReady.value = !showInvoice
+  invoiceNoticeReady.value = true
   if(showInvoice){
     openingNotice=ElMessage({message:INVOICE_PRIORITY_NOTICE,type:'info',duration:3000,showClose:false})
-    openingTimer=setTimeout(()=>{openingNotice?.close();openingNotice=null;invoiceNoticeReady.value=true},3000)
+    openingTimer=setTimeout(()=>{openingNotice?.close();openingNotice=null},3000)
   }
 },{immediate:true})
 onBeforeUnmount(()=>{clearTimeout(openingTimer);openingNotice?.close()})

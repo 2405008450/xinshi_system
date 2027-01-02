@@ -1551,7 +1551,8 @@ import {
   interpretationTimeRangesError,
 } from '@/utils/consultationIntakeValidation'
 import InlineTextField from '@/components/common/InlineTextField.vue'
-import ConsultationTranslationOrders from '@/components/consultation/ConsultationTranslationOrders.vue'
+import {materializeFormSections} from '@/utils/lazyFormSections.js'
+const ConsultationTranslationOrders=defineAsyncComponent(()=>import('@/components/consultation/ConsultationTranslationOrders.vue'))
 import ConsultationLinkProjectDialog from '@/components/consultation/ConsultationLinkProjectDialog.vue'
 import ConversationAudiencePicker from '@/components/common/ConversationAudiencePicker.vue'
 import {emptyTranslationDraft,consultationTranslationReady,temporaryTranslationNumber,temporaryFolderChildCount} from '@/utils/consultationTranslationDraft'
@@ -3361,6 +3362,11 @@ const handleSubmit = async (continueCreate = false) => {
 
   try {
     const hasPendingLink = !!pendingLinkProject.value
+    if (!hasPendingLink && isTranslationConsultationType(form.consultation_type)) {
+      // 表单正文可能首次才创建；先补齐订单编辑器，再执行其同步提交检查。
+      await materializeFormSections(consultationEditorRef.value)
+      await nextTick()
+    }
     if (!hasPendingLink && isTranslationConsultationType(form.consultation_type) && translationOrdersRef.value?.prepareSubmit?.() === false) {
       ElMessage.warning('临时订单尚未准备完成，请检查工作量统计后重试')
       return
