@@ -8,10 +8,16 @@ export const comparisonContext=Symbol('incomingComparison')
 export function useIncomingComparison(props){
   const data=shallowRef(null),loading=ref(false),error=ref('')
   const stale=ref(false)
-  const popovers=new WeakMap()
-  const price=shallowRef(null),editor=ref()
+  const entry=shallowRef(null)
+  function openComparison(detail,shortcut){
+    entry.value={detail,shortcut}
+    const row=props.row
+    load(!data.value&&!row.comparison_ref&&(row.amount||row.ocr_income)?'current':'saved')
+  }
+  function closeComparison(){entry.value=null}
+  const price=shallowRef(null)
   let priceKey=0
-  async function openPrice(item,order){
+  async function openPrice(order){
     const canWrite=hasPermission('projects:write')
     const translation=order.module==='translation',oral=order.module==='interpretation'
     if(translation&&!canWrite)return ElMessage.warning('当前账号没有编辑笔译价格与付款的权限')
@@ -22,22 +28,32 @@ export function useIncomingComparison(props){
       if(key!==priceKey)return
       const options=translation?{editorOnly:true}:oral?{targetId:order.id,canWrite,hideTrigger:true}
         :{editorOnly:true,moduleOverride:order.module,editorRow:order}
-      price.value={key,item,component:component.default,options}
-      await nextTick()
-      if(key!==priceKey)return
-      if(translation)await editor.value.editPaymentProject(order)
-      if(oral)await editor.value.open()
+      // 动态窗口真正挂载后再打开。父组件重绘也会触发函数 ref，每次右键只打开一次。
+      let opened=false
+      async function bindEditor(instance){
+        if(!instance||opened||key!==priceKey)return
+        opened=true
+        await nextTick()
+        if(key!==priceKey)return
+        try{
+          if(translation)await instance.editPaymentProject(order)
+          if(oral)await instance.open()
+        }catch(e){
+          if(key===priceKey)ElMessage.error(getLocalizedErrorMessage(e,'价格与付款加载失败'))
+        }
+      }
+      price.value={key,component:component.default,options,bindEditor}
     }catch(e){
       if(key===priceKey)ElMessage.error(getLocalizedErrorMessage(e,'价格与付款加载失败'))
     }
   }
-  const viewing=shallowRef(null)
   let request,orderRequest
   const version=computed(()=>props.row.comparison_ref||props.row.processed_at||'')
   watch(()=>[props.row.receipt,props.row.image,props.row.line,props.row.manager_id,version.value].join('/'),()=>{
     request?.abort()
     orderRequest=undefined
     priceKey++
+    closeComparison()
     price.value=null
     loading.value=false
     data.value=null
@@ -80,6 +96,6 @@ export function useIncomingComparison(props){
       else error.value=getLocalizedErrorMessage(e,'核对明细加载失败')
     }finally{if(!signal.aborted)loading.value=false}
   }
-  provide(comparisonContext,{props,data,loading,error,stale,popovers,viewing,price,load,loadOrders,openPrice})
-  return {price,editor}
+  provide(comparisonContext,{props,data,loading,error,stale,openComparison,closeComparison,load,loadOrders,openPrice})
+  return {price,entry}
 }

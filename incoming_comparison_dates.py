@@ -1,9 +1,10 @@
 """只给进账核对详情分组、排序，不决定入账或分派。"""
+import re
 from collections import defaultdict
-from datetime import date, datetime
+from datetime import date, datetime, time
 from decimal import Decimal
 
-from chat_time import api_time
+from chat_time import api_time, now
 from incoming_layers import workday_window
 
 
@@ -24,6 +25,52 @@ def business_day(value):
         return None
 
 
+def _time_evidence(row):
+    raw = row.get('ocr_time_text')
+    if not raw:
+        for key in ('shop_evidence', 'icbc_evidence', 'boc_evidence', 'abc_evidence'):
+            raw = (row.get(key) or {}).get('time')
+            if raw:
+                break
+    if isinstance(raw, list):
+        raw = ' / '.join(str(v['text']) for v in raw if isinstance(v, dict) and v.get('text'))
+    return str(raw or '').strip()
+
+
+def comparison_day(row):
+    """只供候选比对，绝不回填 at、交易指纹或入账凭证。"""
+    if row.get('at'):
+        return business_day(row['at'])
+    raw = _time_evidence(row)
+    if ' / ' in raw:
+        return None
+    match = re.fullmatch(r'(20\d{2})[-./年](\d{1,2})[-./月](\d{1,2})日?(?:[ T]*\d{1,2}:[^\s]*)?', raw)
+    if not match:
+        return None
+    try:
+        day = date(*map(int, match.groups()))
+    except ValueError:
+        return None
+    limit = business_day(row.get('processed_at')) or now().date()
+    return day if day <= min(limit, now().date()) else None
+
+
+def comparison_clock(row):
+    if row.get('at'):
+        return None
+    raw = _time_evidence(row)
+    if re.fullmatch(r'(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?', raw):
+        return raw.zfill(8 if raw.count(':') == 2 else 5)
+    return None
+
+
+def clock_distance(clock, stamp):
+    """只有钟点时比较表盘时间，不推断日期。"""
+    def seconds(t):
+        return t.hour*3600 + t.minute*60 + t.second
+    return abs(seconds(time.fromisoformat(clock)) - seconds(stamp))
+
+
 def timing(day, start, end, interval):
     """以半天为单位计算到区间中心的距离，保留偶数天区间的半日差。"""
     if not day:
@@ -42,6 +89,46 @@ def timing(day, start, end, interval):
         return gap, f'符合付款区间 {first} 至 {last}，距区间中心 {gap/2:g} 天'
     gap = abs((first-day).days)
     return (gap*2 if gap <= 5 else None), f'{first}，相差 {gap} 个自然日，' + ('符合 5 天内' if gap <= 5 else '超过 5 天')
+
+
+def proof_recommendation_key(row, day, item):
+    """前三推荐和讨论选人共用。无时间点时只按自然日距离排序。"""
+    from icbc_matching import _matches_account
+    from payment_proof_comparison import PROOF_WINDOW_SECONDS
+    proof = item['proof']
+    gap = proof.get('gap')
+    days = None
+    if proof.get('mode') == 'A':
+        days = int(bool(proof.get('cross_day')))
+    elif day and proof.get('mode') != 'B':
+        start = proof.get('day') or item.get('start_date')
+        end = item.get('end_date') if not proof.get('day') and item.get('is_range') else start
+        try:
+            first, last = date.fromisoformat(start), date.fromisoformat(end)
+            if first <= last:
+                days = max(0, (first-day).days, (day-last).days)
+        except (TypeError, ValueError):
+            pass
+    if days is None and gap is None and (clock := comparison_clock(row)) and proof.get('at'):
+        try:
+            gap = clock_distance(clock, api_time(datetime.fromisoformat(proof['at'])))
+        except (TypeError, ValueError):
+            pass
+    amount = proof.get('amount')
+    if proof.get('kind') == 'amount' or not amount or (
+            row.get('amount') and Decimal(str(amount)) != Decimal(str(row['amount']))):
+        tier = 6
+    elif days is None:
+        tier = 5
+    elif days:
+        tier = 4
+    elif gap is None:
+        tier = 2
+    else:
+        tier = 1 if gap <= PROOF_WINDOW_SECONDS else 3
+    same = bool(item.get('method') and _matches_account(row, item))
+    distance = gap if gap is not None else (days or 0)*86400
+    return [tier, int(not same), float(proof.get('delta') or 0), int(gap is None and days is None), distance]
 
 
 def registration(row, day, payment):
@@ -77,7 +164,7 @@ def ranked_details(row, details):
     from receipt_payer import client_key
     if not uses_ranked_dates(row):
         return {}
-    day = business_day(row.get('at'))
+    day = comparison_day(row)
     payments = [registration(row, day, p) for p in details['payments']]
     payments.sort(key=lambda p: (p['distance'] is None, p['distance']))
 

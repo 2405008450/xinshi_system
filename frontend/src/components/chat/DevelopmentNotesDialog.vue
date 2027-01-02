@@ -1,5 +1,6 @@
 <template>
-  <DraggableFormDialog :model-value="true" title="开发笔记" width="min(1440px, calc(100vw - 32px))" top="4vh" append-to-body :close-on-click-modal="false" :before-close="close" @update:model-value="value=>{if(!value)close()}">
+  <el-config-provider :z-index="100010">
+  <DraggableFormDialog ref="dialog" :model-value="true" title="开发笔记" width="min(1440px, calc(100vw - 32px))" top="4vh" append-to-body :close-on-click-modal="false" :before-close="close" @update:model-value="value=>{if(!value)close()}">
     <CollapsibleHint><p class="development-notes-hint">仅赵震锋、黄运坚可查看。赵震锋可在两人的区域创建、编辑和删除笔记，黄运坚可编辑自己的区域。保存历史记录实际保存人、版本与时间。</p></CollapsibleHint>
     <el-alert v-if="error" :title="error" type="error" :closable="false"><el-button link @click="load">重新加载</el-button></el-alert>
     <nav v-if="owners.length===2" class="note-layout" aria-label="笔记区域显示">
@@ -28,6 +29,7 @@
     </div>
     <template #footer><span class="development-notes-hint">保存时间统一为香港时间（UTC+8）；关闭后保留未保存草稿。</span><el-button :disabled="busyIds.size>0||adding" @click="close()">关闭</el-button></template>
   </DraggableFormDialog>
+  </el-config-provider>
 </template>
 <script setup>
 import { createUuid } from '@/utils/uuid'
@@ -38,6 +40,8 @@ import { ElMessage } from 'element-plus'
 import api from '@/api'
 import DevelopmentNoteEditor from './DevelopmentNoteEditor.vue'
 const emit=defineEmits(['close'])
+const dialog=ref()
+defineExpose({restore:()=>dialog.value?.restore()})
 const owners=ref([]),loading=ref(false),adding=ref(false),error=ref(''),busyIds=ref(new Set())
 const columns=ref(),width=ref(50),solo=ref('')
 function resetLayout(){solo.value='';width.value=50}

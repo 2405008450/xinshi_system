@@ -5,6 +5,28 @@ import pytest
 from incoming_comparison_dates import ranked_details, project_date, timing
 
 
+def test_discussion_prefers_same_day_without_clock_before_cross_day():
+    from incoming_thread_ranking import discussion_tabs, top_units
+    from incoming_comparison_dates import proof_recommendation_key
+    row = dict(account='lulu', at='2026-12-28T20:38:41+08:00', amount='280.00')
+    def candidate(key, method='LULU微信', **proof):
+        return dict(key=key, payment_id=key, method=method, amount='280.00',
+                    proof=dict(amount='280.00', **proof))
+    cross = candidate('TP-261229-018', '店铺公司微信', mode='A', kind='late', cross_day=True, gap=86272)
+    same = candidate('TP-261228-025', group='proof_review', gap=None)
+    same['start_date'] = '2026-12-28'
+    late = candidate('late', mode='A', kind='late', gap=301)
+    close = candidate('close', mode='A', kind='match', gap=300)
+    wrong = candidate('wrong', '店铺公司微信', mode='A', kind='match', gap=1)
+    missing = candidate('missing', mode='B', kind='match', gap=1)
+    details = dict(exact=[], near=[], payments=[same], proof_clock=[cross], currency='CNY')
+    assert list(top_units(discussion_tabs(row, details))) == [same, cross]
+    items = [missing, cross, late, same, wrong, close]
+    assert sorted(items, key=lambda i:proof_recommendation_key(row, date(2026,12,28), i)) == items[::-1]
+    midnight = candidate('midnight', mode='A', kind='late', cross_day=True, gap=2)
+    assert proof_recommendation_key(row, date(2026,12,28), midnight)[0] == 4
+
+
 @pytest.mark.parametrize('created,rule', [
     ('2026-12-09', 'F'), ('2026-12-10', 'D'), ('2026-12-11','D'),
     ('2026-12-13', 'D'), ('2026-12-14','C'), ('2026-12-14T15:59:59Z','C'),
@@ -100,3 +122,37 @@ def test_payment_states_are_per_registration_and_skip_removed_links(monkeypatch)
     payment_review_states(object(), details)
     assert [p['review_status'] for p in details['payments']] == [
         '系统已成功核对','人工已核对','已系统自动匹配但存疑', *['已人工登记付款（待流水进账核对）']*3]
+
+
+def test_review_source_identifies_transaction_without_disclosing_other_images(monkeypatch):
+    import incoming_payments
+    from incoming_comparisons import payment_review_states
+    entry = dict(target={'key':'k'}, registered_link={'payment_id':'p'}, image='img', line=7, account='lulu')
+    monkeypatch.setattr(incoming_payments, '_translation_entries', lambda *args: enumerate([entry]))
+    for line, assigned in [('7', False), ('8', True)]:
+        details = dict(payments=[dict(key='k', payment_id='p')], projects=[], near=[dict(key='k')])
+        payment_review_states(object(), details, dict(image='img', line=line), assigned=assigned)
+        for candidate in details['payments'] + details['near']:
+            source, = candidate['review_links']
+            assert source['same'] == (line == '7')
+            assert ('image' in source) == (not assigned)
+
+def test_saved_ocr_date_only_is_read_only_across_accounts():
+    from incoming_comparisons import read_details
+    from incoming_comparison_dates import comparison_day
+    from icbc_matching import COMPANY,PERSONAL
+    from types import SimpleNamespace
+    payment=dict(key='p',start_date='2026-12-28',method='LULU微信',proof=dict(group='proof_review',amount='120.00'))
+    snapshot=dict(ref='v',details=dict(exact=[],near=[],projects=[],payments=[payment],currency='CNY'))
+    receipt=SimpleNamespace(results={'_comparison_details':{'img:20':snapshot}})
+    for account in {**COMPANY,**PERSONAL}:
+        row=dict(account=account,at=None,ocr_time_text='2026-12-28',processed_at='2027-01-02T17:13:38+08:00',
+                 amount='120.00',comparison_ref='v',image='img',line=20,amount_comparison={'amount':'120.00'})
+        data=read_details(None,None,receipt,row)
+        assert data['comparison_day']=='2026-12-28'
+        assert data['payments'][0]['date_status']=='same_day'
+        assert data['payments'][0]['proof_rank'][0]==2
+        assert data['ranked'][0]['rule']=='A'
+        assert row['at'] is None and 'date_status' not in payment
+    for raw in ['2026-02-30','2026-12-28 / 2026-12-29','2027-01-03','14:15']:
+        assert comparison_day(dict(row,ocr_time_text=raw)) is None

@@ -68,7 +68,7 @@
 
       <el-table
         ref="overviewTableRef"
-        :data="filteredRows"
+        :data="pagedRows"
         v-loading="loading || saving"
         row-key="overviewKey"
         border
@@ -251,6 +251,7 @@
         </template>
       </OrderedTableColumns>
 </el-table>
+      <el-pagination v-model:current-page="pagination.page" v-model:page-size="pagination.limit" :page-sizes="[10,20,50]" :total="filteredRows.length" layout="total, sizes, prev, pager, next, jumper" class="pagination" @current-change="handlePageChange" @size-change="handlePageSizeChange" />
     </el-card>
 
     <DraggableFormDialog
@@ -309,7 +310,7 @@ import { listResultTicket } from '@/utils/listResultCache'
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 import OrderedTableColumns from '@/components/common/OrderedTableColumns.vue'
 import { useTableColumnOrder } from '@/composables/useTableColumnOrder'
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Edit, FullScreen, Plus } from '@element-plus/icons-vue'
@@ -405,6 +406,12 @@ const filteredRows = computed(() => filterTalentOverviewRows(
 ).filter(row => matchesTalentOverviewFilter(
   poolCountFilter.value, poolStatistics.value ? (poolCounts.value[row.overviewKey] || 0) : null,
 )))
+const pagination=reactive({page:1,limit:20})
+const pagedRows=computed(()=>filteredRows.value.slice((pagination.page-1)*pagination.limit,pagination.page*pagination.limit))
+watch([filterValues,poolCountFilter,editing],()=>{pagination.page=1},{deep:true,flush:'sync'})
+watch(()=>filteredRows.value.length,total=>{pagination.page=Math.min(pagination.page,Math.max(1,Math.ceil(total/pagination.limit)))},{flush:'sync'})
+function handlePageChange(){finishActiveEditor();overviewTableRef.value?.setScrollTop?.(0)}
+function handlePageSizeChange(){pagination.page=1;handlePageChange()}
 const columnGroups = computed(() => Object.entries(groupLabels).map(([key, label]) => ({
   key,
   label,
@@ -417,7 +424,7 @@ const orderedColumnGroups = computed(() => hasColumnOrder.value && !editing.valu
 const draftSignature = computed(() => JSON.stringify({ columns: draftColumns.value, rows: draftRows.value }))
 const isDirty = computed(() => editing.value && draftSignature.value !== draftBaseline.value)
 const fullscreenActive = computed(() => nativeFullscreen.value || fallbackFullscreen.value)
-const tableHeight = computed(() => fullscreenActive.value ? 'calc(100vh - 320px)' : 'calc(100vh - 322px)')
+const tableHeight = computed(() => fullscreenActive.value ? 'calc(100vh - 374px)' : 'calc(100vh - 376px)')
 const liveColumnTotals = computed(() => calculateTalentColumnTotals(filteredRows.value, displayedColumns.value))
 const liveGrandTotal = computed(() => calculateTalentGrandTotal(filteredRows.value, displayedColumns.value))
 const hasActiveFilters = computed(() => [poolCountFilter.value, filterValues.language, filterValues.updatedAt,
@@ -735,6 +742,7 @@ async function confirmAddRow() {
   })
   addRowVisible.value = false
   if (!filteredRows.value.some(row => row.overviewKey === overviewKey)) clearOverviewFilters()
+  pagination.page=Math.max(1,Math.ceil(filteredRows.value.length/pagination.limit))
   await nextTick()
   overviewTableRef.value?.setScrollTop?.(Number.MAX_SAFE_INTEGER)
 }

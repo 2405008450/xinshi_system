@@ -29,7 +29,7 @@ import {invoiceTaxHelpSection} from './nov30HelpContent.js'
 // 帮助与实际入口共用术语；截图使用系统开发测试客户，不展示真实客户资料。
 import { customerManagementAccess } from './customerManagementHelp.js'
 
-export const financeHelpUpdatedAt = '2027-01-02'
+export const financeHelpUpdatedAt = '2027-01-03'
 
 export const financeWorkflowOverview = {
   id: 'workflow-overview',

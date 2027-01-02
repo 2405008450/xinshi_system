@@ -2,13 +2,24 @@
   <div ref="panel" class="comparison">
     <div class="comparison-heading">
       <strong :title="data.saved&&row?.display_update?updateTip:undefined" :style="data.saved&&row?.display_update?{color:'#00695c'}:undefined">{{row?.display_update?.payer||row?.assigned_client||row?.payer||'客户名待核实'}} · {{data.currency}} {{data.report.amount}} · {{transactionTime}} · {{data.saved?(row?.display_update?'新规则比对 · 原状态保留':'核对时保存的明细'):'当前台账查询结果'}}</strong>
-      <el-button size="small" type="success" plain :disabled="!confirmed.length" :aria-pressed="showConfirmed"
-        @click.stop="showConfirmed=!showConfirmed">{{showConfirmed?'返回候选':'查看已核对（'+confirmed.length+'）'}}</el-button>
-      <IncomingOriginal v-if="row?.image" :row="row" @viewing="$emit('viewing',$event)"/>
+      <IncomingOriginal v-if="row?.image" :row="row" with-results @viewing="$emit('viewing',$event)"/>
     </div>
+    <IncomingCurrentMatch :row="row" :status="status" :data="data"/>
+    <div class="comparison-heading candidate-counts">
+      <el-button v-if="showConfirmed" size="small" plain @click.stop="showConfirmed=''">{{previewBefore?'返回前三推荐':'返回候选'}}</el-button>
+      <template v-else>
+        <el-tooltip content="包含与其他流水核对成功的候选项目。点击查看关联流水。" placement="top">
+          <span tabindex="0"><el-button size="small" type="success" plain :disabled="!automatic.length"
+            @click.stop="openReviewed('auto')">候选项目 · 系统已核对（{{automatic.length}}）</el-button></span>
+        </el-tooltip>
+        <el-button type="primary" :disabled="!manual.length" size="small" plain @click.stop="openReviewed('manual')">候选项目 · 人工已核对（{{manual.length}}）</el-button>
+      </template>
+    </div>
+    <p v-if="data.comparison_day">已按识别日期排列候选。流水时分缺失，无法核实 5 分钟时差。</p>
+    <p v-else-if="data.comparison_clock">流水日期缺失，仅比较时间点，需人工确认。</p>
     <p v-if="!data.saved">查询结果仅在当前窗口内复用，可能与原核对数量不同。未改写流水或付款记录。</p>
     <p v-if="data.restricted">仅显示当前权限范围内的项目和数量。</p>
-    <p v-if="showConfirmed">以下候选已由系统或人工核对，可能关联的是其他流水，仅供查看。</p>
+    <p v-if="showConfirmed">{{showConfirmed==='auto'?'系统已成功核对':'人工已核对'}} · 以下项目仅供复核，不会重复入账。</p>
     <template v-else>
     <el-button v-if="data.saved && rankedComparison && !showProofs && active!=='projects'" link type="primary"
       @click.stop="emit('current')">按当前台账查询</el-button>
@@ -24,11 +35,13 @@
     </div>
     <div v-if="preview&&!recommendations.length" class="empty">暂无推荐项目</div>
     <template v-if="!preview">
+    <small v-if="rankedComparison">同一结算单元只在最先符合条件的选项卡中列出。</small>
     <nav v-for="group in tabGroups" :key="group.label" :aria-label="group.label" :class="{'proof-tabs':group.keys===proofTabs}">
+      <strong v-if="group.keys===proofTabs" class="proof-label">水单</strong>
       <button v-for="key in group.keys" :key="key" type="button" :aria-pressed="active===key"
         :disabled="disabledTab(key)" :title="disabledTab(key)?'此账户未提供客户名':undefined"
         @click="active=key">
-        {{tabTitle(key)}} {{groups[key].length}}
+        {{group.keys===proofTabs?tabTitle(key).replace(/^水单：/,''):tabTitle(key)}} {{groups[key].length}}
       </button>
     </nav>
     <div class="comparison-search">
@@ -62,7 +75,7 @@
         <el-button v-if="data.saved" link type="primary" @click.stop="emit('current')">按当前台账查询</el-button>
       </p>
       <template v-else>
-        <p v-if="active==='exact'">已排除“同额＋日期”中的单元。同额应收和付款登记合并展示，实际待收同额优先，再按支付方式和日期排列。</p>
+        <p v-if="active==='exact'">同额应收和付款登记合并展示，实际待收同额优先，再按支付方式和日期排列。</p>
         <p v-else-if="active==='combined'">只列客户名和金额符合、日期未符合或待核实的单元。支付方式一致优先，再按建单日期与交易日期的差距排列。</p>
         <p v-else>支付方式一致优先，再按 A 至 F 排列。{{active==='eligible'&&!withoutPayerName?'已排除客户名也符合的单元。':''}}</p>
         <details class="explanation">
@@ -135,7 +148,7 @@
       <div v-if="item.proof?.time_notice" class="warn">{{item.proof.time_notice}}</div>
       <div v-if="item.proof?.review_labels?.length" class="warn">水单提取结果待复核 · {{item.proof.review_labels.join('、')}}</div>
       <template v-if="section.clock">
-        <strong v-if="item.proof.recommended&&!row?.target" class="warn">系统已推荐，待人工确认（B）</strong>
+        <strong v-if="!showConfirmed&&item.proof.recommended&&!row?.target" class="warn">系统已推荐，待人工确认（B）</strong>
         <div>水单 {{item.proof.image}} · 第 {{item.proof.number}} 笔 · {{item.proof.registered_used?'登记时间 ':''}}{{item.proof.day||'无日期'}}{{item.proof.manual&&!item.proof.registered_used?'（登记日期）':''}} {{item.proof.clock}} · {{item.proof.currency||'币种未识别'}} {{item.proof.amount}}</div>
         <div>与流水相差 {{proofGapLabel(item.proof.gap)}}{{item.proof.cross_day?'（跨日）':''}} · 登记金额差 {{item.proof.delta}}</div>
         <div v-if="item.proof.issues.length" class="warn">{{item.proof.issues.join(' · ')}}</div>
@@ -167,7 +180,17 @@
         <div :class="item.net_exact?'ok':'warn'">实际待收 {{data.currency}} {{item.remaining}} · {{item.net_exact?'待收同额':'待收不同额'}}</div>
         <div v-if="!rankedComparison&&data.report.dates">截止 {{data.report.dates.cutoff}} · {{item.eligible==null?'日期待核实':item.eligible?'来单及建单日期符合':'来单或建单日期过晚'}}</div>
       </template>
-      <div v-if="item.review_status&&!item.registrations" :class="reviewClass(item.review_status)">{{item.review_status}}</div>
+      <template v-if="showConfirmed">
+        <div v-for="(source,i) in item.review_links?.length?item.review_links:[null]" :key="i" class="review-source">
+          <strong :class="source?.same?'ok':'warn'">{{reviewRelation(source)}}</strong>
+          <span>{{source?.status||item.review_status}}</span>
+          <template v-if="source?.image">
+            <span>{{source.method}} · {{source.at?(source.date_only?source.at.slice(0,10):formatBusinessDateTime(source.at)):'交易时间待核实'}} · {{source.payer||'户名待核实'}} · {{source.currency}} {{source.amount}}</span>
+            <IncomingOriginal :row="source" label="查看关联流水截图" with-results @viewing="$emit('viewing',$event)"/>
+          </template>
+        </div>
+      </template>
+      <div v-else-if="item.review_status&&!item.registrations" :class="reviewClass(item.review_status)">{{item.review_status}}</div>
       <template v-if="item.registrations">
         <div v-if="item.registration_only">比对依据 · 同额付款登记 {{data.currency}} {{item.amount}}</div>
         <div><strong>{{item.rule?'日期符合 '+item.rule:'日期未符合或待核实'}}</strong> · {{item.difference}}</div>
@@ -193,21 +216,22 @@
   </div>
 </template>
 <script setup>
-import {updateTip} from '@/utils/incomingOcr'
-import {confirmedCandidate,confirmedComparisons} from '@/utils/incomingComparisonGroups.js'
+import {updateTip,partialTransactionTime} from '@/utils/incomingOcr'
+import {confirmedCandidate,confirmedComparisons,reviewRelation} from '@/utils/incomingComparisonGroups.js'
 import {computed,ref,watch,reactive,onBeforeUnmount} from 'vue'
 import {ElMessage} from 'element-plus'
 import IncomingOrderNumber from './IncomingOrderNumber.vue'
 import {formatBusinessDateTime} from '@/utils/dateTime'
+import IncomingCurrentMatch from './IncomingCurrentMatch.vue'
 import IncomingOriginal from './IncomingOriginal.vue'
 import {proofDec25} from '@/utils/paymentProofHelp'
 import {topComparisonCandidates,candidateBasis,matchesComparison,rankedComparisonGroups,rankedComparisonTabs,comparisonTitles,disabledComparisonTab,clockSections,proofGapLabel,proofTabs,regularTabs,hasProofTabs,firstComparisonTab} from '@/utils/incomingComparisonGroups.js'
 import {accountsWithoutPayerName} from '@/utils/incomingAccounts'
 const emit=defineEmits(['viewing','price','current'])
-const props=defineProps({data:{type:Object,required:true},row:Object,kind:{type:String,required:true},onCandidate:Function,loadOrders:Function})
+const props=defineProps({data:{type:Object,required:true},row:Object,status:String,kind:{type:String,required:true},onCandidate:Function,loadOrders:Function})
 const transactionTime=computed(()=>{
   const at=props.row?.at
-  if(!at)return '交易时间待核实'
+  if(!at)return partialTransactionTime(props.row,props.data)||'交易时间待核实'
   if(props.row.date_only||at.length===10)return at.slice(0,10)+'（时间待核实）'
   const value=formatBusinessDateTime(at)
   return value==='-'?'交易时间待核实':value
@@ -216,9 +240,17 @@ const rankedComparison=computed(()=>Array.isArray(props.data.ranked))
 const withoutPayerName=computed(()=>accountsWithoutPayerName.includes(props.row?.account))
 const disabledTab=key=>disabledComparisonTab(props.row?.account,key)
 const showOthers=ref(false)
-const showConfirmed=ref(false),confirmedPage=ref(1),confirmedSize=ref(10)
-const confirmed=computed(()=>confirmedComparisons(props.data))
-watch(()=>props.data,()=>{showConfirmed.value=false;confirmedPage.value=1})
+const showConfirmed=ref(''),confirmedPage=ref(1),confirmedSize=ref(10)
+const relatedToRow=item=>item.review_links?.some(link=>link.same===true)||
+  (item.payment_id&&item.payment_id===props.row?.registered_link?.payment_id)
+const reviewed=computed(()=>confirmedComparisons(props.data)
+  .sort((a,b)=>Number(!!relatedToRow(b))-Number(!!relatedToRow(a))))
+const automatic=computed(()=>reviewed.value.filter(i=>i.review_status==='系统已成功核对'))
+const manual=computed(()=>reviewed.value.filter(i=>i.review_status!=='系统已成功核对'))
+const confirmed=computed(()=>showConfirmed.value==='manual'?manual.value:automatic.value)
+const previewBefore=computed(()=>rankedComparison.value&&!showOthers.value)
+function openReviewed(kind){confirmedPage.value=1;showConfirmed.value=kind}
+watch(()=>props.data,()=>{showConfirmed.value='';confirmedPage.value=1})
 const confirmedSections=computed(()=>{
   const start=(confirmedPage.value-1)*confirmedSize.value
   return confirmed.value.slice(start,start+confirmedSize.value).map((item,i)=>({
@@ -285,7 +317,7 @@ const groups=computed(()=>{
   return Object.fromEntries(Object.entries(result).map(([key,list])=>
     [key,list.filter(item=>matchesComparison(item,orders,applied.value))]))
 })
-const rankedGroups=computed(()=>rankedComparisonGroups(props.data,props.row?.at))
+const rankedGroups=computed(()=>rankedComparisonGroups(props.data,props.row?.at||props.data.comparison_day,props.row?.account))
 const recommendations=computed(()=>topComparisonCandidates(rankedGroups.value,props.row?.account)
   .map(({tab,item,label},offset)=>({
     kind:tab+'-'+offset,tab,clock:tab==='proof_clock',label,offset,entries:[describe(item)]
@@ -304,9 +336,10 @@ const allGroups=computed(()=>{
     })
     return result
   }
-  const {payments,near,projects}=props.data
-  const net=props.data.exact.filter(i=>i.net_exact)
-  const exact=net.concat(props.data.exact.filter(i=>!i.net_exact))
+  const [payments,near,projects,visible]=['payments','near','projects','exact'].map(key=>
+    (props.data[key]||[]).filter(i=>!confirmedCandidate(i)))
+  const net=visible.filter(i=>i.net_exact)
+  const exact=net.concat(visible.filter(i=>!i.net_exact))
   const combined=exact.filter(i=>i.names.length)
   const result={exact,payments,near,projects,combined,combined_date:combined.filter(i=>i.eligible),
     net,eligible:exact.filter(i=>i.eligible),late:exact.filter(i=>i.eligible===false),
@@ -405,16 +438,19 @@ const sections=computed(()=>{
 })
 </script>
 <style scoped>
+.review-source{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap;margin-top:6px}
 .recommend-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:10px 0}
 .recommend-source{color:#245688;font-size:13px;margin-bottom:3px}
 .date-help{cursor:help}
 .comparison{height:100%;overflow:auto;overflow-wrap:anywhere;line-height:1.6}
 .clock-toggle{display:block;width:100%;text-align:left;background:#f1f5f9;color:#26384f;border:0;padding:9px 12px;margin:6px 0;cursor:pointer;font-weight:600}
 .comparison-search{display:flex;align-items:center;gap:8px;margin:8px 0}
+.candidate-counts{margin-bottom:10px}
 .comparison-heading strong{overflow-wrap:anywhere}
 .comparison-heading{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .comparison-heading>.el-button{margin-right:auto}
 .proof-tabs{padding-bottom:10px;border-bottom:1px solid var(--el-border-color-lighter)}
+.proof-label{align-self:center;margin-right:2px;white-space:nowrap}
 nav{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
 summary{cursor:pointer;color:var(--el-color-primary)}
 .unit-title{font-weight:600}

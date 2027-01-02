@@ -78,18 +78,18 @@ def _index(units, cache, code):
 def _compare_dates(row, units, payments):
     """只检查同币种同额记录的日期，保留各渠道原有的入账限制。"""
     from icbc_matching import _distance, _date_issue
-    try:
-        at = api_time(datetime.fromisoformat(row['at']))
-    except (KeyError, TypeError, ValueError, OverflowError):
+    from incoming_layers import eligible_on
+    from incoming_comparison_dates import comparison_day
+    day = comparison_day(row)
+    if not day:
         return None
-    day = at.date()
     cutoff = workday_window(day)[1]
     result = dict(cutoff=cutoff.isoformat(), eligible=0, missing_unit=0,
                   same_day=0, in_range=0, within_five=0, overdue=0, outside_range=0, missing=0)
     for unit in units:
         try:
             date.fromisoformat(unit['date'])
-            if eligible_at(row, unit, at):
+            if eligible_on(day, unit):
                 result['eligible'] += 1
         except (KeyError, TypeError, ValueError, OverflowError):
             result['missing_unit'] += 1

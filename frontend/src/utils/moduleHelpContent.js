@@ -1,3 +1,4 @@
+import { chatIconsHelp, talentPagesHelp } from './jan03OperationsHelp.js'
 import { receiptQueueHelp, proofReviewHelp, incomingCandidatesHelp, incomingNotifyHelp } from './jan02OperationsHelp.js'
 import { windowPerformanceHelp } from './windowPerformanceHelp.js'
 import { fullReceiptsHelp, parentChargeHelp, reportDetailsHelp } from './jan01OperationsHelp.js'
@@ -104,6 +105,8 @@ export function buildModuleHelp(path,title,context={}){
  if(/recruitment/.test(path)||/招聘/.test(currentTitle))sections.push(...(/finance|invoice|statement|对账|发票|价格与付/.test(path+currentTitle)?[]:[recruitmentSalaryHelpSection]),recruitmentSourceHelp)
  if(/会话|消息|沟通/.test(currentTitle)||/chat/.test(path))sections.push(translationDeadlineHelpSection)
  const allSections=[windowPerformanceHelp,
+ ...(/talent-overview|人才概览/.test(path+currentTitle)?[talentPagesHelp]:[]),
+ ...(/chat|会话|聊天/.test(path+currentTitle)?[chatIconsHelp]:[]),
   ...(/finance|incoming|payment|财务|进账|付款/.test(path+currentTitle) ? [receiptQueueHelp, proofReviewHelp, incomingCandidatesHelp, incomingNotifyHelp] :
      /chat|会话|聊天/.test(path+currentTitle) ? [incomingNotifyHelp] : []),
  ...(/work-report|daily-report|工作报告/.test(path+currentTitle)?[reportDetailsHelp,reports31]:[]),

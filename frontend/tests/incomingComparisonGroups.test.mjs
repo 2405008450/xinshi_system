@@ -32,6 +32,16 @@ test('前三推荐按页签顺序取不同结算单元，重复命中优先保�
   assert.deepEqual(topComparisonCandidates(groups,'shop').map(r=>r.item.key),['c'])
 })
 
+test('前三推荐合排同额时间和待核实，保留来源和原页签顺序',()=>{
+  const cross={key:'TP-261229-018',proof:{mode:'A',kind:'late',gap:86272},proof_rank:[4,1,0,0,86272]}
+  const same={key:'TP-261228-025',proof:{group:'proof_review'},proof_rank:[2,0,0,0,0]}
+  const groups={proof_clock:[cross],proof_review:[same],proof_direct:[{key:'direct'}]}
+  assert.deepEqual(topComparisonCandidates(groups).map(r=>[r.tab,r.item.key]),
+    [['proof_direct','direct'],['proof_review',same.key],['proof_clock',cross.key]])
+  assert.deepEqual(groups.proof_clock,[cross])
+  assert.deepEqual(groups.proof_review,[same])
+})
+
 test('前三推荐复用水单分组和时差排序，不受折叠和分页影响',()=>{
   const groups={proof_clock:[
     {key:'a',proof:{mode:'B',kind:'match',gap:1}},
@@ -115,8 +125,19 @@ test('各收款账户按支付方式、规则和距离排序，交叉匹配互�
   assert.deepEqual(keys(data.combined_date),[5,3,4,2,1])
   assert.deepEqual(keys(data.combined),[7,6,10])
   assert.deepEqual(keys(data.eligible),[9,8])
-  assert.deepEqual(keys(data.exact),[5,3,4,2,7,6,1,10])
+  assert.deepEqual(keys(data.exact),[])
   assert.deepEqual(data.near.map(i=>i.gap),['2','10'])
+})
+
+test('系统已核对仅供复查，跨页签按最早命中去重，计数与前三一致',()=>{
+  const done={key:'done',review_status:'系统已成功核对'}
+  const proof={key:'a',payment_id:'a1',proof:{group:'proof_direct'}}
+  const data={payments:[proof],ranked:[done,{key:'a',names:['甲'],rule:'A'},{key:'b'}],
+    near:[done,{key:'a'},{key:'b'},{key:'c'}],projects:[done,{key:'c'}]}
+  const groups=rankedComparisonGroups(data)
+  assert.deepEqual(topComparisonCandidates(groups).map(i=>i.item.key),['a','b','c'])
+  assert.deepEqual(Object.values(comparisonTabCounts({},data)),[0,1,0,0,0,0,0,1,1,0])
+  assert.deepEqual(confirmedComparisons(data),[done])
 })
 
 test('折叠订单的名称、编号、来稿日期与客户名可以跨字段组合搜索',()=>{
@@ -175,4 +196,34 @@ test('水单交易日与项目日期分别计算，点选水单按实付编号�
   assert.equal(groups.combined_date.length,1)
   assert.equal(groups.proof_exact.length,0)
   assert.deepEqual(comparisonMatchTarget(groups.proof_direct[0]),{payment:true,paymentId:'posted'})
+})
+
+import {currentMatchLocation} from '../src/utils/incomingComparisonGroups.js'
+
+test('本笔定位只还原本笔付款，按真实分组显示名次且不改变候选状态',()=>{
+  const row={target:{key:'k'},registered_link:{payment_id:'p'},account:'lulu'}
+  const clock=(key,id,gap)=>({key,payment_id:id,proof:{mode:'A',kind:'late',gap}})
+  const current={...clock('k','p',600),review_status:'人工已核对',review_links:[{same:true}]}
+  const other={...clock('k','q',350),review_status:'系统已成功核对',review_links:[{same:false}]}
+  const data={ranked:[],payments:[],proof_clock:[current,other,clock('second','b',400)]}
+  const result=currentMatchLocation(data,row)
+  assert.equal(result.item.payment_id,'p')
+  assert.equal(result.rank,2)
+  assert.equal(result.position,2)
+  assert.equal(result.tabNumber,3)
+  assert.equal(result.tab,'proof_clock')
+  assert.match(result.group,/超过 5 分钟/)
+  assert.equal(current.review_status,'人工已核对')
+  assert.equal(currentMatchLocation({...data,proof_clock:[other]},row),null)
+})
+
+test('未进入前三时仍定位选项卡，未命中时不按相同金额猜测',()=>{
+  const data={ranked:[],near:['a','b','c','d'].map((key,i)=>({key,gap:i,amount:150}))}
+  const result=currentMatchLocation(data,{target:{key:'d'}})
+  assert.equal(result.rank,0)
+  assert.equal(result.position,4)
+  assert.equal(result.tabNumber,5)
+  assert.equal(result.tab,'near')
+  assert.equal(currentMatchLocation(data,{target:{key:'z',amount:150}}),null)
+  assert.equal(currentMatchLocation(data,{}),null)
 })

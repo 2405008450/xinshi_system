@@ -34,6 +34,14 @@ export function timeParts(row) {
   return {read:date,uncertain:clock||'时分未识别'}
 }
 
+export function partialTransactionTime(row, data) {
+  if (!row || row.at) return ''
+  const day = data?.comparison_day || timeParts(row).read?.slice(0,10)
+  if (day) return day + '（时分待核实）'
+  const raw = data?.comparison_clock || timeEvidence(row)
+  return /^(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(raw) ? raw + '（日期待核实）' : ''
+}
+
 export function amountEvidence(row) {
   const result=[]
   const field=(label,value,raw,conflict=false)=>{

@@ -36,3 +36,11 @@ test('单笔与列表渠道保留时间碎片，不补零、不替换有效时�
   assert.equal(amountEvidence({ocr_amount_text:'12.?0'})[0].warn,true)
   assert.equal(amountEvidence({ocr_income:'16.24',recognition_issue:'交易时间缺失或无效'})[0].warn,false)
 })
+
+test('核对窗口与列表使用相同的残缺日期和时分，保留缺失部分',async()=>{
+  const {partialTransactionTime}=await import('../src/utils/incomingOcr.js')
+  assert.equal(partialTransactionTime({ocr_time_text:'2020-12-28'}),'2020-12-28（时分待核实）')
+  assert.equal(partialTransactionTime({}, {comparison_day:'2026-12-28'}),'2026-12-28（时分待核实）')
+  assert.equal(partialTransactionTime({ocr_time_text:'09:15'}),'09:15（日期待核实）')
+  assert.equal(partialTransactionTime({ocr_time_text:'2020-02-30'}),'')
+})

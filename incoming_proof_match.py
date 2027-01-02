@@ -304,12 +304,14 @@ def corrected_clock_snapshot(items, row):
             yield dict(item,proof=dict(proof,**rank,recommended=False))
 
 
-def clock_candidates(db, row, cache):
+def clock_candidates(db, row, cache, *, manual_candidates=False):
     from payment_proof_comparison import parsed_stamp
     from icbc_matching import _matches_account
     from payment_proof_store import available
     stamp = parsed_stamp(row.get("at"))
-    if not stamp or row.get("date_only") or ("proof_plans" not in cache and
+    from incoming_comparison_dates import comparison_clock, clock_distance
+    only_clock = comparison_clock(row) if manual_candidates and not stamp else None
+    if (not stamp and not only_clock) or row.get("date_only") or ("proof_plans" not in cache and
             not any(p.get("proof_images") for p in cache.get("plans",[]))):
         return
     if "proof_available" not in cache:
@@ -319,14 +321,30 @@ def clock_candidates(db, row, cache):
     prepare(db,cache)
     amount = Decimal(row["amount"])
     for plan,image,number,day,manual,times,code,labels,required,registered in clock_index(cache).get(amount,()):
-        chosen, notice = nearest_time(stamp,day,times) if times else (None,"")
-        chosen, registered_used, note = select_stamp(stamp,chosen,registered)
+        if only_clock:
+            choices = [(t, False) for t in times]
+            if registered:
+                choices.append((registered, True))
+            if not choices:
+                continue
+            chosen, registered_used = min(choices, key=lambda pair:clock_distance(only_clock, pair[0]))
+            notice, note = "流水日期缺失，仅比较时间点，需人工确认", ""
+        else:
+            chosen, notice = nearest_time(stamp,day,times) if times else (None,"")
+            chosen, registered_used, note = select_stamp(stamp,chosen,registered)
         if registered_used:
             day,manual = chosen.date().isoformat(),True
         notice = " · ".join(filter(None, [notice if not registered_used else "",note]))
         clock = chosen.time()
         delta = abs(Decimal(plan["amount"])-amount)
-        rank = clock_ranking(stamp,day,clock,amount,delta)
+        if only_clock:
+            if delta:
+                continue
+            gap = clock_distance(only_clock, chosen)
+            kind = "late" if gap > PROOF_WINDOW_SECONDS else "round" if requires_round_review(amount) else "match"
+            rank = dict(mode="B", kind=kind, gap=gap, cross_day=False)
+        else:
+            rank = clock_ranking(stamp,day,clock,amount,delta)
         if not rank:
             continue
         issues = ["本规则使用了待复核字段，须人工确认"] if required else []

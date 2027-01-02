@@ -11,6 +11,15 @@ from incoming_comparison_dates import ranked_details, uses_ranked_dates, lacks_p
 DETAIL_GROUPS = ('exact','near','payments','projects','proof_clock')
 
 
+def payment_date_status(row, payment):
+    plan = dict(payment)
+    plan['end_date'] = plan.get('end_date') or plan.get('start_date')
+    plan.setdefault('is_range', plan['end_date'] != plan.get('start_date'))
+    dates = _compare_dates(row, [], [plan])
+    return next((k for k in ('same_day','in_range','within_five','overdue','outside_range','missing')
+                 if dates and dates[k]), 'unknown')
+
+
 def collect(db, row, cache, report, details, exact, nearest, payments):
     from icbc_matching import _owners, masked_clients, manual_payer, masked_aliases, wallet_mask
     from incoming_payments import unit_matches_client, short_name_ids, client_full_name
@@ -98,9 +107,7 @@ def collect(db, row, cache, report, details, exact, nearest, payments):
     details['near'] = [candidate(*entry) for entry in nearest]
     details['payments'] = []
     for payment in payments:
-        dates = _compare_dates(row,[],[payment])
-        status = next((k for k in ('same_day','in_range','within_five','overdue','outside_range','missing')
-                       if dates and dates[k]),'unknown')
+        status = payment_date_status(row, payment)
         fields = {k:payment.get(k) for k in ('payment_id','start_date','end_date','amount','stage_label','method','is_range') if k in payment}
         if payment.get('proof_images'):
             from incoming_proof_match import payment_evidence
@@ -157,7 +164,7 @@ def collect(db, row, cache, report, details, exact, nearest, payments):
     if ranked_dates:
         from incoming_proof_match import clock_candidates
         details['proof_clock'] = []
-        for plan, _, proof in clock_candidates(db,dict(row,amount=report['amount'],currency=code),cache):
+        for plan, _, proof in clock_candidates(db,dict(row,amount=report['amount'],currency=code),cache,manual_candidates=True):
             proof['recommended'] = row.get('proof_recommended') == dict(key=plan['unit']['key'],
                 payment_id=plan['payment_id'],image=proof['image'],number=proof['number'])
             fields = {k:plan.get(k) for k in ('payment_id','start_date','end_date','amount','currency','stage_label','method')}
@@ -189,15 +196,17 @@ def save_snapshot(receipt,row,details):
     receipt.results = {**receipt.results,'_comparison_details':snapshots}
 
 
-def payment_review_states(db, details):
+def payment_review_states(db, details, row=None, *, assigned=False):
     """只补充可见候选的当前核对状态，保留原比对快照及排序。"""
-    from incoming_payments import _translation_entries, payment_review_status
+    from incoming_payments import _translation_entries, payment_review_status, payment_method
 
     payments = details['payments'] + details.get('proof_clock',[])
-    projects = details['projects']
+    projects = details['projects'] + details.get('exact',[]) + details.get('near',[])
     keys = {p['key'] for p in payments + projects if p.get('key')}
     by_payment = {}
     by_unit = defaultdict(list)
+    unit_links = defaultdict(list)
+    payment_links = defaultdict(list)
     split = defaultdict(set)
     if keys and db is not None:
         for _, entry in _translation_entries(db, (), keys):
@@ -206,30 +215,52 @@ def payment_review_states(db, details):
             key = entry['target'].get('key')
             uid = (entry.get('registered_link') or {}).get('payment_id')
             status = payment_review_status(entry)
+            # 只用截图及原流水标识判断关联，不能用相同金额、日期或显示序号代替。
+            source = None
+            if row and entry.get('image') and entry.get('line') is not None and row.get('image') and row.get('line') is not None:
+                same = all(str(entry[k]) == str(row[k]) for k in ('image','line'))
+                if entry.get('receipt') and row.get('receipt'):
+                    same = same and str(entry['receipt']) == str(row['receipt'])
+                source = dict(same=same, status=status)
+                # 被分派人仅获授权查看当前流水，不返回其他流水的截图或户名。
+                if not assigned:
+                    source.update({k:entry.get(k) for k in ('receipt','image','line','account','at',
+                                  'date_only','payer','currency','amount','transaction_no')})
+                    source['method'] = payment_method(entry)
             if uid:
                 by_payment[uid] = status
+                if source:
+                    payment_links[uid].append(source)
             if entry.get('stage', 'full') in ('full', 'final'):
+                if source:
+                    unit_links[key].append(source)
                 link = entry.get('registered_link') or {}
                 if link.get('original_payment_id'):
                     split[key,link['original_payment_id'],link['customer_count']].add(uid)
                     continue
                 by_unit[key].append(status)
-    for (key,_,total),ids in split.items():
+    for (key,original,total),ids in split.items():
         if len(ids)<total:
             by_unit[key].append(f'客户水单已关联 {len(ids)}/{total} 笔，待核对')
         else:
             by_unit[key].extend(by_payment[uid] for uid in sorted(ids))
+            by_payment[original] = '、'.join(dict.fromkeys(by_payment[uid] for uid in sorted(ids)))
+            payment_links[original] = [s for uid in sorted(ids) for s in payment_links[uid]]
     for payment in payments:
         uid = payment.get('payment_id')
         if uid:
             payment['review_status'] = by_payment.get(uid, '已人工登记付款（待流水进账核对）')
+            if payment_links.get(uid):
+                payment['review_links'] = payment_links[uid]
         else:
             payment['review_status'] = '旧记录缺少付款编号，核对状态待核实'
     for item in projects:
         statuses = by_unit.get(item.get('key'), [])
         if statuses:
             item['review_status'] = '、'.join(dict.fromkeys(statuses))
-        elif item.get('full'):
+            if unit_links.get(item.get('key')):
+                item['review_links'] = unit_links[item['key']]
+        elif item.get('full') and item.get('balances') is not None:
             item['review_status'] = '已人工登记付款（待流水进账核对）'
 
 
@@ -312,7 +343,24 @@ def read_details(db,user,receipt,row,*,assigned=False,mode='saved',display=False
         from incoming_thread_ranking import primary_lookup
         units=[item for group in groups for item in details[group]]
         display_primaries(db,units,lookup if assigned else primary_lookup(db,units))
-    payment_review_states(db, details)
+    payment_review_states(db, details, row, assigned=assigned)
+    if uses_ranked_dates(row):
+        from incoming_comparison_dates import comparison_day, comparison_clock, proof_recommendation_key
+        day = comparison_day(row)
+        if not row.get('at'):
+            if day:
+                details['comparison_day'] = day.isoformat()
+                for item in details['payments']:
+                    item['date_status'] = payment_date_status(row, item)
+                for item in details['exact'] + details.get('near', []):
+                    dates = _compare_dates(row, [item], [])
+                    item['eligible'] = None if dates['missing_unit'] else bool(dates['eligible'])
+            elif clock := comparison_clock(row):
+                details['comparison_clock'] = clock
+        for group in ('payments', 'proof_clock'):
+            for item in details.get(group, []):
+                if item.get('proof'):
+                    item['proof_rank'] = proof_recommendation_key(row, day, item)
     return dict(saved=saved,restricted=assigned,report=report,order_details=orders,
                 **{**details, **ranked_details(row, details)})
 

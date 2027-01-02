@@ -33,16 +33,16 @@ export const disabledComparisonTab=(account,key)=>accountsWithoutPayerName.inclu
 
 export function firstComparisonTab(data,account){
   if(!Array.isArray(data.ranked))return 'combined_date'
-  if(data.proof_clock?.some(i=>i.proof.recommended))return 'proof_clock'
-  const groups=comparisonGroups(data)
+  const groups=comparisonGroups(data,account)
+  if(groups.proof_clock.some(i=>i.proof.recommended))return 'proof_clock'
   return ['proof_exact','proof_direct','proof_clock','combined_date','combined','eligible','exact','projects','proof_review','near'].find(
     key=>!disabledComparisonTab(account,key)&&groups[key].length
   )||'eligible'
 }
 
-export function comparisonTabCounts(report,data){
+export function comparisonTabCounts(report,data,account){
   if(Array.isArray(data?.ranked)){
-    const groups=comparisonGroups(data)
+    const groups=comparisonGroups(data,account)
     return Object.fromEntries(rankedComparisonTabs.map(key=>[key,groups[key].length]))
   }
   const counts=report.rank_counts
@@ -64,23 +64,41 @@ function byRule(a,b){
     || distance(a.created_gap)-distance(b.created_gap)
 }
 
-function comparisonGroups(data){
-  const ranked=data.ranked
+function unitKey(item){
+  return item.key || (item.orderNo && JSON.stringify([item.module,item.orderNo])) || item.payment_id || item
+}
+
+// 同一单元在最早命中的可用页签展示。保留该页签内金额相同的各笔独立实收。
+function comparisonGroups(data,account){
+  const ranked=data.ranked.map(item=>{
+    if(!item.registrations?.some(confirmedCandidate))return item
+    const pending=item.registrations.filter(p=>!confirmedCandidate(p))
+    if(!pending.length)return item
+    const base=item.registration_only?{...item,...pending[0]}:item
+    return {...base,registrations:pending,review_links:undefined,review_status:undefined}
+  })
   const clockPayments=new Set((data.proof_clock||[]).map(item=>item.payment_id))
   // 旧快照可能只保存了户名待核实的登记，不能把它当作已完成时差核对。
   const proofGroup=item=>item.proof?.group==='proof_time' && !clockPayments.has(item.payment_id)
     ? 'proof_review' : item.proof?.group
-  return {
+  const groups={
     proof_clock:data.proof_clock||[],
     ...Object.fromEntries(['proof_exact','proof_direct','proof_review'].map(key=>[key,(data.payments||[]).filter(p=>proofGroup(p)===key)
       .sort((a,b)=>distance(a.proof.gap)-distance(b.proof.gap))])),
     combined_date:ranked.filter(i=>i.names?.length&&i.rule),
     combined:ranked.filter(i=>i.names?.length&&!i.rule),
     eligible:ranked.filter(i=>!i.names?.length&&i.rule),
-    exact:ranked.filter(i=>i.names?.length||!i.rule),
+    exact:ranked.filter(i=>!i.names?.length&&!i.rule),
     near:data.near||[],
     projects:data.projects||[]
   }
+  const seen=new Set()
+  for(const key of rankedComparisonTabs){
+    groups[key]=disabledComparisonTab(account,key)?[]:groups[key].filter(item=>
+      !confirmedCandidate(item)&&!seen.has(unitKey(item)))
+    for(const item of groups[key])seen.add(unitKey(item))
+  }
+  return groups
 }
 
 export function proofGapLabel(gap){
@@ -99,23 +117,36 @@ export function clockSections(items, mode){
   })
 }
 
+// 与通知选人共用后端排序值。旧接口未提供时保留原页签顺序。
+function compareProofRank(a,b){
+  const left=a.item.proof_rank,right=b.item.proof_rank
+  if(!left||!right)return 0
+  for(let i=0;i<left.length;i++){
+    if(left[i]!==right[i])return left[i]-right[i]
+  }
+  return 0
+}
+
 export function topComparisonCandidates(groups,account){
   const seen=new Set(),result=[]
   for(const tab of rankedComparisonTabs){
-    if(disabledComparisonTab(account,tab))continue
+    if(disabledComparisonTab(account,tab)||tab==='proof_review')continue
     const items=groups[tab]||[]
-    const sections=tab==='proof_clock'
+    const candidates=tab==='proof_clock'
       ? ['A','B'].flatMap(mode=>clockSections(items,mode))
-      : [{list:items}]
-    for(const {list,label} of sections){
-      for(const item of list){
-        const id=item.key||item.orderNo||item.payment_id
-        const key=id?JSON.stringify([item.module,item.client,id]):item
-        if(seen.has(key))continue
-        seen.add(key)
-        result.push({tab,item,label})
-        if(result.length===3)return result
-      }
+          .flatMap(({list,label})=>list.map(item=>({tab,item,label})))
+          .concat((groups.proof_review||[]).map(item=>({tab:'proof_review',item})))
+          .sort(compareProofRank)
+      : items.map(item=>({tab,item}))
+    for(const candidate of candidates){
+      const {item}=candidate
+      if(confirmedCandidate(item))continue
+      const id=item.key||item.orderNo||item.payment_id
+      const key=id?JSON.stringify([item.module,item.client,id]):item
+      if(seen.has(key))continue
+      seen.add(key)
+      result.push(candidate)
+      if(result.length===3)return result
     }
   }
   return result
@@ -135,8 +166,8 @@ function reviewDate(item,transaction){
     source+' · '+label+'，仅按日期排序，无法核实 5 分钟时差':''}
 }
 
-export function rankedComparisonGroups(data,at){
-  const groups=comparisonGroups(data)
+export function rankedComparisonGroups(data,at,account){
+  const groups=comparisonGroups(data,account)
   const transaction=at&&Date.parse(businessDateTimeInputValue(at).slice(0,10))
   if(Number.isFinite(transaction)){
     groups.proof_review=groups.proof_review.map(item=>reviewDate(item,transaction))
@@ -160,7 +191,9 @@ export function confirmedCandidate(item){
 export function confirmedComparisons(data){
   // 同一付款可能同时出现在水单、付款登记和项目中，优先保留水单依据。
   const result=[],payments=new Set(),units=new Set()
-  for(const item of [...(data.proof_clock||[]),...(data.payments||[]),...(data.projects||[])]){
+  const registered=(data.ranked||[]).flatMap(row=>(row.registrations||[]).map(p=>({...row,...p,registrations:undefined})))
+  for(const item of [...(data.proof_clock||[]),...(data.payments||[]),...registered,...(data.projects||[]),
+    ...(data.exact||[]),...(data.near||[]),...(data.ranked||[]).filter(i=>!i.registrations?.length)]){
     if(!confirmedCandidate(item))continue
     if(item.payment_id ? payments.has(item.payment_id) : item.key && units.has(item.key))continue
     if(item.payment_id)payments.add(item.payment_id)
@@ -168,6 +201,57 @@ export function confirmedComparisons(data){
     result.push(item)
   }
   return result
+}
+
+// 仅在定位时将本笔关联的候选放回。不能把其他流水的成功状态算在本笔上。
+export function currentMatchLocation(data,row){
+  const target=row?.target
+  if(!target||!data)return null
+  const ids=[row.registered_link?.payment_id,row.registered_link?.original_payment_id].filter(Boolean)
+  const same=item=>item.review_links?.some(link=>link.same===true)
+  function matches(item){
+    if(target.key&&item.key&&target.key!==item.key)return false
+    if(same(item))return true
+    if(item.payment_id&&ids.length)return ids.includes(item.payment_id)
+    if(item.review_links?.some(link=>link.same===false)&&item.payment_id)return false
+    return !!target.key&&item.key===target.key
+  }
+  const restore=item=>{
+    const registrations=item.registrations?.map(restore)
+    const candidate=registrations?{...item,registrations}:item
+    return matches(item)?{...candidate,review_status:undefined}:candidate
+  }
+  const snapshot={...data}
+  for(const key of ['proof_clock','payments','ranked','near','projects','exact']){
+    snapshot[key]=(data[key]||[]).map(restore)
+  }
+  const groups=rankedComparisonGroups(snapshot,row.at||data.comparison_day,row.account)
+  const recommendations=topComparisonCandidates(groups,row.account)
+  const related=item=>item.registrations?.length&&ids.length
+    ? item.registrations.some(matches) : matches(item)
+  const rank=recommendations.findIndex(r=>related(r.item))+1
+  for(const tab of rankedComparisonTabs){
+    const items=groups[tab]
+    const sections=tab==='proof_clock'
+      ? ['A','B'].flatMap(mode=>clockSections(items,mode))
+      : [{list:items}]
+    for(const section of sections){
+      const index=section.list.findIndex(related)
+      if(index<0)continue
+      const item=section.list[index]
+      const mode=item.proof?.mode==='A'?'日期＋时间点':'仅时间点'
+      return {item,rank,tab,title:comparisonTitles[tab],position:index+1,
+        tabNumber:(hasProofTabs(data)?rankedComparisonTabs:regularTabs).indexOf(tab)+1,
+        group:section.label?mode+' · '+section.label:''}
+    }
+  }
+  return null
+}
+
+export function reviewRelation(source){
+  if(source?.same===true)return '已与本笔流水核对成功'
+  if(source?.same===false)return '已与其他流水核对成功'
+  return '已核对，原关联流水待核实'
 }
 
 export function comparisonMatchTarget(item){

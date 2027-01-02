@@ -1,3 +1,4 @@
+import { chatIconsHelp } from './jan03OperationsHelp.js'
 import { incomingNotifyHelp } from './jan02OperationsHelp.js'
 import { chat31, incoming31 } from './dec31OperationsHelp.js'
 import { forwarding29 } from './dec29OperationsHelp.js'
@@ -24,8 +25,9 @@ import {mentionSenderWorkflowHelp,taskProgressWorkflowHelp,filePreviewWorkflowHe
 import {translationDeadlineHelpSection} from './nov30HelpContent.js'
 import {linkedClockCorrectionHelp} from './dec01HelpContent.js'
 import {chatShiftHelpSection,chatAcknowledgementHelpSection,selectedMentionHelpSection} from './nov30HelpContent.js'
-export const chatNavigationHelpUpdatedAt='2027-01-02'
+export const chatNavigationHelpUpdatedAt='2027-01-03'
 export const chatNavigationHelpSections=[
+ chatIconsHelp,
   incomingNotifyHelp,
  chat31,incoming31,forwarding29,thread25,audience25,chatDec22,pictureDec23,reviewDec22,reviewDec24,payerDec24,threadDec24,departmentHelp,projectChatFinanceHelp,
  weekendHelp,

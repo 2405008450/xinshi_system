@@ -2,7 +2,7 @@
   <el-popover v-model:visible="opened" trigger="click" placement="right-start" title="隐藏导航" :width="340">
     <template #reference>
       <button type="button" class="navigation-hidden-trigger" :class="{'is-compact':compact,'is-active':hiddenItems.some(item=>item.key===activeKey)}" :aria-label="label" :title="label" :aria-expanded="opened">
-        <el-icon><Hide /></el-icon><span>隐藏<span v-if="hiddenItems.length">（{{hiddenItems.length}}）</span></span><b v-if="badgeTotal" class="navigation-hidden-badge">{{badgeTotal>99?'99+':badgeTotal}}</b>
+        <el-icon><Hide /></el-icon><span v-if="!iconOnly">隐藏<span v-if="hiddenItems.length">（{{hiddenItems.length}}）</span></span><b v-if="badgeTotal" class="navigation-hidden-badge">{{badgeTotal>99?'99+':badgeTotal}}</b>
       </button>
     </template>
     <section class="navigation-hidden-panel" :aria-label="label">
@@ -29,7 +29,7 @@
 <script setup>
 import {computed,ref} from 'vue'
 import {Hide} from '@element-plus/icons-vue'
-const props=defineProps({items:{type:Array,required:true},preferences:{type:Object,required:true},activeKey:{type:String,default:''},compact:Boolean,label:{type:String,default:'隐藏导航'}})
+const props=defineProps({items:{type:Array,required:true},preferences:{type:Object,required:true},activeKey:{type:String,default:''},compact:Boolean,iconOnly:Boolean,label:{type:String,default:'隐藏导航'}})
 const emit=defineEmits(['select'])
 const opened=ref(false)
 const hiddenItems=computed(()=>props.items.filter(item=>props.preferences.isHidden(item.key)))

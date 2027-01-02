@@ -5,9 +5,8 @@ from client_primary_managers import responsibility_states
 
 
 def discussion_tabs(row, details):
-    from incoming_comparison_dates import business_day
+    from incoming_comparison_dates import comparison_day, proof_recommendation_key
     from incoming_proof_match import corrected_clock_snapshot
-    from datetime import date
     from decimal import Decimal
     ranked_data=ranked_details(row,{'projects':[],**details})
     ranked=ranked_data.get('ranked',[])
@@ -21,34 +20,21 @@ def discussion_tabs(row, details):
     # 与 incomingComparisonGroups.js 保持相同的分组、稳定排序和空值位置。
     clocks=list(corrected_clock_snapshot(details.get('proof_clock') or [],row))
     clock_ids={i.get('payment_id') for i in clocks}
-    day=business_day(row.get('at'))
+    day=comparison_day(row)
     def proof_group(i):
         group=(i.get('proof') or {}).get('group')
         return 'proof_review' if group=='proof_time' and i.get('payment_id') not in clock_ids else group
-    def proof_rank(i):
-        proof=i['proof']
-        days=None
-        if day and proof_group(i)=='proof_review':
-            start=proof.get('day') or i.get('start_date')
-            end=i.get('end_date') if not proof.get('day') and i.get('is_range') else start
-            if start and end:
-                try:
-                    first,last=date.fromisoformat(start),date.fromisoformat(end)
-                    if first<=last:
-                        days=max(0,(first-day).days,(day-last).days)
-                except (TypeError,ValueError):
-                    pass  # 旧水单日期不可用，按缺失日期排序。
-        return gap(days),gap(proof.get('gap'))
     def proof_tab(key):
-        if nameless and key!='proof_review':
+        if nameless:
             return []
-        return sorted((i for i in details['payments'] if proof_group(i)==key),key=proof_rank)
-    def clock_rank(i):
-        proof=i['proof']
-        return (proof['mode'],('match','round','late','amount').index(proof['kind']),
-                Decimal(proof['delta']) if proof['kind']=='amount' else 0,proof['gap'])
+        return sorted((i for i in details['payments'] if proof_group(i)==key),
+                      key=lambda i:gap(i['proof'].get('gap')))
+    # 与前端一致，第三页已有的单元不再使用第四页的其他登记。
+    clock_keys={i['key'] for i in clocks}
+    reviews=[i for i in details['payments'] if proof_group(i)=='proof_review' and i['key'] not in clock_keys]
+    merged=sorted([*clocks,*reviews],key=lambda i:proof_recommendation_key(row,day,i))
     return (
-        proof_tab('proof_exact'),proof_tab('proof_direct'),sorted(clocks,key=clock_rank),proof_tab('proof_review'),
+        proof_tab('proof_exact'),proof_tab('proof_direct'),merged,
         sorted((i for i in ranked if named(i) and i['rule']),key=by_rule),
         sorted((i for i in ranked if named(i) and not i['rule']),
                key=lambda i:(not i['method_same'],gap(i['created_gap']))),

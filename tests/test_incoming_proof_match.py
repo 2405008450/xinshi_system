@@ -464,3 +464,13 @@ def test_direct_and_directory_disagree():
     cache["proof_plans"].append(dict(plan,unit=other,payment_id="q"))
     result=proof_match(None,None,row,[],cache)
     assert result["amount_review"] and "2 项" in result["reason"]
+
+def test_partial_payment_clock_only_produces_manual_candidates():
+    from incoming_proof_match import clock_candidates
+    row,cache,tx=sample()
+    row.update(at=None,ocr_time_text="09:15")
+    assert not list(clock_candidates(None,row,cache))
+    (_,_,proof),=clock_candidates(None,row,cache,manual_candidates=True)
+    assert proof['mode']=='B' and '仅比较时间点' in proof['time_notice']
+    row['ocr_time_text']='2026-12-28'
+    assert not list(clock_candidates(None,row,cache,manual_candidates=True))

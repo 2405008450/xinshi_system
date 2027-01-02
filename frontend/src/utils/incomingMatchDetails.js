@@ -1,3 +1,4 @@
+import {partialTransactionTime} from './incomingOcr.js'
 import {comparisonTabCounts,comparisonTitles,rankedComparisonTabs,disabledComparisonTab} from './incomingComparisonGroups.js'
 import { icbc, shop, automaticAccounts, accountsWithoutPayerName } from './incomingAccounts.js'
 import { recognitionIssue } from './incomingHistory.js'
@@ -94,7 +95,7 @@ export function incomingBreakdown(row, transactionTime = '', data = null) {
   const ranked = Array.isArray(data?.ranked) || (!!report && (report.rank_counts || automaticAccounts.includes(row.account)))
   if (ranked) {
     const restricted=row.comparison_restricted&&!Array.isArray(data?.ranked)
-    const counts=restricted?{}:comparisonTabCounts(report,data)
+    const counts=restricted?{}:comparisonTabCounts(report,data,row.account)
     const noName=accountsWithoutPayerName.includes(row.account)
     const link=(label,key)=>{
       const disabled=disabledComparisonTab(row.account,key)
@@ -182,6 +183,8 @@ export function incomingBreakdown(row, transactionTime = '', data = null) {
     : skipped ? '本次未继续比对' : row.registered_link ? '已关联原付款登记' : '这条记录未保存金额比对明细')
   if (!report && row.amount && !groups.get('金额').some(i=>i.text.includes(amount)))
     groups.get('金额').unshift({text:amount})
+  const partial=partialTransactionTime(row,data)
+  if(partial)groups.get('日期').unshift({text:partial})
   if (!groups.get('日期').length) add('日期', !row.at ? '未取得有效交易日期，无法比对'
     : !row.amount && !report ? '未取得可核对的金额，无法筛选同额记录比对日期'
     : skipped ? '本次未继续比对' : /同额 0 条|没有同金额的付款登记/.test(evidence)

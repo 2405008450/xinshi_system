@@ -1,10 +1,10 @@
 <template>
-  <details class="incoming-result" @toggle.self="expanded=$event.target.open">
+  <details v-bind="$attrs" class="incoming-result" @toggle.self="expanded=$event.target.open">
           <summary>
             <span class="status-line">
               <b :class="{warning:manualStates.includes(status)||row.recheck_conflict}">{{status}}</b>
               <span v-if="reviewActions[status]" class="review-action">{{reviewActions[status]}}</span>
-              <IncomingComparisonLink v-if="row.receipt && row.image && !row.archived_override && (row.amount_comparison || row.comparison_ref || onCandidate)" shortcut :item="manualEntry"/>
+              <IncomingComparisonLink v-if="row.receipt && row.image && !row.archived_override && (row.target || row.amount_comparison || row.comparison_ref || onCandidate)" shortcut :item="manualEntry"/>
             </span>
             <span v-if="row.display_update" :title="updateTip" style="color:#00695c;font-weight:600">新规则比对 · 原状态保留</span>
             <span class="payer-result">{{incomingPayerSummary(row)}}</span>
@@ -51,9 +51,11 @@
           </div>
         </details>
         <slot/>
-    <component v-if="price" :is="price.component" :key="price.key" ref="editor"
-      v-bind="price.options"/>
   </details>
+  <IncomingComparisonWindow v-if="entry" :entry="entry"/>
+  <!-- 标题上的人工核对入口在明细折叠时也能打开，价格窗口不能随明细延迟挂载。 -->
+  <component v-if="price" :is="price.component" :key="price.key" :ref="price.bindEditor"
+    v-bind="price.options"/>
 </template>
 <script setup>
 import {updateTip} from '@/utils/incomingOcr'
@@ -61,6 +63,7 @@ import {incomingPayerSummary} from '@/utils/incomingMatchDetails'
 import {reviewActions,manualStates,registrationState,reviewStateKeys,assignmentHints} from '@/utils/incomingReviewKinds'
 import {formatBusinessDateTime} from '@/utils/dateTime'
 import {useIncomingComparison} from './useIncomingComparison'
+import IncomingComparisonWindow from './IncomingComparisonWindow.vue'
 import IncomingComparisonLink from './IncomingComparisonLink.vue'
 import IncomingBreakdown from './IncomingBreakdown.vue'
 import IncomingMissingProjects from './IncomingMissingProjects.vue'
@@ -68,10 +71,11 @@ import IncomingPartyDetails from './IncomingPartyDetails.vue'
 import DispatchCycle from './DispatchCycle.vue'
 import {ref} from 'vue'
 import {actionLabel,basisText,conversionText,currency,displayMoney,paymentDate,refundMessage,stageLabel} from '@/utils/incomingResultText'
+defineOptions({inheritAttrs:false})
 const expanded=ref(false)
 const props=defineProps({row:{type:Object,required:true},kind:String,status:String,summary:Boolean,onCandidate:Function})
 const manualEntry={text:'人工进账核对',detail:'combined_date'}
-const {price,editor}=useIncomingComparison(props)
+const {price,entry}=useIncomingComparison(props)
 </script>
 <style scoped>
 .review-action{font-weight:400;font-size:13px;color:var(--el-text-color-regular)}

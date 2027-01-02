@@ -150,6 +150,10 @@ def date_priority(day, candidate):
 def eligible_at(row, original, at=None):
     """来单日和建单日均不得晚于交易后首个工作日，含当天全天。"""
     day = api_time(at or datetime.fromisoformat(row['at'])).date()
+    return eligible_on(day, original)
+
+
+def eligible_on(day, original):
     end = workday_window(day)[1]
     return (original.get('date','') <= end.isoformat()
             and (not original.get('created') or api_time(datetime.fromisoformat(original['created'])).date() <= end))
